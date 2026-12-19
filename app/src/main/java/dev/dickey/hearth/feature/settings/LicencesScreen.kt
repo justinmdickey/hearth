@@ -20,6 +20,7 @@ fun LicencesScreen(onBack: () -> Unit) {
                 InfoRow("Jetpack Compose, AndroidX", "Apache 2.0")
                 InfoRow("Kotlin, kotlinx", "Apache 2.0")
                 InfoRow("OkHttp", "Apache 2.0")
+                InfoRow("Mermaid (diagrams, drawn offline)", "MIT")
             }
         }
     }

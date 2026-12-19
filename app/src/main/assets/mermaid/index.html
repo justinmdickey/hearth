@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><script src="mermaid.min.js"></script></head>
+<body><script>
+// Draws one Mermaid diagram to a PNG and hands it to the app. Offline: no network, labels are plain SVG text so the picture can be read back.
+function fail(id) { Hearth.done(id, ""); }
+async function renderDiagram(id, src, dark, fg) {
+  try {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, theme: dark ? "dark" : "neutral",
+      flowchart: { htmlLabels: false }, themeVariables: { fontFamily: "sans-serif", background: "transparent", textColor: fg, primaryTextColor: fg } });
+    await mermaid.parse(src);
+    const out = await mermaid.render("g" + id, src);
+    const doc = new DOMParser().parseFromString(out.svg, "image/svg+xml");
+    const el = doc.documentElement;
+    const vb = (el.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+    let w = vb.length === 4 ? vb[2] : parseFloat(el.getAttribute("width")), h = vb.length === 4 ? vb[3] : parseFloat(el.getAttribute("height"));
+    if (!(w > 0 && h > 0)) return fail(id);
+    const k = Math.min(3, 2400 / w);
+    el.setAttribute("width", w * k); el.setAttribute("height", h * k); el.removeAttribute("style");
+    const xml = new XMLSerializer().serializeToString(el);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas"); c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        Hearth.done(id, c.toDataURL("image/png").split(",")[1] || "");
+      } catch (e) { fail(id); }
+    };
+    img.onerror = () => fail(id);
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+  } catch (e) { fail(id); }
+}
+</script></body></html>

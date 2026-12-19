@@ -21,7 +21,7 @@ data class CompactItem(override val key: String, val summary: String, val tokens
 
 /** [automation] is the automation's name when this message came from one, not from the person. */
 data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null) : ChatItem
-data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null) : ChatItem
+data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null) : ChatItem
 
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
@@ -85,7 +85,7 @@ object TranscriptReducer {
     fun applyEntry(t: Transcript, entry: JsonObject, now: Long = System.currentTimeMillis()): Transcript {
         val id = entry.str("id")
         var out = t
-        if (entry.str("type") == "message") entry.obj("message")?.let { out = applyMessage(out, it, entry.str("timestamp"), now) }
+        if (entry.str("type") == "message") entry.obj("message")?.let { out = applyMessage(out, it, entry.str("timestamp"), now, id) }
         if (entry.str("type") == "compaction" && id != null) out = out.withItem(CompactItem("c:$id", entry.str("summary").orEmpty(), entry.long("tokensBefore")))
         return if (id != null) out.copy(lastEntryId = id) else out
     }
@@ -104,7 +104,7 @@ object TranscriptReducer {
 
     private fun stamp(message: JsonObject, entryTs: String?): String = message.long("timestamp")?.toString() ?: message.str("timestamp") ?: entryTs ?: "0"
 
-    fun applyMessage(t0: Transcript, m: JsonObject, entryTs: String? = null, now: Long = System.currentTimeMillis()): Transcript {
+    fun applyMessage(t0: Transcript, m: JsonObject, entryTs: String? = null, now: Long = System.currentTimeMillis(), entryId: String? = null): Transcript {
         val role = m.str("role") ?: return t0
         val ts = stamp(m, entryTs)
         var t = t0
@@ -121,7 +121,7 @@ object TranscriptReducer {
                 t = t.without("a:live").without("k:live")
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation()))
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId))
                         is Block.Thinking -> t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
                             val old = t.step("t:${b.id}")

@@ -49,6 +49,11 @@ object HIcons {
     val Tool = line("tool", "M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z")
     val Thought = line("thought", "M7 17a4 4 0 0 1 .5-8 5 5 0 0 1 9.5 1.5A3.5 3.5 0 0 1 16.5 17z")
     val Doc = line("doc", "M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z", "M14 3.5V8h4")
+    val Minus = line("minus", "M5 12h14")
+    val Copy = line("copy", "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z", "M5 15V5a1 1 0 0 1 1-1h10")
+    val Expand = line("expand", "M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5")
+    val Wrap = line("wrap", "M4 7h16", "M4 12h12a3 3 0 0 1 0 6h-4", "M14 16l-2 2 2 2", "M4 17h4")
+    val Download = line("download", "M12 4v11", "M7 11l5 5 5-5", "M5 20h14")
     val Image = line("image", "M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", "M4 16l5-5 4 4 2-2 5 5")
 }
 

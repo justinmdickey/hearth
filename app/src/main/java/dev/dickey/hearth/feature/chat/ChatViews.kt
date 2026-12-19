@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -128,43 +130,64 @@ fun spansToAnnotated(spans: List<Span>, c: HearthColors): AnnotatedString = buil
             color = if (s.link != null) c.accentText else androidx.compose.ui.graphics.Color.Unspecified,
             textDecoration = if (s.link != null) TextDecoration.Underline else null,
         )
-        withStyle(style) { append(s.text) }
+        withStyle(if (s.math != null) style.copy(fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif) else style) { append(if (s.math != null) dev.dickey.hearth.reply.TexInline.of(s.math) else s.text) }
     }
 }
 
 @Composable
 fun MarkdownText(text: String, streaming: Boolean) {
     val c = Hearth.colors
-    val blocks = remember(text) { Markdown.parse(text) }
-    val clip = LocalClipboardManager.current
+    val blocks = remember(text, streaming) { if (streaming) Markdown.parse(StreamCut.visible(text)) else Markdown.parse(text) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { idx, b ->
             val last = idx == blocks.lastIndex
-            when (b) {
-                is MdBlock.Para -> TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, streaming && last)
-                is MdBlock.Heading -> Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), color = c.text)
-                is MdBlock.Item -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
-                    Text(b.marker, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.widthIn(min = 24.dp))
-                    TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, streaming && last)
-                }
-                is MdBlock.Quote -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-                    Box(Modifier.padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
-                    Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.textSecondary)
-                }
-                is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface)) {
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(b.lang, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(1f))
-                        TextAction("Copy", { clip.setText(AnnotatedString(b.text)) }, color = c.textSecondary)
-                    }
-                    Text(b.text, style = HearthType.code, color = c.text, softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
-                }
-                MdBlock.Rule -> HorizontalDivider(color = c.hairline)
-            }
+            Box(Modifier.fadeInOnce(streaming && b.isRich())) { BlockView(b, idx, streaming && last) }
         }
-        if (streaming && (blocks.isEmpty() || blocks.last() is MdBlock.Code || blocks.last() is MdBlock.Rule)) StreamCaret()
+        if (streaming && (blocks.isEmpty() || blocks.last().let { it !is MdBlock.Para && it !is MdBlock.Item })) StreamCaret()
     }
 }
 
+fun MdBlock.isRich() = this !is MdBlock.Para && this !is MdBlock.Heading && this !is MdBlock.Item && this !is MdBlock.Quote && this !is MdBlock.Rule
+
+@Composable
+fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
+    val c = Hearth.colors
+    when (b) {
+        is MdBlock.Para -> TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
+        is MdBlock.Heading -> Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), color = c.text)
+        is MdBlock.Item -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
+            Text(b.marker, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.widthIn(min = 24.dp))
+            TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
+        }
+        is MdBlock.Quote -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            Box(Modifier.padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
+            Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.textSecondary)
+        }
+        is MdBlock.Code -> CodeBlockView(b)
+        MdBlock.Rule -> HorizontalDivider(color = c.hairline)
+        is MdBlock.Table -> TableView(b, idx)
+        is MdBlock.Checklist -> ChecklistView(b, idx)
+        is MdBlock.Callout -> CalloutView(b)
+        is MdBlock.MathBlock -> MathView(b)
+        is MdBlock.Mermaid -> MermaidView(b)
+        is MdBlock.Picture -> PictureView(b)
+        is MdBlock.FileLink -> FileView(b)
+        is MdBlock.Chart -> ChartView(b, idx)
+        is MdBlock.Card -> CardView(b)
+        is MdBlock.Calc -> CalcView(b, idx)
+        is MdBlock.Artifact -> ArtifactCard(b)
+    }
+}
+
+/** A rich block that appears while a reply streams fades in once (180 ms). Nothing else about it moves. */
+@Composable
+fun Modifier.fadeInOnce(enabled: Boolean): Modifier {
+    val env = dev.dickey.hearth.reply.LocalReplyEnv.current
+    if (!enabled || env.reduceMotion) return this
+    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, androidx.compose.animation.core.tween(dev.dickey.hearth.ui.theme.Motion.STANDARD)) }
+    return this.graphicsLayer { alpha = a.value }
+}
 
 @Composable
 private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, caret: Boolean) {

@@ -5,6 +5,7 @@ import dev.dickey.hearth.model.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -21,7 +22,7 @@ class BrainException(message: String, val status: Int = 0) : Exception(message)
  * The server's /api/brain (docs/backend/BRAIN-API.md). Same address and bearer token as the agent socket.
  * Every method throws [BrainException] only.
  */
-class BrainApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) {
+class BrainApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) : dev.dickey.hearth.data.ChecksApi {
     private val json = "application/json".toMediaType()
 
     private suspend fun call(method: String, path: String, body: JsonObject? = null, query: Map<String, String> = emptyMap(), bodyNull: Boolean = false): JsonObject {
@@ -70,6 +71,13 @@ class BrainApi(private val http: OkHttpClient, private val server: suspend () ->
         haOf(call("PUT", "/ha", buildJsonObject { if (!url.isNullOrBlank()) put("url", url); if (!token.isNullOrBlank()) put("token", token) }))
     suspend fun disconnectHa(): HaStatus = haOf(call("DELETE", "/ha"))
     private fun haOf(o: JsonObject) = HaStatus(o.bool("connected") == true, o.str("url").orEmpty(), o.str("user"), o.str("error"))
+
+    /** Saved checklist ticks of one conversation: `"<entryId>:<listIndex>" -> [ticked...]`. */
+    override suspend fun checks(session: String): Map<String, List<Boolean>> =
+        call("GET", "/checks", query = mapOf("session" to session)).obj("checks")?.let { c -> c.keys.associateWith { k -> c.arr(k)?.map { (it as? JsonPrimitive)?.content == "true" } ?: emptyList() } } ?: emptyMap()
+    override suspend fun putCheck(session: String, entry: String, list: Int, index: Int, checked: Boolean) {
+        call("PUT", "/checks", buildJsonObject { put("session", session); put("entry", entry); put("list", list); put("index", index); put("checked", checked) })
+    }
 
     /** Approvals waiting, for any session or one. Each is `{id, summary, detail, ...}`. */
     suspend fun approvals(sessionId: String? = null): List<JsonObject> =
