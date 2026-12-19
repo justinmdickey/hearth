@@ -344,7 +344,7 @@ object Blocks18 {
         val h = ls.removeAt(0).split('|').map { it.trim() }
         if (h.size != 2 || h.any { it.isEmpty() || it.length > 40 }) return null
         var pickText: String? = null
-        if (ls.lastOrNull()?.startsWith("pick:", true) == true) pickText = ls.removeLast().substringAfter(':').trim()
+        if (ls.lastOrNull()?.startsWith("pick:", true) == true) pickText = ls.removeAt(ls.lastIndex).substringAfter(':').trim()
         val rows = ls.map { l ->
             if (l.startsWith("pick:", true)) return null
             val c = l.split('|').map { it.trim() }
