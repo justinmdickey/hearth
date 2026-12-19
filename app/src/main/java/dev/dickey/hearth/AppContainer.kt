@@ -90,7 +90,10 @@ class AppContainer(val app: Application) {
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
 
     val notifier by lazy { Notifier(app) }
-    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, quiet = { sid ->
+    /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
+    val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
+    val chatCommand = MutableStateFlow<String?>(null)
+    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     }) }
@@ -122,6 +125,9 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        // The widgets show the current profile's name and accent (stored on the phone).
+        combine(profiles.state, profiles.accents, settings.appearance) { st, acc, look -> st.current?.takeIf { st.available == true }?.name to profiles.accentFor(st, acc, look.accent).value }
+            .onEach { (name, accent) -> widgetBridge.profile(name, accent) }.launchIn(scope)
         // The server tells every connection when an artifact or file is added, renamed, changed or deleted: refresh the open lists.
         library.listen(client.frames, client.connected)
     }

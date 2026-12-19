@@ -20,8 +20,8 @@ android {
         minSdk = 31            // GrapheneOS Pixel; 31 avoids compat branches for notifications and foreground services
         targetSdk = 37
         // The release workflow passes these from the git tag: -PversionName=1.2.3 -PversionCode=10203
-        versionName = (findProperty("versionName") as String?) ?: "1.11.0"
-        versionCode = ((findProperty("versionCode") as String?) ?: "18").toInt()
+        versionName = (findProperty("versionName") as String?) ?: "1.12.0"
+        versionCode = ((findProperty("versionCode") as String?) ?: "19").toInt()
     }
 
     signingConfigs {
@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.datastore.preferences)
 
+    implementation(libs.glance.appwidget)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
@@ -93,6 +94,7 @@ dependencies {
     // implementation(libs.retrofit); implementation(libs.retrofit.kotlinx.serialization)
 
     testImplementation(libs.junit)
+    testImplementation(libs.glance.appwidget.testing)
     testImplementation(libs.okhttp.mockwebserver3)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)

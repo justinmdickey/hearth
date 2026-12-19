@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as App).container
         pendingSession.value = intent?.getStringExtra(Notifier.EXTRA_SESSION)
+        widgetIntent(intent)
         setContent {
             val look by container.settings.appearance.collectAsState(Appearance())
             val dark = when (look.theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
@@ -86,6 +87,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { pendingSession.value = it }
+        widgetIntent(intent)
+    }
+
+    /** A tap on a home-screen widget: open that conversation, or start New chat, Live or Transcribe for the current profile. */
+    private fun widgetIntent(i: Intent?) {
+        i ?: return
+        val c = (application as App).container
+        i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.sessions.adopt(sid) } } }
+        when (val a = i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_ACTION)) {
+            dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.sessions.startNew() } } }
+            dev.dickey.hearth.widget.WidgetIntents.LIVE, dev.dickey.hearth.widget.WidgetIntents.TRANSCRIBE -> { pendingSession.value = ""; c.chatCommand.value = a }
+        }
+        // Handled once: a rotation or a later launch from the home screen must not repeat it.
+        i.removeExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_ACTION); i.removeExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)
     }
 }
 

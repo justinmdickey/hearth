@@ -39,6 +39,14 @@
 
         <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
         <receiver android:name=".notify.ApprovalReceiver" android:exported="false" />
+        <receiver android:name=".widget.ActionsWidgetReceiver" android:exported="true" android:label="@string/widget_actions_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_actions" />
+        </receiver>
+        <receiver android:name=".widget.LiveWidgetReceiver" android:exported="true" android:label="@string/widget_live_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_live" />
+        </receiver>
         <service
             android:name=".notify.ListenService"
             android:exported="false"

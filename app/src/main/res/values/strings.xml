@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="channel_runs">Runs</string>
+    <string name="widget_actions_name">Hearth shortcuts</string>
+    <string name="widget_actions_desc">New chat, Live and Transcribe</string>
+    <string name="widget_live_name">Hearth now</string>
+    <string name="widget_live_desc">What Hearth is doing, or its last reply</string>
     <string name="channel_done">Finished</string>
     <string name="channel_ask">Needs your OK</string>
     <string name="channel_listen">Listening</string>

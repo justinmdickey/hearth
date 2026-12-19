@@ -306,6 +306,12 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
     )
+    // From a home-screen widget: Live or Transcribe, once the chat is attached.
+    val widgetCmd by container.chatCommand.collectAsState()
+    LaunchedEffect(widgetCmd, chat.attached) {
+        val cmd = widgetCmd
+        if (cmd != null && chat.attached) { container.chatCommand.value = null; if (cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) actions.onVoiceMode() else actions.onDictate(0) }
+    }
     // The chat stays underneath; live chat is a mode, so it slides up from the bottom over it (opaque, no fade) and back down.
     ChatContent(connection, chat, now, composer, actions, env)
     androidx.compose.animation.AnimatedVisibility(

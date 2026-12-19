@@ -43,6 +43,8 @@ class RunWatcher(
     /** The notification settings of the profile that owns a conversation (null = unknown: notify). */
     private val quiet: (sessionId: String) -> dev.dickey.hearth.model.ProfileNotifications? = { null },
     private val clock: () -> java.time.LocalTime = { java.time.LocalTime.now() },
+    /** The home-screen widgets (null = none). Fed from these same events: no timer of its own. */
+    private val widgets: dev.dickey.hearth.widget.WidgetSink? = null,
 ) {
     /** Quiet hours and "off" hold back finished and automation notices only; an approval is urgent and always comes through. */
     private fun held(id: String) = quiet(id)?.silentAt(clock()) == true
@@ -79,6 +81,7 @@ class RunWatcher(
                 val name = ev.str("toolName").orEmpty()
                 val step = dev.dickey.hearth.feature.chat.StepItem("x", TranscriptReducer.kindOf(name), name, input = ev["args"]?.toString().orEmpty())
                 liveStep.value = liveStep.value + (id to StepText.title(step))
+                if (widgetOk(id)) widgets?.step(id, StepText.title(step), step.kind.name.lowercase(), name)
             }
         }.launchIn(scope)
         combine(visible, sessions.sessions) { v, list -> !v && list.any { it.status == "streaming" || it.status == "needs_input" } }
@@ -119,15 +122,23 @@ class RunWatcher(
         }
     }
 
+    /** Test and hidden conversations never reach the widgets. */
+    private fun widgetOk(id: String) = widgets != null && NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = sessions.info(id) != null)
+
     private suspend fun onRun(id: String, status: String) {
-        if (status == "streaming") { wasRunning.add(id); return }
+        if (status == "streaming") { wasRunning.add(id); if (widgetOk(id)) widgets?.running(id, sessions.startedAt.value[id] ?: System.currentTimeMillis(), false); return }
+        if (status == "needs_input") { if (widgetOk(id)) widgets?.running(id, sessions.startedAt.value[id] ?: System.currentTimeMillis(), true); return }
         if (status != "idle" && status != "error") return
         liveStep.value = liveStep.value - id
         if (!wasRunning.remove(id)) return
+        // The widget keeps the last reply's first line and when it came (read once; the notification below reuses it).
+        var read: Reply? = null; var done = false
+        suspend fun reply(): Reply? { if (!done) { read = lastReply(id); done = true }; return read }
+        if (widgets != null && widgets.hasWidgets() && widgetOk(id)) widgets.idle(id, reply()?.text?.let { NotifyLogic.summary(it) }, System.currentTimeMillis())
         if (visible.value && sessions.open.value == id) return
         // Test conversations and anything that is not the main conversation or an automation never notify (checked again with the reply).
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = sessions.info(id) != null)) return
-        val reply = lastReply(id)
+        val reply = reply()
         val auto = reply?.automation
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
         if (held(id)) return

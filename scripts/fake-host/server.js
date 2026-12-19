@@ -73,7 +73,7 @@ const SAMPLES = {
   chart: fence('chart bar stacked', 'unit: $ thousand\n| Month | Food | Rent | Fun |\n|---|---|---|---|\n| Oct | 1.2 | 2.0 | 0.4 |\n| Nov | 1.4 | 2.0 | 0.9 |'),
   table: '| Item | Qty | Price | Where | Notes |\n|---|---:|---:|---|---|\n| Tent | 1 | 120 | Shop A | Light |\n| Stove | 2 | 45 | Shop B | Gas |',
 };
-const textFor = msg => { const m = /^show (\w+)/i.exec(msg || ''); if (m && (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]) return 'Here it is.\n\n' + (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]; return 'Here is a **fake reply** to: ' + msg + '. It streams in a few words at a time so the pacing can be seen.'; };
+const textFor = msg => { if (/^work/i.test(msg || '')) return 'WORKDEMO Done: the bins go out on Thursday.'; const m = /^show (\w+)/i.exec(msg || ''); if (m && (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]) return 'Here it is.\n\n' + (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]; return 'Here is a **fake reply** to: ' + msg + '. It streams in a few words at a time so the pacing can be seen.'; };
 
 // Devices: an allowlist, one read-only (safety), one the home system cannot reach.
 const devices = {
@@ -111,6 +111,7 @@ function audioApi(req, res, name) {
 async function reply(ws, sid, text) {
   frame(ws, { type: 'sessions.status', sessionId: sid, status: 'streaming', running: true });
   ev(ws, sid, { type: 'agent_start' });
+  if (text.startsWith('WORKDEMO')) { text = text.slice(9); for (const [n, a] of [['web_search', { query: 'bin collection day' }], ['web_fetch', { url: 'https://example.com/bins' }], ['calendar_add', {}]]) { ev(ws, sid, { type: 'tool_execution_start', toolCallId: 't' + n, toolName: n, args: a }); await sleep(9000); ev(ws, sid, { type: 'tool_execution_end', toolCallId: 't' + n, toolName: n, result: {} }); } }
   ev(ws, sid, { type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } });
   const words = text.split(/(?<= )/);
   for (let i = 0; i < words.length; i += 3) { ev(ws, sid, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: words.slice(i, i + 3).join('') } }); await sleep(120); }
