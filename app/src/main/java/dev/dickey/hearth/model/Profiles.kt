@@ -14,8 +14,18 @@ enum class ShellMode(val wire: String, val label: String) { Full("full", "Full")
     companion object { fun from(s: String?) = entries.firstOrNull { it.wire == s } ?: Full } }
 
 data class Permissions(val shell: ShellMode = ShellMode.Full, val files: Boolean = true, val devices: Boolean = true, val weather: Boolean = true, val web: Boolean = true)
-data class Quiet(val from: String, val to: String)
-data class ProfileNotifications(val enabled: Boolean = true, val quiet: Quiet? = null)
+data class Quiet(val from: String, val to: String) {
+    /** From is included, to is not; 22:00 to 07:00 wraps past midnight; equal or unreadable times mean never. */
+    fun contains(now: java.time.LocalTime): Boolean {
+        val a = parse(from) ?: return false; val b = parse(to) ?: return false
+        return when { a == b -> false; a < b -> now >= a && now < b; else -> now >= a || now < b }
+    }
+    private fun parse(s: String) = runCatching { java.time.LocalTime.parse(s.trim()) }.getOrNull()
+}
+data class ProfileNotifications(val enabled: Boolean = true, val quiet: Quiet? = null) {
+    /** True when a "finished" or automation notice should stay silent at [now]: the profile has them off, or it is inside quiet hours. Approvals never ask this. */
+    fun silentAt(now: java.time.LocalTime): Boolean = !enabled || quiet?.contains(now) == true
+}
 data class ModelRef(val provider: String, val modelId: String)
 
 /** A profile as the server describes it (`hearth-19-contract.md`). Unknown fields are ignored; missing ones take the quiet default. */

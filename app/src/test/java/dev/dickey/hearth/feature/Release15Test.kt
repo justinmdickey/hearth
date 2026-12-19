@@ -43,7 +43,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.Collections
 
-private class Recorder : Alerts {
+internal class Recorder : Alerts {
     val done = Collections.synchronizedList(mutableListOf<String>())
     val automations = Collections.synchronizedList(mutableListOf<String>())
     val approvals = Collections.synchronizedList(mutableListOf<String>())

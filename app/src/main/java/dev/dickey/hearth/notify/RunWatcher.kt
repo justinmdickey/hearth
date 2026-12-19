@@ -40,7 +40,12 @@ class RunWatcher(
     private val scope: CoroutineScope,
     /** Pictures the assistant made, for the notification. */
     private val files: dev.dickey.hearth.net.FilesApi? = null,
+    /** The notification settings of the profile that owns a conversation (null = unknown: notify). */
+    private val quiet: (sessionId: String) -> dev.dickey.hearth.model.ProfileNotifications? = { null },
+    private val clock: () -> java.time.LocalTime = { java.time.LocalTime.now() },
 ) {
+    /** Quiet hours and "off" hold back finished and automation notices only; an approval is urgent and always comes through. */
+    private fun held(id: String) = quiet(id)?.silentAt(clock()) == true
     /** Only the foreground-service paths need the real thing. */
     private val notifier get() = alerts as Notifier
     private val liveStep = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -125,6 +130,7 @@ class RunWatcher(
         val reply = lastReply(id)
         val auto = reply?.automation
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
+        if (held(id)) return
         if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.summary(reply.text)) }
         else if (settings.notifyDone.first()) {
             val text = NotifyLogic.summary(reply?.text)
