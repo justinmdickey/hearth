@@ -14,6 +14,22 @@ import dev.dickey.hearth.MainActivity
 import dev.dickey.hearth.R
 
 object NotifyLogic {
+    /** The server's test-conversation rule: the name, ignoring leading spaces and case, starts with `test-` or `e2e-` or is exactly `test` or `e2e`. */
+    fun isTest(name: String?): Boolean {
+        val n = name.orEmpty().trimStart().lowercase()
+        return n.startsWith("test-") || n.startsWith("e2e-") || n.trim() == "test" || n.trim() == "e2e"
+    }
+
+    /**
+     * Only the owner's main conversation and automation runs may notify; never a test conversation, whatever its name or flag.
+     * [info] is the server's row for it (null when the server does not list it, which is what hidden ones look like).
+     */
+    fun mayNotify(id: String, current: String?, info: dev.dickey.hearth.model.SessionInfo?, automation: Boolean): Boolean {
+        if (info != null && (info.hidden || isTest(info.name))) return false
+        if (id == current) return true
+        return automation && info != null
+    }
+
     /** First line of the answer, trimmed for a notification. */
     /** What a finished run says: the first sentence with all markup removed; a reply with no sentence names what it holds. */
     fun summary(text: String?): String = if (text.isNullOrBlank()) "" else dev.dickey.hearth.reply.ReplySpeech.notification(text).take(140)

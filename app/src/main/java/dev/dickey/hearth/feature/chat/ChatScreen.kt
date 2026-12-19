@@ -117,6 +117,8 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         }
     }
 
+    fun compactNow() = run(SlashCommand.Compact)
+
     fun stopRun() { container.scope.launch { controller.stopRun() } }
 
     fun retry() {
@@ -204,7 +206,10 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
     var voiceOpen by remember { mutableStateOf(false) }
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
     LaunchedEffect(stt.enabled) { vm.setDictationAvailable(stt.enabled) }
-    LaunchedEffect(chat.transcript) { container.runView.value = chat.transcript }
+    val gone by container.library.gone.collectAsState()
+    val libVersion by container.library.version.collectAsState()
+    LaunchedEffect(id, libVersion, link) { if (link == LinkState.Connected) container.library.refreshGone(id) }
+    val focus by container.chatFocus.collectAsState()
 
     val connection = when (link) {
         LinkState.Connected, LinkState.Connecting, LinkState.Idle -> null
@@ -224,10 +229,11 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
     fun hasMic() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { if (hasMic()) vm.setMicDenied(false) }
     val reduce = look.reduceMotion || android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    val env = remember(vm, reduce) {
+    val env = remember(vm, reduce, gone, focus) {
         dev.dickey.hearth.reply.ReplyEnv(
             files = container.files, checks = vm.checks, diagrams = container.diagrams, state = vm.replyState, reduceMotion = reduce,
             saveFile = { path, name -> dev.dickey.hearth.reply.saveToDownloads(ctx, container.files, path, name) },
+            session = id, artifactGone = { it in gone }, focusEntry = focus, focusDone = { container.chatFocus.value = null },
         )
     }
 
@@ -256,6 +262,7 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
         },
         onEditDictation = vm::editDictation,
         onOpenMicSettings = { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) },
+        onCompact = vm::compactNow,
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
     )

@@ -65,13 +65,31 @@ object ChatLogic {
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
     fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)
 
+    enum class Ring { None, Calm, Amber, Red }
+
+    /** The ring's colour step: calm up to 70 %, amber 70–90 %, red above 90 %. None when the server has no number. */
+    fun ringLevel(u: ContextUsage?): Ring = when {
+        u?.percent == null -> Ring.None
+        u.percent > 90 -> Ring.Red
+        u.percent >= 70 -> Ring.Amber
+        else -> Ring.Calm
+    }
+
+    /** "12,400 of 200,000 tokens used", or what is known. */
+    fun usageLine(u: ContextUsage?): String = when {
+        u?.tokens != null && u.maxTokens != null -> "%,d of %,d tokens used".format(u.tokens, u.maxTokens)
+        u?.percent != null -> "%.0f%% of the context used".format(u.percent)
+        else -> "Context use isn't known yet"
+    }
+
     const val MIC_OFF = "The microphone is off for Hearth"
 
     /** The one line above the field. One thing at a time: a notice you just caused, else offline, else a run in progress. */
-    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?): ComposerLine? = when {
+    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?, compacting: Boolean = false): ComposerLine? = when {
         notice == MIC_OFF -> ComposerLine(LineKind.Mic, MIC_OFF, "Open settings")
         notice != null -> ComposerLine(LineKind.Error, notice, null)
         connection != null -> ComposerLine(LineKind.Offline, connection, null)
+        compacting -> ComposerLine(LineKind.Run, "Compacting · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
         running -> ComposerLine(LineKind.Run, "Working · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
         else -> null
     }

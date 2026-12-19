@@ -50,6 +50,7 @@ class RunWatcher(
 
     private suspend fun onAsk(session: String, approvalId: String?, title: String) {
         if (approvalId == null || !settings.notifyApproval.first()) return
+        if (!NotifyLogic.mayNotify(session, sessions.current.value, sessions.info(session), automation = false)) return
         if (visible.value && sessions.open.value == session) return
         if (asked.add(approvalId)) alerts.approval(session, approvalId, NotifyLogic.approvalSummary(title))
     }
@@ -119,8 +120,11 @@ class RunWatcher(
         liveStep.value = liveStep.value - id
         if (!wasRunning.remove(id)) return
         if (visible.value && sessions.open.value == id) return
+        // Test conversations and anything that is not the main conversation or an automation never notify (checked again with the reply).
+        if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = sessions.info(id) != null)) return
         val reply = lastReply(id)
         val auto = reply?.automation
+        if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
         if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.summary(reply.text)) }
         else if (settings.notifyDone.first()) {
             val text = NotifyLogic.summary(reply?.text)

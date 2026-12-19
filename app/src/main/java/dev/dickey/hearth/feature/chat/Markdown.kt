@@ -30,7 +30,7 @@ sealed interface MdBlock {
     data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "") : MdBlock
     data class Card(val rows: List<Pair<String, String>>) : MdBlock
     data class Calc(val inputs: List<CalcInput>, val lines: List<CalcLine>) : MdBlock
-    data class Artifact(val title: String, val html: String) : MdBlock
+    data class Artifact(val title: String, val html: String, val index: Int = 0) : MdBlock
 }
 
 data class CheckItem(val spans: List<Span>, val checked: Boolean)
@@ -110,6 +110,9 @@ object Markdown {
             i++
         }
         flush()
+        // The server names a page by its position among the artifact blocks of the message: number them the same way.
+        var n = 0
+        for (k in out.indices) { val b = out[k]; if (b is MdBlock.Artifact) out[k] = b.copy(index = n++) }
         return out
     }
 

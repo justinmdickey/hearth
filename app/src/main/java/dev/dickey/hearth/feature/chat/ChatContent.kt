@@ -1,6 +1,9 @@
 package dev.dickey.hearth.feature.chat
 
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.dickey.hearth.reply.LocalReplyEnv
+import kotlinx.coroutines.delay
 import dev.dickey.hearth.reply.ReplyEnv
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +102,7 @@ class ChatActions(
     /** The dictated text was tapped: stop listening, cursor at this offset. */
     val onEditDictation: (offset: Int) -> Unit = {},
     val onOpenMicSettings: () -> Unit = {},
+    val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
 )
 
@@ -150,6 +156,18 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
             else if (opened && pinned) toBottom()
         }
+        // Show in chat: land on the message that made the item, tinted for a moment, and stay there.
+        val focusEnv = dev.dickey.hearth.reply.LocalReplyEnv.current
+        var tinted by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(focusEnv.focusEntry, rows) {
+            val want = focusEnv.focusEntry ?: return@LaunchedEffect
+            val at = rows.indexOfFirst { r -> r is Row.Message && (r.item as? AssistantItem)?.entryId == want }
+            if (at < 0) return@LaunchedEffect
+            pinned = false; opened = true
+            list.scrollToItem(at); tinted = keys[at]
+            focusEnv.focusDone()
+        }
+        LaunchedEffect(tinted) { if (tinted != null) { delay(1600); tinted = null } }
         // While at the bottom, follow the list's growing end as it grows (a little at a time, never a jump): reacts to layout, no polling.
         LaunchedEffect(opened) {
             if (!opened) return@LaunchedEffect
@@ -166,7 +184,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
-                Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f)) {
+                Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
                     is Row.Fresh -> FreshDivider(r.time)
@@ -192,13 +210,13 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         val running = chat.transcript.running
         var runStart by remember { mutableLongStateOf(now) }
         LaunchedEffect(running) { if (running) runStart = now }
-        val line = ChatLogic.composerLine(connection, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice)
-        Composer(composer, line, offline = connection != null, a)
+        val line = ChatLogic.composerLine(connection, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
+        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null)
     }
 }
 
 @Composable
-fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions) {
+fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions, usage: ContextUsage? = null, running: Boolean = false, compacting: Boolean = false) {
     val c = Hearth.colors
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -236,10 +254,11 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
         }
-        // Plus, the field with the mic inside it, the wave, Send. Nothing here ever appears, leaves, moves or changes meaning.
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(c.surface), verticalAlignment = Alignment.Bottom) {
-            ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
-            Box(Modifier.weight(1f).heightIn(min = 52.dp).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+        // Two rows in one rounded box. Row 1: the field, full width. Row 2: Plus and the context ring at the left, mic, wave and Send at the right.
+        // Nothing here ever appears, leaves, moves or changes meaning.
+        var sheet by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.surface)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp), contentAlignment = Alignment.CenterStart) {
                 if (dict != null) DictatedText(dict, a)
                 else {
                     if (s.text.isEmpty()) Text("Message", style = HearthType.rowTitle, color = c.textMuted)
@@ -249,20 +268,62 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                     )
                 }
             }
-            val listening = dict != null
-            Box(
-                Modifier.size(52.dp).padding(4.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
-                contentAlignment = Alignment.Center,
-            ) { HIcon(HIcons.Mic, if (listening) "Stop dictation" else "Dictate", if (listening) c.accentText else if (micGrey) c.textMuted else c.text) }
-            ComposerButton(HIcons.Wave, "Live", if (offline || s.micDenied) c.textMuted else c.text, a.onVoiceMode)
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                val on = hasContent
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
+                ContextRing(usage, compacting) { sheet = true }
+                Spacer(Modifier.weight(1f))
+                val listening = dict != null
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(if (on) c.accent else c.track).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send", onClick = a.onSend),
+                    Modifier.size(52.dp).padding(4.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
                     contentAlignment = Alignment.Center,
-                ) { HIcon(HIcons.Send, "Send", if (on) c.onAccent else c.textMuted, size = 20.dp) }
+                ) { HIcon(HIcons.Mic, if (listening) "Stop dictation" else "Dictate", if (listening) c.accentText else if (micGrey) c.textMuted else c.text) }
+                ComposerButton(HIcons.Wave, "Live", if (offline || s.micDenied) c.textMuted else c.text, a.onVoiceMode)
+                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                    val on = hasContent
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(if (on) c.accent else c.track).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send", onClick = a.onSend),
+                        contentAlignment = Alignment.Center,
+                    ) { HIcon(HIcons.Send, "Send", if (on) c.onAccent else c.textMuted, size = 20.dp) }
+                }
             }
+        }
+        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false })
+    }
+}
+
+/** A small ring: how full the conversation's context is. Calm to 70 %, amber to 90 %, red above. Grey with no data; sweeps while compacting. Always there. */
+@Composable
+fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) {
+    val c = Hearth.colors
+    val level = ChatLogic.ringLevel(usage)
+    val color = when (level) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; ChatLogic.Ring.Calm -> c.textSecondary; ChatLogic.Ring.None -> c.textMuted }
+    val sweep = if (compacting) androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "sweep").value else 0f
+    val desc = if (compacting) "Context, compacting" else "Context: " + ChatLogic.usageLine(usage)
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Context details", onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+            val w = 2.5.dp.toPx(); val inset = w / 2
+            val arc = androidx.compose.ui.geometry.Size(size.width - w, size.height - w); val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(c.track, 0f, 360f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+            if (compacting) drawArc(c.textSecondary, sweep - 90f, 100f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            else usage?.percent?.let { p -> drawArc(color, -90f, (p.coerceIn(0.0, 100.0) * 3.6).toFloat().coerceAtLeast(6f), false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round)) }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit) {
+    val c = Hearth.colors
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.raised) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(ChatLogic.usageLine(usage), style = HearthType.rowTitle, color = c.text)
+            Text("The model can only keep so much of this conversation in mind. When it fills up, older turns are summarized to make room.", style = HearthType.body, color = c.textSecondary)
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (canCompact) c.accent else c.track)
+                    .clickable(enabled = canCompact, role = androidx.compose.ui.semantics.Role.Button, onClick = onCompact),
+                contentAlignment = Alignment.Center,
+            ) { Text("Compact now", style = HearthType.label, color = if (canCompact) c.onAccent else c.textMuted) }
         }
     }
 }

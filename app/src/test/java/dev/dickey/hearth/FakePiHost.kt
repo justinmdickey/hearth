@@ -46,6 +46,13 @@ class FakePiHost(val token: String = "test-token") {
     val address: String get() = "http://${server.hostName}:${server.port}"
 
     val brain = FakeBrain(token)
+    val library = FakeLibrary(token)
+    fun libraryChanged(kind: String, change: String, idOrPath: String, from: String? = null) = push(buildJsonObject {
+        put("v", 1); put("type", "library.changed"); put("kind", kind); put(if (kind == "artifact") "id" else "path", idOrPath); put("change", change); if (from != null) put("from", from)
+    })
+/** What get_session_stats answers (percent is 0–100; any field may be null). */
+    @Volatile var contextUsage: JsonObject = buildJsonObject { put("tokens", 42000); put("maxTokens", 200000); put("percent", 21.0) }
+
     /** Sessions the server answers not_found for (deleted), even if listed. */
     val goneSessions: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -58,6 +65,7 @@ class FakePiHost(val token: String = "test-token") {
             override fun dispatch(request: RecordedRequest): MockResponse =
                 when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
+                    library.owns(request) -> library.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
                     else -> super.dispatch(request)
@@ -182,7 +190,9 @@ class FakePiHost(val token: String = "test-token") {
                 }
                 "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")
-                    reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true) }) })
+                    reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
+                        if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage) })
+                    }) })
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

@@ -28,7 +28,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.dickey.hearth.data.Appearance
-import dev.dickey.hearth.feature.activity.ActivityScreen
+import dev.dickey.hearth.feature.library.ArtifactsScreen
+import dev.dickey.hearth.feature.library.FilesScreen
+import dev.dickey.hearth.feature.library.ViewerScreen
+import dev.dickey.hearth.model.LibraryRef
+import dev.dickey.hearth.ui.components.HeaderMenuItem
+import dev.dickey.hearth.ui.components.LocalHeaderMenu
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.dickey.hearth.ui.components.TabBar
 import dev.dickey.hearth.ui.theme.TabRoutes
 import androidx.compose.foundation.layout.Column
@@ -88,6 +94,10 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     LaunchedEffect(pending.value) { if (pending.value != null) { nav.popBackStack("chat", false); pending.value = null } }
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val keyboard = WindowInsets.isImeVisible
+    // The ⋯ at the top left of every tab's header: a small menu, Files in it.
+    val menu = androidx.compose.runtime.remember(nav) { listOf(HeaderMenuItem("Files") { nav.navigate("files") { launchSingleTop = true } }, HeaderMenuItem("Earlier conversations") { nav.navigate("earlier") { launchSingleTop = true } }) }
+    // Show in chat: land on the message that made the item (when it is in this conversation).
+    val showInChat: (LibraryRef) -> Unit = { ref -> container.chatFocus.value = ref.message; nav.selectTab("chat") }
     val onTab = route in TabRoutes
     Column(Modifier.fillMaxSize()) {
         NavHost(
@@ -101,11 +111,13 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { Page { androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.ui.components.LocalHeaderMenu provides listOf(dev.dickey.hearth.ui.components.HeaderMenuItem("Earlier conversations") { nav.navigate("earlier") })) { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } } }
-            composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.popBackStack("chat", false) }) } }
-            composable("brain") { Page { BrainScreen(container) { nav.navigate(it) } } }
-            composable("activity") { Page { ActivityScreen(container) } }
-            composable("settings") { Page { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
+            composable("chat") { TabPage(menu) { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } }
+            composable("artifacts") { TabPage(menu) { ArtifactsScreen(container, onOpen = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onShowInChat = showInChat) } }
+            composable("brain") { TabPage(menu) { BrainScreen(container) { nav.navigate(it) } } }
+            composable("files") { Page { FilesScreen(container, onBack = { nav.popBackStack() }, onOpen = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
+            composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
+            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
+            composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.selectTab("chat") }) } }
             composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
             composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
             composable("automations") { Page { AutomationsScreen(container) { nav.popBackStack() } } }
@@ -119,6 +131,12 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         // Back from a tab's root goes to Chat (the stack is [chat, tab]); back on Chat leaves the app.
         if (onTab && !keyboard) TabBar(route, onSelect = { nav.selectTab(it.route) })
     }
+}
+
+/** A tab's page: the usual slide-in page, with the header menu switched on. */
+@Composable
+private fun androidx.compose.animation.AnimatedContentScope.TabPage(menu: List<HeaderMenuItem>, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalHeaderMenu provides menu) { Page { content() } }
 }
 
 /** Switch tab: Chat is the root of the stack, every other tab sits on top of it, one at a time. */

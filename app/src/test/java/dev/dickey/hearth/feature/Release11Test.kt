@@ -90,7 +90,7 @@ class Release11Test {
         val c = ChatController("s1", client, sessions, TranscriptCache(tmp.newFolder("tc")), scope)
         c.start(); eventually { c.state.value.attached }
         assertTrue(c.send("one")); assertTrue(c.send("two"))
-        val cmds = host.requestsOfType("pi.command").mapNotNull { it.obj("command") }
+        val cmds = host.requestsOfType("pi.command").mapNotNull { it.obj("command") }.filter { it.str("type") != "get_session_stats" }
         assertEquals(listOf("set_thinking_level", "prompt", "prompt"), cmds.map { it.str("type") })
         assertEquals("high", cmds.first().str("level"))
         c.stop()

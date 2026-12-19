@@ -45,7 +45,7 @@ object Motion {
 }
 
 /** The four bottom tabs, left to right. */
-val TabRoutes = listOf("chat", "brain", "activity", "settings")
+val TabRoutes = listOf("chat", "artifacts", "brain", "settings")
 
 /** +1 when moving to a tab on the right, -1 to the left; null unless both ends are bottom tabs. */
 fun tabSlideDir(from: String?, to: String?): Int? {

@@ -565,12 +565,14 @@ fun CalcView(b: MdBlock.Calc, index: Int) {
 fun ArtifactCard(b: MdBlock.Artifact) {
     val c = Hearth.colors
     val env = LocalReplyEnv.current
+    val msg = LocalMsg.current
+    val gone = env.session != null && msg.entryId != null && env.artifactGone(dev.dickey.hearth.net.artifactId(env.session, msg.entryId, b.index))
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).clickable(onClickLabel = "Open ${b.title}") { env.openArtifact(b.title, b.html) }.heightIn(min = 64.dp).padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).then(if (gone) Modifier else Modifier.clickable(onClickLabel = "Open ${b.title}") { env.openArtifact(b.title, b.html) }).heightIn(min = 64.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) { Text(b.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("Page", style = HearthType.caption, color = c.textMuted) }
-        HIcon(HIcons.Chevron, null, c.textMuted, size = 16.dp)
+        Column(Modifier.weight(1f)) { Text(b.title, style = HearthType.title, color = if (gone) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(if (gone) "Deleted" else "Page", style = HearthType.caption, color = c.textMuted) }
+        if (!gone) HIcon(HIcons.Chevron, null, c.textMuted, size = 16.dp)
     }
 }
 
@@ -582,11 +584,18 @@ fun ArtifactCard(b: MdBlock.Artifact) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun ArtifactFullScreen(title: String, html: String, onClose: () -> Unit) {
+    FullScreen(title, onClose) { ArtifactWebView(html) }
+}
+
+/** The locked-down page view on its own (the chat's full screen and the Artifacts viewer both use it). */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ArtifactWebView(html: String) {
     val c = Hearth.colors
     val uri = LocalUriHandler.current
     var ask by remember { mutableStateOf<String?>(null) }
     val doc = remember(html, c) { ArtifactPage.build(html, c) }
-    FullScreen(title, onClose) {
+    run {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {

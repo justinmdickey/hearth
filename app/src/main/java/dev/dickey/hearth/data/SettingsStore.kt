@@ -52,6 +52,8 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val notifyAutomation = booleanPreferencesKey("notify_automation")
         val listen = booleanPreferencesKey("listen_background")
         val reduceMotion = booleanPreferencesKey("reduce_motion")
+        val artifactSort = stringPreferencesKey("artifact_sort")
+        val fileSort = stringPreferencesKey("file_sort")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
@@ -70,6 +72,11 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     /** Keep the connection open with the app in the background ("Hearth is listening"). */
     val listen: Flow<Boolean> = store.data.map { it[K.listen] ?: true }
     val hidden: Flow<Set<String>> = store.data.map { it[K.hidden] ?: emptySet() }
+    /** The sort of each list sticks. */
+    val artifactSort: Flow<dev.dickey.hearth.model.LibSort> = store.data.map { dev.dickey.hearth.model.LibSort.fromWire(it[K.artifactSort]) }
+    val fileSort: Flow<dev.dickey.hearth.model.LibSort> = store.data.map { dev.dickey.hearth.model.LibSort.fromWire(it[K.fileSort]) }
+    suspend fun setArtifactSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.artifactSort] = v.wire }
+    suspend fun setFileSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.fileSort] = v.wire }
     suspend fun serverNow(): ServerConfig? = server.first()
 
     suspend fun saveServer(c: ServerConfig) = store.edit { it[K.address] = c.address; it[K.token] = box.seal(c.token) }

@@ -92,6 +92,7 @@ class Release162Test {
         fun s(id: String, name: String?, mod: String, n: Int, first: String = "") = SessionInfo(id, name, modified = mod, messageCount = n, firstMessage = first)
         assertEquals("Plan", earlierTitle(s("a", "Plan", "2026-12-01T00:00:00Z", 2)))
         assertEquals("what is for dinner", earlierTitle(s("a", null, "2026-12-01T00:00:00Z", 2, " what is for dinner ")))
+        assertEquals("Server title", earlierTitle(SessionInfo("a", "Plan", title = "Server title")))
         assertEquals("Untitled", earlierTitle(s("a", " ", "2026-12-01T00:00:00Z", 2)))
         assertTrue(earlierDetail(s("a", null, "2026-12-01T10:30:00Z", 1)).endsWith("1 message"))
         assertTrue(SessionsRepository.isTestName("e2e-18-x") && SessionsRepository.isTestName("test") && !SessionsRepository.isTestName("testing notes"))

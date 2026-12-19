@@ -165,7 +165,7 @@ class SessionsRepository(
     /** Earlier conversations, newest first: everything the server lists except the current one and test/e2e ones. */
     fun earlier(): List<SessionInfo> {
         val cur = current.value
-        return all.value.filter { it.id != cur && (!it.name.isNullOrBlank() || it.firstMessage.isNotBlank() || it.messageCount > 0) && !isTestName(it.name) }.sortedByDescending { it.modified.orEmpty() }.take(60)
+        return all.value.filter { it.id != cur && (!it.title.isNullOrBlank() || !it.name.isNullOrBlank() || it.firstMessage.isNotBlank() || it.messageCount > 0) && !isTestName(it.name) }.sortedByDescending { it.modified.orEmpty() }.take(60)
     }
 
     suspend fun archived(): List<String> = settings.archivedIds()

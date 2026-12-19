@@ -19,7 +19,7 @@ import dev.dickey.hearth.ui.components.StateBlock
 import kotlinx.coroutines.launch
 
 /** What a row in the earlier list says: the name, else the first words, else "Untitled". */
-fun earlierTitle(s: SessionInfo): String = s.name?.takeIf { it.isNotBlank() } ?: s.firstMessage.trim().takeIf { it.isNotEmpty() }?.take(80) ?: "Untitled"
+fun earlierTitle(s: SessionInfo): String = s.title?.takeIf { it.isNotBlank() } ?: s.name?.takeIf { it.isNotBlank() } ?: s.firstMessage.trim().takeIf { it.isNotEmpty() }?.take(80) ?: "Untitled"
 
 fun earlierDetail(s: SessionInfo): String {
     val day = runCatching { java.time.Instant.parse(s.modified).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a")) }.getOrNull()

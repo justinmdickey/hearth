@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 data class SessionInfo(
     val id: String,
     val name: String? = null,
+    /** The server's own readable title (name, else a summary of the first message). Not deployed everywhere yet. */
+    val title: String? = null,
     val cwd: String? = null,
     val created: String? = null,
     val modified: String? = null,
@@ -15,6 +17,8 @@ data class SessionInfo(
     val running: Boolean = false,
     val status: String = "idle",
     val toolsProfile: String? = null,
+    /** The server leaves test conversations out of its list; if it ever sends them, this is set. */
+    val hidden: Boolean = false,
 )
 
 /** What hello.ok tells us that the app uses. */

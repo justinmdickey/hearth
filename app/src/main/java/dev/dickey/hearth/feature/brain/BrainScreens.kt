@@ -63,8 +63,7 @@ import kotlinx.coroutines.launch
 // ---------------- Brain hub ----------------
 
 @Composable
-fun BrainContent(memory: Int, skills: Int, automations: Int, notes: Int, changes: List<Change>, onOpen: (String) -> Unit, onUndo: (Change) -> Unit = {}) {
-    var undoing by remember { mutableStateOf<Change?>(null) }
+fun BrainContent(memory: Int, skills: Int, automations: Int, notes: Int, onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppHeader("Brain")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -74,12 +73,8 @@ fun BrainContent(memory: Int, skills: Int, automations: Int, notes: Int, changes
                 OpenRow("Automations", automations.toString()) { onOpen("automations") }
                 OpenRow("Knowledge", notes.toString()) { onOpen("knowledge") }
             }
-            if (changes.isNotEmpty()) SettingsSection("Recent changes") {
-                changes.take(5).forEach { ch -> ListRow(ch.message.ifBlank { "Change" }, second = AnnotatedString("${if (ch.byAgent) "Agent" else "You"} · ${BrainTime.ago(ch.date)}"), onClick = { undoing = ch }) }
-            }
         }
     }
-    undoing?.let { ch -> ConfirmDialog("Undo this change?", ch.message, "Undo", { onUndo(ch) }, { undoing = null }) }
 }
 
 object BrainTime {
@@ -102,14 +97,9 @@ fun ErrorLine(message: String?, onDismiss: () -> Unit, modifier: Modifier = Modi
 @Composable
 fun BrainScreen(c: AppContainer, onOpen: (String) -> Unit) {
     val m by c.memory.items.collectAsState(); val s by c.skills.items.collectAsState()
-    val a by c.automations.items.collectAsState(); val k by c.knowledge.items.collectAsState(); val ch by c.changes.items.collectAsState()
-    val scope = rememberCoroutineScope()
-    var problem by remember { mutableStateOf<String?>(null) }
+    val a by c.automations.items.collectAsState(); val k by c.knowledge.items.collectAsState()
     LaunchedEffect(Unit) { c.refreshBrain() }
-    Box(Modifier.fillMaxSize()) {
-        BrainContent(m.size, s.size, a.size, k.size, ch, onOpen, onUndo = { change -> scope.launch { problem = c.changes.undo(change.commit); c.refreshBrain() } })
-        ErrorLine(problem, { problem = null }, Modifier.align(Alignment.BottomCenter))
-    }
+    BrainContent(m.size, s.size, a.size, k.size, onOpen)
 }
 
 // ---------------- Memory ----------------

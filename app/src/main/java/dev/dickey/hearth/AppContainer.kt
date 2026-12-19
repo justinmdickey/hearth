@@ -43,8 +43,10 @@ import java.util.concurrent.TimeUnit
 class AppContainer(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val visible = MutableStateFlow(false)
-    /** The open chat's transcript, for the Activity tab. */
-    val runView = MutableStateFlow<dev.dickey.hearth.feature.chat.Transcript?>(null)
+    /** The artifact or file open in the viewer. */
+    val viewing = MutableStateFlow<dev.dickey.hearth.model.LibraryRef?>(null)
+    /** Show in chat: the message to land on. Cleared once the chat has scrolled there. */
+    val chatFocus = MutableStateFlow<String?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
     val liveOpen = MutableStateFlow(false)
 
@@ -64,6 +66,9 @@ class AppContainer(val app: Application) {
     )
     val brainApi = BrainApi(http) { settings.serverNow() }
     val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
+    val libraryApi = dev.dickey.hearth.net.LibraryApi(http) { settings.serverNow() }
+    val library = dev.dickey.hearth.data.LibraryRepository(libraryApi, scope, File(app.filesDir, "library"), settings)
+    val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
     val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
     val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }
@@ -78,7 +83,7 @@ class AppContainer(val app: Application) {
     val ha = dev.dickey.hearth.data.HaRepository(brainApi)
 
     /** Reload everything the Brain screens show. */
-    suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh(); changes.refresh() }
+    suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
 
     val notifier by lazy { Notifier(app) }
     val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files) }
@@ -102,5 +107,7 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        // The server tells every connection when an artifact or file is added, renamed, changed or deleted: refresh the open lists.
+        library.listen(client.frames, client.connected)
     }
 }

@@ -55,7 +55,6 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.Skill
 import dev.dickey.hearth.model.Change
 import dev.dickey.hearth.model.Note
-import dev.dickey.hearth.feature.activity.ActivityContent
 import dev.dickey.hearth.feature.settings.NotifyPrefs
 import dev.dickey.hearth.feature.settings.SettingsActions
 import dev.dickey.hearth.feature.settings.SettingsUi
@@ -93,7 +92,7 @@ class ScreensTest {
     }
 
     /** A tab with the bottom bar under it, as the app draws it. */
-    private fun tabShot(name: String, route: String, content: @Composable () -> Unit) = shot(name, "1.5") {
+    private fun tabShot(name: String, route: String, content: @Composable () -> Unit) = shot(name, "1.7") {
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) { content() }
             dev.dickey.hearth.ui.components.TabBar(route, {})
@@ -175,9 +174,7 @@ class ScreensTest {
 
     private val changes = listOf(Change("c3", "2026-12-18T11:50:00Z", "Agent", "Add memory/allergic-to-penicillin"), Change("c2", "2026-12-18T10:20:00Z", "App", "Update skills/weekly-review"), Change("c1", "2026-12-17T09:00:00Z", "Agent", "Add memory/bin-day"))
     @Test fun tabChat() = tabShot("tab-chat", "chat") { ChatContent(null, chatState(false), 14_000L, ComposerState(dictationAvailable = true), ChatActions()) }
-    @Test fun tabBrain() = tabShot("tab-brain", "brain") { BrainContent(15, 2, 1, 3, changes, {}) }
-    @Test fun tabActivity() = tabShot("tab-activity", "activity") { ActivityContent(chatState(false).transcript.copy(running = true), 14_000L) }
-    @Test fun tabActivityEmpty() = tabShot("tab-activity-empty", "activity") { ActivityContent(null, 0L) }
+    @Test fun tabBrain() = tabShot("tab-brain", "brain") { BrainContent(15, 2, 1, 3, {}) }
     @Test fun tabSettings() = tabShot("tab-settings", "settings") { SettingsContent(settingsUi(), SettingsActions()) }
     private fun settingsUi() = SettingsUi(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), NotifyPrefs(), Appearance(ThemeChoice.Dark, AccentChoice.Gold),
         access = mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), haValue = "Connected")

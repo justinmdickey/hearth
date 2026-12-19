@@ -7,7 +7,6 @@ import dev.dickey.hearth.data.SessionsRepository
 import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.data.TranscriptCache
 import dev.dickey.hearth.eventually
-import dev.dickey.hearth.feature.activity.ActivityLogic
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
@@ -72,6 +71,7 @@ class Release15Test {
         host.entries["s1"] = host.fixture("entries-search.json").toMutableList()
         settings = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("p.preferences_pb").also { it.delete() } }, PlainSecretBox())
         client = PiHostClient(OkHttpClient(), scope, Backoff(10, 50), sleep = { delay(20) })
+        runBlocking { settings.setCurrentSession("s1") }
         sessions = SessionsRepository(client, settings, scope)
         RunWatcher(null, client, sessions, settings, TranscriptCache(tmp.newFolder("tc")), alerts, visible, scope).start()
         host.acceptNext(3)
@@ -117,6 +117,27 @@ class Release15Test {
         assertTrue(alerts.automations.isEmpty())
     }
 
+    @Test fun `a test conversation or a side conversation never notifies`() = runBlocking {
+        host.session("s2", "e2e-9"); host.session("s3", "Notes")
+        sessions.refresh()
+        host.requestApproval("s2", "t1", "Hearth wants to: x", "")
+        host.requestApproval("s3", "t2", "Hearth wants to: y", "")
+        status("s2", "streaming"); status("s3", "streaming"); delay(100); status("s2", "idle"); status("s3", "idle")
+        delay(500)
+        assertTrue(alerts.done.isEmpty()); assertTrue(alerts.automations.isEmpty()); assertTrue(alerts.approvals.isEmpty())
+        // the main conversation still does
+        status("s1", "streaming"); delay(100); status("s1", "idle")
+        eventually(what = "main alert") { alerts.done.isNotEmpty() }
+        assertTrue(alerts.done.single().startsWith("s1|"))
+    }
+
+    @Test fun `a conversation the server does not list is a hidden one and stays silent`() = runBlocking {
+        status("ghost", "streaming"); delay(100); status("ghost", "idle")
+        host.requestApproval("ghost", "g1", "Hearth wants to: x", "")
+        delay(500)
+        assertTrue(alerts.done.isEmpty()); assertTrue(alerts.approvals.isEmpty())
+    }
+
     @Test fun `a finished automation uses its own alert and its own switch`() = runBlocking {
         host.entries["s1"] = host.fixture("entries-search.json").toMutableList().also { l ->
             l[0] = parseObject(l[0].toString().replace("\"role\":\"user\"", "\"role\":\"user\",\"automation\":\"Morning check-in\""))!!
@@ -128,19 +149,9 @@ class Release15Test {
     }
 
     @Test fun `tab slides follow tab order, pushes are not tab slides`() {
-        assertEquals(listOf("chat", "brain", "activity", "settings"), TabRoutes)
-        assertEquals(1, tabSlideDir("chat", "brain")); assertEquals(-1, tabSlideDir("settings", "activity")); assertEquals(1, tabSlideDir("brain", "settings"))
+        assertEquals(listOf("chat", "artifacts", "brain", "settings"), TabRoutes)
+        assertEquals(1, tabSlideDir("chat", "brain")); assertEquals(-1, tabSlideDir("settings", "artifacts")); assertEquals(1, tabSlideDir("brain", "settings"))
         assertNull(tabSlideDir("brain", "memory")); assertNull(tabSlideDir("brain", "brain")); assertNull(tabSlideDir(null, "chat"))
-    }
-
-    @Test fun `the activity tab shows the steps since the last message`() {
-        fun step(k: String, st: StepStatus, a: Long, b: Long?) = StepItem(k, StepKind.Tool, "web_search", status = st, startedAt = a, endedAt = b)
-        val t = Transcript(items = listOf(UserItem("u1", "old"), step("old", StepStatus.Done, 0, 1000), UserItem("u2", "new"), step("a", StepStatus.Done, 10_000, 20_000), AssistantItem("x", "hi"), step("b", StepStatus.Running, 30_000, null)), running = true)
-        val steps = ActivityLogic.lastRun(t)
-        assertEquals(listOf("a", "b"), steps.map { it.key })
-        assertEquals("1 min · 2 steps", ActivityLogic.summary(steps, 80_000))
-        assertEquals("10 s", ActivityLogic.time(steps[0], 80_000)); assertEquals("50 s", ActivityLogic.time(steps[1], 80_000))
-        assertTrue(ActivityLogic.lastRun(null).isEmpty())
     }
 
     @Test fun `approval summary drops the prefix`() {

@@ -28,6 +28,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Hearth">
 
+        <!-- Share and Open with hand other apps a copy of a file from the cache folder, read-only, for one action -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
+
         <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
         <receiver android:name=".notify.ApprovalReceiver" android:exported="false" />
         <service

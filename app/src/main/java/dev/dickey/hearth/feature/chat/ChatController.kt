@@ -12,6 +12,8 @@ import dev.dickey.hearth.net.PiHostClient
 import dev.dickey.hearth.net.ProtocolException
 import dev.dickey.hearth.net.arr
 import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.dbl
+import dev.dickey.hearth.net.long
 import dev.dickey.hearth.net.obj
 import dev.dickey.hearth.net.str
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +49,17 @@ data class ChatState(
     val freshAt: Long? = null,
     /** Where a Live session sat in the transcript (item index) and how long it lasted: drawn as one "Live · N min" line. */
     val liveMarks: List<LiveMark> = emptyList(),
+    /** Context window use (null until the server has said). */
+    val usage: ContextUsage? = null,
+    /** A compaction is running (epoch ms it started), else null. */
+    val compactingSince: Long? = null,
 ) {
     val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
+}
+
+/** How full the context window is. Any part can be unknown (the model has no known window). [percent] is 0–100. */
+data class ContextUsage(val tokens: Long?, val maxTokens: Long?, val percent: Double?) {
+    val known get() = percent != null
 }
 
 data class LiveMark(val index: Int, val minutes: Int)
@@ -112,6 +123,7 @@ class ChatController(
             _state.update { it.copy(transcript = t, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false) }
             syncApprovals(data.arr("pendingUi"))
             persist()
+            scope.launch { refreshUsage() }
         } catch (e: LinkClosedException) {
             _state.update { it.copy(attached = false) }
         } catch (e: ProtocolException) {
@@ -126,7 +138,14 @@ class ChatController(
                 val ev = f.raw.obj("event") ?: return
                 if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { entries.add(it) }
                 _state.update { it.copy(transcript = TranscriptReducer.applyEvent(it.transcript, ev)) }
-                if (ev.str("type") == "agent_settled") persist()
+                when (ev.str("type")) {
+                    "agent_settled" -> { persist(); scope.launch { refreshUsage() } }
+                    "compaction_start" -> _state.update { it.copy(compactingSince = System.currentTimeMillis(), transcript = it.transcript.copy(running = true)) }
+                    "compaction_end" -> {
+                        _state.update { it.copy(compactingSince = null, error = ev.str("errorMessage")?.takeIf { m -> m.isNotBlank() } ?: it.error) }
+                        scope.launch { refreshUsage() }
+                    }
+                }
             }
             "sessions.status" -> {
                 val st = f.raw.str("status")
@@ -184,6 +203,15 @@ class ChatController(
 
     private fun settle(id: String, status: ApprovalStatus) =
         _state.update { s -> s.copy(approvals = s.approvals.map { if (it.id == id && it.status == ApprovalStatus.Pending) it.copy(status = status) else it }) }
+
+    /** Ask for the context numbers. Quiet on failure: the ring just stays as it was (or grey). */
+    suspend fun refreshUsage() {
+        try {
+            val data = client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) }
+            val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
+            _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens"), u.dbl("percent"))) }
+        } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+    }
 
     fun persist() { cache.save(sessionId, entries.takeLast(600)) }
 

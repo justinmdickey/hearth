@@ -54,6 +54,12 @@ object HIcons {
     val Expand = line("expand", "M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5")
     val Wrap = line("wrap", "M4 7h16", "M4 12h12a3 3 0 0 1 0 6h-4", "M14 16l-2 2 2 2", "M4 17h4")
     val Download = line("download", "M12 4v11", "M7 11l5 5 5-5", "M5 20h14")
+    val Pin = line("pin", "M9 4h6l-1 6 3 3H7l3-3z", "M12 13v7")
+    val Share = line("share", "M12 15V4", "M7.5 8.5L12 4l4.5 4.5", "M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6")
+    val Sort = line("sort", "M4 7h16", "M7 12h10", "M10 17h4")
+    val Clock = line("clock", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.5l3 1.5")
+    /** A page with a bar across the top: the Artifacts tab. */
+    val Artifacts = line("artifacts", "M5 4.5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z", "M4 9h16")
     val Image = line("image", "M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", "M4 16l5-5 4 4 2-2 5 5")
 }
 

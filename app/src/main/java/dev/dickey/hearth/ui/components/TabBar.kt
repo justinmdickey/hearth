@@ -25,8 +25,8 @@ import dev.dickey.hearth.ui.theme.Hearth
 
 enum class HearthTab(val route: String, val label: String, val icon: ImageVector) {
     Chat("chat", "Chat", HIcons.Chat),
+    Artifacts("artifacts", "Artifacts", HIcons.Artifacts),
     Brain("brain", "Brain", HIcons.Arch),
-    Activity("activity", "Activity", HIcons.Pulse),
     Settings("settings", "Settings", HIcons.Gear),
 }
 

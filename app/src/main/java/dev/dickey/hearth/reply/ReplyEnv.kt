@@ -19,6 +19,13 @@ data class ReplyEnv(
     val saveFile: suspend (path: String, name: String) -> Boolean = { _, _ -> false },
     /** Reduce motion: no fades, words appear in place. */
     val reduceMotion: Boolean = false,
+    /** The conversation these blocks belong to: with the message id and a block's position it names an artifact. */
+    val session: String? = null,
+    /** True when the server says this artifact was deleted: its card reads "Deleted". */
+    val artifactGone: (id: String) -> Boolean = { false },
+    /** A message to scroll to and tint for a moment (Show in chat), and the call that says it is done. */
+    val focusEntry: String? = null,
+    val focusDone: () -> Unit = {},
 )
 
 /** Which message a block belongs to: its list key and, once the server has stored it, the entry id the checklist ticks hang on. */
