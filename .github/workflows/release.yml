@@ -63,7 +63,7 @@ jobs:
           set -eu
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           CERTS=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK")
-          echo "$CERTS" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+          echo "$CERTS" | grep -E 'certificate (DN|SHA-256)'
           if echo "$CERTS" | grep -q "CN=Android Debug"; then echo "debug-signed APK, refusing"; exit 1; fi
           mkdir -p dist
           cp "$APK" "dist/hearth-$VERSION.apk"
