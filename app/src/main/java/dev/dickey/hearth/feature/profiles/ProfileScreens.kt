@@ -180,3 +180,40 @@ fun ServerDetailsScreen(container: AppContainer, onBack: () -> Unit) {
 }
 
 fun uptime(s: Long): String = when { s < 3600 -> "${s / 60} min"; s < 86400 -> "${s / 3600} h ${(s % 3600) / 60} min"; else -> "${s / 86400} d ${(s % 86400) / 3600} h" }
+
+/** Settings › Providers: where the models come from. The key is typed once; afterwards only its last four letters are shown. */
+@Composable
+fun ProvidersScreen(container: AppContainer, onBack: () -> Unit) {
+    val st by container.profiles.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var keyFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { container.profiles.loadProviders() }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Providers", onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            if (st.providers.isEmpty()) StateBlock(if (st.error != null) st.error.orEmpty() else "No providers on this server")
+            st.providers.forEach { p ->
+                SettingsSection(p.name) {
+                    InfoRow("Status", providerStatus(p))
+                    ToggleRow("Enabled", p.enabled, { v -> scope.launch { container.profiles.setProvider(p.id, enabled = v) } })
+                    ChoiceRow("API key", p.keyHint ?: "Not set") { keyFor = p.id }
+                }
+            }
+            st.error?.let { if (st.providers.isNotEmpty()) Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    keyFor?.let { id ->
+        val p = st.providers.firstOrNull { it.id == id }
+        // The field starts empty and is masked: a saved key is never read back. Remove clears it on the server.
+        EditDialog("${p?.name ?: "Provider"} key", "", { v -> if (v.isNotBlank()) scope.launch { container.profiles.setProvider(id, apiKey = v.trim()) } }, { keyFor = null },
+            onRemove = if (p?.keyHint != null) ({ scope.launch { container.profiles.setProvider(id, apiKey = "") } }) else null, secret = true, placeholder = "Paste key")
+    }
+}
+
+fun providerStatus(p: ProviderInfo): String = when {
+    !p.enabled -> "Off"
+    p.status == "no_key" -> "No key"
+    p.status == "error" -> p.error?.takeIf { it.isNotBlank() }?.take(60) ?: "Error"
+    else -> if (p.modelCount == 1) "OK · 1 model" else "OK · ${p.modelCount} models"
+}

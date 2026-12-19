@@ -108,6 +108,8 @@ class ChatActions(
     val onMoreEarlier: () -> Unit = {},
     /** The profile on the Chat bar; null on a server without profiles. */
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
+    /** The model's short name for the bar and the context sheet (null = unknown) and what a tap on it does. */
+    val modelName: String? = null, val onModel: () -> Unit = {},
 )
 
 @Composable
@@ -291,15 +293,15 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
                 ContextRing(usage, compacting) { sheet = true }
-                Spacer(Modifier.weight(1f))
+                if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel) } else Spacer(Modifier.weight(1f))
                 val listening = dict != null
                 Box(
-                    Modifier.size(52.dp).padding(4.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
+                    Modifier.size(46.dp).padding(3.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
                     contentAlignment = Alignment.Center,
                 ) { HIcon(HIcons.Mic, if (listening) "Stop dictation" else "Dictate", if (listening) c.accentText else if (micGrey) c.textMuted else c.text) }
                 ComposerButton(HIcons.Wave, "Live", if (offline || s.micDenied) c.textMuted else c.text, a.onVoiceMode)
-                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     val on = hasContent
                     Box(
                         Modifier.size(36.dp).clip(CircleShape).background(if (on) c.accent else c.track).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send", onClick = a.onSend),
@@ -308,7 +310,17 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
         }
-        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false })
+        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false }, model = a.modelName, onModel = { sheet = false; a.onModel() })
+    }
+}
+
+/** The model in a word, in the controls row. Tap to choose another. Shrinks and cuts with an ellipsis; never wider than the room it is given. */
+@Composable
+fun ModelChip(name: String, onClick: () -> Unit) {
+    val c = Hearth.colors
+    Box(Modifier.heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
+        Text(name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(c.track).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
 
@@ -320,7 +332,7 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
     val color = when (level) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; ChatLogic.Ring.Calm -> c.textSecondary; ChatLogic.Ring.None -> c.textMuted }
     val sweep = if (compacting) androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing)), label = "sweep").value else 0f
     val desc = if (compacting) "Context, compacting" else "Context: " + ChatLogic.usageLine(usage)
-    Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Context details", onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Context details", onClick = onClick).semantics { contentDescription = desc }, contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
             val w = 2.5.dp.toPx(); val inset = w / 2
             val arc = androidx.compose.ui.geometry.Size(size.width - w, size.height - w); val tl = androidx.compose.ui.geometry.Offset(inset, inset)
@@ -333,21 +345,25 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis()) {
+fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}) {
     val c = Hearth.colors
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
-        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp))
+        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel)
     }
 }
 
 /** Data only: the meter with a tick where it compacts by itself, the numbers, what fills it, when it last compacted, and the button. */
 @Composable
-fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier) {
+fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier, model: String? = null, onModel: () -> Unit = {}) {
     val c = Hearth.colors
     val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
     val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
     val tick = (usage?.autoCompactPct ?: 80).coerceIn(1, 99)
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
+            Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
+            Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -395,7 +411,7 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
 
 @Composable
 private fun ComposerButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
-    Box(Modifier.size(52.dp).padding(4.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { HIcon(icon, label, tint) }
+    Box(Modifier.size(46.dp).padding(3.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { HIcon(icon, label, tint) }
 }
 
 /** The one line above the field: Working · 13 s · Stop, Offline, or a notice (the microphone is off · Open settings). */

@@ -63,7 +63,25 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
         TimelinePage(o.arr("topics")?.mapNotNull { (it as? JsonObject)?.let(ProfileParse::topic) }.orEmpty(), o.str("nextBefore"))
     }
     open suspend fun engines(): List<EngineInfo> = ProfileParse.engines(call("GET", "api", "profiles", "engines").arr("engines"))
-    open suspend fun models(): List<ModelInfo> = call("GET", "api", "models").arr("models")?.mapNotNull { (it as? JsonObject)?.let { o -> o.str("id")?.let { id -> ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow")) } } }.orEmpty()
+    open suspend fun models(refresh: Boolean = false): List<ModelInfo> = call("GET", "api", "models", query = mapOf("refresh" to if (refresh) "1" else null)).arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
+
+    private fun modelOf(o: JsonObject): ModelInfo? {
+        val id = o.str("id") ?: return null
+        // cost is USD per million tokens: a number, or {input, output, ...}.
+        val cost = o["cost"]
+        val cin = (cost as? JsonObject)?.dbl("input") ?: (cost as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+        val cout = (cost as? JsonObject)?.dbl("output") ?: cin
+        return ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow"), o.arr("input")?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "image" } == true, cin, cout)
+    }
+
+    open suspend fun providers(): List<ProviderInfo> = call("GET", "api", "providers").arr("providers")?.mapNotNull { (it as? JsonObject)?.let(::providerOf) }.orEmpty()
+    /** Save a key ("" removes it) and/or the enable switch. The answer carries only the hint of the key. */
+    open suspend fun putProvider(id: String, apiKey: String? = null, enabled: Boolean? = null): ProviderInfo =
+        providerOf(call("PUT", "api", "providers", id, body = buildJsonObject { apiKey?.let { put("apiKey", it) }; enabled?.let { put("enabled", it) } })) ?: throw ProfileException("Bad answer")
+    private fun providerOf(o: JsonObject): ProviderInfo? = o.str("id")?.let { id -> ProviderInfo(id, o.str("name") ?: id, o.bool("configured") == true, o.bool("enabled") != false, o.long("modelCount")?.toInt() ?: 0, o.str("status") ?: "ok", o.str("error"), o.str("keyHint")) }
+
+    /** Switch the live conversation's model from its next turn. */
+    open suspend fun setSessionModel(sessionId: String, provider: String, modelId: String) { call("POST", "api", "sessions", sessionId, "model", body = buildJsonObject { put("provider", provider); put("modelId", modelId) }) }
     open suspend fun serverInfo(): ServerInfo = call("GET", "api", "server-info").let { o ->
         ServerInfo(o.str("version").orEmpty(), o.str("piVersion"), o.obj("profiles")?.long("count")?.toInt() ?: 0, ProfileParse.engines(o.arr("engines")), o.long("uptimeSeconds"), o.arr("errors")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())
     }

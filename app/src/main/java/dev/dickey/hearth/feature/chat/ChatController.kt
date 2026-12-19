@@ -55,6 +55,8 @@ data class ChatState(
     val liveMarks: List<LiveMark> = emptyList(),
     /** Context window use (null until the server has said). */
     val usage: ContextUsage? = null,
+    /** The model this conversation uses now (from the stats), with its display name. */
+    val model: dev.dickey.hearth.model.ModelRef? = null, val modelName: String? = null,
     /** A compaction is running (epoch ms it started), else null. */
     val compactingSince: Long? = null,
 ) {
@@ -240,9 +242,13 @@ class ChatController(
         _state.update { s -> s.copy(approvals = s.approvals.map { if (it.id == id && it.status == ApprovalStatus.Pending) it.copy(status = status) else it }) }
 
     /** Ask for the context numbers. Quiet on failure: the ring just stays as it was (or grey). */
+    /** The model was switched: show it at once, then read the numbers again (the window follows the model). */
+    fun modelChanged(ref: dev.dickey.hearth.model.ModelRef, name: String?) { _state.update { it.copy(model = ref, modelName = name) }; scope.launch { refreshUsage() } }
+
     suspend fun refreshUsage() {
         try {
             val data = client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) }
+            data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
             val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
             val at = _state.value.transcript.items.filterIsInstance<CompactItem>().lastOrNull()?.at ?: lastCompacted

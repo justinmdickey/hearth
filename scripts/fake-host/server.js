@@ -23,6 +23,18 @@ const artifacts = [{ id: 'a_0123456789abcdef', title: 'Weekly meal plan', create
 const files = [{ path: 'notes/plan.txt', name: 'plan.txt', type: 'txt', mime: 'text/plain', size: 12, modified: now(), pinned: false, session: null, message: null, automation: null }];
 let usage = { tokens: 42000, maxTokens: 200000, percent: 21 };
 const conns = new Set();
+
+// ---- 1.10 providers and models ----
+const PROVIDERS = [{ id: 'llm-collective', name: 'LLM Collective', enabled: true, key: 'sk-local-a1b2' }, { id: 'openrouter', name: 'OpenRouter', enabled: true, key: '' }];
+const MODELS = [
+  { id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B', provider: 'llm-collective', input: ['text', 'image'], contextWindow: 262144, cost: { input: 0, output: 0 } },
+  { id: 'small-8b', name: 'Small 8B', provider: 'llm-collective', input: ['text'], contextWindow: 32768, cost: { input: 0, output: 0 } },
+  { id: 'anthropic/claude-sonnet-5-5', name: 'Anthropic: Claude Sonnet 5.5', provider: 'openrouter', input: ['text', 'image'], contextWindow: 1000000, cost: { input: 3, output: 15 } },
+  { id: 'meta/llama-4-70b', name: 'Llama 4 70B', provider: 'openrouter', input: ['text'], contextWindow: 131072, cost: { input: 0.35, output: 0.4 } },
+  { id: 'google/gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', input: ['text', 'image'], contextWindow: 1048576, cost: { input: 0.1, output: 0.4 } },
+];
+let curModel = MODELS[0];
+const pv = p => ({ id: p.id, name: p.name, kind: 'openai', baseUrl: 'https://example.invalid/v1', configured: !!p.key, enabled: p.enabled, modelCount: p.key && p.enabled ? MODELS.filter(m => m.provider === p.id).length : 0, status: p.key ? 'ok' : 'no_key', error: null, keyHint: p.key ? '…' + p.key.slice(-4) : null });
 const hidden = new Set();   // ids left out of sessions.list (they still attach): the "saved session missing from the list" case
 
 function frame(ws, o) { ws.seq = (ws.seq || 0) + 1; send(ws, JSON.stringify({ v: 1, seq: ws.seq, ...o })); }
@@ -133,7 +145,7 @@ async function onFrame(ws, m) {
         ev(ws, sid, { type: 'entry_appended', entry: user });
         reply(ws, sid, textFor(c.message)); return;
       }
-      if (c.type === 'get_session_stats') return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage } } });
+      if (c.type === 'get_session_stats') return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage, model: { provider: curModel.provider, modelId: curModel.id, name: curModel.name } } } });
       if (c.type === 'compact') {
         ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { summary: 'Earlier turns summarized.' } } }); return;
       }
@@ -189,7 +201,10 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/_log') return json(log);
   if (u.pathname === '/_hide') { hidden.add(u.searchParams.get('id')); return json({ hidden: [...hidden] }); }
   if (u.pathname === '/_unhide') { hidden.clear(); return json({}); }
-  if (u.pathname === '/api/models') return json({ models: [{ id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B', provider: 'llm-collective', contextWindow: 262144 }, { id: 'small-8b', name: 'Small 8B', provider: 'llm-collective', contextWindow: 32768 }], cachedAt: now() });
+  if (u.pathname === '/api/models') return json({ models: MODELS.filter(m => PROVIDERS.find(p => p.id === m.provider && p.enabled && p.key)), cachedAt: now() });
+  if (u.pathname === '/api/providers' && req.method === 'GET') return json({ providers: PROVIDERS.map(pv) });
+  { const m = /^\/api\/providers\/([\w-]+)$/.exec(u.pathname); if (m && req.method === 'PUT') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const p = PROVIDERS.find(x => x.id === m[1]); if (!p) return json({ error: 'not_found', message: 'no such provider' }, 404); const o = JSON.parse(b || '{}'); if (o.apiKey !== undefined) p.key = o.apiKey; if (o.enabled !== undefined) p.enabled = o.enabled; json(pv(p)); }); return; } }
+  { const m = /^\/api\/sessions\/([\w-]+)\/model$/.exec(u.pathname); if (m && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); const mm = MODELS.find(x => x.provider === o.provider && x.id === o.modelId); if (!mm) return json({ error: 'not_found', message: 'no such model' }, 404); curModel = mm; usage.maxTokens = mm.contextWindow; json({ provider: mm.provider, modelId: mm.id }); }); return; } }
   if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
   if (u.pathname.startsWith('/api/profiles')) { let b = ''; req.on('data', d => b += d); req.on('end', () => profilesApi(req, res, u, b, json)); return; }
   if (u.pathname === '/api/sessions') return json({ sessions });

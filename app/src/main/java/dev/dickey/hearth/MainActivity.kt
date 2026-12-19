@@ -120,10 +120,11 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("brain") { TabPage(menu) { BrainScreen(container) { nav.navigate(it) } } }
             composable("files") { Page { FilesScreen(container, onBack = { nav.popBackStack() }, onOpen = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
-            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("profiles") }, { nav.navigate("serverdetails") }) } }
+            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("profiles") }, { nav.navigate("serverdetails") }, { nav.navigate("providers") }) } }
             composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.selectTab("chat") }) } }
             composable("profiles") { Page { dev.dickey.hearth.feature.profiles.ProfilesScreen(container, { nav.popBackStack() }) { nav.navigate("profile/$it") } } }
             composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
+            composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container) { nav.popBackStack() } } }
             composable("serverdetails") { Page { dev.dickey.hearth.feature.profiles.ServerDetailsScreen(container) { nav.popBackStack() } } }
             composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
             composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }

@@ -14,11 +14,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 
 /** What the app knows about profiles. [available] is null until the server answered, false on a server without profiles (the app then keeps its one conversation). */
 data class ProfilesState(
     val profiles: List<Profile> = emptyList(), val active: String? = null, val activeTopic: String? = null, val available: Boolean? = null,
-    val engines: List<EngineInfo> = emptyList(), val models: List<ModelInfo> = emptyList(), val info: ServerInfo? = null, val error: String? = null,
+    val engines: List<EngineInfo> = emptyList(), val models: List<ModelInfo> = emptyList(), val info: ServerInfo? = null, val error: String? = null, val providers: List<ProviderInfo> = emptyList(),
 ) {
     val current: Profile? get() = profiles.firstOrNull { it.id == active } ?: profiles.firstOrNull()
 }
@@ -82,7 +83,23 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { _state.update { it.copy(models = api.models()) } }
         runCatching { _state.update { it.copy(info = api.serverInfo()) } }
     }
-    suspend fun refreshModels() { runCatching { _state.update { it.copy(models = api.models()) } } }
+    suspend fun refreshModels() { runCatching { _state.update { it.copy(models = api.models(refresh = true)) } } }
+
+    suspend fun loadProviders() { runCatching { _state.update { it.copy(providers = api.providers()) } }.onFailure { e -> _state.update { it.copy(error = (e as? ProfileException)?.message) } } }
+    /** Save a key or the switch. A new key or switch can change the model list, so that is read again. The key is not kept anywhere on the phone. */
+    suspend fun setProvider(id: String, apiKey: String? = null, enabled: Boolean? = null): Boolean = try {
+        val p = api.putProvider(id, apiKey, enabled)
+        _state.update { s -> s.copy(providers = s.providers.map { if (it.id == id) p else it }) }
+        runCatching { _state.update { it.copy(models = api.models()) } }; true
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
+
+    /** Switch this conversation's model (from its next turn on) and remember it as recent. */
+    suspend fun chooseModel(sessionId: String, m: ModelRef): Boolean = try {
+        api.setSessionModel(sessionId, m.provider, m.modelId); settings.addRecentModel(m.provider, m.modelId); true
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
+
+    /** Make [m] the profile's default model. */
+    suspend fun makeDefault(profileId: String, m: ModelRef): Boolean = patch(profileId, kotlinx.serialization.json.buildJsonObject { put("model", kotlinx.serialization.json.buildJsonObject { put("provider", m.provider); put("modelId", m.modelId) }) })
 
     /** Earlier topics of the profile, oldest first, each with its entries; [before] pages further back. */
     suspend fun timeline(before: String?, limit: Int = 3): TimelinePage? = try {

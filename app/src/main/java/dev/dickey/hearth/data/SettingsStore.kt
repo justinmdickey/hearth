@@ -55,6 +55,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val artifactSort = stringPreferencesKey("artifact_sort")
         val fileSort = stringPreferencesKey("file_sort")
         val profileAccents = stringPreferencesKey("profile_accents")
+        val recentModels = stringPreferencesKey("recent_models")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
@@ -79,6 +80,9 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     suspend fun setArtifactSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.artifactSort] = v.wire }
     suspend fun setFileSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.fileSort] = v.wire }
     /** The accent each profile wears on this phone (the server does not store one): "id=Blue,id2=Teal". */
+    /** The last models chosen, newest first, as "provider|modelId". */
+    val recentModels: Flow<List<String>> = store.data.map { p -> p[K.recentModels].orEmpty().split("\n").filter { it.isNotBlank() } }
+    suspend fun addRecentModel(provider: String, modelId: String) { store.edit { p -> val k = "$provider|$modelId"; p[K.recentModels] = (listOf(k) + p[K.recentModels].orEmpty().split("\n").filter { it.isNotBlank() && it != k }).take(5).joinToString("\n") } }
     val profileAccents: Flow<Map<String, AccentChoice>> = store.data.map { p -> p[K.profileAccents].orEmpty().split(",").mapNotNull { e -> e.split("=").takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to AccentChoice.from(it[1]) } }.toMap() }
     suspend fun setProfileAccent(profile: String, a: AccentChoice?) = store.edit { p ->
         val cur = p[K.profileAccents].orEmpty().split(",").filter { it.isNotBlank() && !it.startsWith("$profile=") }

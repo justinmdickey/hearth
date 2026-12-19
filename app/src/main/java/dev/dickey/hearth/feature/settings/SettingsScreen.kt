@@ -55,7 +55,7 @@ class SettingsActions(
     val onServer: () -> Unit = {}, val onStt: () -> Unit = {}, val onTts: () -> Unit = {}, val onHa: () -> Unit = {},
     val onAccess: (Access, Boolean) -> Unit = { _, _ -> }, val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onReduceMotion: (Boolean) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {}, val onUpdates: () -> Unit = {},
-    val onProfiles: () -> Unit = {}, val onServerDetails: () -> Unit = {},
+    val onProfiles: () -> Unit = {}, val onServerDetails: () -> Unit = {}, val onProviders: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
@@ -77,6 +77,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
             if (ui.profilesValue != null) SettingsSection("Profiles") { OpenRow("Profiles", ui.profilesValue, onClick = a.onProfiles) }
             SettingsSection("Server") {
                 ServerRow("Agent server", ui.server?.let { ServerUrl.host(it.address) } ?: "Not set", if (ui.server == null) null else ui.serverOk, a.onServer)
+                if (ui.profilesValue != null) OpenRow("Providers", onClick = a.onProviders)
                 if (ui.profilesValue != null) OpenRow("Server details", onClick = a.onServerDetails)
                 OpenRow("Speech to text", if (ui.stt.enabled) "Set" else "Not set", onClick = a.onStt)
                 OpenRow("Text to speech", if (ui.tts.enabled) "Set" else "Not set", onClick = a.onTts)
@@ -104,7 +105,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 }
 
 @Composable
-fun SettingsScreen(container: AppContainer, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onHa: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onProfiles: () -> Unit = {}, onServerDetails: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onHa: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onProfiles: () -> Unit = {}, onServerDetails: () -> Unit = {}, onProviders: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -130,6 +131,6 @@ fun SettingsScreen(container: AppContainer, onServer: () -> Unit, onStt: () -> U
         onServer, onStt, onTts, onHa,
         { lv, on -> scope.launch { container.access.set(lv, on) } },
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
-        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setReduceMotion(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onProfiles, onServerDetails,
+        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setReduceMotion(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onProfiles, onServerDetails, onProviders,
     ))
 }

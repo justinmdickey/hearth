@@ -62,7 +62,14 @@ data class ProfileList(val profiles: List<Profile>, val active: String?, val act
 data class Topic(val sessionId: String, val startedAt: String?, val title: String?, val gone: Boolean = false, val entries: List<JsonObject> = emptyList())
 data class TimelinePage(val topics: List<Topic>, val nextBefore: String?)
 data class EngineInfo(val id: String, val name: String, val available: Boolean, val reason: String?)
-data class ModelInfo(val id: String, val name: String, val provider: String, val contextWindow: Long?)
+data class ModelInfo(val id: String, val name: String, val provider: String, val contextWindow: Long?, val images: Boolean = false, val costIn: Double? = null, val costOut: Double? = null) {
+    val ref get() = ModelRef(provider, id)
+    /** Free when both prices are zero; unknown when neither is given. */
+    val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0
+}
+
+/** A provider the server talks to (Settings › Providers). [status] is ok, no_key or error. The key itself is never sent to the phone, only [keyHint]. */
+data class ProviderInfo(val id: String, val name: String, val configured: Boolean, val enabled: Boolean, val modelCount: Int, val status: String, val error: String?, val keyHint: String?)
 data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>)
 
 object ProfileParse {
