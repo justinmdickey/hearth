@@ -51,7 +51,22 @@ fun UiView(b: UiBlock) {
     val id = blockId(b.index)
     val formIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "form") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     val choiceIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "choices") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
-    UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index))
+        if (b.partial) androidx.compose.material3.Text("Part of this layout could not be drawn", style = HearthType.caption, color = Hearth.colors.textMuted)
+    }
+}
+
+/** The layout could not be drawn: one quiet line, and the text behind a collapsed "Show source". Never the raw text as the bubble. */
+@Composable
+fun UiFailedView(b: UiFailed) {
+    val c = Hearth.colors
+    var open by rememberSaveable(b.source) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        androidx.compose.material3.Text("This layout could not be drawn", style = HearthType.body, color = c.textSecondary)
+        androidx.compose.material3.Text(if (open) "Hide source" else "Show source", style = HearthType.caption, color = c.accentText, modifier = Modifier.heightIn(min = 32.dp).clickable { open = !open })
+        if (open) androidx.compose.material3.Text(b.source, style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 private class UiCtx(val blockId: String, val forms: List<UiNode>, val choices: List<UiNode>, val index: Int) {

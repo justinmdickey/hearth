@@ -228,7 +228,7 @@ class Release18ParsersTest {
         listOf("""{"type":"stat","label":"x"}""", """{"type":"notice","level":"loud","text":"x"}""", """{"type":"card","children":[{"type":"stat","label":"x","value":"#ff0000"}]}""",
             """{"type":"tabs","tabs":[{"title":"a","children":[]}]}""", """{"type":"choices","options":["only"]}""", """{"type":"sources","items":[{"title":"x","url":"http://x"}]}""",
             """{"type":"form","children":[{"type":"form","children":[]}]}""", """{"type":"field","name":"a","label":"A","kind":"text"}""", "not json", """{"type":"stack","children":[""" + (1..13).joinToString(",") { "\"t\"" } + "]}",
-            """{"type":"image","src":"files/../x.png","alt":"a"}""").forEach { assertTrue(it, ui(it) is MdBlock.Code) }
+            """{"type":"image","src":"files/../x.png","alt":"a"}""").forEach { assertTrue(it, ui(it) is dev.dickey.hearth.feature.chat.UiFailed) }
     }
 
     @Test fun `ui form and choices answers`() {

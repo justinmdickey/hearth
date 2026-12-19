@@ -39,6 +39,11 @@ const ev = (ws, sid, event) => frame(ws, { type: 'pi.event', sessionId: sid, eve
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const fence = (n, b) => '```' + n + '\n' + b + '\n```';
+const SAMPLES_EXTRA = {
+  uibroken: '```ui\n{"type":"stack","children":[{"type":"text","text":"Page ready"},{"type":"sources","items":[{"title":"Notes","file:"files/x.html"}]},{"type":"stat","label":"Items","value":"3"}]}\n```',
+  uipartial: '```ui\n{"type":"stack","children":[{"type":"text","text":"This part works"},{"type":"stat","label":"No value"}]}\n```',
+  uifail: '```ui\n{"type":"stat","label":"x"}\n```',
+};
 const SAMPLES = {
   choices: fence('choices', 'Which day suits you?\n- Tuesday 3 PM\n- Wednesday 10 AM\n- Friday 9 AM'),
   form: fence('form Trip details', 'city | text | City | required | placeholder=Where to?\nnights | number | Nights | min=1 | max=30 | default=3\nstart | date | Start date | default=2026-12-24\nseat | choice | Seat | options=Window, Aisle | default=Window\nextras | multi | Extras | options=Bags, Meal, Lounge | default=Bags\nflex | toggle | Flexible | default=off\nsubmit: Book it'),
@@ -55,7 +60,7 @@ const SAMPLES = {
   chart: fence('chart bar stacked', 'unit: $ thousand\n| Month | Food | Rent | Fun |\n|---|---|---|---|\n| Oct | 1.2 | 2.0 | 0.4 |\n| Nov | 1.4 | 2.0 | 0.9 |'),
   table: '| Item | Qty | Price | Where | Notes |\n|---|---:|---:|---|---|\n| Tent | 1 | 120 | Shop A | Light |\n| Stove | 2 | 45 | Shop B | Gas |',
 };
-const textFor = msg => { const m = /^show (\w+)/i.exec(msg || ''); if (m && SAMPLES[m[1].toLowerCase()]) return 'Here it is.\n\n' + SAMPLES[m[1].toLowerCase()]; return 'Here is a **fake reply** to: ' + msg + '. It streams in a few words at a time so the pacing can be seen.'; };
+const textFor = msg => { const m = /^show (\w+)/i.exec(msg || ''); if (m && (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]) return 'Here it is.\n\n' + (SAMPLES_EXTRA[m[1].toLowerCase()] ? SAMPLES_EXTRA : SAMPLES)[m[1].toLowerCase()]; return 'Here is a **fake reply** to: ' + msg + '. It streams in a few words at a time so the pacing can be seen.'; };
 
 // Devices: an allowlist, one read-only (safety), one the home system cannot reach.
 const devices = {

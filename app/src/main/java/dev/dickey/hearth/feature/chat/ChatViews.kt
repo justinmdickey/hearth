@@ -236,6 +236,7 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
         is StepsBlock -> StepsView(b)
         is SourcesBlock -> SourcesView(b)
         is UiBlock -> UiView(b)
+        is UiFailed -> UiFailedView(b)
     }
 }
 

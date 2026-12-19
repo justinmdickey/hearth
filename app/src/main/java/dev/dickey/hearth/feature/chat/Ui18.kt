@@ -18,7 +18,10 @@ class UiNode(val type: String, val p: JsonObject, val kids: List<UiNode> = empty
 }
 
 /** The `ui` block: a validated tree. [index] counts `ui` blocks in the message (the block id, with the entry id). */
-data class UiBlock(val title: String?, val root: UiNode, val index: Int = 0) : MdBlock
+data class UiBlock(val title: String?, val root: UiNode, val index: Int = 0, val partial: Boolean = false) : MdBlock
+
+/** A `ui` block that could not be drawn at all: a small card, with the source behind "Show source". */
+data class UiFailed(val source: String) : MdBlock
 
 /** The `ui` block (see the server's primitives spec): JSON or tag syntax, validated as a whole; anything wrong returns null (shown as code). */
 object Ui18 {
@@ -32,11 +35,25 @@ object Ui18 {
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
+    /**
+     * Strict first; then the same text mended by [LenientJson]; then whatever part of the tree is sound (a bad child is dropped).
+     * Null only when nothing at all can be drawn: the caller shows [UiFailed].
+     */
     fun parse(info: String, src: String): UiBlock? {
         val body = src.trim()
         if (body.isEmpty() || body.length > MAX_CHARS) return null
+        build(info, body, false, strictJson = true)?.let { return it }
+        if (body.startsWith("<")) return build(info, body, true, strictJson = true)
+        build(info, body, false, strictJson = false)?.let { return it }
+        return build(info, body, true, strictJson = false)?.takeIf { it.root.kids.isNotEmpty() || it.root.tabs.isNotEmpty() }
+    }
+
+    /** What the chat shows for a `ui` block: the drawing, or a compact card when none can be made. */
+    fun block(info: String, src: String): MdBlock = parse(info, src) ?: UiFailed(src.trim())
+
+    private fun build(info: String, body: String, partial: Boolean, strictJson: Boolean): UiBlock? {
         return try {
-            val tree = if (body.startsWith("<")) Tags(body).parseRoot() else HJson.parseToJsonElement(body)
+            val tree = if (body.startsWith("<")) Tags(body).parseRoot() else if (strictJson) HJson.parseToJsonElement(body) else LenientJson.parse(body) ?: return null
             var count = 0
             fun node(e: JsonElement, depth: Int, inForm: Boolean): UiNode? {
                 if (++count > MAX_NODES || depth > MAX_DEPTH) bad()
@@ -50,7 +67,7 @@ object Ui18 {
                 fun kids(key: String, form: Boolean = inForm): List<UiNode> {
                     val a = o[key] as? JsonArray ?: if (o[key] == null) JsonArray(emptyList()) else bad()
                     if (a.size > MAX_KIDS) bad()
-                    return a.mapNotNull { node(it, depth + 1, form) }
+                    return a.mapNotNull { if (partial) try { node(it, depth + 1, form) } catch (_: Bad) { null } else node(it, depth + 1, form) }
                 }
                 fun req(vararg k: String) { k.forEach { if ((o[it] as? JsonPrimitive)?.content.isNullOrEmpty()) bad() } }
                 fun items(min: Int, max: Int): JsonArray { val a = o["items"] as? JsonArray ?: bad(); if (a.size !in min..max) bad(); return a }
@@ -63,7 +80,7 @@ object Ui18 {
                             val to = tab as? JsonObject ?: bad(); checkColours(to)
                             val title = (to["title"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: bad()
                             val ch = to["children"] as? JsonArray ?: bad(); if (ch.size > MAX_KIDS) bad()
-                            title to ch.mapNotNull { node(it, depth + 1, inForm) }
+                            title to ch.mapNotNull { if (partial) try { node(it, depth + 1, inForm) } catch (_: Bad) { null } else node(it, depth + 1, inForm) }
                         })
                     }
                     "text" -> { req("text"); UiNode(t, o) }
@@ -111,7 +128,7 @@ object Ui18 {
             var forms = 0
             fun walk(n: UiNode) { if (n.type == "form" && ++forms > 3) bad(); n.kids.forEach(::walk); n.tabs.forEach { it.second.forEach(::walk) } }
             walk(root)
-            UiBlock(info.trim().ifEmpty { null }, root)
+            UiBlock(info.trim().ifEmpty { null }, root, partial = partial)
         } catch (_: Bad) { null } catch (_: Exception) { null }
     }
 

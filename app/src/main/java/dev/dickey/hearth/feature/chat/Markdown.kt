@@ -165,7 +165,7 @@ object Markdown {
             "compare" -> Blocks18.compare(rest, body)
             "steps" -> Blocks18.steps(rest, body)
             "sources" -> Blocks18.sources(body)
-            "ui" -> Ui18.parse(rest, body)
+            "ui" -> Ui18.block(rest, body)
             else -> return code
         }
         return parsed ?: if (tag == "chart") (tableOf(body) ?: code) else code
