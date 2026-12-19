@@ -51,8 +51,9 @@ class Screens110Test {
         ModelInfo("small-8b", "Small 8B", "llm-collective", 32768, costIn = 0.0, costOut = 0.0),
         ModelInfo("anthropic/claude-sonnet-5-5", "Anthropic: Claude Sonnet 5.5", "openrouter", 1_000_000, images = true, costIn = 3.0, costOut = 15.0),
         ModelInfo("meta/llama-4-70b", "Llama 4 70B", "openrouter", 131072, costIn = 0.35, costOut = 0.4),
+        ModelInfo("my-local-7b", "my-local-7b", "my-box", null, costIn = 0.0, costOut = 0.0),
     )
-    private val names = mapOf("llm-collective" to "LLM Collective", "openrouter" to "OpenRouter")
+    private val names = mapOf("llm-collective" to "LLM Collective", "openrouter" to "OpenRouter", "my-box" to "My box")
 
     private fun shot(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
         var theme by mutableStateOf(ThemeChoice.Dark)
@@ -67,7 +68,7 @@ class Screens110Test {
         val recent = listOf(ModelRef("openrouter", "anthropic/claude-sonnet-5-5"))
         shot("picker") { ModelPickerContent(models, names, ModelRef("llm-collective", "qwen4-35b-a3b"), recent, "Work", picked, false, { picked = it }, {}, null) }
         rule.onNodeWithText("RECENT").assertExists(); rule.onNodeWithText("LLM COLLECTIVE").assertExists(); rule.onNodeWithText("OPENROUTER").assertExists()
-        rule.onNodeWithText("262K · Free").assertExists(); rule.onNodeWithText("131K · \$0.35 / \$0.4 per M").assertExists()
+        rule.onNodeWithText("262K · Free").assertExists(); rule.onNodeWithText("— · Free").assertExists(); rule.onNodeWithText("131K · \$0.35 / \$0.4 per M").assertExists()
         rule.onNodeWithText("Small 8B").performClick()
         assertEquals("small-8b", picked?.id)
         rule.onNodeWithText("Using Small 8B").assertExists(); rule.onNodeWithText("Make default for Work").assertExists()

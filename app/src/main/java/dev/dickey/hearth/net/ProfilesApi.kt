@@ -76,9 +76,16 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
 
     open suspend fun providers(): List<ProviderInfo> = call("GET", "api", "providers").arr("providers")?.mapNotNull { (it as? JsonObject)?.let(::providerOf) }.orEmpty()
     /** Save a key ("" removes it) and/or the enable switch. The answer carries only the hint of the key. */
-    open suspend fun putProvider(id: String, apiKey: String? = null, enabled: Boolean? = null): ProviderInfo =
-        providerOf(call("PUT", "api", "providers", id, body = buildJsonObject { apiKey?.let { put("apiKey", it) }; enabled?.let { put("enabled", it) } })) ?: throw ProfileException("Bad answer")
-    private fun providerOf(o: JsonObject): ProviderInfo? = o.str("id")?.let { id -> ProviderInfo(id, o.str("name") ?: id, o.bool("configured") == true, o.bool("enabled") != false, o.long("modelCount")?.toInt() ?: 0, o.str("status") ?: "ok", o.str("error"), o.str("keyHint")) }
+    open suspend fun putProvider(id: String, apiKey: String? = null, enabled: Boolean? = null, name: String? = null, baseUrl: String? = null): ProviderInfo =
+        providerOf(call("PUT", "api", "providers", id, body = buildJsonObject { apiKey?.let { put("apiKey", it) }; enabled?.let { put("enabled", it) }; name?.let { put("name", it) }; baseUrl?.let { put("baseUrl", it) } })) ?: throw ProfileException("Bad answer")
+    /** A custom OpenAI-compatible provider. The key is optional. */
+    open suspend fun createProvider(name: String, baseUrl: String, apiKey: String? = null): ProviderInfo =
+        providerOf(call("POST", "api", "providers", body = buildJsonObject { put("name", name); put("baseUrl", baseUrl); apiKey?.takeIf { it.isNotBlank() }?.let { put("apiKey", it) } })) ?: throw ProfileException("Bad answer")
+    /** Custom providers only (a built-in answers 409 "builtin"). */
+    open suspend fun deleteProvider(id: String) { call("DELETE", "api", "providers", id) }
+    /** Fetch every provider's list again now; answers the models. */
+    open suspend fun refreshModels(): List<ModelInfo> = call("POST", "api", "models", "refresh").arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
+    private fun providerOf(o: JsonObject): ProviderInfo? = o.str("id")?.let { id -> ProviderInfo(id, o.str("name") ?: id, o.bool("configured") == true, o.bool("enabled") != false, o.long("modelCount")?.toInt() ?: 0, o.str("status") ?: "ok", o.str("error"), o.str("keyHint"), o.str("baseUrl").orEmpty(), o.bool("builtin") != false, o.str("fetchedAt")) }
 
     /** Switch the live conversation's model from its next turn. */
     open suspend fun setSessionModel(sessionId: String, provider: String, modelId: String) { call("POST", "api", "sessions", sessionId, "model", body = buildJsonObject { put("provider", provider); put("modelId", modelId) }) }

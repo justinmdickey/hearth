@@ -83,12 +83,24 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { _state.update { it.copy(models = api.models()) } }
         runCatching { _state.update { it.copy(info = api.serverInfo()) } }
     }
-    suspend fun refreshModels() { runCatching { _state.update { it.copy(models = api.models(refresh = true)) } } }
+    /** Ask the server to fetch every provider's list now (the picker's pull to refresh). False when it could not. */
+    suspend fun refreshModels(): Boolean = try { val m = api.refreshModels(); _state.update { it.copy(models = m) }; loadProviders(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
+
+    /** Profiles whose default model comes from [providerId]: the ones a delete would leave without a working default. */
+    fun profilesUsing(providerId: String): List<String> = _state.value.profiles.filter { !it.archived && it.model?.provider == providerId }.map { it.name }
+
+    suspend fun addProvider(name: String, baseUrl: String, apiKey: String?): ProviderInfo? = try {
+        api.createProvider(name.trim(), baseUrl.trim(), apiKey?.trim()).also { loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } } }
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
+
+    suspend fun deleteProvider(id: String): Boolean = try {
+        api.deleteProvider(id); loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }; true
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
 
     suspend fun loadProviders() { runCatching { _state.update { it.copy(providers = api.providers()) } }.onFailure { e -> _state.update { it.copy(error = (e as? ProfileException)?.message) } } }
     /** Save a key or the switch. A new key or switch can change the model list, so that is read again. The key is not kept anywhere on the phone. */
-    suspend fun setProvider(id: String, apiKey: String? = null, enabled: Boolean? = null): Boolean = try {
-        val p = api.putProvider(id, apiKey, enabled)
+    suspend fun setProvider(id: String, apiKey: String? = null, enabled: Boolean? = null, name: String? = null, baseUrl: String? = null): Boolean = try {
+        val p = api.putProvider(id, apiKey, enabled, name, baseUrl)
         _state.update { s -> s.copy(providers = s.providers.map { if (it.id == id) p else it }) }
         runCatching { _state.update { it.copy(models = api.models()) } }; true
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }

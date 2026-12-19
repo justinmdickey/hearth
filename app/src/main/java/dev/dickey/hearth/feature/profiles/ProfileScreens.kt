@@ -181,39 +181,105 @@ fun ServerDetailsScreen(container: AppContainer, onBack: () -> Unit) {
 
 fun uptime(s: Long): String = when { s < 3600 -> "${s / 60} min"; s < 86400 -> "${s / 3600} h ${(s % 3600) / 60} min"; else -> "${s / 86400} d ${(s % 86400) / 3600} h" }
 
-/** Settings › Providers: where the models come from. The key is typed once; afterwards only its last four letters are shown. */
+/** Settings › Providers: where the models come from. Tap one to edit it; Add provider makes a custom OpenAI-compatible one. */
 @Composable
-fun ProvidersScreen(container: AppContainer, onBack: () -> Unit) {
+fun ProvidersScreen(container: AppContainer, onBack: () -> Unit, onOpen: (String) -> Unit, onAdd: () -> Unit) {
     val st by container.profiles.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var keyFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { container.profiles.loadProviders() }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Providers", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (st.providers.isEmpty()) StateBlock(if (st.error != null) st.error.orEmpty() else "No providers on this server")
-            st.providers.forEach { p ->
-                SettingsSection(p.name) {
-                    InfoRow("Status", providerStatus(p))
-                    ToggleRow("Enabled", p.enabled, { v -> scope.launch { container.profiles.setProvider(p.id, enabled = v) } })
-                    ChoiceRow("API key", p.keyHint ?: "Not set") { keyFor = p.id }
-                }
-            }
-            st.error?.let { if (st.providers.isNotEmpty()) Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            else SettingsSection(null) { st.providers.forEach { p -> OpenRow(p.name, providerStatus(p), second = providerFetched(p), onClick = { onOpen(p.id) }) } }
+            if (st.providers.isNotEmpty()) SettingsSection(null) { ActionRow("Add provider", onAdd) }
             Spacer(Modifier.height(24.dp))
         }
     }
-    keyFor?.let { id ->
-        val p = st.providers.firstOrNull { it.id == id }
-        // The field starts empty and is masked: a saved key is never read back. Remove clears it on the server.
-        EditDialog("${p?.name ?: "Provider"} key", "", { v -> if (v.isNotBlank()) scope.launch { container.profiles.setProvider(id, apiKey = v.trim()) } }, { keyFor = null },
-            onRemove = if (p?.keyHint != null) ({ scope.launch { container.profiles.setProvider(id, apiKey = "") } }) else null, secret = true, placeholder = "Paste key")
+}
+
+/** One provider: edit it. Built-ins change only their key and the switch; custom ones also name and address, and can be deleted. */
+@Composable
+fun ProviderEditScreen(container: AppContainer, id: String, onBack: () -> Unit) {
+    val st by container.profiles.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val p = st.providers.firstOrNull { it.id == id }
+    var dlg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    // A save can wait on the provider (the server fetches its list; up to 15 s): say so.
+    fun save(block: suspend () -> Unit) { busy = true; scope.launch { try { block() } finally { busy = false } } }
+    LaunchedEffect(Unit) { container.profiles.refresh(); if (st.providers.isEmpty()) container.profiles.loadProviders() }   // fresh profiles: the delete warning names who defaults to it
+    if (p == null) { Column(Modifier.fillMaxSize()) { AppHeader("Provider", onBack = onBack); StateBlock("Not found") }; return }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader(p.name, onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            SettingsSection(null) {
+                InfoRow("Status", if (busy) "Updating…" else providerStatus(p))
+                InfoRow("Models", providerFetched(p))
+                ToggleRow("Enabled", p.enabled, { v -> save { container.profiles.setProvider(p.id, enabled = v) } })
+            }
+            SettingsSection("Connection") {
+                if (p.builtin) { InfoRow("Name", p.name); if (p.baseUrl.isNotBlank()) InfoRow("Address", p.baseUrl) }
+                else { TextRow("Name", p.name) { dlg = "name" }; TextRow("Address", p.baseUrl.ifBlank { "Not set" }) { dlg = "url" } }
+                // The key field is empty and masked; a saved key is never read back.
+                ChoiceRow("API key", p.keyHint ?: "Not set") { dlg = "key" }
+            }
+            if (!p.builtin) SettingsSection(null) { ActionRow("Delete provider", { dlg = "delete" }, destructive = true) }
+            st.error?.let { Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    when (dlg) {
+        "name" -> EditDialog("Name", p.name, { if (it.isNotBlank()) save { container.profiles.setProvider(p.id, name = it.trim()) } }, { dlg = null })
+        "url" -> EditDialog("Address", p.baseUrl, { if (it.isNotBlank()) save { container.profiles.setProvider(p.id, baseUrl = it.trim()) } }, { dlg = null }, placeholder = "https://host/v1")
+        "key" -> EditDialog("${p.name} key", "", { v -> if (v.isNotBlank()) save { container.profiles.setProvider(p.id, apiKey = v.trim()) } }, { dlg = null },
+            onRemove = if (p.keyHint != null) ({ save { container.profiles.setProvider(p.id, apiKey = "") } }) else null, secret = true, placeholder = "Paste key")
+        "delete" -> ConfirmDialog("Delete ${p.name}?", deleteWarning(p.name, container.profiles.profilesUsing(p.id)), "Delete", { scope.launch { if (container.profiles.deleteProvider(p.id)) onBack() } }, { dlg = null })
     }
 }
+
+/** What the delete dialog says: which profiles default to this provider's models, if any. */
+fun deleteWarning(provider: String, profiles: List<String>): String = when (profiles.size) {
+    0 -> "Its models leave the list. A conversation using one stops working at its next turn."
+    1 -> "${profiles[0]} defaults to one of its models and will need a new one. A conversation using one stops working at its next turn."
+    else -> profiles.dropLast(1).joinToString(", ") + " and " + profiles.last() + " default to its models and will need new ones. A conversation using one stops working at its next turn."
+}
+
+/** Add a custom OpenAI-compatible provider: name, address, optional key. */
+@Composable
+fun ProviderAddScreen(container: AppContainer, onBack: () -> Unit) {
+    val st by container.profiles.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
+    var dlg by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { container.profiles.clearError() }
+    val ok = name.isNotBlank() && validUrl(url)
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Add provider", onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            SettingsSection("OpenAI-compatible") {
+                TextRow("Name", name.ifBlank { "Required" }) { dlg = "name" }
+                TextRow("Address", url.ifBlank { "https://host/v1" }) { dlg = "url" }
+                ChoiceRow("API key", if (key.isBlank()) "Optional" else "•".repeat(8)) { dlg = "key" }
+            }
+            SettingsSection(null) { ActionRow(if (busy) "Adding…" else "Add", { if (ok && !busy) { busy = true; scope.launch { val p = container.profiles.addProvider(name, url, key); busy = false; if (p != null) onBack() } } }, second = if (ok) null else "Needs a name and an http(s) address") }
+            st.error?.let { Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+        }
+    }
+    when (dlg) {
+        "name" -> EditDialog("Name", name, { name = it.trim() }, { dlg = null })
+        "url" -> EditDialog("Address", url, { url = it.trim() }, { dlg = null }, placeholder = "https://host/v1")
+        "key" -> EditDialog("API key", "", { key = it.trim() }, { dlg = null }, secret = true, placeholder = "Paste key")
+    }
+}
+
+fun validUrl(s: String): Boolean = Regex("^https?://[^\\s/]+.*$", RegexOption.IGNORE_CASE).matches(s.trim())
+
+/** "3 models · fetched 12 min ago". */
+fun providerFetched(p: ProviderInfo): String = (if (p.modelCount == 1) "1 model" else "${p.modelCount} models") + " · fetched " + ModelFormat.ago(p.fetchedAt)
 
 fun providerStatus(p: ProviderInfo): String = when {
     !p.enabled -> "Off"
     p.status == "no_key" -> "No key"
     p.status == "error" -> p.error?.takeIf { it.isNotBlank() }?.take(60) ?: "Error"
-    else -> if (p.modelCount == 1) "OK · 1 model" else "OK · ${p.modelCount} models"
+    else -> "OK"
 }

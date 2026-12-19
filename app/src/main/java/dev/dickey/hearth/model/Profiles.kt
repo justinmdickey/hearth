@@ -69,7 +69,8 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
 }
 
 /** A provider the server talks to (Settings › Providers). [status] is ok, no_key or error. The key itself is never sent to the phone, only [keyHint]. */
-data class ProviderInfo(val id: String, val name: String, val configured: Boolean, val enabled: Boolean, val modelCount: Int, val status: String, val error: String?, val keyHint: String?)
+data class ProviderInfo(val id: String, val name: String, val configured: Boolean, val enabled: Boolean, val modelCount: Int, val status: String, val error: String?, val keyHint: String?,
+    val baseUrl: String = "", val builtin: Boolean = true, val fetchedAt: String? = null)
 data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>)
 
 object ProfileParse {

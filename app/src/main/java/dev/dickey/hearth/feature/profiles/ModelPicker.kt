@@ -43,7 +43,7 @@ import java.util.Locale
 object ModelFormat {
     /** "262K", "1M", "8K": the context window in a word. */
     fun window(n: Long?): String? = when {
-        n == null || n <= 0 -> null
+        n == null || n <= 0 -> null                       // unknown: callers show a dash
         n >= 1_000_000 -> (n / 100_000).let { if (it % 10 == 0L) "${it / 10}M" else "${it / 10}.${it % 10}M" }
         n >= 1000 -> "${Math.round(n / 1000.0)}K"
         else -> n.toString()
@@ -56,7 +56,13 @@ object ModelFormat {
         m.costIn == m.costOut -> usd(m.costIn ?: 0.0) + " per M"
         else -> usd(m.costIn ?: 0.0) + " / " + usd(m.costOut ?: 0.0) + " per M"
     }
-    fun line(m: ModelInfo): String = listOfNotNull(window(m.contextWindow), price(m)).joinToString(" · ")
+    fun line(m: ModelInfo): String = listOfNotNull(window(m.contextWindow) ?: "—", price(m)).joinToString(" · ")
+    /** "just now", "12 min ago", "3 h ago", "2 d ago"; "never" when unknown. */
+    fun ago(iso: String?, now: Long = System.currentTimeMillis()): String {
+        val t = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return "never"
+        val m = ((now - t) / 60_000).coerceAtLeast(0)
+        return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 1440 -> "${m / 60} h ago"; else -> "${m / 1440} d ago" }
+    }
     /** The name for the chat bar: no vendor prefix ("anthropic/…"), 18 letters at most. */
     fun short(name: String?, id: String?): String? {
         val n = (name?.takeIf { it.isNotBlank() } ?: id?.takeIf { it.isNotBlank() } ?: return null).substringAfterLast('/').trim()
@@ -71,17 +77,17 @@ object ModelFormat {
 @Composable
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
-    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null,
+    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {},
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error)
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
+        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh)
     }
 }
 
 @Composable
 fun ModelPickerContent(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
-    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null,
+    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {},
 ) {
     val c = Hearth.colors
     var q by remember { mutableStateOf("") }
@@ -106,12 +112,14 @@ fun ModelPickerContent(
             },
         )
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+        LazyColumn(Modifier.fillMaxWidth()) {
             if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, onPick) } }
             groups.forEach { (prov, list) ->
                 item("h-$prov") { Header(providerNames[prov] ?: prov) }
                 items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, onPick) }
             }
+        }
         }
     }
 }

@@ -260,6 +260,7 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
     var modelSheet by remember { mutableStateOf(false) }
     var pickedModel by remember { mutableStateOf<dev.dickey.hearth.model.ModelInfo?>(null) }
     var madeDefault by remember { mutableStateOf(false) }
+    var refreshingModels by remember { mutableStateOf(false) }
     val modelLabel = dev.dickey.hearth.feature.profiles.ModelFormat.short(chat.modelName, chat.model?.modelId)
         ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) }
     if (modelSheet) {
@@ -270,7 +271,7 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
             onPick = { m -> container.scope.launch { if (container.profiles.chooseModel(id, m.ref)) { vm.controller.modelChanged(m.ref, m.name); pickedModel = m; madeDefault = false } } },
             onMakeDefault = { val m = pickedModel; val pid = ps.current?.id; if (m != null && pid != null) container.scope.launch { madeDefault = container.profiles.makeDefault(pid, m.ref) } },
-            onDismiss = { modelSheet = false; pickedModel = null; madeDefault = false; container.profiles.clearError() }, error = ps.error,
+            onDismiss = { modelSheet = false; pickedModel = null; madeDefault = false; container.profiles.clearError() }, error = ps.error, refreshing = refreshingModels, onRefresh = { container.scope.launch { refreshingModels = true; container.profiles.refreshModels(); refreshingModels = false } },
         )
     }
 

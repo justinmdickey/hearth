@@ -124,7 +124,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.selectTab("chat") }) } }
             composable("profiles") { Page { dev.dickey.hearth.feature.profiles.ProfilesScreen(container, { nav.popBackStack() }) { nav.navigate("profile/$it") } } }
             composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
-            composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container) { nav.popBackStack() } } }
+            composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
+            composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
+            composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("serverdetails") { Page { dev.dickey.hearth.feature.profiles.ServerDetailsScreen(container) { nav.popBackStack() } } }
             composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
             composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
