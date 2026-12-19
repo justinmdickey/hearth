@@ -1,0 +1,84 @@
+package dev.dickey.hearth.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import dev.dickey.hearth.model.ServerConfig
+import dev.dickey.hearth.ui.theme.AccentChoice
+import dev.dickey.hearth.ui.theme.ThemeChoice
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/** Speech-to-text: any OpenAI-compatible /v1/audio/transcriptions. Off until an address is set. */
+data class SttConfig(val address: String = "", val model: String = "whisper-1", val apiKey: String = "") {
+    val enabled get() = address.isNotBlank()
+}
+
+/** Text-to-speech: any OpenAI-compatible /v1/audio/speech. Off until an address is set. */
+data class TtsConfig(val address: String = "", val model: String = "tts-1", val voice: String = "alloy", val apiKey: String = "") {
+    val enabled get() = address.isNotBlank()
+}
+
+/** Live chat needs both ears and a voice. */
+data class VoiceConfig(val stt: SttConfig = SttConfig(), val tts: TtsConfig = TtsConfig()) {
+    val enabled get() = stt.enabled && tts.enabled
+}
+
+data class Appearance(val theme: ThemeChoice = ThemeChoice.Dark, val accent: AccentChoice = AccentChoice.Gold)
+
+/** Typed settings over DataStore. Secrets are stored sealed. Defaults live here and nowhere else. */
+class SettingsStore(private val store: DataStore<Preferences>, private val box: SecretBox) {
+    private object K {
+        val address = stringPreferencesKey("server_address")
+        val token = stringPreferencesKey("server_token")
+        val theme = stringPreferencesKey("theme")
+        val accent = stringPreferencesKey("accent")
+        val sttAddress = stringPreferencesKey("stt_address")
+        val sttKey = stringPreferencesKey("stt_key")
+        val sttModel = stringPreferencesKey("stt_model")
+        val ttsAddress = stringPreferencesKey("tts_address")
+        val ttsKey = stringPreferencesKey("tts_key")
+        val ttsModel = stringPreferencesKey("tts_model")
+        val ttsVoice = stringPreferencesKey("tts_voice")
+        val current = stringPreferencesKey("current_session")
+        val archived = stringPreferencesKey("archived_sessions")
+        val notifyDone = booleanPreferencesKey("notify_done")
+        val hidden = stringSetPreferencesKey("hidden_sessions")
+    }
+
+    val server: Flow<ServerConfig?> = store.data.map { p ->
+        val a = p[K.address]; val t = p[K.token]?.let(box::open)
+        if (a.isNullOrBlank() || t.isNullOrBlank()) null else ServerConfig(a, t)
+    }
+    val appearance: Flow<Appearance> = store.data.map { Appearance(ThemeChoice.from(it[K.theme]), AccentChoice.from(it[K.accent])) }
+    val stt: Flow<SttConfig> = store.data.map { p -> SttConfig(p[K.sttAddress].orEmpty(), p[K.sttModel] ?: "whisper-1", p[K.sttKey]?.let(box::open).orEmpty()) }
+    val tts: Flow<TtsConfig> = store.data.map { p -> TtsConfig(p[K.ttsAddress].orEmpty(), p[K.ttsModel] ?: "tts-1", p[K.ttsVoice] ?: "alloy", p[K.ttsKey]?.let(box::open).orEmpty()) }
+    val voice: Flow<VoiceConfig> = kotlinx.coroutines.flow.combine(stt, tts) { a, b -> VoiceConfig(a, b) }
+    /** The one conversation. */
+    val currentSession: Flow<String?> = store.data.map { it[K.current] }
+    val notifyDone: Flow<Boolean> = store.data.map { it[K.notifyDone] ?: true }
+    val hidden: Flow<Set<String>> = store.data.map { it[K.hidden] ?: emptySet() }
+    suspend fun serverNow(): ServerConfig? = server.first()
+
+    suspend fun saveServer(c: ServerConfig) = store.edit { it[K.address] = c.address; it[K.token] = box.seal(c.token) }
+    suspend fun signOut() = store.edit { it.remove(K.address); it.remove(K.token) }
+    suspend fun setTheme(t: ThemeChoice) = store.edit { it[K.theme] = t.name }
+    suspend fun setAccent(a: AccentChoice) = store.edit { it[K.accent] = a.name }
+    suspend fun setNotifyDone(v: Boolean) = store.edit { it[K.notifyDone] = v }
+    suspend fun setSttAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v }
+    suspend fun setSttKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v) }
+    suspend fun setSttModel(v: String) = store.edit { it[K.sttModel] = v.ifBlank { "whisper-1" } }
+    suspend fun setTtsAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.ttsAddress) else it[K.ttsAddress] = v }
+    suspend fun setTtsKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.ttsKey) else it[K.ttsKey] = box.seal(v) }
+    suspend fun setTtsModel(v: String) = store.edit { it[K.ttsModel] = v.ifBlank { "tts-1" } }
+    suspend fun setTtsVoice(v: String) = store.edit { it[K.ttsVoice] = v.ifBlank { "alloy" } }
+    suspend fun setCurrentSession(id: String?) = store.edit { if (id == null) it.remove(K.current) else it[K.current] = id }
+    /** Conversations replaced by /new, oldest first. Their cached turns stay scrollable above the New line. */
+    suspend fun archivedIds(): List<String> = store.data.first()[K.archived].orEmpty().split(",").filter { it.isNotBlank() }
+    suspend fun archive(id: String) = store.edit { p -> p[K.archived] = (p[K.archived].orEmpty().split(",").filter { it.isNotBlank() && it != id } + id).takeLast(10).joinToString(",") }
+    suspend fun hide(id: String) = store.edit { it[K.hidden] = (it[K.hidden] ?: emptySet()) + id }
+}

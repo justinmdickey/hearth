@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ember under an arch. Drawn on the 96 grid of the design, scaled onto the 108 dp adaptive canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:pathData="M29,71V47a19,19 0 0,1 38,0v24"
+        android:strokeColor="#E9B949" android:strokeWidth="7" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M41,63a7,7 0 1,0 14,0a7,7 0 1,0 -14,0z" android:fillColor="#E9B949" />
+</vector>

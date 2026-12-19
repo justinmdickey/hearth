@@ -1,0 +1,94 @@
+package dev.dickey.hearth
+
+import android.app.Application
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.dickey.hearth.data.AccessRepository
+import dev.dickey.hearth.data.BrainCodecs
+import dev.dickey.hearth.data.ChangesRepository
+import dev.dickey.hearth.data.KeystoreSecretBox
+import dev.dickey.hearth.data.ServerAutomationsRepository
+import dev.dickey.hearth.data.ServerBrainRepository
+import dev.dickey.hearth.data.ServerKnowledgeRepository
+import dev.dickey.hearth.data.ServerMemoryRepository
+import dev.dickey.hearth.data.ServerSkillsRepository
+import dev.dickey.hearth.data.SessionsRepository
+import dev.dickey.hearth.data.SettingsStore
+import dev.dickey.hearth.data.TranscriptCache
+import dev.dickey.hearth.feature.chat.ChatController
+import dev.dickey.hearth.net.BrainApi
+import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.notify.Notifier
+import dev.dickey.hearth.notify.RunWatcher
+import dev.dickey.hearth.voice.Recorder
+import dev.dickey.hearth.voice.RemoteSpeech
+import dev.dickey.hearth.voice.RemoteStt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import dev.dickey.hearth.update.GitHubUpdateSource
+import dev.dickey.hearth.update.PackageInstallerApkInstaller
+import dev.dickey.hearth.update.UpdateManager
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** Hand-built singletons. No DI framework. */
+class AppContainer(val app: Application) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val visible = MutableStateFlow(false)
+    /** Live chat is open: keep the socket up even with the screen locked. */
+    val liveOpen = MutableStateFlow(false)
+
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS).build()
+
+    val settings = SettingsStore(
+        PreferenceDataStoreFactory.create(scope = scope) { File(app.filesDir, "datastore/settings.preferences_pb") },
+        KeystoreSecretBox(),
+    )
+    val client = PiHostClient(http, scope)
+    /** Debug builds have another application id, so a release APK could not update them: the updater is off there. */
+    val updates = UpdateManager(
+        GitHubUpdateSource(http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()),
+        PackageInstallerApkInstaller(app), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, app.cacheDir, scope, enabled = !BuildConfig.DEBUG,
+    )
+    val brainApi = BrainApi(http) { settings.serverNow() }
+    val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }
+    val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
+
+    val memory = ServerMemoryRepository(ServerBrainRepository(brainApi, BrainCodecs.memory))
+    val skills = ServerSkillsRepository(ServerBrainRepository(brainApi, BrainCodecs.skills))
+    val automations = ServerAutomationsRepository(ServerBrainRepository(brainApi, BrainCodecs.automations))
+    val knowledge = ServerKnowledgeRepository(ServerBrainRepository(brainApi, BrainCodecs.knowledge))
+    val changes = ChangesRepository(brainApi)
+    val access = AccessRepository(brainApi)
+
+    /** Reload everything the Brain screens show. */
+    suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh(); changes.refresh() }
+
+    val notifier by lazy { Notifier(app) }
+    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope) }
+    val recorder = Recorder()
+    val stt = RemoteStt(http) { settings.stt.first() }
+    val speech = RemoteSpeech(http, app.cacheDir, config = { settings.tts.first() })
+
+    /** Set by the open live chat so the notification's End button can hang up. */
+    @Volatile var liveEnd: (() -> Unit)? = null
+
+    fun chat(id: String) = ChatController(id, client, sessions, transcripts, scope) { approval, allow -> brainApi.answerApproval(approval, allow) }
+
+    fun start() {
+        // The socket is up while the app is visible or a run is live; otherwise it is closed to save battery.
+        combine(settings.server, combine(visible, liveOpen) { a, b -> a || b }, sessions.sessions) { server, vis, list ->
+            if (server == null) null else if (vis || list.any { it.status == "streaming" || it.status == "needs_input" }) server else null
+        }.onEach { if (it == null) client.disconnect() else client.connect(it) }.launchIn(scope)
+        visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
+        runWatcher.start()
+    }
+}

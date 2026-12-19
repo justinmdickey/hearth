@@ -1,0 +1,67 @@
+package dev.dickey.hearth.feature.chat
+
+import dev.dickey.hearth.model.ApprovalCard
+
+/** What the transcript list draws, in order. */
+sealed interface Row {
+    val key: String
+    data class Message(val item: ChatItem) : Row { override val key get() = item.key }
+    /** Done steps older than the last three, folded. */
+    data class Folded(override val key: String, val steps: List<StepItem>) : Row
+    /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
+    data class Fresh(val time: Long?, override val key: String = "fresh") : Row
+    data class Away(override val key: String = "away") : Row
+    data class Approval(val card: ApprovalCard) : Row { override val key get() = "apr:${card.id}" }
+    data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
+}
+
+object ChatLogic {
+    const val KEEP_STEPS = 3
+
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList()): List<Row> =
+        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true) + approvals.map { Row.Approval(it) }
+
+    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean): List<Row> {
+        val out = ArrayList<Row>()
+        var i = 0
+        val items = t.items
+        if (items.isNotEmpty()) out += Row.Fresh(items.firstNotNullOfOrNull { it.key.substringAfter(":", "").substringBefore(":").toLongOrNull() }, freshKey)
+        while (i < items.size) {
+            val it = items[i]
+            if (it.key == awayKey) out += Row.Away()
+            if (it is StepItem) {
+                // a run of consecutive steps
+                var j = i
+                while (j < items.size && items[j] is StepItem && (j == i || items[j].key != awayKey)) j++
+                val run = items.subList(i, j).map { it as StepItem }
+                val done = run.takeWhile { it.status != StepStatus.Running }
+                val foldCount = (run.size - KEEP_STEPS).coerceAtLeast(0).coerceAtMost(done.size)
+                val foldKey = "fold:${run.first().key}"
+                if (foldCount > 0 && foldKey !in expanded) {
+                    out += Row.Folded(foldKey, run.take(foldCount))
+                    run.drop(foldCount).forEach { out += Row.Message(it) }
+                } else run.forEach { out += Row.Message(it) }
+                i = j
+                continue
+            }
+            out += Row.Message(it)
+            i++
+        }
+        if (queue) t.queued.forEachIndexed { n, q -> out += Row.Queued(n, q) }
+        return out
+    }
+
+    fun foldedLabel(n: Int) = "$n earlier steps"
+
+    /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
+    fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)
+
+    /** The right-hand composer slot. */
+    enum class Slot { Mic, Send, Stop, None }
+    fun slot(hasText: Boolean, hasAttachment: Boolean, running: Boolean, dictationAvailable: Boolean): Slot = when {
+        running && !hasText && !hasAttachment -> Slot.Stop
+        hasText || hasAttachment -> Slot.Send
+        dictationAvailable -> Slot.Mic
+        else -> Slot.None
+    }
+}

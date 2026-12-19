@@ -1,0 +1,118 @@
+package dev.dickey.hearth.notify
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import dev.dickey.hearth.data.SessionsRepository
+import dev.dickey.hearth.data.SettingsStore
+import dev.dickey.hearth.data.TranscriptCache
+import dev.dickey.hearth.feature.chat.AssistantItem
+import dev.dickey.hearth.feature.chat.StepText
+import dev.dickey.hearth.feature.chat.TranscriptReducer
+import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * v1 notifications: a foreground service while a run is live and the app is in the background, plus a local notification
+ * when a run finishes while the user is not looking at that conversation. No Google services; ntfy / UnifiedPush later.
+ */
+class RunWatcher(
+    private val ctx: Context,
+    private val client: PiHostClient,
+    private val sessions: SessionsRepository,
+    private val settings: SettingsStore,
+    private val cache: TranscriptCache,
+    private val notifier: Notifier,
+    private val visible: StateFlow<Boolean>,
+    private val scope: CoroutineScope,
+) {
+    private val liveStep = MutableStateFlow<Map<String, String>>(emptyMap())
+    private var serviceOn = false
+    private val wasRunning = HashSet<String>()
+
+    fun start() {
+        sessions.runChanges.onEach { onRun(it.sessionId, it.status) }.launchIn(scope)
+        client.frames.onEach { f ->
+            val ev = f.raw.obj("event") ?: return@onEach
+            val id = f.sessionId ?: return@onEach
+            if (ev.str("type") == "tool_execution_start") {
+                val name = ev.str("toolName").orEmpty()
+                val step = dev.dickey.hearth.feature.chat.StepItem("x", TranscriptReducer.kindOf(name), name, input = ev["args"]?.toString().orEmpty())
+                liveStep.value = liveStep.value + (id to StepText.title(step))
+            }
+        }.launchIn(scope)
+        combine(visible, sessions.sessions) { v, list -> !v && list.any { it.status == "streaming" || it.status == "needs_input" } }
+            .onEach { wanted -> if (wanted) startService() else stopService() }.launchIn(scope)
+        // keep the ongoing notification text fresh
+        scope.launch { while (true) { delay(15_000); if (serviceOn) notifier.updateRunning(currentNotification()) } }
+    }
+
+    private fun running() = sessions.sessions.value.firstOrNull { it.status == "streaming" || it.status == "needs_input" }
+
+    fun currentNotification(): android.app.Notification {
+        val s = running()
+        val started = s?.let { sessions.startedAt.value[it.id] }
+        val min = if (started == null) 0 else ((System.currentTimeMillis() - started) / 60_000).toInt()
+        val title = "Hearth"
+        return notifier.running(s?.id, title, NotifyLogic.runningText(s?.id?.let { liveStep.value[it] }, min))
+    }
+
+    private fun startService() {
+        if (serviceOn) return
+        serviceOn = true
+        runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, RunService::class.java)) }.onFailure { serviceOn = false }
+    }
+
+    private fun stopService() {
+        if (!serviceOn) return
+        serviceOn = false
+        ctx.stopService(Intent(ctx, RunService::class.java))
+    }
+
+    /** The Stop action on the ongoing notification. */
+    fun stopRuns() {
+        scope.launch {
+            sessions.sessions.value.filter { it.status == "streaming" }.forEach { s ->
+                runCatching { client.request("pi.command", s.id) { put("command", kotlinx.serialization.json.buildJsonObject { put("id", "abort-n"); put("type", "abort") }) } }
+            }
+        }
+    }
+
+    private suspend fun onRun(id: String, status: String) {
+        if (status == "streaming") { wasRunning.add(id); return }
+        if (status != "idle" && status != "error") return
+        liveStep.value = liveStep.value - id
+        if (!wasRunning.remove(id)) return
+        if (!settings.notifyDone.first()) return
+        if (visible.value && sessions.open.value == id) return
+        val reply = lastReply(id)
+        notifier.done(id, "Hearth", NotifyLogic.firstLine(reply))
+    }
+
+    /** Read the newest assistant text without touching the chat's own cursor or cache. */
+    private suspend fun lastReply(id: String): String? {
+        return try {
+            val cached = cache.load(id)
+            val since = cached.lastOrNull()?.str("id")
+            val data = client.request("sessions.attach", id) { if (since != null) put("since", since) }
+            val entries = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
+            // Detach only if the user is not in that chat.
+            if (sessions.open.value != id) runCatching { client.request("sessions.detach", id) }
+            val t = TranscriptReducer.fromEntries(entries)
+            (t.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text
+        } catch (_: Exception) { null }
+    }
+}

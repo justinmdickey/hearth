@@ -1,0 +1,15 @@
+[
+  {"type":"agent_start"},
+  {"type":"message_start","message":{"role":"assistant","timestamp":1764579700000,"content":[]}},
+  {"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}},
+  {"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Looking "}},
+  {"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"id":"call_9","name":"web_fetch","arguments":{"url":"https://www.example.org/page"}}}},
+  {"type":"message_end","message":{"role":"assistant","timestamp":1764579700000,"stopReason":"toolUse","content":[
+     {"type":"text","text":"Looking into it."},
+     {"type":"toolCall","id":"call_9","name":"web_fetch","arguments":{"url":"https://www.example.org/page"}}]}},
+  {"type":"tool_execution_start","toolCallId":"call_9","toolName":"web_fetch","args":{"url":"https://www.example.org/page"}},
+  {"type":"tool_execution_end","toolCallId":"call_9","toolName":"web_fetch","isError":false,"result":{"content":[{"type":"text","text":"page text"}]}},
+  {"type":"message_end","message":{"role":"assistant","timestamp":1764579710000,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}},
+  {"type":"agent_end"},
+  {"type":"agent_settled"}
+]

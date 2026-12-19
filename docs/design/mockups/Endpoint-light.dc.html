@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Endpoint, light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.caret{animation:blink 1s steps(2) infinite}
+.pulse{animation:pulse 1.6s ease-in-out infinite}
+@keyframes blink{50%{opacity:0}}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.caret,.pulse{animation:none}}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 40px; display: flex; flex-direction: column; position: relative; overflow: hidden; background: #F1F1EE; color: #161616; font-family: Inter, system-ui, sans-serif; font-size: 16px; line-height: 24px">
+<header style="height: 48px; flex: none; display: flex; align-items: center; padding: 0 4px 0 4px"><button aria-label="Back" style="width: 48px; height: 48px; flex: none; border: 0; background: none; padding: 0; display: flex; align-items: center; justify-content: center; color: #161616"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M15 5l-7 7 7 7"/></svg></button><div style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px"><h1 style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Text-to-speech</h1></div></header><main style="flex: 1; min-height: 0; padding: 8px 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; color: #575757; padding: 4px 0"><span role="img" aria-label="Connected" style="width: 8px; height: 8px; border-radius: 999px; background: #157A3C"></span>Connected · local</div>
+<label style="display: flex; flex-direction: column; justify-content: center; height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: 10px; background: #F9F9F7; border: 1px solid #D6D6D1"><span style="font-size: 12px; line-height: 16px; color: #696969">Address</span><span style="font-size: 16px; line-height: 24px; color: #161616; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">http://speech.home:8300/v1</span></label>
+<label style="display: flex; flex-direction: column; justify-content: center; height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: 10px; background: #F9F9F7; border: 1px solid #D6D6D1"><span style="font-size: 12px; line-height: 16px; color: #696969">Model</span><span style="font-size: 16px; line-height: 24px; color: #161616; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Kokoro</span></label>
+<label style="display: flex; flex-direction: column; justify-content: center; height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: 10px; background: #F9F9F7; border: 1px solid #D6D6D1"><span style="font-size: 12px; line-height: 16px; color: #696969">Voice</span><span style="font-size: 16px; line-height: 24px; color: #161616; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Marvin</span></label>
+<label style="display: flex; flex-direction: column; justify-content: center; height: 56px; padding: 0 16px; box-sizing: border-box; border-radius: 10px; background: #F9F9F7; border: 1px solid #D6D6D1"><span style="font-size: 12px; line-height: 16px; color: #696969">API key</span><span style="font-size: 16px; line-height: 24px; color: #696969; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Optional</span></label>
+<div style="display: flex; align-items: center; gap: 8px; padding-top: 4px"><button style="height: 48px; border: 0; background: none; padding: 0; display: flex; align-items: center"><span style="height: 34px; padding: 0 16px; border-radius: 17px; background: #E9B949; color: #000000; font: 500 14px/34px Inter, system-ui, sans-serif">Connect</span></button><button style="height: 48px; padding: 0 16px; border: 0; background: none; color: #E9B949; font: 500 14px/20px Inter, system-ui, sans-serif">Use local</button></div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

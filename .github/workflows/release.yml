@@ -1,0 +1,84 @@
+# Push a tag like v1.3.0 -> tests, signed APK, GitHub release with the APK, its .sha256 and latest.json.
+# Secrets (set in the repo settings, never in git): HEARTH_KEYSTORE_B64, HEARTH_STORE_PASS, HEARTH_KEY_ALIAS, HEARTH_KEY_PASS.
+# The tag must equal versionName in app/build.gradle.kts; versionCode is read from the same file, so bump both before tagging.
+# Actions are pinned to a commit (the tag is in the comment). The release notes are the annotated tag's message.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Refuse to run without the signing secrets
+        env:
+          KS: ${{ secrets.HEARTH_KEYSTORE_B64 }}
+          SP: ${{ secrets.HEARTH_STORE_PASS }}
+          KA: ${{ secrets.HEARTH_KEY_ALIAS }}
+          KP: ${{ secrets.HEARTH_KEY_PASS }}
+        run: |
+          set +x
+          [ -n "$KS" ] && [ -n "$SP" ] && [ -n "$KA" ] && [ -n "$KP" ] || { echo "a signing secret is empty; refusing to ship an unsigned build"; exit 1; }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Tag matches the app version
+        run: |
+          set -eu
+          NAME=$(sed -n 's/.*findProperty("versionName") as String?) ?: "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          CODE=$(sed -n 's/.*findProperty("versionCode") as String?) ?: "\([0-9]*\)".*/\1/p' app/build.gradle.kts)
+          [ -n "$NAME" ] && [ -n "$CODE" ] || { echo "could not read the version from app/build.gradle.kts"; exit 1; }
+          [ "$GITHUB_REF_NAME" = "v$NAME" ] || { echo "tag $GITHUB_REF_NAME does not match versionName $NAME"; exit 1; }
+          echo "VERSION=$NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+      - name: Android SDK pieces the project needs
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" > /dev/null || [ $? -eq 141 ]
+      - name: Unit tests
+        run: ./gradlew --max-workers=4 --console=plain testDebugUnitTest
+      - name: Build the signed release APK
+        env:
+          HEARTH_KEYSTORE_B64: ${{ secrets.HEARTH_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.HEARTH_STORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.HEARTH_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.HEARTH_KEY_PASS }}
+        run: |
+          set -eu
+          set +x
+          KS="$RUNNER_TEMP/release.jks"
+          printf '%s' "$HEARTH_KEYSTORE_B64" | base64 -d > "$KS"
+          ANDROID_KEYSTORE_FILE="$KS" ./gradlew --max-workers=4 --console=plain assembleRelease
+          rm -f "$KS"
+      - name: Verify the signature and package the assets
+        run: |
+          set -eu
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          CERTS=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK")
+          echo "$CERTS" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+          if echo "$CERTS" | grep -q "CN=Android Debug"; then echo "debug-signed APK, refusing"; exit 1; fi
+          mkdir -p dist
+          cp "$APK" "dist/hearth-$VERSION.apk"
+          (cd dist && sha256sum "hearth-$VERSION.apk" > "hearth-$VERSION.apk.sha256")
+          printf '{"versionName":"%s","versionCode":%s,"apk":"hearth-%s.apk"}\n' "$VERSION" "$VERSION_CODE" "$VERSION" > dist/latest.json
+          ls -l dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # notes = the annotated tag's message (a lightweight tag gets a one-line default)
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/^-----BEGIN PGP/,$d' > notes.txt
+          [ -s notes.txt ] || echo "Hearth $VERSION" > notes.txt
+          printf '\n---\nsha256: `%s`\n' "$(cut -d' ' -f1 dist/hearth-$VERSION.apk.sha256)" >> notes.txt
+          # not a prerelease and not a draft: the in-app updater reads releases/latest
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.txt \
+            "dist/hearth-$VERSION.apk" "dist/hearth-$VERSION.apk.sha256" dist/latest.json

@@ -1,0 +1,94 @@
+package dev.dickey.hearth.feature
+
+import dev.dickey.hearth.feature.chat.AssistantItem
+import dev.dickey.hearth.feature.chat.ChatLogic
+import dev.dickey.hearth.feature.chat.ChatLogic.Slot
+import dev.dickey.hearth.feature.chat.ImageLogic
+import dev.dickey.hearth.feature.chat.Markdown
+import dev.dickey.hearth.feature.chat.MdBlock
+import dev.dickey.hearth.feature.chat.Row
+import dev.dickey.hearth.feature.chat.StepItem
+import dev.dickey.hearth.feature.chat.StepKind
+import dev.dickey.hearth.feature.chat.StepStatus
+import dev.dickey.hearth.feature.chat.Transcript
+import dev.dickey.hearth.feature.chat.UserItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatLogicTest {
+    private fun step(n: Int, status: StepStatus = StepStatus.Done) = StepItem("t:$n", StepKind.Tool, "x", status = status)
+
+    @Test fun `done steps beyond the last three fold into one row`() {
+        var t = Transcript(items = listOf(UserItem("u", "go")) + (1..9).map { step(it) })
+        val rows = ChatLogic.rows(t, null)
+        val folded = rows.filterIsInstance<Row.Folded>().single()
+        assertEquals(6, folded.steps.size); assertEquals("6 earlier steps", ChatLogic.foldedLabel(folded.steps.size))
+        assertEquals(3, rows.count { it is Row.Message && it.item is StepItem })
+        assertEquals(0, ChatLogic.rows(t, null, setOf(folded.key)).count { it is Row.Folded })
+    }
+
+    @Test fun `the live step is never folded`() {
+        val t = Transcript(items = (1..5).map { step(it) } + step(6, StepStatus.Running))
+        val rows = ChatLogic.rows(t, null)
+        val last = (rows.last() as Row.Message).item as StepItem
+        assertEquals(StepStatus.Running, last.status)
+    }
+
+    @Test fun `few steps do not fold`() = assertTrue(ChatLogic.rows(Transcript(items = (1..3).map { step(it) }), null).none { it is Row.Folded })
+
+    @Test fun `the away divider sits above the first unseen item and the list opens there`() {
+        val t = Transcript(items = listOf(UserItem("u", "q"), AssistantItem("a1", "old"), AssistantItem("a2", "new")))
+        val rows = ChatLogic.rows(t, "a2")
+        assertEquals(listOf("fresh", "u", "a1", "away", "a2"), rows.map { it.key })
+        assertEquals(3, ChatLogic.openIndex(rows))
+        assertEquals(2, ChatLogic.openIndex(ChatLogic.rows(Transcript(items = listOf(UserItem("u", "q"), AssistantItem("a1", "x"))), null)))
+    }
+
+    @Test fun `the New line comes first, with the time of the first message when known`() {
+        val rows = ChatLogic.rows(Transcript(items = listOf(UserItem("u:1764590000000", "q"))), null)
+        assertEquals(Row.Fresh(1764590000000L), rows.first())
+        assertTrue(ChatLogic.rows(Transcript(), null).isEmpty())
+    }
+
+    @Test fun `old conversations sit above the New line, each under its own line`() {
+        val old = Transcript(items = listOf(UserItem("u:1", "old q"), AssistantItem("a:1:0", "old a")))
+        val now = Transcript(items = listOf(UserItem("u:2", "new q")))
+        assertEquals(listOf("fresh:h0", "u:1", "a:1:0", "fresh", "u:2"), ChatLogic.rows(now, null, history = listOf(old)).map { it.key })
+    }
+
+    @Test fun `queued texts show at the end`() {
+        val rows = ChatLogic.rows(Transcript(items = listOf(UserItem("u", "q")), queued = listOf("later")), null)
+        assertEquals("later", (rows.last() as Row.Queued).text)
+    }
+
+    @Test fun `last composer slot is mic, send or stop`() {
+        assertEquals(Slot.Mic, ChatLogic.slot(false, false, false, true))
+        assertEquals(Slot.None, ChatLogic.slot(false, false, false, false))
+        assertEquals(Slot.Send, ChatLogic.slot(true, false, false, true))
+        assertEquals(Slot.Send, ChatLogic.slot(false, true, false, true))
+        assertEquals(Slot.Stop, ChatLogic.slot(false, false, true, true))
+        assertEquals(Slot.Send, ChatLogic.slot(true, false, true, true))   // sending during a run queues
+    }
+
+    @Test fun `images shrink to the longest side and never grow`() {
+        assertEquals(1568 to 1176, ImageLogic.target(4000, 3000))
+        assertEquals(1176 to 1568, ImageLogic.target(3000, 4000))
+        assertEquals(800 to 600, ImageLogic.target(800, 600))
+    }
+
+    @Test fun `markdown blocks`() {
+        val b = Markdown.parse("# Title\n\nSome **bold** and `code` and [a link](http://x.y).\n\n- one\n- two\n\n1. first\n\n```kotlin\nval x = 1\n```\n\n> quoted")
+        assertTrue(b[0] is MdBlock.Heading)
+        val p = (b[1] as MdBlock.Para).spans
+        assertTrue(p.any { it.bold && it.text == "bold" }); assertTrue(p.any { it.code && it.text == "code" }); assertTrue(p.any { it.link == "http://x.y" && it.text == "a link" })
+        assertEquals(2, b.count { it is MdBlock.Item && it.marker == "•" }); assertTrue(b.any { it is MdBlock.Item && it.marker == "1." })
+        assertEquals("val x = 1", b.filterIsInstance<MdBlock.Code>().single().text)
+        assertTrue(b.last() is MdBlock.Quote)
+    }
+
+    @Test fun `an unclosed fence or star does not crash and keeps the text`() {
+        assertEquals("a * b", Markdown.inline("a * b").joinToString("") { it.text })
+        assertEquals("x", Markdown.parse("```\nx").filterIsInstance<MdBlock.Code>().single().text)
+    }
+}

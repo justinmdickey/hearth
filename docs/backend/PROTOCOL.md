@@ -1,0 +1,696 @@
+# pi-gui wire protocol (daemon ⇄ client)
+
+**Status:** v1, normative · 2026-10-21
+**Executable form:** [`shared/`](../shared/src) (`@pi-gui/shared`) — zod schemas and inferred types. If this document and the schemas disagree, the schemas win.
+**Companions:** [TECH-STACK.md §3.3](TECH-STACK.md) · [REQUIREMENTS.md §5–6](REQUIREMENTS.md) · [research/01 §2A](research/01-pi-protocol.md)
+
+## The shape in five lines
+
+- One WebSocket per client, JSON text frames, envelope `{ v: 1, seq, sessionId?, type, ... }`.
+- Client frames always carry `id`; the daemon answers exactly one `result` per `id`.
+- Session traffic is **pi's own RPC vocabulary**, wrapped, not re-modelled: `pi.command` / `pi.event` / `pi.response` / `pi.ui_request` / `pi.ui_response`.
+- Everything pi lacks is daemon-level: `hello`, `sessions.*`, `pending_ui`, `files.*`, `git.*`, `health`, `error`.
+- Sessions are addressed by **pi's session UUID**. Server file paths never round-trip through a client.
+
+---
+
+## 1. Envelope and correlation
+
+| Field | Who | Meaning |
+|---|---|---|
+| `v` | both | Protocol version. Always `1`. A mismatch is fatal — close with `version_mismatch`. |
+| `seq` | both | Per-connection, per-direction counter starting at `1`. A gap means frames were lost: re-attach with a cursor. It is **not** a cursor itself. |
+| `type` | both | Message type (below). |
+| `id` | client → daemon | Required on every client frame. Opaque; the daemon echoes it on `result` / `hello.ok`. |
+| `sessionId` | both | Present on session-scoped messages only. pi's session UUID from the JSONL header. |
+
+**Request/response.** Every client frame gets exactly one reply:
+
+```jsonc
+{"v":1,"seq":12,"type":"result","id":"r8","ok":true,"data":{ … }}
+{"v":1,"seq":12,"type":"result","id":"r8","ok":false,"error":{"code":"blocked","message":"…"}}
+```
+
+`result.data` is not self-describing — its shape follows from the request `type` (`ResultDataSchemas` in `shared/src/messages.ts`). `hello` is the one exception: it is answered by `hello.ok`, which also echoes `id`.
+
+A frame that fails schema validation is answered the same way it would be if it had parsed: `result { ok: false }` when its `id` can be recovered from the raw JSON (best-effort — the daemon just looks for a string `id` field), otherwise there is nothing to correlate to and the daemon pushes a bare `error` instead.
+
+**Pushes** (`pi.event`, `pi.response`, `pi.ui_request`, `pending_ui`, `sessions.status`, `error`) carry no `id` and may arrive at any time, including between a request and its `result`.
+
+**Framing.** One JSON value per frame, no trailing newline. The daemon's link to pi is LF-only JSON Lines and must use pi's `attachJsonlLineReader` — never Node `readline`, which also splits on U+2028/U+2029 (research/01 §1.1).
+
+**WS close codes:**
+
+| Code | Meaning |
+|---|---|
+| `4400` | `bad_request` — a protocol violation the daemon can detect at the transport level (e.g. a binary frame; text-JSON only) |
+| `4401` | `unauthorized` — traffic before `hello`, or the upgrade itself failed auth |
+| `4403` | `forbidden` |
+| `4426` | `version_mismatch` — protocol `v` or pi version outside the supported range |
+| `4500` | `internal` |
+| `1012` | Daemon shutting down / restarting (standard "service restart"); reconnect with backoff. Daemons before 0.4.1 sent `1001`. |
+| `1009` | Message too big — enforced by `ws`'s `maxPayload`, not application code |
+
+---
+
+## 2. Handshake
+
+`hello` **must be the first frame**. Anything else before it is answered with `unauthorized` and the socket is closed.
+
+```jsonc
+→ {"v":1,"seq":1,"id":"r1","type":"hello",
+   "clientVersion":"0.0.1",
+   "capabilities":{"protocolVersions":[1],"reducedData":false,"wantsThinkingDeltas":true}}
+
+← {"v":1,"seq":1,"id":"r1","type":"hello.ok",
+   "daemonVersion":"0.0.1","piVersion":"0.84.3",
+   "user":{"login":"user@github"},
+   "workspaces":["/home/user/Dev"],
+   "chatsDir":"/home/user/.pi/agent/pi-gui-chats",
+   "assistantDir":"/workspace/assistant",
+   "features":{"bash":false,"exportHtml":true,"fileSearch":true,"fileRead":true,
+               "images":true,"notifications":true,"exposeSessionPaths":false,
+               "permissionGate":true,
+               "toolsProfiles":["full","readonly","plan","chat"],
+               "chats":true,"toolsSwitch":true,"deltaCoalesceMs":50},
+   "vapidPublicKey":"BN06..."}
+```
+
+- Authentication happened on the HTTP upgrade (Tailscale identity header, bearer token, or a session cookie from a password or Tailscale Identity (OIDC) login). `hello` does not carry credentials; `user.login` tells the client who the daemon thinks it is — for an OIDC session that is the mapped Tailscale login (e.g. `user@github`, with tsidp's `realishEmail` suffix undone).
+  - The identity header (`Tailscale-User-Login` by default) is trusted **only** when the TCP peer is loopback — i.e. it really came from the local `tailscale serve` proxy, not from a client asserting its own header. Verified live: `tailscale serve` injects `Tailscale-User-Login` / `-Name` / `-Profile-Pic` on both plain HTTP requests and the WebSocket upgrade, and strips any client-supplied headers of those same names before forwarding.
+  - The same `authenticate()` call guards the WS upgrade and every HTTP route (see "HTTP surface" in §10) — one rule, one place.
+- `piVersion` below `MIN_PI_VERSION` (**0.84.3**) is refused: `toolcall_start` ids, streaming usage and the `message_update` delta break all land in 0.84.x (research/01 §9).
+- `features` gates optional behaviour. **`hello.ok.features` is the single source of truth for gating** — a client reads it and nothing else (not a config file, not a build flag, not an inference from a failed request). A client must not send `bash` unless `features.bash` is true; the daemon refuses it either way.
+  - `notifications` is `false` unless the daemon has an `ntfy` block configured. It advertises *server-side* fan-out only: a client's own Web Notifications (FR-N1/N2) are a client concern and are not gated by it.
+  - `durableSessions` (issue #35) is `true` when the daemon runs the durable backend (`durable.enabled` in the config); absent or `false` otherwise. A client must not send `engine: "durable"` unless it is `true`; the daemon refuses it either way (`bad_request`).
+- `workspaces` is the allowlist `sessions.create.cwd` is checked against.
+- `vapidPublicKey` (issue #36) is the daemon's VAPID public key: the **65-byte uncompressed EC point** (`0x04 ‖ x ‖ y`), base64url (87 characters) — the shape `pushManager.subscribe({ applicationServerKey })` requires; the bare 64-byte `x ‖ y` is rejected by Chrome with "applicationServerKey is not valid". It is the same value `web-push` signs the VAPID JWT with. It is **optional** — absent on daemons older than web push, and a client then simply does not subscribe. The key is stable for the daemon's lifetime (generated once and persisted in the config volume); it is a public key, safe to expose.
+
+---
+
+## 3. Session lifecycle
+
+```
+sessions.list ──▶ pick ──▶ sessions.attach {since?} ──▶ (stream) ──▶ sessions.detach
+      │                          ▲                                        │
+      └── sessions.create ───────┘                                sessions.kill (stops pi,
+                                                                  session file survives)
+```
+
+| Message | Result `data` | Notes |
+|---|---|---|
+| `sessions.list` | `{ sessions: SessionInfo[] }` | pi has **no** `list_sessions` command; the daemon scans `~/.pi/agent/sessions/**/*.jsonl` (FR-H2). Cheap; safe to poll on reconnect. For a **running** session, `name` and `firstMessage` come from the daemon's live view of that session, not from the file — see below. |
+| `sessions.create` | `{ session: SessionInfo }` | `cwd` must be inside `workspaces`, else `forbidden`; it is optional only for `toolsProfile: "chat"` (anything else without one is `bad_request`). **Chats space:** a `chat` session always runs in the daemon-owned chats home (`hello.ok.chatsDir`, default `<piAgentDir>/pi-gui-chats`, created on demand) and any `cwd` the client sends for it is ignored; the chats home is not a workspace, so `build`/`readonly` sessions asking for it get `forbidden`, and it never appears in `workspaces.browse`. A session is a chat in the Chats sense when its `cwd` is `chatsDir` (a project session whose tools were switched off keeps its folder). `features.chats` says the daemon does all this; an older daemon omits it and still wants a workspace `cwd` for a chat. Optional `name`, `toolsProfile` (`full`/`plan`/`readonly`/`chat`; the UI calls them Build / Plan / Read-only / No tools). `plan` is the read-only tool allowlist plus planner instructions appended to pi's system prompt (`--append-system-prompt`, see `server/src/sessions/plan-prompt.ts`): the model investigates and answers a piece of work with a fenced ```` ```plan ```` block, one numbered step per line, which the web client renders as an editable plan card. An old daemon does not list `plan` in `features.toolsProfiles`, and clients then do not offer it, `model`, `thinkingLevel` (issue #239), `approvals` (`on`/`off`, issue #77), `scope` (`on`/`off`, issue #236), `engine` (`pi`/`claude-code`/`durable`, issue #35 — see below). `chat` spawns pi with `--no-tools`: no built-in, extension or MCP tools, just the model. The daemon records the profile per session (`<piAgentDir>/pi-gui-profiles.json`), re-applies it whenever pi is respawned for that session, and reports it as `SessionInfo.toolsProfile` (absent = `full`). Spawns a pi process. `model` is applied as a `set_model` immediately after spawn — no pi spawn/resume flag carries a starting model. `thinkingLevel` is applied as a `set_thinking_level` right after any `model`, so it lands on the chosen model; pi clamps a level the model doesn't support to the nearest one it does. `approvals: off` starts the session with the gate's state file written (the extension is still loaded, so a mid-session toggle back on works); when absent the daemon resolves it (per-project `approvals.json` override → its `default` → the daemon's master switch, on). Only applies at spawn — a later attach re-resolves from the file. `scope`, when absent, is resolved the same way from `scope.json` (per-project override → its `default` → the daemon's `pi.cwdScope` master switch, on): `on` loads the cwd-scope extension (pi) / scopes the conversation (durable) so the session may only work inside its cwd; `off` leaves it unscoped. v1 has no mid-session toggle — the mode is fixed at spawn and re-resolved from the file on the next open. |
+| `sessions.attach` | `AttachSnapshot` | Subscribes this connection to the session's stream and returns everything needed to render it. Starts pi if it is not running. |
+| `sessions.detach` | `{ sessionId }` | Unsubscribes. Does not stop pi. Idempotent: detaching a session this connection never attached still returns `{ sessionId }`, not an error. |
+| `sessions.kill` | `{ sessionId, killed }` | Terminates the pi process. The JSONL file persists; the session can be attached again later. A session that is not currently running returns `{ sessionId, killed: false }` — not an error. |
+| `sessions.rename` | `{ sessionId, name }` | Daemon issues `set_session_name` to pi *and* updates its index. |
+| `sessions.delete` | `{ sessionId }` | Stops the session's pi process (if running) and removes its JSONL file. The session disappears from `sessions.list`; a later `sessions.attach` for it is a `not_found`. Deleting a session that is no longer in the index is a `not_found` too. The `sessions.changed` push follows, so other clients re-list. |
+| `sessions.set_tools_profile` | `{ sessionId, toolsProfile }` | Switches a **project** session between `full` (Build), `plan`, `readonly` and `chat` (shown as "No tools" there), keeping the conversation. pi has no RPC for its tool set, so the daemon records the profile (`<piAgentDir>/pi-gui-profiles.json`; `full` clears the record) and restarts pi on the same session file, carrying attached clients across, like a model-config restart. Refused with `conflict` while the session is streaming or waiting on a dialog (the client disables its control in those states), `forbidden` for a session in the chats home (always no tools), `not_found` for an unknown session. A session with no process just records the profile for its next start. No-op when the profile is already in effect. Gated by `features.toolsSwitch`. |
+| `sessions.set_approvals` | `{ sessionId, approvals }` | Flips the permission gate of a live session (issue #77 follow-up); `approvals` is `on`/`off`. No attach needed — the daemon starts the session if it is not running. The gate extension is loaded for every session the master switch allows; the per-session mode is a state file the extension re-reads on every tool call, so the flip applies to the very next command, no respawn. `off` writes the file, `on` removes it; when the session dies the file goes with it and the next open re-resolves from `approvals.json`. Unknown session → `not_found`. |
+
+`AttachSnapshot`:
+
+```jsonc
+{"sessionId":"01a01d7b-…",
+ "entries":[ /* SessionEntry[] — after `since`, or the whole session */ ],
+ "leafId":"def456",
+ "state":{ /* pi get_state, server paths stripped */ },
+ "pendingUi":[ /* unanswered dialog requests */ ],
+ "queue":{"steering":[],"followUp":[]},
+ "status":"idle",
+ "replacedHistory":false}
+```
+
+**Listing a running session tells the truth, not the file.** The scan is a parse of each JSONL plus an mtime cache, and pi buffers its writes — so a session that was just created with a `name`, or just prompted, lists as untitled with an empty `firstMessage` for as long as the write is in flight, while `get_state` on that very session already knows the name. For any session the daemon currently holds a process for, `name` comes from pi's live `get_state.sessionName` (kept current by `session_info_changed`) and `firstMessage` from the first user message the daemon has seen, with the on-disk values as the fallback. The cache is invalidated on create, rename, `session_info_changed` and `agent_settled`, so the next `sessions.list` after anything interesting is a fresh scan.
+
+**`SessionInfo.approvals` says whether the session is gated** (issue #77): `on` — the permission-gate extension is loaded and its state file says ask (dangerous bash and `git push` ask first); `off` — the state file says pass. For a running session it is the live mode, mutable mid-session via `sessions.set_approvals`; for one without a process it is what the next open would get (the resolution above). The UI shows it in the status bar — where it is a toggle — and on the new-session page, so a missing approval card is never a mystery.
+
+**`SessionInfo.scope` says whether the session is cwd-scoped** (issue #236): `on` — file tools (`read`/`write`/`edit`) are blocked from paths outside the session's cwd, and `bash` is blocked when it names an outside path that is not under an allowlisted system prefix (`/usr`, `/tmp`, `/app`, `~/.tools`, `~/.pi/agent`, …; other sessions' transcripts and the daemon config are denied even though an allow prefix contains them). Both engines block rather than ask — a scope boundary is a hard default, and the durable engine has no approval UI — and the block reason tells the model the session's directory and how to get out (a session with scope off). `off` — the session may work anywhere (the assistant). For a running session it is the live mode; for one without a process it is what the next open would get. The UI shows it in the status bar (a lock, indicator only — v1 has no toggle) and on the new-session page.
+
+**The assistant home** (issue #238): `hello.ok.assistantDir` (default `/workspace/assistant`, override `PI_HOST_ASSISTANT_DIR`) names the always-on "main brain" session's cwd. Unlike the chats home it is a normal workspace cwd — a session created there is a regular session, scope off and gate off via the config files (`scope.json` / `approvals.json`), so the client sends no special flags, just the cwd. The PWA pins an "Assistant" entry that opens the singleton assistant session (a live one, else the most recent resumable one, else creates one); the daemon does not enforce the singleton — the client does. An older daemon omits `assistantDir` and the client hides the entry.
+
+**One pi process per session file, always.** pi does not lock session JSONL; two writers corrupt it (research/01 §3.5). The daemon holds the mutex, so several clients may attach to the same session and all see the same stream (FR-H7).
+
+### The durable engine (issue #35)
+
+`sessions.create` accepts `engine: "pi" | "claude-code" | "durable"` (absent = the daemon's default engine — `durable` when the backend is enabled and `durable.defaultEngine` is not `pi`, else `pi`; `claude-code` is implied by a `claude-code` model, as before; `engine: "pi"` opts out of the durable default). `durable` runs the session in the **durable backend**: one in-process Pi Durable harness per daemon, one conversation per session, checkpointed to a SQLite file on the persistent volume. Gated by `features.durableSessions`.
+
+- **No child process.** A durable session is a conversation in the daemon's own process; `sessions.kill` detaches the watch, the conversation stays in storage, and a later `sessions.attach` re-attaches the same conversation (same id). That is the feature: a durable session survives a daemon restart — the daemon reopens the same storage file and the conversation is still there — with no client action.
+- **Session identity.** The wire `sessionId` is the conversation id (a small integer, stringified). `SessionInfo.path` is `durable:<id>`; there is no session file, so `exposeSessionPaths` never names one and `sessions.delete` is refused with `bad_request` (the conversation is deleted out of band, not through the wire).
+- **Streaming.** Durable commits whole messages (plus a throttled partial of the in-flight assistant message), so the daemon synthesises the event stream from conversation-view diffs: `entry_appended`, `message_start`/`text_delta`/`message_end`, tool execution, run start/settle, queue and compaction all map onto the same event names a pi session produces. No token deltas — the partial is throttled, and a replaced partial (a retry) re-baselines instead of deltaing. `message_update` deltas therefore arrive in coarse steps, not per token.
+- **Queue.** `prompt` while a run is active steers it (`whenBusy: "steer"`); a `followUp` waits for the boundary. `pi.inbox` maps onto the queue shape; `clear_queue` aborts each queued submission.
+- **Model.** `set_model` configures the conversation; `get_available_models` is the full pi-ai catalog (the `ModelRuntime` the daemon already resolves models through), so the model picker needs no durable-specific UI. `set_thinking_level` configures the conversation's thinking level.
+- **No extension UI.** Durable sessions have no `extension_ui_request` (no permission gate, no extension dialogs); `sessions.set_approvals` is refused with `bad_request`. The permission gate is a pi-extension concern and does not apply to the in-process harness. cwd-scope does apply: the backend installs a scope extension in the harness registry, and a scoped conversation's out-of-bounds tool calls come back as error results (the durable equivalent of a `tool_call` block); the mode is stored on the conversation (survives a restart) and re-resolved from `scope.json` on every open.
+- **Unsupported commands.** Durable sessions answer the same command surface a pi session does, but commands with no durable equivalent (`new_session`, `cycle_model`, `bash`, `export_html`, `switch_session`, `fork`, …) return `success: false` with an explanatory error, like the Claude Code bridge does.
+
+---
+
+## 4. Reconnect and replay
+
+Entry ids are durable cursors — stable across pi restarts and client restarts. `seq` is not; discard it on reconnect.
+
+**Algorithm (client):**
+
+1. Persist, per session, the id of the last entry you applied (`lastEntryId`) and the last `leafId` you saw.
+2. On reconnect: `hello`, then `sessions.attach { sessionId, since: lastEntryId }`.
+3. Apply `entries` in order. If `replacedHistory` is `true`, **discard your transcript first** — the cursor could not be honoured (unknown id, or it fell out of the daemon's buffer) and `entries` is a full replacement. If it is `false`, `entries` is exactly the delta after the cursor and your in-memory transcript stays authoritative: merge, never drop.
+4. A `fork` arrives as `replacedHistory: true` — your cursor is not on the new branch, pi refuses it, and the daemon refetches the whole history. Do **not** try to detect a branch move from `leafId`: a changed leaf with an empty delta is the ordinary "nothing new since the cursor" case. The stored `leafId` only refreshes from snapshots, so it is expected to lag behind a session that has had turns; `lastEntryId` is the cursor, `leafId` is informational. (The old "leaf changed ⇒ rebuild" rule blanked real sessions: re-attach after any turn saw a newer leaf and an empty delta and discarded the transcript.)
+5. Adopt `pendingUi`, `queue` and `status` wholesale — they are authoritative, not deltas.
+6. Resume rendering live `pi.event` frames.
+
+**Algorithm (daemon):** keep a per-session ring buffer keyed by entry id. On `attach { since }`, serve from the buffer when it covers `since`; otherwise call pi's `get_entries { since }`; if pi answers `success:false` (unrecognised id), call `get_entries` with no cursor and set `replacedHistory: true`.
+
+### Synthesized `entry_appended` (the cursor would otherwise never move)
+
+**pi 0.84.3 does not emit `entry_appended` during a turn.** A 90-frame capture of a real session (`web/test/fixtures/pi-session.jsonl`) contains zero of them; entries only ever arrive by asking `get_entries`. Taken literally that breaks the algorithm above: a client's `lastEntryId` stays `null` for the life of the session, so every reconnect is a full-history `replacedHistory` rebuild.
+
+The daemon closes the gap. After each event that can have written entries it calls `get_entries { since: <its own cursor> }` and pushes **one `pi.event` per new entry**, shaped exactly like pi's own `entry_appended`, with `synthesized: true` on the envelope:
+
+```jsonc
+← {"v":1,"seq":42,"type":"pi.event","sessionId":"01a01d7b-…","synthesized":true,
+   "event":{"type":"entry_appended","entry":{"type":"message","id":"jkl012","parentId":"ghi789", …}}}
+```
+
+- **When.** `agent_settled`, `compaction_end`, `session_info_changed`. That is the minimal correct set: `agent_settled` is the end of a turn (`agent_end` is not — §7), `compaction_end` writes the compaction entry, and `session_info_changed` is what `set_session_name` (and therefore `sessions.rename`) produces. `message_end` is deliberately excluded — every entry it covers is covered again by the `agent_settled` that follows, so polling there buys latency at the cost of an RPC round trip per message.
+- **Ordering.** The causing event is delivered first; the synthesized entries land behind it, before the `sessions.status` push (§7 "Ordering", C4).
+- **No duplicates, ever.** The daemon remembers every entry id it has put on the wire by *any* route — an `AttachSnapshot`, pi's own `entry_appended` if a future version emits one, or a previous synthesis. `sessions.attach { since }` seeds that set from the entries it returns and moves the cursor to the returned `leafId`, so replay and synthesis cannot overlap. An unusable cursor (a `fork` moved the leaf) falls back to a full `get_entries`, and the same set keeps the push down to what is genuinely new.
+- **Client rules.** `synthesized` is **information, not a branch**: treat a flagged event exactly like a real one. Advance `lastEntryId` from it, and rely on your own merge identity (`<role>:<message.timestamp>`, tool results by `toolCallId`) for the case where the entry restates a message you already streamed — which is the normal case, not the exception.
+
+**What is *not* replayed:** in-flight `message_update` deltas. Deltas are transient; the authoritative record is the `message` entry that lands in the session file. A client that reconnects mid-stream sees the settled message via entries and then resumes deltas from wherever the stream is.
+
+---
+
+## 5. How pi traffic is wrapped
+
+| Direction | Type | Payload |
+|---|---|---|
+| client → daemon | `pi.command` | `command`: a pi `RpcCommand`, verbatim, **including pi's own `id`** |
+| client → daemon | `pi.ui_response` | `response`: a pi `extension_ui_response` |
+| daemon → client | `pi.event` | `event`: a pi event (`JsonAgentSessionEvent`), plus optional `coalesced` count and `synthesized` flag (§4) |
+| daemon → client | `pi.response` | `response`: a pi `RpcResponse`, plus optional `origin` |
+| daemon → client | `pi.ui_request` | `request`: a pi `extension_ui_request` |
+
+**Two ids, two jobs.** The envelope `id` correlates the client's request with its `result`. `command.id` is pi's own and is preserved end-to-end, so a client that also tracks pi ids (e.g. to match `bash_execution_update`, the only event that carries one) can do so. If a client omits `command.id`, the daemon injects one.
+
+**Three ids, actually — `command.id` is namespaced on the pi wire.** `command.id` is *client*-chosen, and two connections routinely pick the same one (`c1`, `c2`, … is the obvious scheme). One pi process serves them all, so unqualified ids would collide inside pi's own correlation map. The daemon therefore rewrites the id it sends to pi as:
+
+```
+<connectionId>:<clientCommandId>          e.g.  8f2c1e40-…-000a:c7
+```
+
+and maps it back before the response reaches anyone: the issuing client's `result` and every `pi.response` push carry the **client's original `command.id`**, never the namespaced form. The namespaced id is an internal detail of the daemon↔pi link and never crosses the client wire.
+
+**Where a pi response lands.** The pi response for a forwarded command comes back to the *issuing* client as `result { ok: true, data: { response } }`. Every *other* attached client gets the same response as a `pi.response` push, so a second device's model picker or queue view stays correct (FR-H7).
+
+That push carries `origin: { connectionId }`, naming the connection that issued the command:
+
+```jsonc
+← {"v":1,"seq":19,"type":"pi.response","sessionId":"s1",
+   "origin":{"connectionId":"8f2c1e40-0000-4000-8000-00000000000a"},
+   "response":{"id":"c7","type":"response","command":"set_model","success":true,"data":{ … }}}
+```
+
+- `(origin.connectionId, response.id)` is the only pair a client can correlate on; `response.id` alone is not unique across the session.
+- A `pi.response` is **never** the answer to the receiving client's own request — that always arrives as a `result` keyed by the envelope `id`. A client that sees its own `command.id` come back as a push is looking at *someone else's* identically-named command.
+- `origin` is **absent** on a response to a command the daemon itself issued (`sessions.rename`'s `set_session_name`, attach's internal calls).
+- A client that cannot use a foreign response should ignore it. The safe rule: key off `response.command`, adopt what is genuinely shared session state (`get_state`, and invalidating per-model caches on `set_model` / `cycle_model`), and drop the rest — the interesting consequences arrive as events anyway.
+
+This holds even when pi itself refuses the command: a client `pi.command` that pi answers with `success: false` still comes back as `result { ok: true, data: { response } }` — the round trip to pi succeeded, pi just said no. The envelope-level `pi_error` code (§9) is reserved for commands the **daemon** issues on a client's behalf, not for pi's own refusals of a client-sent `pi.command`: `sessions.rename`'s `set_session_name`, and `sessions.attach`'s internal `get_entries` / `get_state` calls.
+
+**Delta coalescing (FR-H4).** The daemon may merge consecutive `text_delta` / `thinking_delta` events that share a `contentIndex` inside a ~50 ms window (`features.deltaCoalesceMs`). The merged frame has the **same shape**: `delta` is the concatenation, `usage` is the newest one, and `coalesced` on the envelope carries how many source events were merged. Clients need no special case: `canCoalesce`/`coalesce` in `@pi-gui/shared` are the reference implementation. Never merge across `contentIndex`, across kinds, or across a non-delta event.
+
+**Client contract for streaming** (unchanged from pi, research/01 §2A.6):
+
+- Assemble partials yourself from `message_start` + deltas keyed by `contentIndex`; `message_update` carries **no** cumulative message since pi 0.84.0.
+- `message_end.message` is authoritative — reconcile against it.
+- `message_start` / `message_end` fire for **user** messages too. Filter on `message.role`.
+- `tool_execution_update.partialResult` is cumulative, not a delta: replace, don't append.
+- `agent_end` is not the end. `agent_settled` is.
+- Unknown event types, entry types and delta kinds must render as "unknown" and never throw (FR-V8). The schemas parse them into loose objects on purpose. pi 1.0.4's session entries also include system-role `message` entries (the prompt/tool loadout and its mid-conversation patches: `sections`, `toolsAdded`, `toolsRemoved`), `usage` entries (model-attributed non-assistant usage, e.g. `kind: "cache_warm"`), and `context_edit` entries (append-only edits that omit or replace one earlier entry in model context); all three are typed in `@pi-gui/shared`.
+
+**Server paths are scrubbed.** The daemon strips or rewrites `sessionFile`, `fullOutputPath` and `export_html`'s `data.path` before forwarding (FR-H6). `SessionInfo.path` is present only if `features.exposeSessionPaths` is true, and is informational — commands address `sessionId`.
+
+---
+
+## 6. Extension UI flow (approvals)
+
+This is the only interactive channel pi has, and the whole approval story rides on it (research/01 §4.3).
+
+```
+pi ──extension_ui_request──▶ daemon ──┬── pi.ui_request ──▶ client A
+   (agent BLOCKED)                    ├── pi.ui_request ──▶ client B
+                                      └── mirrors it in `pendingUi`
+                                                 ▲
+client B ──pi.ui_response──▶ daemon ─────────────┘  first answer wins
+   └─▶ result{ok:true,data:{accepted:true}}
+       pending_ui push to A and B (reason:"answered")
+pi ◀── extension_ui_response ── daemon
+```
+
+Rules:
+
+1. **Dialogs** (`select`, `confirm`, `input`, `editor`) block pi until answered. **Fire-and-forget** (`notify`, `setStatus`, `setWidget`, `setTitle`, `set_editor_text`) never expect a response — render or ignore.
+2. `extension_ui_request` is delivered to clients only as `pi.ui_request`. Even though it arrives on the same pi stdout stream as everything else, it is never additionally re-emitted as a `pi.event` — one event, one wire representation.
+3. The daemon **mirrors** every unanswered dialog request. A client that connects late gets them in `AttachSnapshot.pendingUi`; changes arrive as `pending_ui`, which is always the **full** current set (idempotent).
+4. **Any attached client may answer. First answer wins.** A later answer for the same request id is answered `result { ok: false, error: { code: "not_found" } }` and the client drops its dialog. Clients must not assume their own answer was the winning one — wait for the `pending_ui` push.
+5. `timeout` (ms) is pi's own auto-resolve. pi resolves a timed-out dialog **itself**, silently — it does not notify the daemon over the RPC link when this happens. So the daemon runs its own expiry sweep, arming a timer per dialog for pi's `timeout` + 500 ms (grace for pi's own resolution to land first); if the dialog is still open when the timer fires, the daemon drops it and pushes `pending_ui` with `reason: "timeout"`. For the client this is still just a display hint — it never has to enforce `timeout` itself, only render the countdown if it wants to.
+   - **`editor` is the exception: it never carries a `timeout` and is never swept.** An editor dialog is a human writing prose, which takes as long as it takes; expiring it would throw the text away. It stays in `pendingUi` — and the session stays `needs_input` — until it is answered or cancelled. A client must therefore not render a countdown for `editor`, and must not assume every dialog eventually resolves itself.
+   - **`select` may carry optional display hints** (`default`, `kind`, issue #123): `default` is a numeric option index or a string option label, `kind` a string label. Both tell the client which option pi's timeout auto-resolves to, so the countdown can read "allows in N s" vs "blocks in N s" and the client may use the hinted option as its primary button. The daemon ignores both; the wire format is otherwise unchanged (both are optional on a loose object).
+6. Answer shapes are pi's: `{value}` for select/input/editor, `{confirmed}` for confirm, `{cancelled: true}` for any dialog.
+7. While any dialog is pending, session status is `needs_input` and notifications fire even for a session the user is not looking at (FR-N1/N2).
+
+---
+
+## 7. Status derivation
+
+Precedence, evaluated in this order (`deriveSessionStatus` in `@pi-gui/shared`):
+
+| Status | Condition |
+|---|---|
+| `needs_input` | ≥ 1 **dialog** extension UI request is pending. Wins over everything — pi's agent is blocked. |
+| `streaming` | Between `agent_start` and `agent_settled`. Also entered by `compaction_start`, `auto_retry_start`, `summarization_retry_attempt_start`. |
+| `error` | The last run ended in an error (assistant `stopReason: "error"`, `auto_retry_end.success: false`, `compaction_end` with `errorMessage`, or the pi process died) and nothing has superseded it. |
+| `idle` | Otherwise. |
+
+`running` (a pi process is alive) is **orthogonal** to `status`: a session can be `idle` and not running, or `needs_input` and running. Transitions are pushed as `sessions.status` to *every* connection, attached or not — that is what drives sidebar badges (FR-S5).
+
+`agent_end` must never be treated as settled: retry, compaction and queued follow-ups continue after it.
+
+**`AttachSnapshot.status` wins over `state.isStreaming`.** The snapshot carries both: `status` is the daemon's derived wire value (the table above), and `state` is pi's raw `get_state`, which has its own `isStreaming` / `isCompacting` booleans. They can legitimately disagree — `get_state` knows nothing about pending dialogs, so a session blocked on an approval reports `isStreaming: true` while `status` correctly says `needs_input`, and the two calls are made a moment apart so either can be the staler one. Render `status`. `state.isStreaming` is for detail views ("is a turn in flight at all"), never for the badge.
+
+The table above is the wire contract (`needs_input > streaming > error > idle`), not an implementation detail: pi core's own internal buffer status (`EventBuffer.status`) ranks `error` ahead of `streaming`, which is the wrong precedence to show a client — a session mid-retry after one error is still `streaming`, not `error`. The hub re-derives the wire value from `deriveSessionStatus` on every change rather than forwarding `buffer.status` as-is.
+
+**Ordering.** The pi event that causes a status change is always delivered before the `sessions.status` push it triggers. The daemon defers every status push by one microtask (`queueMicrotask`) so that a causal event — `agent_settled`, an exit, a pending-UI change — reaches the client first and the derived status second, matching the sequencing in §11.1.
+
+**`sessions.changed` — the list is stale, re-list.** The sessions list is a per-connection snapshot: a client calls `sessions.list` once per connection (the hello handler) and patches create/rename/kill locally. A session created on another device, an auto-generated title, and the reorder-by-last-activity all freeze until the socket drops. The daemon emits a `sessions.changed` push — envelope only, no payload — to every connection, debounced ~500 ms, whenever the listing is invalidated (a session is created, renamed, killed, auto-titled, or a turn settles and reorders the list). The client answers it with a plain `sessions.list`; diffing is out of scope, a full re-list is fine (issue #41).
+
+---
+
+## 8. Command policy — what a client may send inside `pi.command`
+
+`direct` = forwarded verbatim · `mediated` = daemon rewrites the command and/or response · `gated` = requires the matching `features` flag · `blocked` = always refused with `blocked`.
+
+| pi command | Policy | Why |
+|---|---|---|
+| `prompt`, `steer`, `follow_up`, `abort`, `clear_queue` | direct | Core loop. `prompt` **must** set `streamingBehavior` while streaming or pi rejects it. `prompt`/`steer`/`follow_up` responses carry `data.disposition` (`"handled"` \| `"queued"` \| `"started"`, pi 0.89.0) — what pi did with the submitted input; `"handled"` means an extension/input handler consumed it and no run started. `clear_queue` (pi 0.84.4) removes the entire steering and follow-up queues and returns `data: { steering: string[], followUp: string[] }` — the cleared text, for re-inserting into the composer. |
+| `abort_retry` | direct | |
+| `get_state`, `get_messages`, `get_entries`, `get_tree`, `get_last_assistant_text`, `get_fork_messages`, `get_commands` | direct | Read-only. `get_state`'s `sessionFile` is stripped on the way back. |
+| `set_model`, `cycle_model` | direct | |
+| `get_available_models` | mediated | Response carries `baseUrl`/`headers` per model — internal endpoints. The daemon redacts them unless configured otherwise (research/01 §5.1). Needs a session; use `models.list` (§10) when there is none yet. |
+| `set_thinking_level`, `cycle_thinking_level`, `get_available_thinking_levels` | direct | Levels are per-model; never hardcode the enum client-side (FR-M2). |
+| `set_steering_mode`, `set_follow_up_mode` | direct | |
+| `compact`, `set_auto_compaction`, `set_auto_retry` | direct | |
+| `get_session_stats` | mediated | `sessionFile` stripped. |
+| `fork` | direct | Moves the leaf inside the same session file; daemon re-emits `sessions.status`. |
+| `clone` | mediated | Creates a **new** session file, but pi 0.84.3's response carries only `{cancelled}` — no new path or id. The daemon cannot hand back the clone's `sessionId` from this call; instead it invalidates its listing cache, and the client must re-run `sessions.list` to find the clone. |
+| `set_session_name` | mediated | Prefer `sessions.rename`. Sent directly, the daemon still intercepts it to update its index. |
+| `export_html` | mediated | `outputPath` is a **server** path and is never forwarded raw: a client-supplied `outputPath` is rejected (`forbidden`), the daemon picks a path under its own temp dir and rewrites `data.path` into a download handle (FR-H6). The handle is an opaque `GET /download/<uuid>` — no file extension in the URL; the real filename travels only in the `Content-Disposition` header when the client fetches it. |
+| `bash`, `abort_bash` | gated | Client-initiated shell, outside the agent loop and outside the permission-gate extension. Off unless `features.bash`; then `forbidden`/`unsupported`. |
+| `new_session` | **blocked** | Swaps the session out from under the process registry. Use `sessions.create`. |
+| `switch_session` | **blocked** | Takes an arbitrary absolute path — bypasses the workspace allowlist and the one-process-per-file mutex (research/01 §9 #13). The daemon attaches sessions by spawning a process per file instead. |
+
+`isClientSendablePiCommand(type, features)` in `@pi-gui/shared` is the executable form of this table.
+
+---
+
+## 9. Error codes
+
+Returned as `result.error` or pushed as `error`.
+
+| Code | Meaning | Client action |
+|---|---|---|
+| `bad_request` | Envelope or payload failed validation. `details` carries the zod issue tree. | Bug — log it. |
+| `unauthorized` | Missing/invalid identity or bearer token, or traffic before `hello`. | Re-auth; do not retry blindly. |
+| `forbidden` | Allowed client, refused target: `cwd` outside the allowlist, a path escaping the session cwd, a server path in a client payload. | Show the reason; do not retry. |
+| `not_found` | Unknown `sessionId`, entry id, file, or an already-answered UI request. | Refresh `sessions.list` / drop the dialog. |
+| `conflict` | Session already owned by another pi process. | Offer `sessions.kill`. |
+| `not_attached` | Session-scoped frame for a session this connection has not attached. | `sessions.attach`, then retry. |
+| `blocked` | pi command a client may never send (see §8). | Bug — log it. |
+| `unsupported` | Feature disabled on this daemon, or an unknown message type. | Hide the affordance. |
+| `version_mismatch` | Protocol `v`, or pi version, outside the supported range. | Show an upgrade prompt; stop reconnecting. |
+| `pi_error` | pi answered `success: false`. `message` is pi's `error` string verbatim. | Surface it to the user. |
+| `pi_unavailable` | pi is starting, dead or crashed. | Show it; re-attach with backoff. |
+| `timeout` | The daemon gave up waiting for pi. | Retry once. |
+| `payload_too_large` | Prompt, image or file over the configured limit. | Show the limit. |
+| `internal` | Daemon bug. | Report. |
+
+---
+
+## 10. Message index
+
+**Client → daemon** — all carry `id`: `hello`, `sessions.list`, `sessions.create`, `sessions.attach`, `sessions.detach`, `sessions.kill`, `sessions.rename`, `sessions.delete`, `sessions.set_approvals`, `sessions.set_tools_profile`, `pi.command`, `pi.ui_response`, `files.search`, `files.read`, `files.list`, `git.status`, `git.diff`, `models.list`, `workspaces.browse`, `workspaces.mkdir`, `workspaces.clone`, `config.read`, `config.write`, `health`.
+
+**Daemon → client**: `hello.ok`, `result`, `pi.event`, `pi.response`, `pi.ui_request`, `pending_ui`, `sessions.status`, `sessions.changed`, `error`.
+
+### `workspaces.browse` — picking a cwd deeper than a root
+
+`workspaces.browse { path }` → `{ path, parent, entries: [{ name, path }], truncated, branch }`. Lists the immediate subdirectories of an absolute `path` (dotfiles and `node_modules` skipped, sorted, at most 500 with `truncated: true` past that). `path` must resolve inside a configured workspace root — the same check `sessions.create.cwd` gets — else `forbidden`; `parent` is the directory above, or `null` when stepping up would leave every root. `branch` is the directory's current git branch (`git rev-parse --abbrev-ref HEAD`, `"HEAD"` when detached), or `null` when it is not a git work tree — a missing `git` or a timeout also answer `null`; it is absent on daemons older than the field, which a client treats as "no branch to show". Needs no session. This is how the new-session sheet lets a cwd be chosen below `hello.ok.workspaces` without the client ever guessing at paths (FR-S2, FR-H6); the new-session page reuses the round-trip to validate the chosen folder and show the resolved path and branch before a session exists (issue #122).
+
+### `workspaces.mkdir` — a greenfield directory (FR-S2)
+
+`workspaces.mkdir { path }` → `{ path }`. Creates the directory at absolute `path`, one level only: the parent must already exist and be inside a configured workspace root (the same check `sessions.create.cwd` gets, applied to the parent's REAL path so a symlinked subdirectory cannot redirect the mkdir outside the allowlist), and the name may not be a dotname or `node_modules` — mirroring what `workspaces.browse` lists. `forbidden` outside the allowlist, `conflict` when the directory already exists, `bad_request` for a missing parent or a rejected name. Needs no session. This is the folder browser's "new folder" row: the created directory becomes the cwd a new session starts in, for greenfield projects (FR-H6).
+
+### `workspaces.clone` — a repository into the workspace (issue #82)
+
+`workspaces.clone { url, path, name? }` → `{ path }`. Runs a bounded `git clone` (2 minutes) of `url` into `<path>/<name>`: `path` must exist and resolve inside a configured workspace root (the same check `sessions.create.cwd` gets, applied to the REAL path so a symlinked directory cannot redirect the clone outside the allowlist), `name` is one `workspaces.browse` would list (defaulting to the repository's basename, `.git` stripped), and the target must not already exist — `conflict`, never overwritten. `forbidden` outside the allowlist, `bad_request` for a missing parent or a rejected name; a failed clone removes the partial directory and answers with git's stderr (`timeout` when the 2-minute bound trips). Needs no session. This is the folder browser's "clone repo" row: the cloned repository becomes the cwd a new session starts in (FR-H6).
+
+### `config.read` / `config.write` — the settings editor (FR-S3)
+
+`config.read { file, sessionId? }` → `{ file, label, exists, content, mtime, appliesTo }`; `config.write { file, sessionId?, content, ifMtime? }` → `{ file, mtime }`. `file` is one of a fixed set of keys — there is no free path form (FR-H6):
+
+| `file` | Location | `appliesTo` |
+|---|---|---|
+| `models` | `~/.pi/agent/models.json` | `next-model-list` — pi re-reads it on `get_available_models` |
+| `settings` | `~/.pi/agent/settings.json` | `new-sessions` |
+| `agents` | `~/.pi/agent/AGENTS.md` | `new-sessions` |
+| `project-agents` | `<session cwd>/AGENTS.md` | `new-sessions` |
+| `compaction` | `~/.pi/agent/pi-gui/compaction.json` | `new-sessions` |
+| `mcp` | `~/.pi/agent/mcp.json` | `new-sessions` — pi's MCP servers (issue #71) |
+| `approvals` | `~/.pi/agent/pi-gui/approvals.json` | `new-sessions` — the permission gate: `{ default?: bool, projects?: { <dir>: bool } }` (issue #77) |
+| `scope` | `~/.pi/agent/pi-gui/scope.json` | `new-sessions` — cwd-scope, same shape as `approvals` (issue #236) |
+| `approval-rules` | `~/.pi/agent/pi-gui/approval-rules.json` | `immediately` — the gate's "Always allow" list: `{ allow?: string[] }` (issue #77) |
+| `env` | `~/.config/pi-host/env` | `new-sessions` — re-read every time the daemon spawns a pi |
+
+The `~/.pi/agent` and env-file locations are the daemon's `paths.piAgentDir` / `paths.envFile`. `label` is the display form (`~/.pi/agent/models.json`), never the raw absolute path. A missing file is not an error: `exists: false, content: "", mtime: null`. `project-agents` is the one session-scoped key: `sessionId` must name a session this connection has attached (`not_attached` otherwise) and its cwd must still pass the workspace allowlist (`forbidden`).
+
+**Writes are whole-file replacements, validated before anything touches disk**, then written atomically (temp file + rename, `0600` for `env`, `0644` otherwise). `bad_request` when: `models` / `settings` / `compaction` / `mcp` / `approvals` / `approval-rules` is not a JSON object; `models` has no `providers` map (`{ providers: { <name>: { baseUrl?, api?, apiKey?, models?: [{ id, … }] } } }`, extra keys allowed); `compaction` is not `{ model: "provider/id", maxTokens?: positive int }`; `mcp` is not `{ mcpServers?: { <name>: { … } } }` (the per-server shape is pi's own and is kept loose — unknown fields round-trip); `approvals` is not `{ default?: bool, projects?: { <dir>: bool } }` (strict — unknown keys are refused); `scope` is not the same shape; `approval-rules` is not `{ allow?: string[] }`; an `env` line is not blank, a `#` comment, or `KEY=value` with `KEY` matching `[A-Z_][A-Z0-9_]*` (a leading `export ` is tolerated).
+
+**Optimistic concurrency.** Pass the `mtime` from the last `config.read` as `ifMtime` (`null` for "the file did not exist"). If the file's current mtime differs — including "exists now but you saw `null`" and "you saw an mtime but it is gone" — the write is refused with `conflict` and nothing is written; re-read and retry. Omit `ifMtime` to overwrite unconditionally.
+
+**`env` never leaks secrets.** On read every `KEY=value` line comes back as `KEY=<redacted>` (`REDACTED_VALUE` in `@pi-gui/shared`); comments and blank lines pass through. On write a line whose value is exactly `<redacted>` keeps the value currently stored for that `KEY`; a redacted value for a key that has no stored value is `bad_request` ("no stored value for KEY"). New pi processes get `{ ...process.env, ...envFile, ...config.pi.env }`, so a change reaches the next `sessions.create` without a daemon restart; running sessions keep the environment they started with.
+
+### `models.list` — the catalogue before a session exists
+
+```jsonc
+→ {"v":1,"seq":2,"id":"r2","type":"models.list"}
+← {"v":1,"seq":2,"type":"result","id":"r2","ok":true,
+   "data":{"models":[{"id":"qwen3.8-27b","name":"Qwen 3.8 27B","api":"openai-completions",
+                      "provider":"llm-birks-dev","reasoning":true,"input":["text"],
+                      "contextWindow":131072,"maxTokens":8192,
+                      "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}],
+           "cachedAt":"2026-08-27T12:00:00.000Z"}}
+```
+
+pi's `get_available_models` is **session-scoped**, so a client had no way to populate a model picker on the *new session* sheet — the one place a model most needs choosing (§11.5's `sessions.create.model`). `models.list` is the daemon-level answer:
+
+- **Not session-scoped.** The frame carries no `sessionId` and needs no `sessions.attach`.
+- **How the daemon answers.** It asks any running pi (the catalogue is per install, not per session); if none is running it spawns a short-lived `pi --mode rpc` with a throwaway `--session-dir`, asks, and stops it. That spawn is why a client should allow a longer timeout than usual for this one request.
+- **Cached for 5 minutes.** `cachedAt` is when the answer was actually obtained. `{ refresh: true }` bypasses the cache.
+- **`baseUrl` and `headers` are stripped** from every model, exactly as for the mediated `get_available_models` (FR-H6, research/01 §5.1).
+- **Degrading.** A daemon that cannot enumerate models answers `{ models: [] }` rather than failing; a client should fall back to a free-text `provider/id` field.
+
+### Not supported: removing one queued item
+
+There is **no `sessions.queue.remove`** for a single item. pi 0.84.4 added `clear_queue`, which removes the **entire** steering and follow-up queues and returns their text (`data: { steering: string[], followUp: string[] }`) — a client can re-insert it into the composer — but it is all-or-nothing; there is still no command that removes one queued item. The pi-gui web client uses `clear_queue` for its queue panel's "clear queue" action: it sends the command, restores the returned text to the composer (steering + follow-up joined by a blank line), and relies on pi's empty `queue_update` to clear the panel.
+
+FR-I2's "remove a queued item" is therefore **client-local**: the row disappears from the client's own rendering of `queue`, and the item is still in pi's queue and will still run. A client that offers the affordance must say so (pi-gui shows a toast), and must expect the next `queue_update` — which is authoritative — to bring the item back. Do not model this as a protocol gap the daemon could paper over: the daemon has no more power here than the client does.
+
+`files.search { sessionId, query, limit? }` → `{ matches: [{ path, score?, isDirectory? }] }`, `files.read { sessionId, path, maxBytes? }` → `{ path, content, size, truncated, encoding }`, and `files.list { sessionId, path?, maxEntries? }` → `{ entries: [{ name, path, isDirectory }] }`. All three take paths **relative to the session cwd**; absolute paths and `..` escapes are `forbidden` (FR-F2, FR-I5). All three also require an active `sessions.attach` on that `sessionId` — the daemon needs the attached session's cwd to resolve the path against; without it, `not_attached` (§9). `files.list` lists the immediate entries of one directory — directories first, then files, both sorted — capped (500 by default); a missing path or a path that is not a directory is `not_found`. It is the files browser's navigation primitive: `files.search` finds a file anywhere in the tree, `files.list` walks it.
+
+### `git.status` / `git.diff` — the Git panel (issue #28)
+
+`git.status { sessionId }` → `{ isRepo, branch, changes: [{ path, status, added, removed }] }`; `git.diff { sessionId, path }` → `{ path, diff }`. Both are **gated on `features.fileRead`** — `unsupported` when it is off, the same flag as `files.read` — and both need an active `sessions.attach` on the `sessionId` (`not_attached` otherwise). Paths are cwd-relative like the `files.*` methods.
+
+- **Read-only.** The daemon only ever runs `git status --porcelain`, `git diff --numstat HEAD` and `git rev-parse` (for `git.status`), or `git diff HEAD -- <path>` (for `git.diff`), inside the session cwd — never a write. Every invocation runs with `--no-optional-locks`, a 5 s timeout and an 8 MiB output cap; a missing `git`, a timeout or a non-zero exit resolves to empty output, whose safe reading is "no changes".
+- **`isRepo: false` is not an error.** A cwd that is not a git work tree answers `isRepo: false, branch: "", changes: []`. `branch` is `git rev-parse --abbrev-ref HEAD` — `"HEAD"` when detached.
+- **`changes`** has one row per changed path, sorted by path. `status` is a porcelain letter (`M`/`A`/`D`/`R`/`U`/`?`, with `??` reported as `?` — untracked); a rename (`R  old -> new`) is keyed by the destination path. `added` / `removed` come from `git diff --numstat HEAD` (staged + unstaged vs HEAD); a binary file (numstat `-`) counts as `0`.
+- **`diff`** is the unified diff of one file vs HEAD (staged + unstaged); `""` when the file has no changes vs HEAD.
+
+### `push.*` / `notifications.*` — Web Push (issue #36)
+
+Notifications for a session the user is not looking at (input required, turn settled) reach a **closed** app via Web Push. The daemon is the push origin: it holds the VAPID keypair (the public key is in `hello.ok`, above) and a per-user subscription store on the config volume; the client registers its browser subscriptions over the socket.
+
+- `push.subscribe { subscription }` → `{}` — register one of the user's subscriptions (`{ endpoint, keys: { p256dh, auth } }`, base64url keys). **Idempotent on `endpoint`**; the daemon never interprets the keys, it hands them to the push service verbatim.
+- `push.unsubscribe { subscription }` → `{}` — forget one (opt-out, or the browser dropped it). Unknown endpoints are a no-op.
+- `push.list` → `{ subscriptions: [...] }` — the authenticated user's registered subscriptions.
+- `notifications.set { notifyOnInput, notifyOnComplete }` → `{}` — the user's notification preferences, **server-side**: when a flag is false the daemon does not push that kind, on *any* of the user's devices. The client sends it on start-up and on every change, so a daemon restart does not re-enable a channel the user turned off.
+- `notifications.get` → `{ notifyOnInput, notifyOnComplete }` — the settings UI renders from the server, not from a local mirror.
+
+**Fan-out.** On every status transition to `needs_input` or `idle` (settled) the daemon pushes to all of the user's subscriptions, gated by the per-user settings above. The payload carries `kind` (`needs_input` / `settled`), `sessionId`, a `label` (the waiting dialog's title, or the session name) and, for `needs_input`, the dialog's `id` / `method` / `options` — enough for a notification action button to answer it. A **410** from the push service (the subscription is gone) prunes it from the store; other failures (including 429) are logged and the subscription stays. The settings default to **off** for a user the store does not know yet, so a daemon restart never re-enables a channel the client has not re-announced.
+
+The in-browser Web Notifications (FR-N1/N2) are a separate, client-side path; the two dedupe against each other (the page and the service worker share one fire window). `features.notifications` (the `ntfy` fan-out) is unrelated and still gates only that.
+
+### HTTP surface
+
+Alongside `/ws`, the daemon exposes a small HTTP surface on the same origin — useful for anything that isn't worth opening a socket for:
+
+| Endpoint | Auth | Notes |
+|---|---|---|
+| `GET /health` | none | Liveness, versions, session counts — the same shape as the WS `health` result |
+| `POST /api/auth/token` | none (the token *is* the credential) | One-time token paste; sets an httpOnly cookie so the PWA never has to hold the raw secret itself |
+| `POST /api/auth/password` | none (the password *is* the credential) | One-time password paste; sets an httpOnly *session* cookie backed by an in-memory store (`404` when no password is configured) |
+| `GET /api/auth/options` | none | `{ token, password, oidc, tailscale }` — which sign-in methods the daemon actually has; the PWA shows/hides them proactively |
+| `GET /api/auth/oidc/redirect` | none | OIDC (tsidp) sign-in start: creates `state` + PKCE + `nonce`, `302` to the IdP's `/oidc/authorize` (`404` when not configured) |
+| `GET /api/auth/oidc/callback` | none | OIDC callback (`?code&state`): exchanges the code, verifies the RS256 ID token, maps the login, sets the session cookie, `302 /` — failures `302 /?auth_error=<code>` |
+| `POST /api/auth/logout` | required | Ends the session (if any) and clears both auth cookies |
+| `GET /api/whoami` | required | `{ user, daemonVersion, piVersion, workspaces, features }` |
+| `GET /api/sessions` | required | Same data as `sessions.list`, for non-WS callers |
+| `GET /api/forward/authorize` | required | Port-forward sign-in hand-off: mints a single-use ticket bound to the login + port and `302`s to the forwarded host's `/__pi-gui/forward-auth` (the `portForward` config; the forwarded host then redeems it for its own cookie) |
+| `GET /download/:token` | required | Resolves a mediated `export_html` download handle (§8) |
+| `GET /api/sessions/:sessionId/file`, `/api/sessions/:sessionId/file/*` | required | The session file endpoint (FR-F2): the previewer's source. `?path=<rel>` or the path form `/file/<rel>` (so a sandboxed iframe's relative assets resolve against it); `Content-Type` by extension, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`; `403` for a path escape (including through symlinks), `404` for a missing file or a directory, `413` past the size cap, `400` for malformed percent-encoding |
+| `POST /api/sessions/:sessionId/artifact-data` | required | The interactive artifact's save (issue #172): `{ path, data }` writes the artifact's sibling data file — `path` must end in `.data.json` (the sibling of the `<name>.html` the page was served from), resolve inside the session cwd, be valid JSON, and be under 1 MiB. No directory creation, no deletes, no other paths: `403` for a path escape or a non-`.data.json` path, `404` for an unknown session or a missing parent directory, `400` for a malformed body or invalid JSON, `413` at 1 MiB or more. On success `{ ok: true }` |
+| `GET /api/agent/projects` | required | Folders a job can run in: each workspace root and its non-hidden direct sub-folders, as `{ name, cwd }` |
+| `POST /api/agent/jobs` | required | `{ project \| cwd, message, name?, readonly? }` → starts a normal session there (it shows in the sidebar), prompts it, returns the job. `project` matches a folder name case-insensitively; `readonly: true` uses the read-only tools profile. `404` unknown project, `403` cwd outside the workspaces |
+| `GET /api/agent/jobs/:id` | required | `{ id, name, cwd, working, needsInput, status, reply }` — `reply` is the latest assistant text; starts pi on the session if it was reaped. The id is pi's session id |
+| `POST /api/agent/jobs/:id/messages` | required | `{ message }` → a follow-up in the same session, queued behind the current turn if it is busy (`streamingBehavior: "followUp"`) |
+| `POST /api/agent/jobs/:id/abort` | required | Stop the current turn of a running job |
+| `GET /api/agent/overview` | required | Read-only status for non-interactive callers (issue #173): `{ sessions, projects, totals }`. `sessions` — one entry per session the hub knows (live + rail): `id`, `title` (name, else first message, else "untitled"), `project` (the workspace folder it lives in), `cwd`, `state` (`working` / `idle` / `waiting_approval` / `error` / `stopped`), `startedAt`, `lastActivityAt`, `pendingApprovals` (each blocking dialog: `tool` + a short `summary`), `lastAssistantText` (plain text, capped at 600 chars, from the stored transcript). `projects` — per job folder: `name`, `branch`, `dirtyFiles`, `ahead`/`behind` (`null` without an upstream), `lastCommit` `{ subject, author, at }`; local refs only, never a `git fetch`, ~10 s cache. `totals` — `{ working, waitingApproval, sessions }`. **Never creates or wakes a session, and sends nothing to a pi process that is not already running** |
+| `GET /api/agent/sessions/:id/brief` | required | One session's overview entry as `{ session }`; `404` unknown id. Same read-only guarantees as `/overview` |
+
+**The agent token.** Every session the daemon spawns (pi and Claude Code) gets `PI_GUI_AGENT_TOKEN` and `PI_GUI_URL` in its env, so an agent can start jobs itself (e.g. Claude Code starting Qwen reviewers that show up in the sidebar): `curl -H "Authorization: Bearer $PI_GUI_AGENT_TOKEN" "$PI_GUI_URL/api/agent/jobs" -d '{"project":"…","message":"…","name":"review: …"}'`. The token is random per daemon start and held only in memory. It is accepted **only on `/api/agent/*` and only from loopback** (anywhere else it is an unknown bearer: `401`). Jobs it starts are **always read-only** (`read grep find ls` — no bash, so a job cannot use the token in turn); at most **4** of them may be working (streaming or waiting on input) at once (`429 too_many_jobs`); it may only message or abort the jobs it started (`403` otherwise), but may read any job and the overview. Jobs run on pi's default model. `pi.agentToken: false` (`PI_HOST_PI_AGENT_TOKEN=false`) turns it off.
+
+"Required" routes accept the same proofs as the WS upgrade (§2): a trusted Tailscale identity header, the bearer token / cookie, or a session cookie from a password or OIDC login — one `authenticate()` call guards both transports.
+
+---
+
+## 11. Example sequences
+
+### 11.1 Connect, list, attach, prompt, stream
+
+```jsonc
+→ {"v":1,"seq":1,"id":"r1","type":"hello","clientVersion":"0.0.1","capabilities":{"protocolVersions":[1]}}
+← {"v":1,"seq":1,"id":"r1","type":"hello.ok","daemonVersion":"0.0.1","piVersion":"0.84.3", …}
+
+→ {"v":1,"seq":2,"id":"r2","type":"sessions.list"}
+← {"v":1,"seq":2,"type":"result","id":"r2","ok":true,
+   "data":{"sessions":[{"id":"01a01d7b-…","cwd":"/home/user/Dev","name":"protocol work",
+                        "created":"2026-08-20T04:43:47.865Z","modified":"2026-08-27T11:02:00.000Z",
+                        "messageCount":12,"firstMessage":"write the protocol",
+                        "running":false,"status":"idle","approvals":"on"}]}}
+
+→ {"v":1,"seq":3,"id":"r3","type":"sessions.attach","sessionId":"01a01d7b-…"}
+← {"v":1,"seq":3,"type":"result","id":"r3","ok":true,
+   "data":{"sessionId":"01a01d7b-…","entries":[…],"leafId":"def456","state":{…},
+           "pendingUi":[],"queue":{"steering":[],"followUp":[]},
+           "status":"idle","replacedHistory":false}}
+← {"v":1,"seq":4,"type":"sessions.status","sessionId":"01a01d7b-…","status":"idle","running":true}
+
+→ {"v":1,"seq":4,"id":"r4","type":"pi.command","sessionId":"01a01d7b-…",
+   "command":{"id":"pi-1","type":"prompt","message":"summarise the protocol"}}
+← {"v":1,"seq":5,"type":"result","id":"r4","ok":true,
+   "data":{"response":{"id":"pi-1","type":"response","command":"prompt","success":true}}}
+
+← {"v":1,"seq":6,"type":"sessions.status","sessionId":"01a01d7b-…","status":"streaming","running":true}
+← {"v":1,"seq":7,"type":"pi.event","sessionId":"01a01d7b-…","event":{"type":"agent_start"}}
+← {"v":1,"seq":8,"type":"pi.event","sessionId":"01a01d7b-…",
+   "event":{"type":"message_update","usage":{…},
+            "assistantMessageEvent":{"type":"text_start","contentIndex":0}}}
+← {"v":1,"seq":9,"type":"pi.event","sessionId":"01a01d7b-…","coalesced":11,
+   "event":{"type":"message_update","usage":{…},
+            "assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"The protocol wraps pi's own RPC"}}}
+← … message_end (authoritative) … turn_end … agent_end …
+← {"v":1,"seq":40,"type":"pi.event","sessionId":"01a01d7b-…","event":{"type":"agent_settled"}}
+← {"v":1,"seq":41,"type":"pi.event","sessionId":"01a01d7b-…","synthesized":true,
+   "event":{"type":"entry_appended","entry":{"type":"message","id":"ghi789","parentId":"def456", …}}}
+← {"v":1,"seq":42,"type":"pi.event","sessionId":"01a01d7b-…","synthesized":true,
+   "event":{"type":"entry_appended","entry":{"type":"message","id":"jkl012","parentId":"ghi789", …}}}
+← {"v":1,"seq":43,"type":"sessions.status","sessionId":"01a01d7b-…","status":"idle","running":true}
+```
+
+The two `synthesized` frames are the daemon's, not pi's (§4). They are what moves the client's `lastEntryId` to `jkl012`, so the reconnect in §11.2 can ask for a delta instead of the whole session.
+
+`success: true` on `prompt` means *accepted*, not *completed*. Failures after acceptance arrive as events, never as a second `result` for `r4`.
+
+**`contextUsage.percent` is 0–100, not 0–1.** `get_session_stats` answers `contextUsage: { tokens, maxTokens, percent }`, where `percent` is already scaled for display: `12.5` means 12.5 % of the context window, and a client that multiplies by 100 will render `1250 %`. All three fields are nullable — pi reports `null` when the active model has no known context window — so a gauge must handle "unknown" rather than defaulting to zero.
+
+### 11.2 Reconnect after a phone drops to cellular
+
+```jsonc
+→ {"v":1,"seq":1,"id":"r1","type":"hello", …}
+← {"v":1,"seq":1,"id":"r1","type":"hello.ok", …}
+
+→ {"v":1,"seq":2,"id":"r2","type":"sessions.attach","sessionId":"01a01d7b-…","since":"def456"}
+← {"v":1,"seq":2,"type":"result","id":"r2","ok":true,
+   "data":{"entries":[{"type":"message","id":"ghi789","parentId":"def456", …},
+                      {"type":"message","id":"jkl012","parentId":"ghi789", …}],
+           "leafId":"jkl012","state":{"isStreaming":true, …},
+           "pendingUi":[],"queue":{"steering":[],"followUp":["and then run the tests"]},
+           "status":"streaming","replacedHistory":false}}
+← {"v":1,"seq":3,"type":"pi.event", …}   // live deltas resume
+```
+
+Cursor unusable (buffer aged out, or the client was away for days):
+
+```jsonc
+← {"v":1,"seq":2,"type":"result","id":"r2","ok":true,
+   "data":{"entries":[ /* full history */ ],"leafId":"zzz999",
+           "replacedHistory":true, …}}
+```
+→ the client **drops its transcript** and rebuilds.
+
+### 11.3 Approval prompt, two clients, first answer wins
+
+```jsonc
+← {"v":1,"seq":21,"type":"pi.ui_request","sessionId":"s1",
+   "request":{"type":"extension_ui_request","id":"uuid-1","method":"select",
+              "title":"Allow dangerous command?","options":["Allow","Block"],"timeout":10000}}
+← {"v":1,"seq":22,"type":"pending_ui","sessionId":"s1",
+   "pending":[{"type":"extension_ui_request","id":"uuid-1","method":"select", …}],
+   "changedId":"uuid-1","reason":"added"}
+← {"v":1,"seq":23,"type":"sessions.status","sessionId":"s1","status":"needs_input","running":true}
+
+// laptop answers
+→ {"v":1,"seq":9,"id":"r9","type":"pi.ui_response","sessionId":"s1",
+   "response":{"type":"extension_ui_response","id":"uuid-1","value":"Allow"}}
+← {"v":1,"seq":24,"type":"result","id":"r9","ok":true,"data":{"accepted":true}}
+← {"v":1,"seq":25,"type":"pending_ui","sessionId":"s1","pending":[],
+   "changedId":"uuid-1","reason":"answered"}
+
+// phone answered a moment later
+← {"v":1,"seq":26,"type":"result","id":"r7","ok":false,
+   "error":{"code":"not_found","message":"uuid-1 was already answered"}}
+```
+
+Fire-and-forget requests take the same path and never appear in `pending_ui`:
+
+```jsonc
+← {"v":1,"seq":27,"type":"pi.ui_request","sessionId":"s1",
+   "request":{"type":"extension_ui_request","id":"uuid-5","method":"notify",
+              "message":"Command blocked by user","notifyType":"warning"}}
+```
+
+### 11.4 Blocked and gated commands
+
+```jsonc
+→ {"v":1,"seq":5,"id":"r5","type":"pi.command","sessionId":"s1",
+   "command":{"type":"switch_session","sessionPath":"/home/user/.pi/agent/sessions/…jsonl"}}
+← {"v":1,"seq":30,"type":"result","id":"r5","ok":false,
+   "error":{"code":"blocked","message":"switch_session is daemon-mediated; use sessions.attach"}}
+
+→ {"v":1,"seq":6,"id":"r6","type":"pi.command","sessionId":"s1",
+   "command":{"type":"bash","command":"rm -rf /"}}
+← {"v":1,"seq":31,"type":"result","id":"r6","ok":false,
+   "error":{"code":"unsupported","message":"client bash is disabled (features.bash=false)"}}
+
+→ {"v":1,"seq":7,"id":"r7","type":"pi.command","sessionId":"s1",
+   "command":{"type":"export_html","outputPath":"/etc/passwd.html"}}
+← {"v":1,"seq":32,"type":"result","id":"r7","ok":false,
+   "error":{"code":"forbidden","message":"export_html outputPath is chosen by the daemon"}}
+
+→ {"v":1,"seq":8,"id":"r8","type":"pi.command","sessionId":"s1","command":{"type":"export_html"}}
+← {"v":1,"seq":33,"type":"result","id":"r8","ok":true,
+   "data":{"response":{"type":"response","command":"export_html","success":true,
+                       "data":{"path":"/download/8f2c…html"}}}}
+```
+
+### 11.5 Create a session, steer it, kill it
+
+```jsonc
+// The picker is populated first — there is no session to ask yet (§10).
+→ {"v":1,"seq":1,"id":"r1","type":"models.list"}
+← {"v":1,"seq":9,"type":"result","id":"r1","ok":true,"data":{"models":[ … ],"cachedAt":"…"}}
+
+→ {"v":1,"seq":2,"id":"r2","type":"sessions.create",
+   "cwd":"/home/user/Dev/pi-gui-claude","name":"protocol","toolsProfile":"readonly",
+   "model":{"provider":"local","modelId":"muse-glimmer-30b"},"thinkingLevel":"high"}}
+← {"v":1,"seq":10,"type":"result","id":"r2","ok":true,
+   "data":{"session":{"id":"7c1f…","cwd":"/home/user/Dev/pi-gui-claude","name":"protocol",
+                      "created":"2026-08-27T11:55:00.000Z","modified":"2026-08-27T11:55:00.000Z",
+                      "messageCount":0,"firstMessage":"","running":true,"status":"idle"}}}
+
+→ {"v":1,"seq":3,"id":"r3","type":"pi.command","sessionId":"7c1f…",
+   "command":{"type":"prompt","message":"read the docs","streamingBehavior":"steer"}}
+← {"v":1,"seq":11,"type":"result","id":"r3","ok":true,"data":{"response":{ … "success":true}}}
+← {"v":1,"seq":12,"type":"pi.event","sessionId":"7c1f…",
+   "event":{"type":"queue_update","steering":["read the docs"],"followUp":[]}}
+
+→ {"v":1,"seq":4,"id":"r4","type":"sessions.kill","sessionId":"7c1f…"}
+← {"v":1,"seq":13,"type":"result","id":"r4","ok":true,"data":{"sessionId":"7c1f…","killed":true}}
+← {"v":1,"seq":14,"type":"sessions.status","sessionId":"7c1f…","status":"idle","running":false}
+```
+
+### 11.6 `@path` mention: file search then read
+
+```jsonc
+→ {"v":1,"seq":6,"id":"r6","type":"files.search","sessionId":"s1","query":"proto","limit":5}
+← {"v":1,"seq":20,"type":"result","id":"r6","ok":true,
+   "data":{"matches":[{"path":"docs/PROTOCOL.md","score":0.98},
+                      {"path":"shared/src/protocol.test.ts","score":0.71}]}}
+
+→ {"v":1,"seq":7,"id":"r7","type":"files.read","sessionId":"s1","path":"docs/PROTOCOL.md"}
+← {"v":1,"seq":21,"type":"result","id":"r7","ok":true,
+   "data":{"path":"docs/PROTOCOL.md","content":"# pi-gui wire protocol…",
+           "size":18422,"truncated":false,"encoding":"utf8"}}
+
+→ {"v":1,"seq":8,"id":"r8","type":"files.read","sessionId":"s1","path":"../../.ssh/id_ed25519"}
+← {"v":1,"seq":22,"type":"result","id":"r8","ok":false,
+   "error":{"code":"forbidden","message":"path escapes the session cwd"}}
+```
+
+### 11.7 pi dies mid-run
+
+```jsonc
+← {"v":1,"seq":50,"type":"error","sessionId":"s1","fatal":true,
+   "error":{"code":"pi_unavailable","message":"pi exited with code 1"}}
+← {"v":1,"seq":51,"type":"sessions.status","sessionId":"s1","status":"error","running":false,
+   "detail":"pi exited with code 1"}
+```
+The client keeps its transcript, marks the session errored, and re-attaches (`since: lastEntryId`) when the user retries — the session file is intact.
+
+---
+
+## 12. Decisions worth remembering
+
+| # | Decision | Reason |
+|---|---|---|
+| P1 | Sessions are addressed by pi's session UUID, never by path | pi has no session listing and `switch_session` takes arbitrary paths; the daemon owns the id→path map and the allowlist |
+| P2 | pi's RPC vocabulary is wrapped, not re-modelled | One event model end to end; pi's docs stay usable as client documentation |
+| P3 | `result` per request `id`, pushes for everything else | Multi-client sessions need pushes to be independent of who asked |
+| P4 | Coalescing changes the frame count, never the frame shape | 152 thinking deltas for a two-token answer is unshippable on cellular; a shape change would be |
+| P5 | Pending UI mirrored in the daemon, first answer wins | pi blocks on the dialog; a dropped phone must not deadlock the agent |
+| P6 | `needs_input` outranks `streaming` | The agent is blocked, not working — the badge must say so |
+| P7 | Server paths never round-trip | `sessionFile`, `fullOutputPath` and `export_html` paths are the daemon's, not the client's |
+
+### Clarifications (2026-08-27)
+
+Found while implementing the daemon (`server/src/ws/*.ts`, `server/src/http/*.ts`); folded into the sections above, logged here for the same reason as P1–P7.
+
+| # | Decision | Reason |
+|---|---|---|
+| C1 | pi's `success:false` still comes back as `result{ok:true}`; `pi_error` is reserved for commands the daemon itself issues | The round trip to pi succeeded — pi just said no. That's a client-visible pi response, not a daemon error |
+| C2 | Wire status precedence (`needs_input > streaming > error > idle`) is re-derived by the hub, never read off pi core's buffer status directly | pi core's own `EventBuffer.status` ranks `error` first, which would misreport a session mid-retry as `error` |
+| C3 | `clone` invalidates the listing cache instead of returning a new `sessionId` | pi 0.84.3's `clone` response carries only `{cancelled}` — there is no new id to hand back |
+| C4 | The causing pi event is always delivered before the `sessions.status` push it triggers | The status push is deferred by one microtask so causal order survives on the wire |
+| C5 | `extension_ui_request` is delivered only as `pi.ui_request`, never also as `pi.event` | One event, one wire representation — no duplicate dialog on two channels |
+| C6 | Dialog `timeout` is enforced by the daemon's own sweep at pi's `timeout` + 500 ms | pi resolves its own timeout silently and never tells the daemon; without a sweep, a resolved dialog would stay `needs_input` forever |
+| C7 | `files.*` require an attach (`not_attached`); `sessions.detach` is idempotent; `sessions.kill` on a stopped session returns `killed:false`; a schema-invalid frame degrades to `result{ok:false}` when its `id` is salvageable, else a bare `error` | Predictable, non-fatal failure modes for a multi-client daemon |
+| C8 | Download handles are extension-less `GET /download/<uuid>`; WS close codes are fixed (4400/4401/4403/4426/4500, 1012, 1009) | The filename lives in `Content-Disposition`, not the URL; close codes are a stable client-facing contract |
+| C9 | `sessions.create.model` is applied as a `set_model` immediately after spawn | No pi spawn or resume flag carries a starting model |
+| C10 | A small HTTP surface (`/health`, `/api/auth/token`, `/api/auth/password`, `/api/auth/options`, `/api/auth/oidc/redirect`, `/api/auth/oidc/callback`, `/api/whoami`, `/api/sessions`, `/download/:token`) sits alongside `/ws` on the same origin | Non-WS callers need a way in without opening a socket |
+| C11 | Identity headers are trusted only when the TCP peer is loopback | Confirms the header could only have come from the local `tailscale serve` proxy, never a client |
+
+### Clarifications (2026-08-27, from the web client's end-to-end run)
+
+Found by driving the real daemon from the real PWA against a real model — every one of these is something the docs implied but the wire did not do.
+
+| # | Decision | Reason |
+|---|---|---|
+| C12 | The daemon synthesizes `entry_appended` after `agent_settled` / `compaction_end` / `session_info_changed`, flagged `synthesized: true` | pi 0.84.3 emits none during a turn, so `lastEntryId` never advanced and every reconnect was a full-history rebuild |
+| C13 | Entry ids already sent by any route are remembered per session; `attach { since }` seeds that set and the cursor from its own reply | Replay and synthesis run against the same session and must not double up |
+| C14 | `sessions.list` overlays a **running** session's live name and first user message over the on-disk index | `SessionManager` parses the JSONL and pi buffers its writes, so a just-named session listed as "untitled" while `get_state` already knew the name |
+| C15 | `command.id` is namespaced as `<connectionId>:<clientCommandId>` on the pi wire, and `pi.response` pushes carry `origin.connectionId` | Client-chosen ids collide across connections; without either half the fan-out is uncorrelatable |
+| C16 | `models.list` is daemon-level, cached 5 minutes, answered by a running pi or a short-lived spawn | `get_available_models` needs a session, and the one place a model must be chosen is *before* the first one exists |
+| C17 | `editor` dialogs carry no `timeout` and are never swept; `contextUsage.percent` is 0–100; `AttachSnapshot.status` outranks `state.isStreaming` | Three details a client gets silently wrong: a discarded draft, a `1250 %` gauge, and a badge that says "streaming" while the agent is blocked |
+| C18 | `sessions.queue.remove` does not exist and is deferred to pi | pi's `clear_queue` (0.84.4) clears the whole queue, not one item; "remove queued item" is client-local rendering, and the next `queue_update` overrules it |
+| C19 | The daemon spawns pi with `--no-extensions` (default); since pi 0.89.0 this also disables pi's built-in extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`, llama.cpp). The built-ins are re-enabled explicitly via `pi.builtins` (default `["mcp"]`), emitted as `-e builtin:<name>`, which pi honours even under `--no-extensions`. GUI sessions also load `<agentDir>/extensions/subagent/index.ts` when present (`pi.subagent`, default true), which is what makes subagent cards/tabs appear; a bash `pi -p` spawn renders as an ordinary bash card (issue #75), and a long-silent running bash card carries a "possibly a spawned agent" hint | GUI sessions load MCP by default and user-extension discovery stays off; `pi.builtins: []` turns the built-ins off, `["mcp","codemode"]` etc. adds more (issue #71) |

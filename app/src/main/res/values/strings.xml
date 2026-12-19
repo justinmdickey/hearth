@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_runs">Runs</string>
+    <string name="channel_done">Finished</string>
+    <string name="service_label">Run in progress</string>
+</resources>

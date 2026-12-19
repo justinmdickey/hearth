@@ -1,0 +1,221 @@
+package dev.dickey.hearth.net
+
+import dev.dickey.hearth.model.HelloInfo
+import dev.dickey.hearth.model.ServerConfig
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+
+/** A frame from the daemon. `raw` is the whole envelope. */
+data class Frame(val type: String, val id: String?, val sessionId: String?, val raw: JsonObject)
+
+sealed interface LinkState {
+    data object Idle : LinkState
+    data object Connecting : LinkState
+    data object Connected : LinkState
+    data class Reconnecting(val attempt: Int) : LinkState
+    /** 401/403: the token is wrong. We stop retrying. */
+    data object Refused : LinkState
+    /** The server speaks another protocol version, or is not a Hearth server. */
+    data class Incompatible(val reason: String) : LinkState
+}
+
+class ProtocolException(val code: String, message: String) : Exception(message)
+class LinkClosedException : Exception("The connection closed")
+
+/**
+ * One WebSocket to pi-host with automatic reconnect. It owns the envelope (v, seq, id) and request/result matching.
+ * It knows nothing about sessions: see [dev.dickey.hearth.data.SessionsRepository].
+ */
+class PiHostClient(
+    private val http: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val backoff: Backoff = Backoff(),
+    private val clientVersion: String = "1.2.0",
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
+) {
+    private val _state = MutableStateFlow<LinkState>(LinkState.Idle)
+    val state: StateFlow<LinkState> = _state.asStateFlow()
+    private val _hello = MutableStateFlow<HelloInfo?>(null)
+    val hello: StateFlow<HelloInfo?> = _hello.asStateFlow()
+
+    private val _frames = MutableSharedFlow<Frame>(extraBufferCapacity = 1024, onBufferOverflow = BufferOverflow.SUSPEND)
+    /** Pushes (pi.event, sessions.status, sessions.changed, …). Results are consumed by [request]. */
+    val frames: SharedFlow<Frame> = _frames.asSharedFlow()
+    /** Emits once per successful (re)connection, after hello. Session code re-attaches on it. */
+    private val _connected = MutableSharedFlow<Int>(extraBufferCapacity = 16)
+    val connected: SharedFlow<Int> = _connected.asSharedFlow()
+
+    @Volatile var lastError: Throwable? = null
+        private set
+    private var config: ServerConfig? = null
+    private var job: Job? = null
+    @Volatile private var socket: WebSocket? = null
+    private val pending = ConcurrentHashMap<String, CompletableDeferred<Frame>>()
+    private val ids = AtomicInteger()
+    private val seq = AtomicInteger()
+    private var generation = 0
+
+    /** Start (or restart with new settings) and keep the link up until [disconnect]. */
+    fun connect(config: ServerConfig) {
+        if (job?.isActive == true && this.config == config) return
+        disconnect()
+        this.config = config
+        backoff.reset()
+        val gen = ++generation
+        job = scope.launch { loop(config, gen) }
+    }
+
+    fun disconnect() {
+        generation++
+        job?.cancel(); job = null
+        socket?.close(1000, "bye"); socket = null
+        failPending(LinkClosedException())
+        _state.value = LinkState.Idle
+        _hello.value = null
+    }
+
+    val isConnected get() = _state.value == LinkState.Connected
+
+    private suspend fun loop(config: ServerConfig, gen: Int) {
+        var connectedCount = 0
+        while (gen == generation) {
+            _state.value = if (backoff.attempts == 0) LinkState.Connecting else LinkState.Reconnecting(backoff.attempts)
+            val end = runOnce(config, gen) { connectedCount++; _connected.tryEmit(connectedCount) }
+            if (gen != generation) return
+            when (end) {
+                is End.Fatal -> { _state.value = end.state; return }
+                is End.Retry -> { _state.value = LinkState.Reconnecting(backoff.attempts.coerceAtLeast(1)); sleep(backoff.next()) }
+            }
+        }
+    }
+
+    private sealed interface End {
+        data class Fatal(val state: LinkState) : End
+        data object Retry : End
+    }
+
+    private suspend fun runOnce(config: ServerConfig, gen: Int, onReady: () -> Unit): End = suspendCancellableCoroutine { cont ->
+        seq.set(0)
+        val request = Request.Builder().url(ServerUrl.wsUrl(config.address)).header("Authorization", "Bearer ${config.token}").build()
+        var opened = false
+        val ws = http.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened = true
+                send(webSocket, "hello-id", "hello") {
+                    put("clientVersion", clientVersion)
+                    put("capabilities", buildJsonObject {
+                        put("protocolVersions", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(1)) })
+                        put("reducedData", false)
+                        put("wantsThinkingDeltas", false)
+                    })
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val o = parseObject(text) ?: return
+                val type = o.str("type") ?: return
+                val frame = Frame(type, o.str("id"), o.str("sessionId"), o)
+                when (type) {
+                    "hello.ok" -> {
+                        _hello.value = HelloInfo(
+                            daemonVersion = o.str("daemonVersion").orEmpty(),
+                            durableSessions = o.obj("features")?.bool("durableSessions") == true,
+                            images = o.obj("features")?.bool("images") != false,
+                            workspaces = o.arr("workspaces")?.mapNotNull { (it as? JsonPrimitive)?.content } ?: emptyList(),
+                            assistantDir = o.str("assistantDir"),
+                        )
+                        backoff.reset()
+                        _state.value = LinkState.Connected
+                        onReady()
+                    }
+                    "result" -> frame.id?.let { pending.remove(it)?.complete(frame) }
+                    else -> if (gen == generation) _frames.tryEmit(frame)
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                failPending(LinkClosedException())
+                if (cont.isActive) cont.resume(endFor(code, reason))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                failPending(LinkClosedException())
+                lastError = t
+                val http = response?.code
+                val end = when {
+                    http == 401 || http == 403 -> End.Fatal(LinkState.Refused)
+                    http != null && http != 101 && !opened && http in 400..499 -> End.Fatal(LinkState.Incompatible("That address isn't a Hearth server."))
+                    else -> End.Retry
+                }
+                if (cont.isActive) cont.resume(end)
+            }
+        })
+        socket = ws
+        cont.invokeOnCancellation { ws.cancel() }
+    }
+
+    private fun endFor(code: Int, reason: String): End = when (code) {
+        4401, 4403 -> End.Fatal(LinkState.Refused)
+        4426 -> End.Fatal(LinkState.Incompatible("This server needs a newer Hearth."))
+        else -> End.Retry
+    }
+
+    private fun failPending(e: Throwable) {
+        val all = pending.values.toList(); pending.clear()
+        all.forEach { it.completeExceptionally(e) }
+    }
+
+    private fun send(ws: WebSocket, id: String, type: String, sessionId: String? = null, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): Boolean {
+        val body = buildJsonObject {
+            put("v", 1); put("seq", seq.incrementAndGet()); put("id", id); put("type", type)
+            if (sessionId != null) put("sessionId", sessionId)
+            build()
+        }
+        return ws.send(body.toString())
+    }
+
+    /** Send a request and wait for its `result`. Throws [ProtocolException] for `ok:false`, [LinkClosedException] when the link drops. */
+    suspend fun request(type: String, sessionId: String? = null, timeoutMs: Long = 20_000, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject {
+        val ws = socket ?: throw LinkClosedException()
+        if (_state.value != LinkState.Connected) throw LinkClosedException()
+        val id = "r${ids.incrementAndGet()}"
+        val d = CompletableDeferred<Frame>()
+        pending[id] = d
+        if (!send(ws, id, type, sessionId, build)) { pending.remove(id); throw LinkClosedException() }
+        val frame = try { withTimeout(timeoutMs) { d.await() } } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            pending.remove(id); throw ProtocolException("timeout", "The server didn't answer")
+        }
+        val o = frame.raw
+        if (o.bool("ok") != true) {
+            val err = o.obj("error")
+            throw ProtocolException(err?.str("code") ?: "internal", err?.str("message") ?: "Request failed")
+        }
+        return o.obj("data") ?: JsonObject(emptyMap())
+    }
+}

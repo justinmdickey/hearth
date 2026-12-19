@@ -1,0 +1,299 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Activity-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — Activity: opens from the working dot or a step; the whole run as a tree, subagents as lanes",
+      "w": 390,
+      "x": 0,
+      "y": 2300
+    },
+    "Activity-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — Activity · light",
+      "w": 390,
+      "x": 0,
+      "y": 3264
+    },
+    "ActivityStep-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — A step: what went in, what came out, time and tokens",
+      "w": 390,
+      "x": 470,
+      "y": 2300
+    },
+    "ActivityStep-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — Activity step · light",
+      "w": 390,
+      "x": 470,
+      "y": 3264
+    },
+    "ActivitySub-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — A subagent: its brief and its own steps; back returns to the tree",
+      "w": 390,
+      "x": 940,
+      "y": 2300
+    },
+    "ActivitySub-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "v2 · later — Activity subagent · light",
+      "w": 390,
+      "x": 940,
+      "y": 3264
+    },
+    "Attach-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Attach: plus opens three choices, each the system picker",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "Attach-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Attach · light",
+      "w": 390,
+      "x": 1880,
+      "y": 964
+    },
+    "Automations-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Automations: results arrive in the conversation",
+      "w": 390,
+      "x": 3760,
+      "y": 0
+    },
+    "Automations-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Automations · light",
+      "w": 390,
+      "x": 3760,
+      "y": 964
+    },
+    "Brain-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Brain: everything it knows and does, one tap from the chat",
+      "w": 390,
+      "x": 2820,
+      "y": 0
+    },
+    "Brain-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Brain · light",
+      "w": 390,
+      "x": 2820,
+      "y": 964
+    },
+    "Endpoint-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Endpoint: address, model, voice, key; local unless changed",
+      "w": 390,
+      "x": 4700,
+      "y": 0
+    },
+    "Endpoint-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Endpoint · light",
+      "w": 390,
+      "x": 4700,
+      "y": 964
+    },
+    "Main-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Chat · light",
+      "w": 390,
+      "x": 0,
+      "y": 964
+    },
+    "Main.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Chat: the app opens here, one conversation that keeps going; live chat sits beside Send",
+      "w": 390,
+      "x": 0,
+      "y": 0
+    },
+    "Memory-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Memory: one fact per line; tap to edit, swipe to forget",
+      "w": 390,
+      "x": 3290,
+      "y": 0
+    },
+    "Memory-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Memory · light",
+      "w": 390,
+      "x": 3290,
+      "y": 964
+    },
+    "Name.dc.html": {
+      "h": 420,
+      "radius": 28,
+      "title": "Name: Hearth",
+      "w": 390,
+      "x": 5170,
+      "y": 0
+    },
+    "Run-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Long run: reopened after 14 minutes, steps caught up, still working",
+      "w": 390,
+      "x": 1410,
+      "y": 0
+    },
+    "Run-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Long run · light",
+      "w": 390,
+      "x": 1410,
+      "y": 964
+    },
+    "Settings-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Settings: every part of the brain is an endpoint you can swap",
+      "w": 390,
+      "x": 4230,
+      "y": 0
+    },
+    "Settings-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Settings · light",
+      "w": 390,
+      "x": 4230,
+      "y": 964
+    },
+    "Slash-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Slash: typing / offers /new and /compact (/clear is the same as /new)",
+      "w": 390,
+      "x": 940,
+      "y": 0
+    },
+    "Slash-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Slash · light",
+      "w": 390,
+      "x": 940,
+      "y": 964
+    },
+    "Stream-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "In the stream: a compact marker, a /new line, and a morning automation, each one quiet line",
+      "w": 390,
+      "x": 470,
+      "y": 0
+    },
+    "Stream-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Stream · light",
+      "w": 390,
+      "x": 470,
+      "y": 964
+    },
+    "Voice-dark.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Live chat: hands-free, captions on, talk over it to interrupt",
+      "w": 390,
+      "x": 2350,
+      "y": 0
+    },
+    "Voice-light.dc.html": {
+      "h": 844,
+      "radius": 28,
+      "title": "Live chat · light",
+      "w": 390,
+      "x": 2350,
+      "y": 964
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-18T19:51:58Z",
+    "v": 1
+  },
+  "designSystems": [
+    {
+      "artifact": "https://claude.ai/artifact/WnB2DCZKssA3m9XPHLq1YD",
+      "copiedAt": "2026-12-18T19:51:58Z",
+      "namespace": "design",
+      "title": "Design System",
+      "version": null
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  },
+  "noteOrder": [
+    "v2"
+  ],
+  "notes": {
+    "v2": {
+      "x": 0,
+      "y": 2040,
+      "text": "v2 · later: Activity",
+      "kind": "title1",
+      "maxW": 1330
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Stream-dark.dc.html",
+    "Slash-dark.dc.html",
+    "Run-dark.dc.html",
+    "Attach-dark.dc.html",
+    "Voice-dark.dc.html",
+    "Brain-dark.dc.html",
+    "Memory-dark.dc.html",
+    "Automations-dark.dc.html",
+    "Settings-dark.dc.html",
+    "Endpoint-dark.dc.html",
+    "Main-light.dc.html",
+    "Stream-light.dc.html",
+    "Slash-light.dc.html",
+    "Run-light.dc.html",
+    "Attach-light.dc.html",
+    "Voice-light.dc.html",
+    "Brain-light.dc.html",
+    "Memory-light.dc.html",
+    "Automations-light.dc.html",
+    "Settings-light.dc.html",
+    "Endpoint-light.dc.html",
+    "Activity-dark.dc.html",
+    "ActivityStep-dark.dc.html",
+    "ActivitySub-dark.dc.html",
+    "Activity-light.dc.html",
+    "ActivityStep-light.dc.html",
+    "ActivitySub-light.dc.html",
+    "Name.dc.html"
+  ],
+  "pages": [],
+  "title": "Assistant app design"
+}

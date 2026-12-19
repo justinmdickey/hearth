@@ -1,0 +1,147 @@
+package dev.dickey.hearth.data
+
+import dev.dickey.hearth.model.HelloInfo
+import dev.dickey.hearth.model.SessionInfo
+import dev.dickey.hearth.net.Frame
+import dev.dickey.hearth.net.HJson
+import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.str
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
+
+/** A run changed state: drives finish notifications. */
+data class RunChange(val sessionId: String, val status: String)
+
+/** Always asked for explicitly, never left to the server default. */
+const val THINKING = "high"
+
+/** Where the conversation starts: the assistant home when the server names one, else the first workspace. */
+object NewSessionPolicy {
+    fun fields(h: HelloInfo?): Map<String, String> = buildMap {
+        val cwd = h?.assistantDir ?: h?.workspaces?.firstOrNull()
+        if (cwd != null) put("cwd", cwd)
+        if (h?.durableSessions == true) put("engine", "durable")
+        put("thinkingLevel", THINKING)
+    }
+}
+
+/** Where the app stands on finding its one conversation. */
+sealed interface Resolve { data object Loading : Resolve; data object Ready : Resolve; data object Failed : Resolve }
+
+/**
+ * Hearth is one persistent conversation. This keeps its id (the server is the source of truth, the id is remembered here),
+ * starts a fresh one on /new and hides ("archives") the old one on this phone: durable sessions refuse sessions.delete.
+ */
+class SessionsRepository(
+    private val client: PiHostClient,
+    private val settings: SettingsStore,
+    private val scope: CoroutineScope,
+    /** Tells the server which conversation automations post into. Called with the current id after connect, /new and /clear. */
+    private val onTarget: suspend (String) -> Unit = {},
+) {
+    private val all = MutableStateFlow<List<SessionInfo>>(emptyList())
+    val sessions: StateFlow<List<SessionInfo>> = all.asStateFlow()
+    private val _resolve = MutableStateFlow<Resolve>(Resolve.Loading)
+    val resolve: StateFlow<Resolve> = _resolve.asStateFlow()
+    private val _runs = MutableSharedFlow<RunChange>(extraBufferCapacity = 64)
+    val runChanges: SharedFlow<RunChange> = _runs.asSharedFlow()
+    private val _startedAt = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val startedAt: StateFlow<Map<String, Long>> = _startedAt.asStateFlow()
+    /** The conversation on screen; it never needs a finish notification. */
+    val open = MutableStateFlow<String?>(null)
+    val current: StateFlow<String?> = settings.currentSession.stateIn(scope, SharingStarted.Eagerly, null)
+    private val lock = Mutex()
+    /** Conversations this process created: the server list may not show them yet, so they must not be replaced. */
+    private val created = mutableSetOf<String>()
+
+    init {
+        client.connected.onEach { scope.launch { refresh(); ensureCurrent() } }.launchIn(scope)
+        client.frames.onEach { onFrame(it) }.launchIn(scope)
+    }
+
+    private fun onFrame(f: Frame) {
+        when (f.type) {
+            "sessions.changed" -> scope.launch { refresh() }
+            "sessions.status" -> {
+                val id = f.sessionId ?: return
+                val status = f.raw.str("status") ?: return
+                val running = (f.raw["running"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+                all.update { l -> l.map { if (it.id == id) it.copy(status = status, running = running ?: it.running) else it } }
+                _startedAt.update { m -> if (status == "streaming") (if (id in m) m else m + (id to System.currentTimeMillis())) else m - id }
+                _runs.tryEmit(RunChange(id, status))
+            }
+        }
+    }
+
+    /** Returns false when the server could not be reached. */
+    suspend fun refresh(): Boolean = try {
+        val data = client.request("sessions.list")
+        all.value = data.arr("sessions")?.mapNotNull { runCatching { HJson.decodeFromJsonElement(SessionInfo.serializer(), it) }.getOrNull() } ?: emptyList()
+        true
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        false
+    }
+
+    /**
+     * The id of the one conversation. Keeps the remembered id while the server still lists it; otherwise (first run, or it was
+     * removed on the server) starts a new one. Offline with a remembered id, it returns that id so the cached transcript opens.
+     */
+    suspend fun ensureCurrent(): String? = lock.withLock {
+        val id = resolveCurrent()
+        // Inside the lock so two racing calls cannot leave the server pointing at the older conversation.
+        if (id != null && client.isConnected) runCatching { onTarget(id) }
+        id
+    }
+
+    private suspend fun resolveCurrent(): String? {
+        val saved = settings.currentSession.first()
+        val listed = all.value
+        return when {
+            saved != null && (listed.isEmpty() && !client.isConnected || listed.any { it.id == saved } || saved in created) -> { _resolve.value = Resolve.Ready; saved }
+            !client.isConnected -> { _resolve.value = if (saved != null) Resolve.Ready else Resolve.Failed; saved }
+            else -> try { create(null).also { _resolve.value = Resolve.Ready } } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _resolve.value = if (saved != null) Resolve.Ready else Resolve.Failed; saved
+            }
+        }
+    }
+
+    private suspend fun create(archive: String?): String {
+        val fields = NewSessionPolicy.fields(client.hello.value)
+        val data = client.request("sessions.create") { fields.forEach { (k, v) -> put(k, v) } }
+        val s = HJson.decodeFromJsonElement(SessionInfo.serializer(), data["session"] ?: throw IllegalStateException("no session"))
+        all.update { listOf(s) + it.filter { o -> o.id != s.id } }
+        if (archive != null) { settings.hide(archive); settings.archive(archive) }
+        settings.setCurrentSession(s.id)
+        created += s.id
+        return s.id
+    }
+
+    /** /new: a fresh durable session; the old one is archived (hidden) here. */
+    suspend fun startNew(): String = lock.withLock { create(settings.currentSession.first()).also { runCatching { onTarget(it) } } }
+
+    suspend fun archived(): List<String> = settings.archivedIds()
+
+    suspend fun retry() { _resolve.value = Resolve.Loading; refresh(); ensureCurrent() }
+
+    fun isRunning(id: String) = all.value.firstOrNull { it.id == id }?.status.let { it == "streaming" || it == "needs_input" }
+    fun info(id: String): SessionInfo? = all.value.firstOrNull { it.id == id }
+}

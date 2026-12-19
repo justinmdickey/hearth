@@ -1,0 +1,148 @@
+package dev.dickey.hearth
+
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.parseObject
+import dev.dickey.hearth.net.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.QueueDispatcher
+import mockwebserver3.RecordedRequest
+import mockwebserver3.MockWebServer
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A small local WebSocket server that speaks the pi-host protocol (hello, sessions.*, pi.command, pi.event) with recorded
+ * fixtures. Tests never touch a real server or model.
+ */
+class FakePiHost(val token: String = "test-token") {
+    val server = MockWebServer()
+    val received = CopyOnWriteArrayList<JsonObject>()
+    val sockets = CopyOnWriteArrayList<WebSocket>()
+    val sessions = CopyOnWriteArrayList<JsonObject>()
+    val entries = HashMap<String, MutableList<JsonObject>>()
+    val connections = AtomicInteger()
+    @Volatile var replaceHistory = false
+    @Volatile var assistantDir: String? = "/workspace/assistant"
+    /** Unanswered dialogs by session, as pi's extension_ui_request objects. Shown in attach's pendingUi. */
+    val pendingUi = HashMap<String, MutableList<JsonObject>>()
+    /** `id -> confirmed` for every answer the fake accepted over the socket. */
+    val answers = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    @Volatile var promptStatus = "streaming"
+
+    val address: String get() = "http://${server.hostName}:${server.port}"
+
+    val brain = FakeBrain(token)
+    fun start() {
+        server.dispatcher = object : QueueDispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.url.encodedPath.startsWith("/api/brain")) brain.handle(request) else super.dispatch(request)
+        }
+        server.start()
+    }
+    fun stop() { runCatching { server.close() } }
+
+    /** Accept the next websocket upgrade. */
+    fun acceptNext(times: Int = 1) = repeat(times) {
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(Listener()).build())
+    }
+
+    fun rejectNext(code: Int = 401) = server.enqueue(MockResponse.Builder().code(code).build())
+
+    fun session(id: String, name: String? = null, modified: String = "2026-12-01T09:00:00.000Z", count: Int = 2, first: String = "hello", status: String = "idle") {
+        sessions.removeAll { it.str("id") == id }
+        sessions.add(buildJsonObject { put("id", id); if (name != null) put("name", name); put("modified", modified); put("messageCount", count); put("firstMessage", first); put("status", status); put("running", false) })
+    }
+
+    fun fixture(name: String): List<JsonObject> =
+        (dev.dickey.hearth.net.HJson.parseToJsonElement((File("../docs/fixtures/$name").takeIf { it.exists() } ?: File("docs/fixtures/$name")).readText()) as JsonArray).map { it as JsonObject }
+
+    fun push(frame: JsonObject) { val s = sockets.lastOrNull() ?: return; s.send(frame.toString()) }
+    fun pushEvent(sessionId: String, event: JsonObject) = push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", sessionId); put("event", event) })
+    /** The server asks for approval: pi.ui_request, then pending_ui with the full set. */
+    fun requestApproval(sessionId: String, id: String, title: String, message: String) {
+        val req = buildJsonObject { put("type", "extension_ui_request"); put("id", id); put("method", "confirm"); put("title", title); put("message", message); put("timeout", 300000) }
+        synchronized(pendingUi) { pendingUi.getOrPut(sessionId) { ArrayList() }.add(req) }
+        push(buildJsonObject { put("v", 1); put("type", "pi.ui_request"); put("sessionId", sessionId); put("request", req) })
+        pushPending(sessionId, id, "added")
+    }
+    /** The request leaves without anyone answering (timeout, restart). */
+    fun dropApproval(sessionId: String, id: String, reason: String = "timeout") {
+        synchronized(pendingUi) { pendingUi[sessionId]?.removeAll { it.str("id") == id } }
+        pushPending(sessionId, id, reason)
+    }
+    private fun pushPending(sessionId: String, id: String, reason: String) =
+        push(buildJsonObject { put("v", 1); put("type", "pending_ui"); put("sessionId", sessionId); put("pending", JsonArray(pendingUi[sessionId].orEmpty().toList())); put("changedId", id); put("reason", reason) })
+
+    fun closeAll(code: Int = 1012) { sockets.toList().forEach { it.close(code, "restart") }; sockets.clear() }
+
+    fun requestsOfType(type: String) = received.filter { it.str("type") == type }
+
+    private inner class Listener : WebSocketListener() {
+        private val seq = AtomicInteger()
+        override fun onOpen(webSocket: WebSocket, response: Response) { sockets.add(webSocket); connections.incrementAndGet() }
+
+        private fun reply(ws: WebSocket, id: String?, data: JsonObject) =
+            ws.send(buildJsonObject { put("v", 1); put("seq", seq.incrementAndGet()); put("type", "result"); put("id", id); put("ok", true); put("data", data) }.toString())
+
+        private fun fail(ws: WebSocket, id: String?, code: String, msg: String) =
+            ws.send(buildJsonObject { put("v", 1); put("seq", seq.incrementAndGet()); put("type", "result"); put("id", id); put("ok", false); put("error", buildJsonObject { put("code", code); put("message", msg) }) }.toString())
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val m = parseObject(text) ?: return
+            received.add(m)
+            val id = m.str("id")
+            val sid = m.str("sessionId")
+            when (m.str("type")) {
+                "hello" -> webSocket.send(buildJsonObject {
+                    put("v", 1); put("seq", seq.incrementAndGet()); put("id", id); put("type", "hello.ok"); put("daemonVersion", "0.26.0")
+                    put("features", buildJsonObject { put("durableSessions", true); put("images", true) })
+                    put("workspaces", buildJsonArray { add(JsonPrimitive("/workspace")) })
+                    assistantDir?.let { put("assistantDir", it) }
+                }.toString())
+                "sessions.list" -> reply(webSocket, id, buildJsonObject { put("sessions", JsonArray(sessions.toList())) })
+                "sessions.create" -> {
+                    val s = buildJsonObject { put("id", "new-${sessions.size + 1}"); put("modified", "2026-12-02T10:00:00.000Z"); put("messageCount", 0); put("firstMessage", ""); put("status", "idle"); put("running", true) }
+                    sessions.add(0, s); reply(webSocket, id, buildJsonObject { put("session", s) })
+                }
+                "sessions.rename" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid); put("name", m.str("name")) })
+                "sessions.detach" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid) })
+                "sessions.attach" -> {
+                    val all = entries[sid].orEmpty()
+                    val since = m.str("since")
+                    val idx = if (since == null) -1 else all.indexOfFirst { it.str("id") == since }
+                    val replaced = replaceHistory || (since != null && idx < 0)
+                    val delta = if (replaced || since == null) all else all.drop(idx + 1)
+                    reply(webSocket, id, buildJsonObject {
+                        put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", "idle")
+                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
+                    })
+                }
+                "pi.command" -> {
+                    val cmd = m.obj("command")
+                    reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true) }) })
+                }
+                "pi.ui_response" -> {
+                    val r = m.obj("response"); val rid = r?.str("id")
+                    val known = synchronized(pendingUi) { pendingUi[sid]?.removeAll { it.str("id") == rid } == true }
+                    if (!known) fail(webSocket, id, "not_found", "$rid was already answered")
+                    else { answers[rid!!] = r.bool("confirmed") == true; reply(webSocket, id, buildJsonObject { put("accepted", true) }); pushPending(sid!!, rid, "answered") }
+                }
+                else -> fail(webSocket, id, "unsupported", "unknown type")
+            }
+        }
+    }
+}

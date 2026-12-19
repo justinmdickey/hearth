@@ -1,0 +1,230 @@
+package dev.dickey.hearth.feature.chat
+
+import dev.dickey.hearth.data.SessionsRepository
+import dev.dickey.hearth.data.THINKING
+import dev.dickey.hearth.data.TranscriptCache
+import dev.dickey.hearth.model.ApprovalCard
+import dev.dickey.hearth.model.ApprovalStatus
+import dev.dickey.hearth.model.ImageData
+import dev.dickey.hearth.net.Frame
+import dev.dickey.hearth.net.LinkClosedException
+import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.ProtocolException
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+data class ChatState(
+    val transcript: Transcript = Transcript(),
+    /** Earlier conversations (after /new), oldest first. Read-only, shown above the New line. */
+    val history: List<Transcript> = emptyList(),
+    /** Key of the first item that arrived while the user was away; the divider goes above it. */
+    val awayKey: String? = null,
+    val attached: Boolean = false,
+    val error: String? = null,
+    /** Attach failed for a reason other than being offline. */
+    val failed: Boolean = false,
+    /** Approval cards: pending ones first asked, then how each ended. Newest last. */
+    val approvals: List<ApprovalCard> = emptyList(),
+) {
+    val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
+}
+
+/** One open conversation: cached transcript first, then attach{since}, then live events. */
+class ChatController(
+    val sessionId: String,
+    private val client: PiHostClient,
+    private val sessions: SessionsRepository,
+    private val cache: TranscriptCache,
+    private val scope: CoroutineScope,
+    /** Answer over REST when the socket can't (it dropped). Throws on failure. */
+    private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
+) {
+    /** What the user chose, by approval id, so a `pending_ui` that drops the card reads as Allowed/Denied and not Expired. */
+    private val chosen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val _state = MutableStateFlow(ChatState())
+    val state: StateFlow<ChatState> = _state.asStateFlow()
+    private var entries = ArrayList<JsonObject>()
+    private var local = 0
+    private var thinkingSet = false
+    private var jobs = mutableListOf<Job>()
+
+    fun start() {
+        entries = ArrayList(cache.load(sessionId))
+        if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries)) }
+        sessions.open.value = sessionId
+        scope.launch {
+            val old = sessions.archived().filter { it != sessionId }.mapNotNull { id -> TranscriptReducer.fromEntries(cache.load(id)).takeIf { it.items.isNotEmpty() } }
+            if (old.isNotEmpty()) _state.update { it.copy(history = old) }
+        }
+        jobs += client.frames.onEach { onFrame(it) }.launchIn(scope)
+        jobs += client.connected.onEach { attach() }.launchIn(scope)
+        if (client.isConnected) scope.launch { attach() }
+    }
+
+    fun stop() {
+        jobs.forEach { it.cancel() }; jobs.clear()
+        if (sessions.open.value == sessionId) sessions.open.value = null
+        cache.save(sessionId, entries.takeLast(600))
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.request("sessions.detach", sessionId) } }
+    }
+
+    suspend fun attach() {
+        try {
+            val since = _state.value.transcript.lastEntryId
+            val data = client.request("sessions.attach", sessionId) { if (since != null) put("since", since) }
+            val delta = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
+            val replaced = data.bool("replacedHistory") == true
+            val running = data.str("status").let { it == "streaming" || it == "needs_input" }
+            val before = _state.value.transcript
+            if (replaced) entries.clear()
+            entries.addAll(delta)
+            var t = if (replaced) Transcript() else before
+            delta.forEach { t = TranscriptReducer.applyEntry(t, it) }
+            t = if (running) t.copy(running = true) else t.settled()
+            // Everything that arrived in this delta, while the chat was closed, is "while you were away".
+            val oldKeys = before.items.map { it.key }.toSet()
+            val away = if (!replaced && before.items.isNotEmpty()) t.items.firstOrNull { it.key !in oldKeys && it !is UserItem }?.key else null
+            _state.update { it.copy(transcript = t, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false) }
+            syncApprovals(data.arr("pendingUi"))
+            persist()
+        } catch (e: LinkClosedException) {
+            _state.update { it.copy(attached = false) }
+        } catch (e: ProtocolException) {
+            _state.update { it.copy(attached = false, failed = true, error = e.message) }
+        }
+    }
+
+    private fun onFrame(f: Frame) {
+        if (f.sessionId != sessionId) return
+        when (f.type) {
+            "pi.event" -> {
+                val ev = f.raw.obj("event") ?: return
+                if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { entries.add(it) }
+                _state.update { it.copy(transcript = TranscriptReducer.applyEvent(it.transcript, ev)) }
+                if (ev.str("type") == "agent_settled") persist()
+            }
+            "sessions.status" -> {
+                val st = f.raw.str("status")
+                if (st == "idle" || st == "error") _state.update { it.copy(transcript = it.transcript.settled()) }
+                else if (st == "streaming") _state.update { it.copy(transcript = it.transcript.copy(running = true)) }
+            }
+            "pi.ui_request" -> f.raw.obj("request")?.let { addApproval(it) }
+            "pending_ui" -> syncApprovals(f.raw.arr("pending"))
+            "error" -> _state.update { it.copy(error = f.raw.obj("error")?.str("message")) }
+        }
+    }
+
+    private fun cardOf(r: JsonObject): ApprovalCard? {
+        if (r.str("method") != "confirm") return null
+        val id = r.str("id") ?: return null
+        val title = r.str("title").orEmpty()
+        val summary = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
+        return ApprovalCard(id, summary, r.str("message").orEmpty())
+    }
+
+    private fun addApproval(r: JsonObject) {
+        val card = cardOf(r) ?: return
+        _state.update { s -> if (s.approvals.any { it.id == card.id }) s else s.copy(approvals = s.approvals + card) }
+    }
+
+    /** [pending] is the full current set. A card that is no longer in it ended: our answer, or else expired (denied, not run). */
+    private fun syncApprovals(pending: JsonArray?) {
+        val live = pending?.mapNotNull { (it as? JsonObject)?.let(::cardOf) } ?: emptyList()
+        _state.update { s ->
+            val known = s.approvals.map { old ->
+                if (old.status != ApprovalStatus.Pending || live.any { it.id == old.id }) old
+                else old.copy(status = when (chosen[old.id]) { true -> ApprovalStatus.Allowed; false -> ApprovalStatus.Denied; null -> ApprovalStatus.Expired })
+            }
+            s.copy(approvals = known + live.filter { n -> known.none { it.id == n.id } })
+        }
+    }
+
+    /** Allow or Deny a card. The card settles when the server says it is gone (or at once if the server says it already is). */
+    suspend fun answerApproval(id: String, allow: Boolean) {
+        if (_state.value.approvals.firstOrNull { it.id == id }?.status != ApprovalStatus.Pending) return
+        chosen[id] = allow
+        try {
+            try {
+                client.request("pi.ui_response", sessionId) { put("response", buildJsonObject { put("type", "extension_ui_response"); put("id", id); put("confirmed", allow) }) }
+            } catch (e: LinkClosedException) { restAnswer(id, allow) }
+            settle(id, if (allow) ApprovalStatus.Allowed else ApprovalStatus.Denied)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            chosen.remove(id)
+            val gone = (e as? ProtocolException)?.code == "not_found" || (e as? dev.dickey.hearth.net.BrainException)?.status == 404
+            if (gone) settle(id, ApprovalStatus.Expired)
+            else _state.update { it.copy(error = if (e is LinkClosedException || e is dev.dickey.hearth.net.BrainException && e.status == 0) "Offline, try again" else e.message) }
+        }
+    }
+
+    private fun settle(id: String, status: ApprovalStatus) =
+        _state.update { s -> s.copy(approvals = s.approvals.map { if (it.id == id && it.status == ApprovalStatus.Pending) it.copy(status = status) else it }) }
+
+    fun persist() { cache.save(sessionId, entries.takeLast(600)) }
+
+    /** Send a prompt. While a run is live it is steered into it (the server queues it). */
+    suspend fun send(text: String, images: List<ImageData> = emptyList()): Boolean {
+        val busy = _state.value.transcript.running
+        val n = ++local
+        if (!thinkingSet) runCatching {
+            client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "think-${System.nanoTime()}"); put("type", "set_thinking_level"); put("level", THINKING) }) }
+            thinkingSet = true
+        }
+        _state.update { it.copy(transcript = it.transcript.withLocalUser(n, text, images), error = null) }
+        return try {
+            client.request("pi.command", sessionId) {
+                put("command", buildJsonObject {
+                    put("id", "p$n-${System.nanoTime()}")
+                    put("type", "prompt")
+                    put("message", text)
+                    if (busy) put("streamingBehavior", "steer")
+                    if (images.isNotEmpty()) put("images", buildJsonArray {
+                        images.forEach { add(buildJsonObject { put("type", "image"); put("data", it.base64); put("mimeType", it.mimeType) }) }
+                    })
+                })
+            }
+            _state.update { it.copy(transcript = it.transcript.copy(running = true)) }
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _state.update { s -> s.copy(transcript = s.transcript.copy(items = s.transcript.items.filterNot { it.key == "u:local:$n" }), error = if (e is LinkClosedException) "Offline" else e.message) }
+            false
+        }
+    }
+
+    suspend fun stopRun() { runCatching { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } }
+
+    /** /compact: ask the server to compact. Returns null on success, else one line for the composer. */
+    suspend fun compact(): String? = try {
+        val data = client.request("pi.command", sessionId, timeoutMs = 120_000) { put("command", buildJsonObject { put("id", "compact-${System.nanoTime()}"); put("type", "compact") }) }
+        val resp = data.obj("response")
+        if (resp?.bool("success") == false) (resp.str("error") ?: "Couldn't compact")
+        else if (resp?.obj("data")?.str("summary").isNullOrEmpty()) "Nothing to compact yet" else null
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        if (e is LinkClosedException) "Offline" else (e.message ?: "Couldn't compact")
+    }
+
+    /** The last assistant text, for notifications and voice replies. */
+    fun lastAssistantText(): String? = (_state.value.transcript.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text
+
+    fun dismissError() = _state.update { it.copy(error = null) }
+}

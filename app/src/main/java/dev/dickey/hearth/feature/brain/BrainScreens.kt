@@ -1,0 +1,354 @@
+package dev.dickey.hearth.feature.brain
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.model.Automation
+import dev.dickey.hearth.model.Fact
+import dev.dickey.hearth.model.Skill
+import dev.dickey.hearth.model.Change
+import dev.dickey.hearth.model.Note
+import dev.dickey.hearth.model.Tell
+import dev.dickey.hearth.ui.components.ActionRow
+import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.ChoiceRow
+import dev.dickey.hearth.ui.components.ConfirmDialog
+import dev.dickey.hearth.ui.components.EditDialog
+import dev.dickey.hearth.ui.components.HField
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.HSwitch
+import dev.dickey.hearth.ui.components.HeaderAction
+import dev.dickey.hearth.ui.components.ListRow
+import dev.dickey.hearth.ui.components.OpenRow
+import dev.dickey.hearth.ui.components.PickerDialog
+import dev.dickey.hearth.ui.components.SettingsSection
+import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.TextRow
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// ---------------- Brain hub ----------------
+
+@Composable
+fun BrainContent(memory: Int, skills: Int, automations: Int, notes: Int, changes: List<Change>, onBack: () -> Unit, onOpen: (String) -> Unit, onUndo: (Change) -> Unit = {}) {
+    var undoing by remember { mutableStateOf<Change?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Brain", onBack = onBack)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            SettingsSection(null) {
+                OpenRow("Memory", memory.toString()) { onOpen("memory") }
+                OpenRow("Skills", skills.toString()) { onOpen("skills") }
+                OpenRow("Automations", automations.toString()) { onOpen("automations") }
+                OpenRow("Knowledge", notes.toString()) { onOpen("knowledge") }
+            }
+            if (changes.isNotEmpty()) SettingsSection("Recent changes") {
+                changes.take(5).forEach { ch -> ListRow(ch.message.ifBlank { "Change" }, second = AnnotatedString("${if (ch.byAgent) "Agent" else "You"} · ${BrainTime.ago(ch.date)}"), onClick = { undoing = ch }) }
+            }
+            SettingsSection(null) { OpenRow("Settings") { onOpen("settings") } }
+        }
+    }
+    undoing?.let { ch -> ConfirmDialog("Undo this change?", ch.message, "Undo", { onUndo(ch) }, { undoing = null }) }
+}
+
+object BrainTime {
+    /** "5 min ago" from an ISO time; the raw text when it can't be read. */
+    fun ago(iso: String, now: java.time.Instant = java.time.Instant.now()): String {
+        val t = try { java.time.OffsetDateTime.parse(iso).toInstant() } catch (_: Exception) { try { java.time.Instant.parse(iso) } catch (_: Exception) { return iso } }
+        val m = java.time.Duration.between(t, now).toMinutes().coerceAtLeast(0)
+        return when { m < 1 -> "now"; m < 60 -> "$m min ago"; m < 60 * 24 -> "${m / 60} h ago"; else -> "${m / (60 * 24)} d ago" }
+    }
+}
+
+/** A one-line problem from the server, pinned to the bottom; tap to dismiss. */
+@Composable
+fun ErrorLine(message: String?, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    if (message == null) return
+    val c = Hearth.colors
+    Text(message, style = HearthType.body, color = c.error, modifier = modifier.fillMaxWidth().background(c.raised).clickable(onClick = onDismiss).padding(16.dp))
+}
+
+@Composable
+fun BrainScreen(c: AppContainer, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val m by c.memory.items.collectAsState(); val s by c.skills.items.collectAsState()
+    val a by c.automations.items.collectAsState(); val k by c.knowledge.items.collectAsState(); val ch by c.changes.items.collectAsState()
+    val scope = rememberCoroutineScope()
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { c.refreshBrain() }
+    Box(Modifier.fillMaxSize()) {
+        BrainContent(m.size, s.size, a.size, k.size, ch, onBack, onOpen, onUndo = { change -> scope.launch { problem = c.changes.undo(change.commit); c.refreshBrain() } })
+        ErrorLine(problem, { problem = null }, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+// ---------------- Memory ----------------
+
+object MemoryLogic {
+    /** Memories grouped by type (preference, person, project, fact, reference, then any other). */
+    fun grouped(facts: List<Fact>, query: String): List<Pair<String, List<Fact>>> {
+        val q = query.trim()
+        val f = if (q.isEmpty()) facts else facts.filter { it.text.contains(q, ignoreCase = true) }
+        val order = listOf("preference", "person", "project", "fact", "reference")
+        return f.groupBy { it.group.ifBlank { "fact" } }.toList().sortedBy { (g, _) -> order.indexOf(g).let { if (it < 0) 99 else it } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit, onEdit: (Fact, String) -> Unit, onForget: (Fact) -> Unit, onUndo: (Fact) -> Unit, startSearching: Boolean = false) {
+    val c = Hearth.colors
+    var searching by remember { mutableStateOf(startSearching) }
+    var query by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Fact?>(null) }
+    var forgot by remember { mutableStateOf<Fact?>(null) }
+    LaunchedEffect(forgot) { if (forgot != null) { delay(4000); forgot = null } }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Memory", onBack = onBack, actions = listOf(
+            HeaderAction(HIcons.Search, "Search", if (searching) c.accentText else null) { searching = !searching; if (!searching) query = "" },
+            HeaderAction(HIcons.Plus, "Add") { adding = true },
+        ))
+        if (searching) HField(query, { query = it }, "Search", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Box(Modifier.weight(1f)) {
+            val groups = MemoryLogic.grouped(facts, query)
+            if (facts.isEmpty()) StateBlock("Nothing remembered yet")
+            else if (groups.isEmpty()) StateBlock("No results")
+            else LazyColumn(Modifier.fillMaxSize()) {
+                groups.forEach { (g, list) ->
+                    item(key = "h:$g") { Text(g.uppercase(), style = HearthType.captionHeading, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp)) }
+                    items(list, key = { it.id }) { f ->
+                        val st = rememberSwipeToDismissBoxState()
+                        LaunchedEffect(st.currentValue) { if (st.currentValue != SwipeToDismissBoxValue.Settled) { onForget(f); forgot = f } }
+                        SwipeToDismissBox(st, backgroundContent = { Box(Modifier.fillMaxSize().background(c.surface)) }) {
+                            Box(Modifier.background(c.background)) { ListRow(f.text, onClick = { editing = f }) }
+                        }
+                    }
+                }
+            }
+            forgot?.let { f ->
+                Row(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().background(c.raised, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Forgot", style = HearthType.body, color = c.text, modifier = Modifier.weight(1f))
+                    TextAction("Undo", { onUndo(f); forgot = null })
+                }
+            }
+        }
+    }
+    if (adding) EditDialog("Remember", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false }, singleLine = false)
+    editing?.let { f -> EditDialog("Memory", f.text, { if (it.isNotBlank()) onEdit(f, it) }, { editing = null }, onRemove = { onForget(f) }, singleLine = false).also { } }
+}
+
+@Composable
+fun MemoryScreen(c: AppContainer, onBack: () -> Unit) {
+    val facts by c.memory.items.collectAsState(); val err by c.memory.error.collectAsState(); val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { c.memory.refresh() }
+    Box(Modifier.fillMaxSize()) {
+        MemoryContent(facts, onBack,
+            onAdd = { t -> scope.launch { c.memory.create(Fact("", t)) } },
+            onEdit = { f, t -> scope.launch { c.memory.upsert(f.copy(text = t, description = "")) } },
+            onForget = { f -> scope.launch { c.memory.remove(f.id) } },
+            onUndo = { f -> scope.launch { c.memory.upsert(f) } })
+        ErrorLine(err, c.memory::dismissError, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+// ---------------- Skills ----------------
+
+@Composable
+private fun SwitchRow(title: String, second: String?, on: Boolean, muted: Boolean, onOpen: () -> Unit, onToggle: (Boolean) -> Unit, secondColor: androidx.compose.ui.graphics.Color? = null) {
+    val c = Hearth.colors
+    ListRow(title, second = second?.let { AnnotatedString(it) }, secondColor = secondColor, titleColor = if (muted) c.textMuted else null, onClick = onOpen,
+        trailing = { Box(Modifier.clickable { onToggle(!on) }.padding(8.dp)) { HSwitch(on) } })
+}
+
+@Composable
+fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Skill) -> Unit, onRemove: (Skill) -> Unit, openId: String? = null) {
+    var adding by remember { mutableStateOf(false) }
+    var editId by remember { mutableStateOf(openId) }
+    val editing = skills.firstOrNull { it.id == editId }
+    if (editing != null) { SkillEditor(editing, { editId = null }, onSave, onRemove); return }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Skills", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
+        if (skills.isEmpty()) StateBlock("No skills yet")
+        else LazyColumn(Modifier.fillMaxSize()) {
+            items(skills, key = { it.id }) { s -> SwitchRow(s.name, s.description.ifBlank { null }, s.enabled, !s.enabled, { editId = s.id }, { onSave(s.copy(enabled = it)) }) }
+        }
+    }
+    if (adding) EditDialog("Name", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false })
+}
+
+@Composable
+private fun SkillEditor(s: Skill, onBack: () -> Unit, onSave: (Skill) -> Unit, onRemove: (Skill) -> Unit) {
+    var dlg by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        AppHeader(s.name, onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SettingsSection(null) {
+                TextRow("Name", s.name) { dlg = "name" }
+                TextRow("Does", s.description.ifBlank { "Not set" }) { dlg = "desc" }
+                TextRow("Text", if (s.body.isBlank()) "Not set" else "Set") { dlg = "body" }
+            }
+            SettingsSection(null) { ActionRow("Remove", { confirm = true }, destructive = true) }
+        }
+    }
+    when (dlg) {
+        "name" -> EditDialog("Name", s.name, { if (it.isNotBlank()) onSave(s.copy(name = it)) }, { dlg = "" })
+        "desc" -> EditDialog("Does", s.description, { onSave(s.copy(description = it)) }, { dlg = "" })
+        "body" -> EditDialog("Text", s.body, { onSave(s.copy(body = it)) }, { dlg = "" }, singleLine = false)
+    }
+    if (confirm) ConfirmDialog("Remove ${s.name}?", "The skill is deleted.", "Remove", { onRemove(s); onBack() }, { confirm = false })
+}
+
+@Composable
+fun SkillsScreen(c: AppContainer, onBack: () -> Unit) {
+    val list by c.skills.items.collectAsState(); val err by c.skills.error.collectAsState(); val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { c.skills.refresh() }
+    Box(Modifier.fillMaxSize()) {
+        SkillsContent(list, onBack, { n -> scope.launch { c.skills.create(Skill("", n)) } }, { scope.launch { c.skills.upsert(it) } }, { scope.launch { c.skills.remove(it.id) } })
+        ErrorLine(err, c.skills::dismissError, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+// ---------------- Automations ----------------
+
+@Composable
+fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit, openId: String? = null) {
+    val c = Hearth.colors
+    var adding by remember { mutableStateOf(false) }
+    var editId by remember { mutableStateOf(openId) }
+    val editing = items.firstOrNull { it.id == editId }
+    if (editing != null) { AutomationEditor(editing, { editId = null }, onSave, onRemove); return }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Automations", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
+        if (items.isEmpty()) StateBlock("No automations yet")
+        else LazyColumn(Modifier.fillMaxSize()) {
+            items(items, key = { it.id }) { a ->
+                SwitchRow(a.name, if (a.failed) "Failed · ${a.whenText.substringAfter("· ", a.whenText)}" else a.whenText, a.enabled, !a.enabled, { editId = a.id }, { onSave(a.copy(enabled = it)) },
+                    secondColor = if (a.failed) c.error else null)
+            }
+        }
+    }
+    if (adding) EditDialog("Name", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false })
+}
+
+@Composable
+private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit) {
+    var dlg by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        AppHeader(a.name, onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SettingsSection(null) {
+                TextRow("Name", a.name) { dlg = "name" }
+                TextRow("When", a.whenText.ifBlank { "Not set" }) { dlg = "when" }
+                TextRow("What", if (a.prompt.isBlank()) "Not set" else "Set") { dlg = "what" }
+                ChoiceRow("Tell me", a.tell.label) { dlg = "tell" }
+            }
+            SettingsSection(null) { ActionRow("Remove", { confirm = true }, destructive = true) }
+        }
+    }
+    when (dlg) {
+        "name" -> EditDialog("Name", a.name, { if (it.isNotBlank()) onSave(a.copy(name = it)) }, { dlg = "" })
+        "when" -> EditDialog("When (cron)", a.schedule, { onSave(a.copy(schedule = it.trim())) }, { dlg = "" }, placeholder = "0 8 * * 1-5")
+        "what" -> EditDialog("What", a.prompt, { onSave(a.copy(prompt = it)) }, { dlg = "" }, singleLine = false)
+        "tell" -> PickerDialog("Tell me", Tell.entries.map { it to it.label }, a.tell, { onSave(a.copy(tell = it)) }) { dlg = "" }
+    }
+    if (confirm) ConfirmDialog("Remove ${a.name}?", "The automation is deleted.", "Remove", { onRemove(a); onBack() }, { confirm = false })
+}
+
+@Composable
+fun AutomationsScreen(c: AppContainer, onBack: () -> Unit) {
+    val list by c.automations.items.collectAsState(); val err by c.automations.error.collectAsState(); val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { c.automations.refresh() }
+    Box(Modifier.fillMaxSize()) {
+        // New ones start off, every day at 8; the server needs a valid schedule and a prompt, both are edited next.
+        AutomationsContent(list, onBack, { n -> scope.launch { c.automations.create(Automation("", n, schedule = "0 8 * * *", prompt = n, enabled = false)) } }, { scope.launch { c.automations.upsert(it) } }, { scope.launch { c.automations.remove(it.id) } })
+        ErrorLine(err, c.automations::dismissError, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+// ---------------- Knowledge ----------------
+
+@Composable
+fun KnowledgeContent(items: List<Note>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Note) -> Unit, onRemove: (Note) -> Unit, openId: String? = null) {
+    var adding by remember { mutableStateOf(false) }
+    var editId by remember { mutableStateOf(openId) }
+    val editing = items.firstOrNull { it.id == editId }
+    if (editing != null) { NoteEditor(editing, { editId = null }, onSave, onRemove); return }
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Knowledge", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
+        if (items.isEmpty()) StateBlock("No notes yet")
+        else LazyColumn(Modifier.fillMaxSize()) {
+            items(items, key = { it.id }) { n -> ListRow(n.name, second = n.description.ifBlank { null }?.let { AnnotatedString(it) }, onClick = { editId = n.id }) }
+        }
+    }
+    if (adding) EditDialog("Name", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false })
+}
+
+@Composable
+private fun NoteEditor(n: Note, onBack: () -> Unit, onSave: (Note) -> Unit, onRemove: (Note) -> Unit) {
+    var dlg by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        AppHeader(n.name, onBack = onBack)
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SettingsSection(null) {
+                TextRow("Name", n.name) { dlg = "name" }
+                TextRow("About", n.description.ifBlank { "Not set" }) { dlg = "desc" }
+                TextRow("Text", if (n.body.isBlank()) "Not set" else "Set") { dlg = "body" }
+            }
+            SettingsSection(null) { ActionRow("Remove", { confirm = true }, destructive = true) }
+        }
+    }
+    when (dlg) {
+        "name" -> EditDialog("Name", n.name, { if (it.isNotBlank()) onSave(n.copy(name = it)) }, { dlg = "" })
+        "desc" -> EditDialog("About", n.description, { onSave(n.copy(description = it)) }, { dlg = "" })
+        "body" -> EditDialog("Text", n.body, { onSave(n.copy(body = it)) }, { dlg = "" }, singleLine = false)
+    }
+    if (confirm) ConfirmDialog("Remove ${n.name}?", "The note is deleted.", "Remove", { onRemove(n); onBack() }, { confirm = false })
+}
+
+@Composable
+fun KnowledgeScreen(c: AppContainer, onBack: () -> Unit) {
+    val list by c.knowledge.items.collectAsState(); val err by c.knowledge.error.collectAsState(); val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { c.knowledge.refresh() }
+    Box(Modifier.fillMaxSize()) {
+        KnowledgeContent(list, onBack, { n -> scope.launch { c.knowledge.create(Note("", n)) } }, { scope.launch { c.knowledge.upsert(it) } }, { scope.launch { c.knowledge.remove(it.id) } })
+        ErrorLine(err, c.knowledge::dismissError, Modifier.align(Alignment.BottomCenter))
+    }
+}

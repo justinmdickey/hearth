@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VARIANT B (cleartext for any host). Use when the user types the server URL and it may be plain http on any LAN IP or hostname
+     (self-hosted apps). The suffix whitelist (network_security_config.suffix.xml) would reject http://192.168.x.y.
+     Trade-off: a bearer token/key travels in clear on plain-http servers. Mitigate: recommend https in the setup docs, warn in the
+     sign-in screen when the URL is http, never follow redirects http->https silently. Needs a human OK (it is a security decision).
+     Copy as app/src/main/res/xml/network_security_config.xml. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>
