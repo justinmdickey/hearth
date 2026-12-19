@@ -464,6 +464,15 @@ Alongside `/ws`, the daemon exposes a small HTTP surface on the same origin — 
 
 ---
 
+### Hearth 1.6 additions (agent server)
+
+All use the same bearer token as `/ws`.
+
+- `WS /api/voice/stt`: live dictation. Client sends `{"type":"start","sample_rate":16000}`, then binary PCM16 mono little-endian frames (about 100 ms each), then `{"type":"stop"}`. Server sends `{"type":"partial","text"}` (replaces the current segment), `{"type":"final","text"}` (appended; the server cuts a segment after about 0.8 s of silence, so several arrive per session), `{"type":"done","text"}` (the whole transcript; the socket then closes) and `{"type":"error","message","fallback"}`. `fallback:true` means the live model is down: the server buffers the audio and transcribes at stop, and the client keeps streaming. 60 s per session at most.
+- `GET /api/brain/checks?session=<id>` returns `{"checks":{"<entryId>:<listIndex>":[bool,...]}}`; `PUT /api/brain/checks` with `{session, entry, list, index, checked}` returns `{"ok":true}`. `list` is the n-th run (from 0) of consecutive `- [ ]` / `- [x]` lines in that assistant message, code fences skipped; `index` is the item in that run.
+- `GET /api/files/<path>` returns a file the assistant made. In replies, links and images that start with `files/` are resolved against `/api/files/`.
+- New fenced blocks in assistant text: ```` ```chart bar|line ````, ```` ```card ````, ```` ```calc ````, ```` ```artifact <Title> ````, plus the existing mermaid, math, callout, table and checklist forms. A block that does not parse is shown as code.
+
 ## 11. Example sequences
 
 ### 11.1 Connect, list, attach, prompt, stream
