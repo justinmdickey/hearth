@@ -15,7 +15,10 @@ for N in "$@"; do
   grep -aqF "$N" "$D"/classes*.dex || { echo "release dex has no $N"; fail=1; continue; }
   # 2) its no-arg constructor is a kept seed (seeds.txt lists "pkg.Class: Class()")
   C=${N//\//.}
-  if [ -f "$SEEDS" ] && ! grep -qF "$C: ${C##*.}()" "$SEEDS"; then echo "note: no kept no-arg constructor seed for $C (fine for classes without one, e.g. objects)"; fi
+  if [ -f "$SEEDS" ] && ! grep -qF "$C: ${C##*.}()" "$SEEDS"; then
+    # STRICT=1: a missing seed is a failure (classes created by name must keep their no-arg constructor, e.g. Room's WorkDatabase_Impl).
+    if [ "${STRICT:-0}" = 1 ]; then echo "R8 did not keep $C()"; fail=1; else echo "note: no kept no-arg constructor seed for $C (fine for classes without one, e.g. objects)"; fi
+  fi
 done
 # Strings that must survive because code looks them up at run time (endpoints, intent actions, MIME types) can be checked the same way:
 #   grep -aqF "api/v1/repos/" "$D"/classes*.dex

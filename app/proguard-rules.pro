@@ -36,3 +36,22 @@
 
 # Mermaid page talks to this object by name from JavaScript.
 -keepclassmembers class dev.dickey.hearth.reply.MermaidRenderer$Bridge { @android.webkit.JavascriptInterface <methods>; }
+
+# WorkManager (pulled in by Glance) opens its Room database by name: Room finds WorkDatabase_Impl with Class.forName and calls its no-arg
+# constructor. R8 sees no caller, renames it, and the app dies in androidx.startup before any screen (1.12.0 crash on launch).
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.impl.model.** { *; }
+-keep class androidx.room.** { *; }
+-keep class androidx.work.impl.WorkDatabase { *; }
+-dontwarn androidx.room.paging.**
+# WorkManager creates its input mergers by name (Class.newInstance). Without this every work request, including the one Glance uses to draw
+# a widget, fails with "Could not create Input Merger" and the widget stays blank.
+-keep class * extends androidx.work.InputMerger { <init>(); }
+-keep class androidx.glance.appwidget.** extends androidx.work.ListenableWorker { <init>(...); }
+# Glance finds each widget through its receiver class. The two receivers differ only in which widget they return, so R8 merged them and the
+# "Hearth now" widget drew the shortcuts. Keep the receivers and widgets as separate classes.
+-keep class dev.dickey.hearth.widget.ActionsWidgetReceiver { *; }
+-keep class dev.dickey.hearth.widget.LiveWidgetReceiver { *; }
+-keep class dev.dickey.hearth.widget.ActionsWidget { *; }
+-keep class dev.dickey.hearth.widget.LiveWidget { *; }
