@@ -56,6 +56,8 @@ import dev.dickey.hearth.model.Skill
 import dev.dickey.hearth.model.Change
 import dev.dickey.hearth.model.Note
 import dev.dickey.hearth.feature.settings.AccessContent
+import dev.dickey.hearth.feature.settings.HomeAssistantContent
+import dev.dickey.hearth.model.HaStatus
 import dev.dickey.hearth.model.Access
 import dev.dickey.hearth.model.ApprovalCard
 import dev.dickey.hearth.model.ApprovalStatus
@@ -80,10 +82,10 @@ class ScreensTest {
     private fun shot(name: String, content: @Composable () -> Unit) {
         var theme by mutableStateOf(ThemeChoice.Dark)
         rule.setContent { HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(390.dp, 844.dp)) { content() } } }
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.3/$name-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.4/$name-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.3/$name-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.4/$name-light.png", RoborazziOptions())
     }
 
     private fun photo(): ImageData {
@@ -142,6 +144,20 @@ class ScreensTest {
         ApprovalCard("c", "delete a folder", "rm -r ~/old", ApprovalStatus.Expired),
     ), 0L, ComposerState(dictationAvailable = true), ChatActions()) }
 
+    @Test fun approvalInPlace() = shot("chat-approval-in-place") { ChatContent(null, ChatState(attached = true,
+        approvals = listOf(ApprovalCard("a", "delete a folder", "rm -r ~/test-old", after = "t:1")),
+        transcript = Transcript(items = listOf(
+            UserItem("u:1764600000000", "Clean up the old test folder"),
+            StepItem("t:1", StepKind.Tool, "bash", input = "rm -r ~/test-old", status = StepStatus.Running),
+            AssistantItem("a:1764600000001:0", "Waiting on you for that one."),
+            UserItem("u:1764600000002", "Also, what's the weather?"),
+            AssistantItem("a:1764600000003:0", "Light rain after lunch."),
+        ))), 0L, ComposerState(dictationAvailable = true), ChatActions()) }
+    @Test fun haConnected() = shot("ha-connected") { HomeAssistantContent(HaStatus(true, "http://homeassistant.local:8123", "Sam", null), null, false, null, {}, { _, _ -> }, {}) }
+    @Test fun haNotConnected() = shot("ha-not-connected") { HomeAssistantContent(HaStatus(false, "http://homeassistant.local:8123", null, null), null, false, null, {}, { _, _ -> }, {}) }
+    @Test fun haError() = shot("ha-error") { HomeAssistantContent(HaStatus(false, "http://homeassistant.local:8123", null, "Home Assistant rejected the saved token."), null, false, null, {}, { _, _ -> }, {}) }
+    @Test fun haRefused() = shot("ha-refused") { HomeAssistantContent(HaStatus(false, "http://homeassistant.local:8123", null, null), null, false, "Home Assistant rejected the token. Create a new long-lived access token and try again.", {}, { _, _ -> }, {}) }
+
     @Test fun voice() = shot("voice-mode") { VoiceModeContent(VoiceUi(VoicePhase.Speaking, "Is it going to rain tomorrow?", "Light rain after lunch, about 3 mm."), true, {}, {}, {}) }
     @Test fun voiceNotSetUp() = shot("voice-mode-unset") { VoiceModeContent(VoiceUi(), false, {}, {}, {}) }
 
@@ -177,11 +193,11 @@ class ScreensTest {
             {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
     private val rel = ReleaseInfo("v1.4.0", "1.4.0", 5, "hearth-1.4.0.apk", "u", 8_400_000, "s", null, "Faster chat start.\nFixes a crash when the phone rotates.\n\n---\nsha256: abc")
-    @Test fun updatesUpToDate() = shot("updates-current") { UpdatesContent(UpdateState.UpToDate(0), "1.3.0", {}) }
-    @Test fun updatesAvailable() = shot("updates-available") { UpdatesContent(UpdateState.Available(rel), "1.3.0", {}) }
-    @Test fun updatesDownloading() = shot("updates-downloading") { UpdatesContent(UpdateState.Downloading(rel, 3_100_000, 8_400_000), "1.3.0", {}) }
-    @Test fun updatesOffline() = shot("updates-offline") { UpdatesContent(UpdateState.Failed(dev.dickey.hearth.update.GitHubUpdateSource.OFFLINE), "1.3.0", {}) }
-    @Test fun access() = shot("access") { AccessContent(mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), null, { _, _ -> }, {}) }
+    @Test fun updatesUpToDate() = shot("updates-current") { UpdatesContent(UpdateState.UpToDate(0), "1.4.0", {}) }
+    @Test fun updatesAvailable() = shot("updates-available") { UpdatesContent(UpdateState.Available(rel), "1.4.0", {}) }
+    @Test fun updatesDownloading() = shot("updates-downloading") { UpdatesContent(UpdateState.Downloading(rel, 3_100_000, 8_400_000), "1.4.0", {}) }
+    @Test fun updatesOffline() = shot("updates-offline") { UpdatesContent(UpdateState.Failed(dev.dickey.hearth.update.GitHubUpdateSource.OFFLINE), "1.4.0", {}) }
+    @Test fun access() = shot("access") { AccessContent(mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), null, { _, _ -> }, {}, haValue = "Connected", onHa = {}) }
     @Test fun accessError() = shot("access-error") { AccessContent(mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), "The server had a problem", { _, _ -> }, {}) }
     @Test fun sttEndpoint() = shot("endpoint-stt") {
         EndpointContent("Speech to text", true, "Connected", "https://speech.example.com/v1", {}, "whisper-1", {}, null, {}, "", {}, true, false, null, {}, {}, {})
