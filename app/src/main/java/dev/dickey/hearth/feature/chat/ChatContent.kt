@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +61,7 @@ class ChatActions(
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions) {
     val c = Hearth.colors
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals) }
     Column(Modifier.fillMaxSize()) {
@@ -68,15 +71,22 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
         val list = rememberLazyListState()
         val tail = rows.lastOrNull().let { r -> (r as? Row.Message)?.item.let { (it as? AssistantItem)?.text?.length ?: 0 } }
         var opened by remember { mutableStateOf(false) }
+        // True while the list sits at the bottom. Only a scroll (the person's or ours) changes it, so a resize (keyboard) does not unpin.
+        var pinned by remember { mutableStateOf(true) }
+        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving) pinned = atEnd } }
+        val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
+        suspend fun toBottom() { if (rows.isNotEmpty()) { list.scrollToItem(rows.size - 1, scrollOffset = 100_000); pinned = true } }
         LaunchedEffect(rows.size, tail, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
-            if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) list.scrollToItem(at, scrollOffset = 100_000); opened = true }
-            else if (opened) {
-                val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                if (last >= rows.size - 3) list.animateScrollToItem(rows.size - 1)
-            }
+            if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
+            else if (opened && pinned) toBottom()
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // Sending always lands at the bottom, even if the person had scrolled up.
+        LaunchedEffect(sentKey) { if (opened && sentKey != null && sentKey.startsWith("u:local:")) { pinned = true; toBottom() } }
+        // The keyboard (or a taller composer) changes the list's height: stay pinned to the bottom.
+        LaunchedEffect(list) { snapshotFlow { list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset }.collect { if (opened && pinned) toBottom() } }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { rows[it].key }) { i ->
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
@@ -92,6 +102,11 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
                     }
                 }
             }
+            }
+            if (!pinned && opened && rows.isNotEmpty()) Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
+                    .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { Text("Jump to latest", style = HearthType.label, color = c.text) }
         }
         Composer(composer, chat.transcript.running, a)
     }
