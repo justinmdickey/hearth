@@ -65,8 +65,9 @@ class ChatScrollTest {
         show(); rule.waitForIdle()
         items = items + UserItem("u:local:1", "go") + AssistantItem("a:x:0", "line one\n\n" + "more words ".repeat(200), streaming = true)
         rule.waitForIdle()
-        items = items.dropLast(1) + AssistantItem("a:x:0", "line one\n\n" + "more words ".repeat(200) + "\n\nTHE END", streaming = true)
+        items = items.dropLast(1) + AssistantItem("a:x:0", "line one\n\n" + "more words ".repeat(200) + "\n\nTHE END", streaming = false)  // the stream ended: the rest flows out
         rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(4000); rule.waitForIdle()
         rule.onNodeWithText("THE END", substring = true).assertIsDisplayed()
     }
 

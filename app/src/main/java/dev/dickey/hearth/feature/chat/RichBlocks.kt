@@ -425,17 +425,37 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
         }
         if (b.kind == ChartKind.Bar) {
             val top = b.series.maxOf { s -> s.values.maxOf { abs(it) } }.takeIf { it > 0 } ?: 1.0
-            b.labels.forEachIndexed { r, label ->
-                val dim = pick != null && pick != r
-                Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(label, style = HearthType.body, color = if (dim) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(84.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        b.series.forEachIndexed { si, s ->
-                            val v = s.values[r]
-                            Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val tm = androidx.compose.ui.text.rememberTextMeasurer()
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                fun wDp(t: String) = with(density) { tm.measure(t, HearthType.body, maxLines = 1, softWrap = false).size.width.toDp() }
+                // Labels get up to 45 % of the width. One that does not fit goes on its own line above its bar instead of being cut.
+                val room = maxWidth * 0.45f
+                val fits = b.labels.map { wDp(it) <= room }
+                val labelW = b.labels.filterIndexed { i, _ -> fits[i] }.maxOfOrNull { wDp(it) } ?: 0.dp
+                val values = b.labels.indices.map { r -> b.series.joinToString(" · ") { chartValue(it.values[r], b.unit) } }
+                val valueW = values.maxOfOrNull { wDp(it) } ?: 0.dp
+                Column(Modifier.fillMaxWidth()) {
+                    b.labels.forEachIndexed { r, label ->
+                        val dim = pick != null && pick != r
+                        val labelColor = if (dim) c.textMuted else c.textSecondary
+                        @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            b.series.forEachIndexed { si, s ->
+                                val v = s.values[r]
+                                Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
+                            }
+                        }
+                        @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
+                        Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
+                            if (fits[r]) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(label, style = HearthType.body, color = labelColor, maxLines = 1, softWrap = false, modifier = Modifier.width(labelW))
+                                bars(Modifier.weight(1f)); value()
+                            } else {
+                                Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { bars(Modifier.weight(1f)); value() }
+                            }
                         }
                     }
-                    Text(b.series.joinToString(" · ") { CalcExpr.format(it.values[r]) }, style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, modifier = Modifier.width(96.dp))
                 }
             }
         } else {
@@ -466,7 +486,7 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(b.labels.first(), style = HearthType.caption, color = c.textMuted); if (b.labels.size > 1) Text(b.labels.last(), style = HearthType.caption, color = c.textMuted)
             }
-            if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { CalcExpr.format(it.values[pick]) }, style = HearthType.label, color = c.text)
+            if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
         }
     }
 }
@@ -596,7 +616,8 @@ object ArtifactPage {
     private fun css(c: HearthColors): String {
         fun hex(x: Color) = String.format("#%02X%02X%02X", (x.red * 255).toInt(), (x.green * 255).toInt(), (x.blue * 255).toInt())
         return ":root{--bg:${hex(c.background)};--surface:${hex(c.surface)};--text:${hex(c.text)};--muted:${hex(c.textSecondary)};--accent:${hex(c.accentText)};--hairline:${hex(c.hairline)};--font:system-ui,sans-serif}" +
-            "html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 var(--font)}body{padding:16px}a{color:var(--accent)}input,button,select,textarea{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--hairline);border-radius:8px;padding:8px}button{background:var(--accent);color:#000;border:0}"
+            "*,*::before,*::after{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 var(--font);overflow-x:hidden;max-width:100%}body{padding:12px 16px}" +
+            "input[type=range],img,svg,canvas,table,pre{max-width:100%}a{color:var(--accent)}input,button,select,textarea{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--hairline);border-radius:8px;padding:8px}button{background:var(--accent);color:#000;border:0}"
     }
 
     /** The page with a content policy first and Hearth's colours as defaults the page's own CSS can override. */

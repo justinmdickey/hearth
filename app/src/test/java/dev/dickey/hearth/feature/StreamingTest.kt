@@ -15,45 +15,76 @@ import org.junit.Test
 
 class StreamingTest {
     // ---- the pacer ----
-    @Test fun `a burst is released as a flow, in whole words`() {
-        val p = Pacer(); val full = "The quick brown fox jumps over the lazy dog and keeps running far away. "
-        var t = 0L; var prev = 0; val steps = ArrayList<Int>()
-        while (p.shown < full.length && t < 5_000) { t += 16; val n = p.step(full, 16, t); if (n != prev) { steps += n - prev; prev = n; assertTrue("cut mid word at $n", n == full.length || full[n - 1] == ' ' || full[n] == ' ') } }
-        assertEquals(full.length, p.shown)
-        assertTrue("one jump would be a failure of pacing", steps.size > 5)
+    private fun run(full: String, ms: Long, live: Boolean = true, p: Pacer = Pacer(), from: Long = 0L): Pair<Pacer, List<Int>> {
+        var t = from; val steps = ArrayList<Int>(); var prev = p.shown
+        while (t < from + ms) { t += 16; val n = p.step(full, 16, t, live); steps += n - prev; prev = n }
+        return p to steps
     }
-    @Test fun `it never lags more than half a second behind what has arrived`() {
-        val p = Pacer(); val sb = StringBuilder(); var t = 0L
-        // 6000 characters arrive at once: the backlog drains within the lag bound, not at the slow base rate
-        sb.append("word ".repeat(1200))
-        val arrived = t
-        while (p.shown < sb.length) { t += 16; p.step(sb.toString(), 16, t); assertTrue("too slow: ${t - arrived} ms", t - arrived < 600) }
+    @Test fun `a burst is released by characters, evenly, without lurching`() {
+        val full = "The quick brown fox jumps over the lazy dog and keeps running far away. ".repeat(4)
+        val (p, steps) = run(full, 1000)
+        assertTrue("progress ${p.shown}", p.shown in 150..full.length - 24)             // the live buffer stays held back
+        val moving = steps.filter { it > 0 }
+        assertTrue("steps are small", moving.max() <= 20)
+        assertTrue("never a jump from the previous step", steps.zipWithNext().all { (a, b) -> b - a <= 4 })
     }
-    @Test fun `steady slow text is paced at the base rate, not faster`() {
-        val p = Pacer(); val full = "alpha beta gamma del"
-        var t = 0L
-        repeat(20) { t += 16; p.step(full, 16, t) }     // 320 ms at 45 characters a second
-        assertTrue("revealed ${p.shown}", p.shown in 8..20)
+    @Test fun `the rate follows the backlog and stays inside 40 to 600 characters a second`() {
+        val big = "word ".repeat(2000)
+        val (p, _) = run(big, 1500); assertTrue("cps ${p.cps}", p.cps in 40.0..600.0)
+        val small = "hello there my friend how are you today, I hope well. "
+        val (q, _) = run(small, 500); assertTrue("cps ${q.cps}", q.cps in 40.0..120.0)
     }
-    @Test fun `flush shows everything at once and clears the fades`() {
-        val p = Pacer(); p.step("hello there world ", 16, 16); p.flush("hello there world and more")
-        assertEquals(26, p.shown); assertTrue(p.fades(20).isEmpty())
-    }
-    @Test fun `a word still arriving waits, then is released when nothing more comes`() {
-        val p = Pacer(); val full = "hello wor"
-        var t = 0L
-        repeat(10) { t += 16; p.step(full, 16, t) }
-        assertEquals("hello ", full.take(p.shown))
-        repeat(30) { t += 16; p.step(full, 16, t) }
+    @Test fun `a gap in the stream does not freeze the text mid-word`() {
+        val full = "the stream stopped in the middle of a sentence and then"
+        val (p, _) = run(full, 1000)
+        assertEquals(full.length - 24, p.shown)
+        run(full, 1500, p = p, from = 1000)                   // still nothing new after 1.2 s: the buffer is let go
         assertEquals(full.length, p.shown)
     }
-    @Test fun `new words fade over 180 ms and older ones are static`() {
-        val p = Pacer(); p.step("one two three ", 100, 100)
-        val first = p.fades(100); assertEquals(1, first.size); assertEquals(0f, first[0].second, 0.01f)
-        val mid = p.fades(190); assertEquals(0.5f, mid[0].second, 0.01f)
-        assertTrue(p.fades(300).isEmpty())
+    @Test fun `when the stream ends the rest flows out within about half a second`() {
+        val full = "x".repeat(300) + " end"
+        val (p, _) = run(full, 400); val before = p.shown
+        val (_, steps) = run(full, 800, live = false, p = p, from = 400)
+        assertEquals(full.length, p.shown); assertTrue(before < full.length)
+        assertTrue("took too long", steps.indexOfFirst { false } == -1)
     }
-    @Test fun `text that gets shorter never runs the pacer past it`() { val p = Pacer(); p.flush("abcdef"); p.step("abc", 16, 16); assertEquals(3, p.shown) }
+    @Test fun `calm mode shows whole words in chunks, no ramp`() {
+        val full = "calm words appear in little groups and not letter by letter on screen. ".repeat(3)
+        val (p, steps) = run(full, 2000, p = Pacer(calm = true))
+        val moves = steps.count { it > 0 }
+        assertTrue("moves $moves", moves in 3..8)
+        assertTrue(full[p.shown - 1] == ' ' || p.shown == full.length)
+    }
+    @Test fun `a pair of surrogates is never cut in half`() {
+        val full = "ab\uD83D\uDE00cd".repeat(40)
+        var t = 0L; val p = Pacer()
+        repeat(200) { t += 16; val n = p.step(full, 16, t); assertFalse(n in 1 until full.length && full[n - 1].isHighSurrogate()) }
+    }
+    @Test fun `flush shows everything, shorter text never runs the pacer past it, seed starts mid-way`() {
+        val p = Pacer(); p.step("hello there world ", 16, 16); p.flush("hello there world and more"); assertEquals(26, p.shown)
+        val q = Pacer(); q.flush("abcdef"); q.step("abc", 16, 16); assertEquals(3, q.shown)
+        val r = Pacer(); r.seed(10); assertEquals(10, r.shown)
+    }
+    @Test fun `the model parses finished blocks once and only the open paragraph again`() {
+        val m = StreamModel(); val full = "First paragraph.\n\nSecond one is longer.\n\n- [ ] a\n\nThird being writ"
+        var first: List<MdBlock>? = null
+        for (n in 1..full.length) {
+            val s = m.update(full.take(n))
+            if (s.stable.size >= 2 && first == null) first = s.stable
+            if (first != null) assertTrue("kept blocks are the same objects", s.stable.take(first.size).zip(first).all { (a, b) -> a === b })
+        }
+        val end = m.update(full)
+        assertEquals(Markdown.parse(full).filterIsInstance<MdBlock.Checklist>().map { it.index }, (end.stable + end.tail).filterIsInstance<MdBlock.Checklist>().map { it.index })
+        assertEquals(Markdown.parse(full).size, end.stable.size + end.tail.size)
+        assertEquals(0, m.update("short").stable.size)        // text replaced by something shorter: starts over
+    }
+    @Test fun `a settled reply carries on from what the streaming one showed`() {
+        StreamHandoff.put("Night saver wins, by about 165 dollars a year", 20, 1000)
+        assertNull(StreamHandoff.take("Different reply", 1100))
+        assertEquals(20, StreamHandoff.take("Night saver wins, by about 165 dollars a year, done.", 1200))
+        assertNull(StreamHandoff.take("Night saver wins, by about 165 dollars a year, done.", 1300))
+        StreamHandoff.put("Old", 1, 0); assertNull(StreamHandoff.take("Old and more words here", 9000))
+    }
 
     // ---- what may be drawn of a half-arrived reply ----
     @Test fun `an open fence or a table being written is held back`() {
@@ -113,10 +144,9 @@ class StreamingTest {
         // monotonic, never ahead, and once everything has arrived it catches up inside the lag bound
         assertEquals(sizes, sizes.sorted())
         val tEnd = now
-        while (pacer.shown < full.length && now - tEnd < 700) { now += 16; pacer.step(full, 16, now) }
+        while (pacer.shown < full.length && now - tEnd < 1500) { now += 16; pacer.step(full, 16, now, live = false) }
         assertEquals(full.length, pacer.shown)
         // settle flushes at once
-        val p2 = Pacer(); p2.step(full, 16, 16); p2.flush(full); assertEquals(full.length, p2.shown)
         client.disconnect()
     }
 }

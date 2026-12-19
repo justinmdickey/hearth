@@ -472,6 +472,7 @@ All use the same bearer token as `/ws`.
 - `GET /api/brain/checks?session=<id>` returns `{"checks":{"<entryId>:<listIndex>":[bool,...]}}`; `PUT /api/brain/checks` with `{session, entry, list, index, checked}` returns `{"ok":true}`. `list` is the n-th run (from 0) of consecutive `- [ ]` / `- [x]` lines in that assistant message, code fences skipped; `index` is the item in that run.
 - `GET /api/files/<path>` returns a file the assistant made. In replies, links and images that start with `files/` are resolved against `/api/files/`.
 - New fenced blocks in assistant text: ```` ```chart bar|line ````, ```` ```card ````, ```` ```calc ````, ```` ```artifact <Title> ````, plus the existing mermaid, math, callout, table and checklist forms. A block that does not parse is shown as code.
+- Chart units: an optional first line `unit: GB` inside the fence (before the table) adds the unit to every value ("16 GB"; "%" sticks to the number). Example: ```` ```chart bar ```` / `unit: GB` / `| Model | Size |` / `|---|---|` / `| Qwen3.8 27B | 16 |`. Long labels (over 45% of the width) go on their own line above the bar.
 
 ## 11. Example sequences
 

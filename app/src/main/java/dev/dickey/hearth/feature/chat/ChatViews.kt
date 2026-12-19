@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -136,55 +137,59 @@ fun spansToAnnotated(spans: List<Span>, c: HearthColors): AnnotatedString = buil
 
 @Composable
 fun MarkdownText(text: String, streaming: Boolean) {
-    if (streaming) { StreamingMarkdown(text); return }
+    // A reply that was streaming is replaced by its settled copy (another list item): that copy carries on from what was on screen.
+    val handoff = remember { if (streaming) null else StreamHandoff.take(text) }
+    var settled by remember { mutableStateOf(false) }
+    // The same list item can flip from streaming to settled in place: it keeps flowing out until everything is shown.
+    var streamed by remember { mutableStateOf(streaming) }
+    androidx.compose.runtime.SideEffect { if (streaming) streamed = true }
+    if ((streaming || streamed || handoff != null) && !settled) { StreamingMarkdown(text, streaming, handoff ?: 0) { settled = true }; return }
     val blocks = remember(text) { Markdown.parse(text) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { BlockView(b, idx, false) } } }
 }
 
-/** What the tail paragraph needs to fade its newest words: the pacer and its clock. */
-class StreamFade(val pacer: Pacer, val clockMs: androidx.compose.runtime.LongState)
-val LocalStreamFade = androidx.compose.runtime.compositionLocalOf<StreamFade?> { null }
-
 /**
- * A reply that is still arriving. Text is released at a steady pace (see [Pacer]) and each new word fades in; blocks that are not
- * whole yet are held back and appear once, whole. Only the tail is parsed and drawn each frame: everything before the last blank line is
- * parsed once and its blocks are the same objects on every frame, so Compose skips them.
+ * A reply that is still arriving. Text is released by the frame clock at an even pace (see [Pacer]) and the newest text fades out under
+ * a soft gradient at the tail; blocks that are not whole yet are held back and appear once, whole. Work per frame is append-only
+ * (see [StreamModel]): finished blocks are parsed once, only the open paragraph is parsed again.
  */
 @Composable
-private fun StreamingMarkdown(text: String) {
+private fun StreamingMarkdown(text: String, live: Boolean, startShown: Int, onSettled: () -> Unit) {
     val env = dev.dickey.hearth.reply.LocalReplyEnv.current
-    val pacer = remember { Pacer() }
+    val pacer = remember { Pacer(calm = env.reduceMotion).also { it.seed(startShown.coerceAtMost(text.length)) } }
     val latest by androidx.compose.runtime.rememberUpdatedState(text)
-    val shown = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val clock = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    // Frames run only while there is something to reveal or fade; the next burst of text restarts this.
-    LaunchedEffect(text.length) {
-        var last = androidx.compose.runtime.withFrameNanos { it }
+    val liveNow by androidx.compose.runtime.rememberUpdatedState(live)
+    val settle by androidx.compose.runtime.rememberUpdatedState(onSettled)
+    val shown = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(pacer.shown) }
+    LaunchedEffect(Unit) {
+        // One clock: the frame clock's own time while text is being revealed (frame by frame), plain elapsed time while caught up (a slow poll).
+        var clock = 0L; var lastFrame = -1L
         while (true) {
-            val now = androidx.compose.runtime.withFrameNanos { it }
-            val ms = now / 1_000_000
-            val n = pacer.step(latest, (now - last) / 1_000_000, ms)
-            last = now
+            val dt: Long
+            if (pacer.caughtUp(latest, liveNow) && pacer.shown >= latest.length) {
+                val t0 = System.nanoTime(); kotlinx.coroutines.delay(60); dt = (System.nanoTime() - t0) / 1_000_000; lastFrame = -1L
+            } else {
+                val f = androidx.compose.runtime.withFrameNanos { it }
+                dt = if (lastFrame < 0) 16 else ((f - lastFrame) / 1_000_000).coerceAtMost(100); lastFrame = f
+            }
+            clock += dt
+            val n = pacer.step(latest, dt, clock, liveNow)
             if (n != shown.intValue) shown.intValue = n
-            if (!env.reduceMotion && pacer.slices.isNotEmpty()) { clock.longValue = ms; pacer.fades(ms) }
-            if (n >= latest.length && (env.reduceMotion || pacer.slices.isEmpty())) break
+            if (!liveNow && n >= latest.length) { settle(); break }
         }
     }
-    val vis = StreamCut.visible(text.take(shown.intValue))
-    val (stable, tail) = remember(vis) { StreamSplit.split(vis) }
-    val stableBlocks = remember(stable) { Markdown.parse(stable) }
-    val tailBlocks = remember(tail, stableBlocks) { Markdown.parse(tail, stableBlocks.count { it is MdBlock.Checklist }) }
-    val fade = remember(pacer) { StreamFade(pacer, clock) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalStreamFade provides if (env.reduceMotion) null else fade) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            stableBlocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, false) } } }
-            tailBlocks.forEachIndexed { i, b ->
-                val idx = stableBlocks.size + i
-                androidx.compose.runtime.key(idx, b::class) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, i == tailBlocks.lastIndex) } }
-            }
-            val last = tailBlocks.lastOrNull() ?: stableBlocks.lastOrNull()
-            if (last == null || (last !is MdBlock.Para && last !is MdBlock.Item)) StreamCaret()
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (pacer.shown < latest.length) StreamHandoff.put(latest, pacer.shown) } }
+    val model = remember { StreamModel() }
+    val snap = model.update(text.take(shown.intValue))
+    val stableBlocks = snap.stable; val tailBlocks = snap.tail
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        stableBlocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, false) } } }
+        tailBlocks.forEachIndexed { i, b ->
+            val idx = stableBlocks.size + i
+            androidx.compose.runtime.key(idx, b::class) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, i == tailBlocks.lastIndex && !env.reduceMotion) } }
         }
+        val last = tailBlocks.lastOrNull() ?: stableBlocks.lastOrNull()
+        if (last == null || (last !is MdBlock.Para && last !is MdBlock.Item)) StreamCaret()
     }
 }
 
@@ -230,28 +235,31 @@ fun Modifier.fadeInOnce(enabled: Boolean): Modifier {
     return this.graphicsLayer { alpha = a.value }
 }
 
+/** [fade] = the newest line of a streaming reply: its last ~32 characters fade out toward the reveal edge, as one gradient. */
 @Composable
-private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, caret: Boolean) {
+private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, fade: Boolean) {
     val c = Hearth.colors
-    if (!caret) { Text(text, style = style, color = c.text); return }
-    // The caret trails the last line: draw it as an inline block character.
-    val t = rememberInfiniteTransition(label = "c")
-    val a by t.animateFloat(1f, 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "b")
-    val fade = LocalStreamFade.current
-    val now = fade?.clockMs?.value ?: 0L            // read here, so only this paragraph redraws as the words fade
-    val fades = if (fade != null) fade.pacer.fades(now) else emptyList()
-    val withCaret = buildAnnotatedString {
-        append(text)
-        // the newest words, newest last: from the end of the paragraph backwards, each step's characters at its own opacity
-        var end = text.length
-        for ((len, alpha) in fades.asReversed()) {
-            val start = (end - len).coerceAtLeast(0)
-            if (start < end) addStyle(SpanStyle(color = c.text.copy(alpha = alpha)), start, end)
-            end = start
-        }
-        withStyle(SpanStyle(color = c.accentText.copy(alpha = a), background = c.accentText.copy(alpha = a))) { append("\u2002") }
-    }
-    Text(withCaret, style = style, color = c.text)
+    if (!fade) { Text(text, style = style, color = c.text); return }
+    val holder = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    Text(
+        text, style = style, color = c.text, onTextLayout = { holder[0] = it },
+        modifier = Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
+            drawContent()
+            val l = holder[0] ?: return@drawWithContent
+            if (l.lineCount == 0) return@drawWithContent
+            val line = l.lineCount - 1
+            val end = l.getLineEnd(line, visibleEnd = true).coerceAtMost(text.length)
+            val from = maxOf(l.getLineStart(line), end - 32)
+            val x0 = l.getHorizontalPosition(from, true); val x1 = l.getLineRight(line)
+            if (x1 - x0 < 1f) return@drawWithContent
+            val top = l.getLineTop(line)
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.1f)), startX = x0, endX = x1),
+                topLeft = androidx.compose.ui.geometry.Offset(x0, top), size = androidx.compose.ui.geometry.Size(x1 - x0 + 4f, l.getLineBottom(line) - top),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -291,11 +299,10 @@ fun StepRowView(step: StepItem, now: Long) {
                 failed -> HIcon(HIcons.Close, "Failed", c.error, size = 16.dp)
                 else -> HIcon(when (step.kind) { StepKind.Search -> HIcons.Search; StepKind.Read -> HIcons.Globe; StepKind.Thought -> HIcons.Thought; StepKind.Tool -> HIcons.Tool }, null, c.textSecondary, size = 16.dp)
             }
-            Text(StepText.title(step), style = HearthType.body, color = if (live) c.text else if (failed) c.error else if (step.status == StepStatus.Stopped) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(StepText.title(step), style = HearthType.body, color = if (live) c.text else if (failed) c.error else if (step.status == StepStatus.Stopped) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (failed) Text("Failed", style = HearthType.body, color = c.error)
             if (step.status == StepStatus.Stopped) Text("Stopped", style = HearthType.body, color = c.textMuted)
             if (live) StepText.elapsed(step, now)?.let { Text(it, style = HearthType.caption, color = c.textMuted) }
-            Spacer(Modifier.weight(1f))
             HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
         }
         if (open) Column(Modifier.fillMaxWidth().padding(start = 24.dp, bottom = 8.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

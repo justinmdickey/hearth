@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.chat
 
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -138,14 +139,22 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var opened by remember { mutableStateOf(false) }
         // True while the list sits at the bottom. Only a scroll (the person's or ours) changes it, so a resize (keyboard) does not unpin.
         var pinned by remember { mutableStateOf(true) }
-        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving) pinned = atEnd } }
+        // True while our own follow-scroll moves the list, so it is not mistaken for the person scrolling away.
+        var following by remember { mutableStateOf(false) }
+        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving && !following) pinned = atEnd } }
         val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
         // Reads the list's own item count, not `rows`: the effects below outlive the composition that created them, and a captured `rows` goes stale.
-        suspend fun toBottom() { val n = list.layoutInfo.totalItemsCount; if (n > 0) { list.scrollToItem(n - 1, scrollOffset = 100_000); pinned = true } }
+        suspend fun toBottom() { val n = list.layoutInfo.totalItemsCount; if (n > 0) { following = true; list.scrollToItem(n - 1, scrollOffset = 100_000); pinned = true; androidx.compose.runtime.withFrameNanos { }; following = false } }
         LaunchedEffect(rows.size, tail, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
             else if (opened && pinned) toBottom()
+        }
+        // While at the bottom, follow the list's growing end as it grows (a little at a time, never a jump): reacts to layout, no polling.
+        LaunchedEffect(opened) {
+            if (!opened) return@LaunchedEffect
+            snapshotFlow { list.canScrollForward to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.size ?: 0) }
+                .collect { (more, _) -> if (more && pinned) { following = true; list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), scrollOffset = 100_000); androidx.compose.runtime.withFrameNanos { }; following = false } }
         }
         // Sending always lands at the bottom, even if the person had scrolled up.
         LaunchedEffect(sentKey) { if (opened && sentKey != null && sentKey.startsWith("u:local:")) { pinned = true; toBottom() } }

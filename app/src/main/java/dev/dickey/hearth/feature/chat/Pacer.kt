@@ -1,61 +1,119 @@
 package dev.dickey.hearth.feature.chat
 
+import kotlin.math.exp
+
 /**
- * Paced reveal of streamed text. The server sends bursts; this releases them as a steady flow: at least [minCps] characters a second,
- * faster as the backlog grows so the screen never lags more than [maxLagMs] behind what has arrived, and always in whole words.
+ * Paced reveal of streamed text, by characters, driven by the frame clock. The server sends bursts; this releases them as an even flow:
+ * - the rate follows the backlog (about backlog / [drainSec]), kept inside [minCps]..[maxCps] and smoothed, so it never lurches;
+ * - while the stream is live the last [holdChars] characters are held back, so a gap in the network does not freeze the text mid-word;
+ * - when the stream ends the rest flows out in about [finishSec] seconds;
+ * - [calm] (reduced motion) releases the backlog in whole words, a chunk every [calmMs] ms, with no ramp.
  * Pure (time is passed in), so it is tested without a screen.
  */
-class Pacer(private val minCps: Double = 45.0, private val maxLagMs: Long = 500, private val idleReleaseMs: Long = 250) {
+class Pacer(
+    private val calm: Boolean = false,
+    private val minCps: Double = 40.0,
+    private val maxCps: Double = 600.0,
+    private val drainSec: Double = 0.6,
+    private val finishSec: Double = 0.5,
+    private val holdChars: Int = 24,
+    private val smoothMs: Double = 180.0,
+    private val calmMs: Long = 300,
+    /** A live stream that has said nothing for this long gets its held-back tail released. */
+    private val idleReleaseMs: Long = 1200,
+) {
     /** Characters of the text drawn so far. */
     var shown = 0
         private set
-    private var carry = 0.0
-    private var lastGrowth = 0L
+    /** The current reveal speed, characters a second. */
+    var cps = minCps
+        private set
+    private var pos = 0.0
     private var lastLen = 0
-    /** When each batch of text arrived (end index, ms): every character must be on screen within [maxLagMs] of its arrival. */
-    private val arrivals = ArrayDeque<Pair<Int, Long>>()
+    private var lastGrowth = 0L
+    private var lastChunk = Long.MIN_VALUE / 2
+    private var finishCps = 0.0
 
-    /** Each step's newly drawn characters and when (ms), newest last. Only these fade; everything older is static. */
-    class Slice(val length: Int, val atMs: Long)
-    private val _slices = ArrayDeque<Slice>()
-    val slices: List<Slice> get() = _slices
+    /** Start from [n] characters already on screen (a reply that went from streaming to settled in the list). */
+    fun seed(n: Int) { shown = n; pos = n.toDouble() }
 
-    /** Advance by [dtMs] toward [full]. Returns the new count of drawn characters. */
-    fun step(full: String, dtMs: Long, nowMs: Long): Int {
-        if (full.length < shown) { shown = full.length; carry = 0.0 }                      // the text got shorter (replaced): never run past it
-        if (full.length != lastLen) { if (full.length > lastLen) arrivals.addLast(full.length to nowMs); lastLen = full.length; lastGrowth = nowMs }
-        val backlog = full.length - shown
-        while (arrivals.isNotEmpty() && arrivals.first().first <= shown) arrivals.removeFirst()
-        if (backlog <= 0) return shown
-        // fast enough that each batch is complete by its deadline (arrival + maxLag), never slower than the base rate
-        var cps = minCps
-        for ((end, at) in arrivals) { val left = (at + maxLagMs - nowMs).coerceAtLeast(1); cps = maxOf(cps, (end - shown) * 1000.0 / left) }
-        carry += cps * dtMs / 1000.0
-        val whole = carry.toInt()
-        if (whole <= 0) return shown
-        carry -= whole
-        var to = minOf(full.length, shown + whole)
-        // whole words: run on to the end of the word being revealed
-        while (to < full.length && !full[to].isWhitespace() && !full[to - 1].isWhitespace()) to++
-        // a word still arriving (no space after it yet) waits, unless nothing new has come for a moment
-        if (to == full.length && !full[to - 1].isWhitespace() && nowMs - lastGrowth < idleReleaseMs) {
-            val cut = full.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
-            to = if (cut + 1 > shown) cut + 1 else shown
+    /** Advance by [dtMs] toward [full]. [live] = the stream is still open. Returns the count of characters to draw. */
+    fun step(full: String, dtMs: Long, nowMs: Long, live: Boolean = true): Int {
+        if (full.length < shown) { shown = full.length; pos = shown.toDouble() }                // the text got shorter (replaced): never run past it
+        if (full.length != lastLen) { lastLen = full.length; lastGrowth = nowMs }
+        val held = live && nowMs - lastGrowth < idleReleaseMs
+        val limit = if (held) maxOf(shown, full.length - holdChars) else full.length
+        val backlog = limit - pos
+        if (backlog <= 0.0) { cps = minCps; return shown }
+        if (calm) {
+            if (nowMs - lastChunk < calmMs) return shown
+            lastChunk = nowMs
+            var to = limit
+            // whole words: back up to the last space unless that would show nothing
+            if (held) { val cut = full.lastIndexOf(' ', limit - 1); if (cut + 1 > shown) to = cut + 1 }
+            pos = to.toDouble(); shown = safe(full, to).coerceAtLeast(shown)
+            return shown
         }
-        if (to > shown) { _slices.addLast(Slice(to - shown, nowMs)); shown = to }
+        if (!live && finishCps == 0.0) finishCps = maxOf(minCps, backlog / finishSec)       // the end: one steady rate that clears the rest in ~finishSec
+        if (live) finishCps = 0.0
+        val target = if (live) (backlog / drainSec).coerceIn(minCps, maxCps) else finishCps
+        val k = 1 - exp(-dtMs / (if (live) smoothMs else smoothMs / 2))
+        cps += (target - cps) * k
+        pos = minOf(limit.toDouble(), pos + cps * dtMs / 1000.0)
+        val to = safe(full, pos.toInt())
+        if (to > shown) shown = to
         return shown
     }
 
-    /** The reply settled or was stopped: show everything now, nothing left to fade. */
-    fun flush(full: String) { shown = full.length; carry = 0.0; _slices.clear(); arrivals.clear() }
+    /** True when there is nothing more to reveal right now (so the caller can stop polling every frame). */
+    fun caughtUp(full: String, live: Boolean): Boolean = shown >= (if (live) maxOf(shown, full.length - holdChars) else full.length)
 
-    /** (length, opacity) of the recent slices, oldest first; slices older than [fadeMs] are dropped. */
-    fun fades(nowMs: Long, fadeMs: Long = 180): List<Pair<Int, Float>> {
-        while (_slices.isNotEmpty() && nowMs - _slices.first().atMs >= fadeMs) _slices.removeFirst()
-        return _slices.map { it.length to ((nowMs - it.atMs).toFloat() / fadeMs).coerceIn(0f, 1f) }
+    /** Never cut between the two halves of a character made of a surrogate pair. */
+    private fun safe(full: String, to: Int) = if (to in 1 until full.length && full[to - 1].isHighSurrogate()) to - 1 else to
+
+    /** The reply was stopped or replaced: show everything now. */
+    fun flush(full: String) { shown = full.length; pos = shown.toDouble(); cps = minCps }
+}
+
+/**
+ * A streaming reply as blocks, built append-only: whatever ends at a blank line outside any fence is parsed once and kept; only the
+ * open region after it (the paragraph or block still being written) is parsed again as more text is shown.
+ */
+class StreamModel {
+    private var base = 0
+    private var stable: List<MdBlock> = emptyList()
+    private var checklists = 0
+
+    class Snapshot(val stable: List<MdBlock>, val tail: List<MdBlock>)
+
+    fun update(shown: String): Snapshot {
+        if (shown.length < base) { base = 0; stable = emptyList(); checklists = 0 }
+        val rest = shown.substring(base)
+        val vis = StreamCut.visible(rest)
+        val (done, open) = StreamSplit.split(vis)
+        if (done.isNotEmpty()) {
+            stable = stable + Markdown.parse(done, checklists)
+            checklists = stable.count { it is MdBlock.Checklist }
+            base += done.length
+        }
+        return Snapshot(stable, Markdown.parse(open, checklists))
     }
 }
 
+/** What was on screen when a streaming reply was replaced by its settled copy (a different list item): the settled one carries on from there. */
+object StreamHandoff {
+    private var head = ""
+    private var shown = 0
+    private var at = 0L
+    @Synchronized fun put(text: String, shown: Int, now: Long = System.currentTimeMillis()) { head = text.take(48); this.shown = shown; at = now }
+    /** The count already shown, if [text] is the reply that was just handed over. */
+    @Synchronized fun take(text: String, now: Long = System.currentTimeMillis()): Int? {
+        val ok = head.isNotEmpty() && now - at < 5000 && text.startsWith(head) && text.length > shown
+        val n = shown
+        if (ok) { head = ""; return n }
+        return null
+    }
+}
 /** A streaming reply split in two: [stable] ends at a blank line outside any fence and never changes again; [tail] is what is still growing. */
 object StreamSplit {
     fun split(visible: String): Pair<String, String> {

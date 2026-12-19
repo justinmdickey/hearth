@@ -27,7 +27,7 @@ sealed interface MdBlock {
     /** [path] is relative to the server's files folder ("files/x.png" without the prefix). */
     data class Picture(val alt: String, val path: String) : MdBlock
     data class FileLink(val name: String, val path: String) : MdBlock
-    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>) : MdBlock
+    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "") : MdBlock
     data class Card(val rows: List<Pair<String, String>>) : MdBlock
     data class Calc(val inputs: List<CalcInput>, val lines: List<CalcLine>) : MdBlock
     data class Artifact(val title: String, val html: String) : MdBlock
@@ -36,6 +36,9 @@ sealed interface MdBlock {
 data class CheckItem(val spans: List<Span>, val checked: Boolean)
 enum class CalloutKind(val label: String) { Note("Note"), Tip("Tip"), Important("Important"), Warning("Warning"), Caution("Caution") }
 enum class ChartKind { Bar, Line }
+
+/** A chart value with its unit: "16 GB", "34%". */
+fun chartValue(v: Double, unit: String): String = dev.dickey.hearth.reply.CalcExpr.format(v) + if (unit.isEmpty()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
 data class ChartSeries(val name: String, val values: List<Double>)
 data class CalcInput(val name: String, val stepper: Boolean, val min: Double, val max: Double, val start: Double, val step: Double)
 /** One output line: text pieces and expressions alternate, starting with text ("Flour: ", {expr}, " g"). */
@@ -132,14 +135,19 @@ object Markdown {
 
     private fun chart(kind: String, body: String): MdBlock? {
         val k = when (kind) { "bar" -> ChartKind.Bar; "line" -> ChartKind.Line; else -> return null }
-        val t = tableOf(body) as? MdBlock.Table ?: return null
+        // An optional first line `unit: GB` gives the unit shown after every value ("16 GB").
+        val unitLine = Regex("^\\s*unit\\s*:\\s*(.{1,12}?)\\s*$", RegexOption.IGNORE_CASE)
+        val lines = body.lines()
+        val at = lines.indexOfFirst { it.isNotBlank() }
+        val unit = if (at >= 0) unitLine.find(lines[at])?.groupValues?.get(1).orEmpty() else ""
+        val t = tableOf(if (unit.isNotEmpty()) lines.drop(at + 1).joinToString("\n") else body) as? MdBlock.Table ?: return null
         if (t.header.size < 2 || t.rows.isEmpty()) return null
         val cols = t.header.size
         val series = (1 until cols).map { c ->
             val vs = t.rows.map { r -> number(r.getOrNull(c)?.joinToString("") { it.text }.orEmpty()) ?: return null }
             ChartSeries(t.header[c].joinToString("") { it.text }, vs)
         }
-        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series)
+        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series, unit)
     }
 
     /** "1,145", "$12.50", "34%" -> number. Anything else is not plain. */
