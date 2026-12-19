@@ -49,6 +49,10 @@ class FakePiHost(val token: String = "test-token") {
     /** Sessions the server answers not_found for (deleted), even if listed. */
     val goneSessions: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** With [strictAttach], pi.command on a session this server has not seen attached answers "sessions.attach first" (like the real one). */
+    @Volatile var strictAttach = false
+    val attached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
@@ -163,8 +167,9 @@ class FakePiHost(val token: String = "test-token") {
                     sessions.add(0, s); reply(webSocket, id, buildJsonObject { put("session", s) })
                 }
                 "sessions.rename" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid); put("name", m.str("name")) })
-                "sessions.detach" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid) })
+                "sessions.detach" -> { attached.remove(sid); reply(webSocket, id, buildJsonObject { put("sessionId", sid) }) }
                 "sessions.attach" -> if (sid in goneSessions) fail(webSocket, id, "not_found", "no such session") else {
+                    sid?.let { attached.add(it) }
                     val all = entries[sid].orEmpty()
                     val since = m.str("since")
                     val idx = if (since == null) -1 else all.indexOfFirst { it.str("id") == since }
@@ -175,7 +180,7 @@ class FakePiHost(val token: String = "test-token") {
                         put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
                     })
                 }
-                "pi.command" -> {
+                "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")
                     reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true) }) })
                 }

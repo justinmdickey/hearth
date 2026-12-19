@@ -197,6 +197,22 @@ class ChatController(
         }
         _state.update { it.copy(transcript = it.transcript.withLocalUser(n, text, images), error = null) }
         return try {
+            try { sendPrompt(n, text, images, busy) } catch (e: ProtocolException) {
+                // Safety net: if the server says this connection is not attached, attach and send once more.
+                if (!e.message.orEmpty().contains("attach first", ignoreCase = true)) throw e
+                attach(); sendPrompt(n, text, images, busy)
+            }
+            _state.update { it.copy(transcript = it.transcript.copy(running = true)) }
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _state.update { s -> s.copy(transcript = s.transcript.copy(items = s.transcript.items.filterNot { it.key == "u:local:$n" }), error = if (e is LinkClosedException) "Offline" else e.message) }
+            false
+        }
+    }
+
+    private suspend fun sendPrompt(n: Int, text: String, images: List<ImageData>, busy: Boolean) {
+        run {
             client.request("pi.command", sessionId) {
                 put("command", buildJsonObject {
                     put("id", "p$n-${System.nanoTime()}")
@@ -208,12 +224,6 @@ class ChatController(
                     })
                 })
             }
-            _state.update { it.copy(transcript = it.transcript.copy(running = true)) }
-            true
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            _state.update { s -> s.copy(transcript = s.transcript.copy(items = s.transcript.items.filterNot { it.key == "u:local:$n" }), error = if (e is LinkClosedException) "Offline" else e.message) }
-            false
         }
     }
 

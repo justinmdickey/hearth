@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -94,5 +95,52 @@ class Release162Test {
         assertEquals("Untitled", earlierTitle(s("a", " ", "2026-12-01T00:00:00Z", 2)))
         assertTrue(earlierDetail(s("a", null, "2026-12-01T10:30:00Z", 1)).endsWith("1 message"))
         assertTrue(SessionsRepository.isTestName("e2e-18-x") && SessionsRepository.isTestName("test") && !SessionsRepository.isTestName("testing notes"))
+    }
+
+    @Test fun `the probe never detaches the saved conversation, and a prompt is accepted afterwards`() = runBlocking {
+        host.strictAttach = true
+        host.session("mine", "Mine")
+        settings.setCurrentSession("mine")
+        open()
+        val sessions = SessionsRepository(client, settings, scope)
+        eventually(what = "resolved") { sessions.resolve.value == dev.dickey.hearth.data.Resolve.Ready }
+        assertEquals(0, host.requestsOfType("sessions.detach").size)
+        val c = dev.dickey.hearth.feature.chat.ChatController("mine", client, sessions, dev.dickey.hearth.data.TranscriptCache(tmp.newFolder("tc")), scope)
+        c.start(); eventually(what = "attached") { c.state.value.attached }
+        assertTrue(c.send("hello")); assertEquals(null, c.state.value.error)
+        c.stop()
+    }
+
+    @Test fun `if the server says attach first, the app attaches and sends again`() = runBlocking {
+        host.strictAttach = true
+        host.session("mine", "Mine")
+        settings.setCurrentSession("mine")
+        open()
+        val sessions = SessionsRepository(client, settings, scope)
+        val c = dev.dickey.hearth.feature.chat.ChatController("mine", client, sessions, dev.dickey.hearth.data.TranscriptCache(tmp.newFolder("tc2")), scope)
+        c.start(); eventually(what = "attached") { c.state.value.attached }
+        host.attached.clear()                                    // the connection lost its attachment
+        val before = host.requestsOfType("sessions.attach").size
+        assertTrue(c.send("again")); assertEquals(null, c.state.value.error)
+        assertTrue(host.requestsOfType("sessions.attach").size > before)
+        c.stop()
+    }
+
+    @Test fun `the real server reports 0 messages for every session, so the earlier list does not rely on it`() = runBlocking {
+        fun real(id: String, name: String?, first: String, mod: String) = kotlinx.serialization.json.buildJsonObject {
+            put("id", id); name?.let { put("name", it) }; put("cwd", "/w"); put("created", mod); put("modified", mod); put("messageCount", 0); put("firstMessage", first); put("running", false); put("status", "idle"); put("approvals", "on")
+        }
+        host.sessions.clear()
+        host.sessions.add(real("cur", "Now", "hi", "2026-12-19T06:00:00.000Z"))
+        host.sessions.add(real("a", null, "what is the weather", "2026-12-19T05:00:00.000Z"))
+        host.sessions.add(real("b", "Trip plan", "", "2026-12-18T05:00:00.000Z"))
+        host.sessions.add(real("c", "e2e-18-check", "x", "2026-12-17T05:00:00.000Z"))
+        host.sessions.add(real("d", null, "", "2026-12-16T05:00:00.000Z"))        // nothing in it
+        settings.setCurrentSession("cur")
+        open()
+        val sessions = SessionsRepository(client, settings, scope)
+        eventually(what = "listed") { sessions.sessions.value.size == 5 && sessions.current.value == "cur" }
+        assertEquals(listOf("a", "b"), sessions.earlier().map { it.id })
+        assertTrue(!earlierDetail(sessions.earlier().first()).contains("0 messages"))
     }
 }

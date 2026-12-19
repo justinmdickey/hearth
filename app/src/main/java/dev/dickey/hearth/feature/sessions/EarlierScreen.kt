@@ -23,8 +23,9 @@ fun earlierTitle(s: SessionInfo): String = s.name?.takeIf { it.isNotBlank() } ?:
 
 fun earlierDetail(s: SessionInfo): String {
     val day = runCatching { java.time.Instant.parse(s.modified).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a")) }.getOrNull()
-    val n = if (s.messageCount == 1) "1 message" else "${s.messageCount} messages"
-    return if (day != null) "$day · $n" else n
+    // The server may not count messages (it reports 0): then say only when.
+    val n = when { s.messageCount <= 0 -> null; s.messageCount == 1 -> "1 message"; else -> "${s.messageCount} messages" }
+    return listOfNotNull(day, n).joinToString(" · ")
 }
 
 /** Earlier conversations (archived and recent), newest first. Tap one to reopen it. */
