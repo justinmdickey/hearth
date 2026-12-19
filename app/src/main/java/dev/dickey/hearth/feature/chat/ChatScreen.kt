@@ -80,7 +80,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
                 SlashCommand.New -> try {
                     val old = id
                     controller.persist(); container.sessions.startNew()          // the screen swaps to the new id; this view model is dropped with the old one
-                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _composer.update { it.copy(notice = if (e is dev.dickey.hearth.net.LinkClosedException) "Offline" else (e.message ?: "Couldn't start a new chat")) } }
+                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _composer.update { it.copy(notice = if (e is dev.dickey.hearth.net.LinkClosedException) "Can't start a new chat while offline" else (e.message ?: "Couldn't start a new chat")) } }
                 SlashCommand.Compact -> controller.compact()?.let { line -> _composer.update { it.copy(notice = line) } }
             }
         }
@@ -120,7 +120,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
 /** Home. There is one conversation; this finds it and shows it. */
 @Composable
-fun ChatScreen(container: AppContainer, onBrain: () -> Unit, onOpenSettings: () -> Unit) {
+fun ChatScreen(container: AppContainer, onOpenSettings: () -> Unit) {
     val id by container.sessions.current.collectAsState()
     val resolve by container.sessions.resolve.collectAsState()
     val scope = rememberCoroutineScope()
@@ -128,15 +128,15 @@ fun ChatScreen(container: AppContainer, onBrain: () -> Unit, onOpenSettings: () 
     val current = id
     if (current == null) {
         Column(Modifier.fillMaxSize()) {
-            AppHeader("Hearth", actions = listOf(HeaderAction(HIcons.Arch, "Brain", onClick = onBrain)))
+            AppHeader("Hearth")
             if (resolve == Resolve.Failed) StateBlock("Couldn't reach Hearth", action = "Try again", onAction = { scope.launch { container.sessions.retry() } })
         }
-    } else key(current) { ChatBody(container, current, onBrain, onOpenSettings) }
+    } else key(current) { ChatBody(container, current, onOpenSettings) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatBody(container: AppContainer, id: String, onBrain: () -> Unit, onOpenSettings: () -> Unit) {
+private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> Unit) {
     val vm: ChatViewModel = viewModel(key = id, factory = ChatViewModel.Factory(container, id))
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -149,6 +149,7 @@ private fun ChatBody(container: AppContainer, id: String, onBrain: () -> Unit, o
     var voiceOpen by remember { mutableStateOf(false) }
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
     LaunchedEffect(stt.enabled) { vm.setDictationAvailable(stt.enabled) }
+    LaunchedEffect(chat.transcript) { container.runView.value = chat.transcript }
 
     val connection = when (link) {
         LinkState.Connected, LinkState.Connecting, LinkState.Idle -> null
@@ -174,7 +175,6 @@ private fun ChatBody(container: AppContainer, id: String, onBrain: () -> Unit, o
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = { voiceOpen = true; if (voiceCfg.enabled) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) } },
         onDictate = { if (hasMic()) vm.toggleDictation() else micPermission.launch(Manifest.permission.RECORD_AUDIO) },
-        onBrain = onBrain,
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
     )

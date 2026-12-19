@@ -30,6 +30,8 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
@@ -55,7 +57,7 @@ data class ComposerState(
 class ChatActions(
     val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, val onAttach: () -> Unit = {},
     val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {}, val onDictate: () -> Unit = {},
-    val onBrain: () -> Unit = {}, val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
+    val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -63,9 +65,11 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals) }
+    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt) }
+    // Everything above the current conversation's "New" line is history: drawn muted.
+    val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Hearth", live = chat.transcript.running, actions = listOf(HeaderAction(HIcons.Arch, "Brain", onClick = a.onBrain)))
+        AppHeader("Hearth", live = chat.transcript.running)
         ConnectionLine(connection)
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
@@ -75,7 +79,8 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
         var pinned by remember { mutableStateOf(true) }
         LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving) pinned = atEnd } }
         val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
-        suspend fun toBottom() { if (rows.isNotEmpty()) { list.scrollToItem(rows.size - 1, scrollOffset = 100_000); pinned = true } }
+        // Reads the list's own item count, not `rows`: the effects below outlive the composition that created them, and a captured `rows` goes stale.
+        suspend fun toBottom() { val n = list.layoutInfo.totalItemsCount; if (n > 0) { list.scrollToItem(n - 1, scrollOffset = 100_000); pinned = true } }
         LaunchedEffect(rows.size, tail, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
@@ -85,9 +90,13 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
         LaunchedEffect(sentKey) { if (opened && sentKey != null && sentKey.startsWith("u:local:")) { pinned = true; toBottom() } }
         // The keyboard (or a taller composer) changes the list's height: stay pinned to the bottom.
         LaunchedEffect(list) { snapshotFlow { list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset }.collect { if (opened && pinned) toBottom() } }
+        // The keyboard itself: follow its inset every frame of the animation, so the last line never slips under it.
+        val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+        LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { rows[it].key }) { i ->
+                Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f)) {
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
                     is Row.Fresh -> FreshDivider(r.time)
@@ -100,6 +109,7 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
                         is StepItem -> StepRowView(it, now)
                         is CompactItem -> CompactMarker(it)
                     }
+                }
                 }
             }
             }

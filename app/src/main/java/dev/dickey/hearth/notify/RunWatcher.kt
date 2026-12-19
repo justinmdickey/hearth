@@ -30,20 +30,39 @@ import kotlinx.serialization.json.put
  * when a run finishes while the user is not looking at that conversation. No Google services; ntfy / UnifiedPush later.
  */
 class RunWatcher(
-    private val ctx: Context,
+    private val ctx: Context?,
     private val client: PiHostClient,
     private val sessions: SessionsRepository,
     private val settings: SettingsStore,
     private val cache: TranscriptCache,
-    private val notifier: Notifier,
+    private val alerts: Alerts,
     private val visible: StateFlow<Boolean>,
     private val scope: CoroutineScope,
 ) {
+    /** Only the foreground-service paths need the real thing. */
+    private val notifier get() = alerts as Notifier
     private val liveStep = MutableStateFlow<Map<String, String>>(emptyMap())
     private var serviceOn = false
     private val wasRunning = HashSet<String>()
+    private val asked = HashSet<String>()
+
+    private suspend fun onAsk(session: String, approvalId: String?, title: String) {
+        if (approvalId == null || !settings.notifyApproval.first()) return
+        if (visible.value && sessions.open.value == session) return
+        if (asked.add(approvalId)) alerts.approval(session, approvalId, NotifyLogic.approvalSummary(title))
+    }
 
     fun start() {
+        client.frames.onEach { f ->
+            val id = f.sessionId ?: return@onEach
+            when (f.type) {
+                "pi.ui_request" -> f.raw.obj("request")?.let { r -> if (r.str("method") == "confirm") onAsk(id, r.str("id"), r.str("title").orEmpty()) }
+                "pending_ui" -> {
+                    val live = f.raw.arr("pending")?.mapNotNull { (it as? JsonObject)?.str("id") }?.toSet().orEmpty()
+                    asked.filter { it !in live }.forEach { asked.remove(it); alerts.clearApproval(it) }
+                }
+            }
+        }.launchIn(scope)
         sessions.runChanges.onEach { onRun(it.sessionId, it.status) }.launchIn(scope)
         client.frames.onEach { f ->
             val ev = f.raw.obj("event") ?: return@onEach
@@ -72,6 +91,7 @@ class RunWatcher(
 
     private fun startService() {
         if (serviceOn) return
+        val ctx = ctx ?: return
         serviceOn = true
         runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, RunService::class.java)) }.onFailure { serviceOn = false }
     }
@@ -79,7 +99,7 @@ class RunWatcher(
     private fun stopService() {
         if (!serviceOn) return
         serviceOn = false
-        ctx.stopService(Intent(ctx, RunService::class.java))
+        ctx?.stopService(Intent(ctx, RunService::class.java))
     }
 
     /** The Stop action on the ongoing notification. */
@@ -96,14 +116,17 @@ class RunWatcher(
         if (status != "idle" && status != "error") return
         liveStep.value = liveStep.value - id
         if (!wasRunning.remove(id)) return
-        if (!settings.notifyDone.first()) return
         if (visible.value && sessions.open.value == id) return
         val reply = lastReply(id)
-        notifier.done(id, "Hearth", NotifyLogic.firstLine(reply))
+        val auto = reply?.automation
+        if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.firstLine(reply.text)) }
+        else if (settings.notifyDone.first()) alerts.done(id, "Hearth", NotifyLogic.firstLine(reply?.text))
     }
 
     /** Read the newest assistant text without touching the chat's own cursor or cache. */
-    private suspend fun lastReply(id: String): String? {
+    private class Reply(val text: String?, val automation: String?)
+
+    private suspend fun lastReply(id: String): Reply? {
         return try {
             val cached = cache.load(id)
             val since = cached.lastOrNull()?.str("id")
@@ -112,7 +135,7 @@ class RunWatcher(
             // Detach only if the user is not in that chat.
             if (sessions.open.value != id) runCatching { client.request("sessions.detach", id) }
             val t = TranscriptReducer.fromEntries(entries)
-            (t.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text
+            Reply((t.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text, (t.items.lastOrNull { it is dev.dickey.hearth.feature.chat.UserItem } as? dev.dickey.hearth.feature.chat.UserItem)?.automation)
         } catch (_: Exception) { null }
     }
 }

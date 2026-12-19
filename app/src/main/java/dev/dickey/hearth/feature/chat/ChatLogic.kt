@@ -18,8 +18,10 @@ sealed interface Row {
 object ChatLogic {
     const val KEEP_STEPS = 3
 
-    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList()): List<Row> =
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null): List<Row> =
         history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals) +
+            // Right after /new the new conversation has nothing yet, but the line must be there: it is how /new is seen.
+            (if (history.isNotEmpty() && t.items.isEmpty()) listOf(Row.Fresh(freshAt, "fresh")) else emptyList()) +
             approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }
 
     private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList()): List<Row> {

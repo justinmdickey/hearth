@@ -28,7 +28,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.dickey.hearth.data.Appearance
-import dev.dickey.hearth.feature.settings.AccessScreen
+import dev.dickey.hearth.feature.activity.ActivityScreen
+import dev.dickey.hearth.ui.components.TabBar
+import dev.dickey.hearth.ui.theme.TabRoutes
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.navigation.compose.currentBackStackEntryAsState
 import dev.dickey.hearth.feature.settings.HomeAssistantScreen
 import dev.dickey.hearth.feature.brain.AutomationsScreen
 import dev.dickey.hearth.feature.brain.BrainScreen
@@ -75,34 +80,49 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.MutableState<String?>) {
     val nav = rememberNavController()
     val start = androidx.compose.runtime.remember { if (kotlinx.coroutines.runBlocking { container.settings.serverNow() } != null) "chat" else "server/first" }
     LaunchedEffect(pending.value) { if (pending.value != null) { nav.popBackStack("chat", false); pending.value = null } }
-    NavHost(
-        nav, startDestination = start,
-        enterTransition = { pageEnter() },
-        exitTransition = { pageExit() },
-        popEnterTransition = { pagePopEnter() },
-        popExitTransition = { pagePopExit() },
-        predictivePopEnterTransition = { pagePopEnter() },
-        predictivePopExitTransition = { pagePopExit() },
-    ) {
-        composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
-        composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-        composable("chat") { Page { ChatScreen(container, onBrain = { nav.navigate("brain") }, onOpenSettings = { nav.navigate("settings") }) } }
-        composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }
-        composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
-        composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
-        composable("automations") { Page { AutomationsScreen(container) { nav.popBackStack() } } }
-        composable("knowledge") { Page { KnowledgeScreen(container) { nav.popBackStack() } } }
-        composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("access") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
-        composable("stt") { Page { SttScreen(container) { nav.popBackStack() } } }
-        composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
-        composable("access") { Page { AccessScreen(container.access, container.ha, { nav.navigate("ha") }) { nav.popBackStack() } } }
-        composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
-        composable("updates") { Page { UpdatesScreen(container) { nav.popBackStack() } } }
-        composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val keyboard = WindowInsets.isImeVisible
+    val onTab = route in TabRoutes
+    Column(Modifier.fillMaxSize()) {
+        NavHost(
+            nav, startDestination = start, modifier = Modifier.weight(1f),
+            enterTransition = { pageEnter() },
+            exitTransition = { pageExit() },
+            popEnterTransition = { pagePopEnter() },
+            popExitTransition = { pagePopExit() },
+            predictivePopEnterTransition = { pagePopEnter() },
+            predictivePopExitTransition = { pagePopExit() },
+        ) {
+            composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
+            composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
+            composable("chat") { Page { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }) } }
+            composable("brain") { Page { BrainScreen(container) { nav.navigate(it) } } }
+            composable("activity") { Page { ActivityScreen(container) } }
+            composable("settings") { Page { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
+            composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
+            composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
+            composable("automations") { Page { AutomationsScreen(container) { nav.popBackStack() } } }
+            composable("knowledge") { Page { KnowledgeScreen(container) { nav.popBackStack() } } }
+            composable("stt") { Page { SttScreen(container) { nav.popBackStack() } } }
+            composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
+            composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
+            composable("updates") { Page { UpdatesScreen(container) { nav.popBackStack() } } }
+            composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }
+        }
+        // Back from a tab's root goes to Chat (the stack is [chat, tab]); back on Chat leaves the app.
+        if (onTab && !keyboard) TabBar(route, onSelect = { nav.selectTab(it.route) })
     }
+}
+
+/** Switch tab: Chat is the root of the stack, every other tab sits on top of it, one at a time. */
+fun NavHostController.selectTab(route: String) {
+    if (currentDestination?.route == route) return
+    if (route == "chat") { popBackStack("chat", false); return }
+    navigate(route) { popUpTo("chat") { inclusive = false }; launchSingleTop = true }
 }

@@ -29,6 +29,15 @@
         android:theme="@style/Theme.Hearth">
 
         <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
+        <receiver android:name=".notify.ApprovalReceiver" android:exported="false" />
+        <service
+            android:name=".notify.ListenService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection to the user's own Hearth server open in the background, so finished runs, approval requests and automation results can be announced without a push service." />
+        </service>
 
         <activity
             android:name=".MainActivity"

@@ -2,5 +2,7 @@
 <resources>
     <string name="channel_runs">Runs</string>
     <string name="channel_done">Finished</string>
+    <string name="channel_ask">Needs your OK</string>
+    <string name="channel_listen">Listening</string>
     <string name="service_label">Run in progress</string>
 </resources>

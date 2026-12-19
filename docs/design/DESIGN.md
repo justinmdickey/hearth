@@ -8,7 +8,7 @@ Design language: the Hearth design system (OLED black, one accent, Inter, "say l
 ## Name and icon
 
 - **Hearth** (picked): the fire at home that stays lit while you are out, which is what a durable run is. Also considered: Ember, Kin.
-- Icon: an ember (dot) under an arch. `accent` gold on black; `text` on `background` for light; one colour for Android themed icons. The same arch is the header icon that opens Brain, the live-chat mark and the splash mark.
+- Icon: an ember (dot) under an arch. `accent` gold on black; `text` on `background` for light; one colour for Android themed icons. The same arch is the Brain tab icon, the live-chat mark and the splash mark.
 
 ## Principles applied
 
@@ -23,19 +23,22 @@ Design language: the Hearth design system (OLED black, one accent, Inter, "say l
 ## Where things live
 
 ```
+Bottom bar: Chat | Brain | Activity | Settings
 Chat (home, the only conversation)
 ├─ /new  /clear  /compact      typed in the input
-├─ Live chat                   the wave button in the input
-└─ Brain                       header icon (the arch)
-   ├─ Memory                   what it remembers
-   ├─ Skills                   what it knows how to do
-   ├─ Automations              what it does unasked
-   ├─ Knowledge                what it can look things up in
-   └─ Settings
-      ├─ Brain                 Agent server, Speech-to-text, Text-to-speech
-      ├─ Notifications
-      ├─ Appearance            Theme, Accent
-      └─ About
+└─ Live chat                   the wave button in the input
+Brain
+├─ Memory                      what it remembers
+├─ Skills                      what it knows how to do
+├─ Automations                 what it does unasked
+└─ Knowledge                   what it can look things up in
+Activity                       the current or last run, as a tree
+Settings
+├─ Access                      switches; Home Assistant -> its connection page
+├─ Server                      Agent server, Speech to text, Text to speech
+├─ Notifications               Run finished, Approval needed, Automation result, Listen in background
+├─ Appearance                  Theme, Accent
+└─ About                       Version, Updates, Licences
 ```
 
 ## Screens
@@ -84,22 +87,32 @@ Modelled on the Marvin desk robot: a spoken back-and-forth with the phone on the
 
 ## Navigation flow
 
+Four bottom tabs, one word each: **Chat, Brain, Activity, Settings** (Stereo's bar: 60 dp, `hairline` on top, 24 dp icon over a 12 sp word; selected `accent-text`, the rest `text-secondary`). The bar hides while the keyboard is open and on pushed pages. Chat is the root; the other tabs sit on top of it, one at a time.
+
 ```
 first run -> Agent server (Connect) -> Chat
 launch -> Chat, at the newest line
-Chat -> "/" -> Slash popup -> /new | /compact -> marker in the stream
-Chat -> plus -> Attach sheet -> system picker -> chips above the composer
-Chat -> mic -> dictation: words land in the composer, Send as usual
-Chat -> wave -> Live chat -> End | back -> Chat
-Chat -> arch -> Brain -> Memory | Skills | Automations | Knowledge | Settings
-Settings -> an endpoint row -> Endpoint
-notification (run finished / needs an answer / automation result) -> Chat at that line
+
+Chat      -> "/" -> Slash popup -> /new | /compact -> marker in the stream
+          -> plus -> Attach sheet -> system picker -> chips above the composer
+          -> mic -> dictation: words land in the composer, Send as usual
+          -> wave -> Live chat -> End | back -> Chat
+Brain     -> Memory | Skills | Automations | Knowledge     (Recent changes below, tap to undo)
+Activity  -> the current or last run as a tree; "Nothing yet" when there is none
+Settings  -> Access (switches, Home Assistant -> its connection page)
+          -> Server: Agent server, Speech to text, Text to speech -> their pages
+          -> Notifications: Run finished, Approval needed, Automation result, Listen in background
+          -> Appearance: Theme, Accent
+          -> About: Version, Updates, Licences
+notification (run finished / approval / automation result) -> Chat at that line
 share from another app -> Chat with the item attached in the composer
 ```
 
 The brain is not exported or imported from the app. It holds private data, so it is loaded once on the server, outside the app.
 
-- Predictive back everywhere: sheets drag down, Brain and its pages slide back to the chat. Back on the chat leaves the app.
+- Predictive back everywhere: sheets drag down, pushed pages slide back to their tab. Back from the root of Brain, Activity or Settings returns to Chat; back on Chat leaves the app.
+- Motion is Stereo's: between tabs the pages slide left or right by tab order; a push comes from the right (the page below shifts left 28 % and dims); pop is the reverse.
+- Background listening: a quiet foreground notification, "Hearth is listening", keeps the one WebSocket open while the app is away (Settings > Notifications > Listen in background turns it off). It posts Run finished, Approval needed (with Allow and Deny) and Automation result notifications. No push server and no wake lock; the connection reconnects with backoff.
 - Scrolling up pages older history in; a small round `surface` button jumps back to the newest line.
 - Haptics: light tick on Send, on a command running, on a switch, on a step finishing while the chat is open and on a sheet snapping; a firmer one when a run ends. None for streaming text.
 

@@ -48,6 +48,9 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val archived = stringPreferencesKey("archived_sessions")
         val notifyDone = booleanPreferencesKey("notify_done")
         val hidden = stringSetPreferencesKey("hidden_sessions")
+        val notifyApproval = booleanPreferencesKey("notify_approval")
+        val notifyAutomation = booleanPreferencesKey("notify_automation")
+        val listen = booleanPreferencesKey("listen_background")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
@@ -61,6 +64,10 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     /** The one conversation. */
     val currentSession: Flow<String?> = store.data.map { it[K.current] }
     val notifyDone: Flow<Boolean> = store.data.map { it[K.notifyDone] ?: true }
+    val notifyApproval: Flow<Boolean> = store.data.map { it[K.notifyApproval] ?: true }
+    val notifyAutomation: Flow<Boolean> = store.data.map { it[K.notifyAutomation] ?: true }
+    /** Keep the connection open with the app in the background ("Hearth is listening"). */
+    val listen: Flow<Boolean> = store.data.map { it[K.listen] ?: true }
     val hidden: Flow<Set<String>> = store.data.map { it[K.hidden] ?: emptySet() }
     suspend fun serverNow(): ServerConfig? = server.first()
 
@@ -69,6 +76,9 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     suspend fun setTheme(t: ThemeChoice) = store.edit { it[K.theme] = t.name }
     suspend fun setAccent(a: AccentChoice) = store.edit { it[K.accent] = a.name }
     suspend fun setNotifyDone(v: Boolean) = store.edit { it[K.notifyDone] = v }
+    suspend fun setNotifyApproval(v: Boolean) = store.edit { it[K.notifyApproval] = v }
+    suspend fun setNotifyAutomation(v: Boolean) = store.edit { it[K.notifyAutomation] = v }
+    suspend fun setListen(v: Boolean) = store.edit { it[K.listen] = v }
     suspend fun setSttAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v }
     suspend fun setSttKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v) }
     suspend fun setSttModel(v: String) = store.edit { it[K.sttModel] = v.ifBlank { "whisper-1" } }

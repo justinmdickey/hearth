@@ -163,6 +163,23 @@ class ChatControllerTest {
         assertTrue(fresh.state.value.history.single().items.isNotEmpty()); fresh.stop()
     }
 
+    @Test fun `typing new puts the New line under the old turns, with nothing yet in the new chat`() = runBlocking {
+        eventually(what = "connected") { client.isConnected }
+        val old = controller(); old.start(); eventually { old.state.value.transcript.items.isNotEmpty() }
+        settings.setCurrentSession("s1"); old.persist(); old.stop()
+        val id = sessions.startNew()
+        val fresh = ChatController(id, client, sessions, cache, scope); fresh.start()
+        eventually(what = "history") { fresh.state.value.history.isNotEmpty() }
+        val st = fresh.state.value
+        assertTrue(st.transcript.items.isEmpty())
+        val rows = dev.dickey.hearth.feature.chat.ChatLogic.rows(st.transcript, st.awayKey, emptySet(), st.history, st.approvals, st.freshAt)
+        val last = rows.last() as dev.dickey.hearth.feature.chat.Row.Fresh
+        assertEquals("fresh", last.key)
+        // the old turns come first (they are drawn muted: everything before the last "fresh" row)
+        assertTrue(rows.dropLast(1).any { it is dev.dickey.hearth.feature.chat.Row.Message })
+        fresh.stop()
+    }
+
     @Test fun `compact sends the compact command`() = runBlocking {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         c.compact()

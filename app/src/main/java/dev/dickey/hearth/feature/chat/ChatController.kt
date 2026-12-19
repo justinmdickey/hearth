@@ -43,6 +43,8 @@ data class ChatState(
     val failed: Boolean = false,
     /** Approval cards: pending ones first asked, then how each ended. Newest last. */
     val approvals: List<ApprovalCard> = emptyList(),
+    /** When this conversation was created (epoch ms), for the "New" line before its first message. */
+    val freshAt: Long? = null,
 ) {
     val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
 }
@@ -70,6 +72,7 @@ class ChatController(
         entries = ArrayList(cache.load(sessionId))
         if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries)) }
         sessions.open.value = sessionId
+        sessions.info(sessionId)?.created?.let { c -> runCatching { java.time.Instant.parse(c).toEpochMilli() }.getOrNull() }?.let { t -> _state.update { it.copy(freshAt = t) } }
         scope.launch {
             val old = sessions.archived().filter { it != sessionId }.mapNotNull { id -> TranscriptReducer.fromEntries(cache.load(id)).takeIf { it.items.isNotEmpty() } }
             if (old.isNotEmpty()) _state.update { it.copy(history = old) }

@@ -187,7 +187,7 @@ class PiHostClient(
     }
 
     private fun failPending(e: Throwable) {
-        val all = pending.values.toList(); pending.clear()
+        val all = pending.keys.toList().mapNotNull { pending.remove(it) }
         all.forEach { it.completeExceptionally(e) }
     }
 

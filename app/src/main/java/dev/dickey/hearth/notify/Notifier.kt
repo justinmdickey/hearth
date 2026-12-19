@@ -17,13 +17,30 @@ object NotifyLogic {
     /** First line of the answer, trimmed for a notification. */
     fun firstLine(text: String?): String = text.orEmpty().lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotEmpty() }?.take(140).orEmpty()
 
+    /** "Hearth wants to: run a command" -> "run a command". */
+    fun approvalSummary(title: String): String = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
+
     fun runningText(step: String?, minutes: Int): String = step ?: if (minutes < 1) "Working" else "Working · $minutes min"
 }
 
-class Notifier(private val ctx: Context) {
+/** What the app says to the person while it is not on screen. A seam, so tests need no Android. */
+interface Alerts {
+    fun done(sessionId: String, title: String, text: String)
+    fun automation(sessionId: String, name: String, text: String)
+    fun approval(sessionId: String, approvalId: String, summary: String)
+    fun clearApproval(approvalId: String)
+}
+
+class Notifier(private val ctx: Context) : Alerts {
     companion object {
         const val CH_RUNS = "runs"
         const val CH_DONE = "done"
+        const val CH_ASK = "ask"
+        const val CH_LISTEN = "listen"
+        const val ID_LISTEN = 1003
+        const val EXTRA_APPROVAL = "approval"
+        const val ACTION_ALLOW = "dev.dickey.hearth.ALLOW"
+        const val ACTION_DENY = "dev.dickey.hearth.DENY"
         const val ID_RUN = 1001
         const val ID_LIVE = 1002
         const val EXTRA_SESSION = "session"
@@ -35,6 +52,8 @@ class Notifier(private val ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_RUNS, ctx.getString(R.string.channel_runs), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_DONE, ctx.getString(R.string.channel_done), NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_ASK, ctx.getString(R.string.channel_ask), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_LISTEN, ctx.getString(R.string.channel_listen), NotificationManager.IMPORTANCE_LOW))
     }
 
     private fun open(sessionId: String?): PendingIntent {
@@ -62,7 +81,27 @@ class Notifier(private val ctx: Context) {
 
     fun updateRunning(n: Notification) { if (canPost()) NotificationManagerCompat.from(ctx).notify(ID_RUN, n) }
 
-    fun done(sessionId: String, title: String, text: String) {
+    /** The lasting "Hearth is listening" notification of the background connection. Quiet, no sound, no badge. */
+    fun listening(): Notification = NotificationCompat.Builder(ctx, CH_LISTEN)
+        .setSmallIcon(R.drawable.ic_stat_hearth).setContentTitle("Hearth is listening")
+        .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(null)).setCategory(NotificationCompat.CATEGORY_SERVICE).build()
+
+    override fun automation(sessionId: String, name: String, text: String) = done(sessionId, name.ifBlank { "Automation" }, text)
+
+    override fun approval(sessionId: String, approvalId: String, summary: String) {
+        if (!canPost()) return
+        fun act(action: String, code: Int) = PendingIntent.getBroadcast(ctx, approvalId.hashCode() + code,
+            Intent(ctx, ApprovalReceiver::class.java).setAction(action).putExtra(EXTRA_APPROVAL, approvalId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle("Hearth needs your OK").setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId))
+            .addAction(0, "Allow", act(ACTION_ALLOW, 1)).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
+        NotificationManagerCompat.from(ctx).notify(approvalId.hashCode(), n)
+    }
+
+    override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }
+
+    override fun done(sessionId: String, title: String, text: String) {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
             .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()

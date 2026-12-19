@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import dev.dickey.hearth.update.GitHubUpdateSource
 import dev.dickey.hearth.update.PackageInstallerApkInstaller
 import dev.dickey.hearth.update.UpdateManager
@@ -41,6 +43,8 @@ import java.util.concurrent.TimeUnit
 class AppContainer(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val visible = MutableStateFlow(false)
+    /** The open chat's transcript, for the Activity tab. */
+    val runView = MutableStateFlow<dev.dickey.hearth.feature.chat.Transcript?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
     val liveOpen = MutableStateFlow(false)
 
@@ -75,6 +79,9 @@ class AppContainer(val app: Application) {
 
     val notifier by lazy { Notifier(app) }
     val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope) }
+    /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
+    val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
+        .stateIn(scope, SharingStarted.Eagerly, false)
     val recorder = Recorder()
     val stt = RemoteStt(http) { settings.stt.first() }
     val speech = RemoteSpeech(http, app.cacheDir, config = { settings.tts.first() })
@@ -86,10 +93,11 @@ class AppContainer(val app: Application) {
 
     fun start() {
         // The socket is up while the app is visible or a run is live; otherwise it is closed to save battery.
-        combine(settings.server, combine(visible, liveOpen) { a, b -> a || b }, sessions.sessions) { server, vis, list ->
+        combine(settings.server, combine(visible, liveOpen, listening) { a, b, l -> a || b || l }, sessions.sessions) { server, vis, list ->
             if (server == null) null else if (vis || list.any { it.status == "streaming" || it.status == "needs_input" }) server else null
         }.onEach { if (it == null) client.disconnect() else client.connect(it) }.launchIn(scope)
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
+        listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
     }
 }

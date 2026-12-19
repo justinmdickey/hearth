@@ -44,12 +44,30 @@ object Motion {
     fun <T> exitSpec(): FiniteAnimationSpec<T> = tween(EXIT, easing = Exit)
 }
 
-// A new page pushes in from the right and the old one shifts left 28 % and dims; pop is the exact reverse.
-// Pages are opaque and never scale or fade. Hearth has no same-level sections, so there is no sideways slide by direction.
-fun AnimatedContentTransitionScope<NavBackStackEntry>.pageEnter(): EnterTransition = slideInHorizontally(Motion.enterSpec()) { w -> w }
-fun AnimatedContentTransitionScope<NavBackStackEntry>.pageExit(): ExitTransition = slideOutHorizontally(Motion.enterSpec()) { w -> -(w * Motion.PARALLAX).toInt() }
-fun AnimatedContentTransitionScope<NavBackStackEntry>.pagePopEnter(): EnterTransition = slideInHorizontally(Motion.exitSpec()) { w -> -(w * Motion.PARALLAX).toInt() }
-fun AnimatedContentTransitionScope<NavBackStackEntry>.pagePopExit(): ExitTransition = slideOutHorizontally(Motion.exitSpec()) { w -> w }
+/** The four bottom tabs, left to right. */
+val TabRoutes = listOf("chat", "brain", "activity", "settings")
+
+/** +1 when moving to a tab on the right, -1 to the left; null unless both ends are bottom tabs. */
+fun tabSlideDir(from: String?, to: String?): Int? {
+    val a = TabRoutes.indexOf(from)
+    val b = TabRoutes.indexOf(to)
+    return if (a < 0 || b < 0 || a == b) null else if (b > a) 1 else -1
+}
+
+// Tab to tab slides by direction (same as Stereo). Everything else is a push: the new page from the right, the old one
+// shifts left 28 % and dims; pop is the exact reverse. Pages are opaque and never scale or fade.
+fun AnimatedContentTransitionScope<NavBackStackEntry>.pageEnter(): EnterTransition =
+    tabSlideDir(initialState.destination.route, targetState.destination.route)
+        ?.let { dir -> slideInHorizontally(Motion.enterSpec()) { w -> dir * w } } ?: slideInHorizontally(Motion.enterSpec()) { w -> w }
+fun AnimatedContentTransitionScope<NavBackStackEntry>.pageExit(): ExitTransition =
+    tabSlideDir(initialState.destination.route, targetState.destination.route)
+        ?.let { dir -> slideOutHorizontally(Motion.enterSpec()) { w -> -dir * w } } ?: slideOutHorizontally(Motion.enterSpec()) { w -> -(w * Motion.PARALLAX).toInt() }
+fun AnimatedContentTransitionScope<NavBackStackEntry>.pagePopEnter(): EnterTransition =
+    tabSlideDir(initialState.destination.route, targetState.destination.route)
+        ?.let { dir -> slideInHorizontally(Motion.exitSpec()) { w -> dir * w } } ?: slideInHorizontally(Motion.exitSpec()) { w -> -(w * Motion.PARALLAX).toInt() }
+fun AnimatedContentTransitionScope<NavBackStackEntry>.pagePopExit(): ExitTransition =
+    tabSlideDir(initialState.destination.route, targetState.destination.route)
+        ?.let { dir -> slideOutHorizontally(Motion.exitSpec()) { w -> -dir * w } } ?: slideOutHorizontally(Motion.exitSpec()) { w -> w }
 
 /** Every page: an opaque background plus a scrim that fades in while another page covers it (same transition, so it follows the back gesture). */
 @Composable

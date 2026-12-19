@@ -31,6 +31,9 @@ object HIcons {
     val Search = line("search", "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", "M16 16l4.5 4.5")
     /** The arch with its ember: opens Brain. */
     val Arch = line("arch", "M5 20v-8a7 7 0 0 1 14 0v8", filled = listOf("M12 14.2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"))
+    val Chat = line("chat", "M4 5h16v11H9l-5 4z")
+    val Pulse = line("pulse", "M3 12h4l2.5-6 4 12 2.5-6h5", stroke = 2f)
+    val Gear = line("gear", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", "M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1")
     val Plus = line("plus", "M12 5v14", "M5 12h14")
     val Mic = line("mic", "M12 3.5a3 3 0 0 1 3 3V12a3 3 0 0 1-6 0V6.5a3 3 0 0 1 3-3z", "M6 11a6 6 0 0 0 12 0", "M12 17v3.5")
     val Wave = line("wave", "M4 10v4", "M8 6.5v11", "M12 3.5v17", "M16 7.5v9", "M20 10v4")

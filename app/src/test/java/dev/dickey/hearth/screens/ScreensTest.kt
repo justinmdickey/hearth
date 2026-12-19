@@ -55,7 +55,11 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.Skill
 import dev.dickey.hearth.model.Change
 import dev.dickey.hearth.model.Note
-import dev.dickey.hearth.feature.settings.AccessContent
+import dev.dickey.hearth.feature.activity.ActivityContent
+import dev.dickey.hearth.feature.settings.NotifyPrefs
+import dev.dickey.hearth.feature.settings.SettingsActions
+import dev.dickey.hearth.feature.settings.SettingsUi
+import androidx.compose.foundation.layout.fillMaxSize
 import dev.dickey.hearth.feature.settings.HomeAssistantContent
 import dev.dickey.hearth.model.HaStatus
 import dev.dickey.hearth.model.Access
@@ -79,13 +83,21 @@ import java.io.ByteArrayOutputStream
 class ScreensTest {
     @get:Rule val rule = createComposeRule()
 
-    private fun shot(name: String, content: @Composable () -> Unit) {
+    private fun shot(name: String, dir: String = "1.4", content: @Composable () -> Unit) {
         var theme by mutableStateOf(ThemeChoice.Dark)
         rule.setContent { HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(390.dp, 844.dp)) { content() } } }
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.4/$name-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/$dir/$name-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.4/$name-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/$dir/$name-light.png", RoborazziOptions())
+    }
+
+    /** A tab with the bottom bar under it, as the app draws it. */
+    private fun tabShot(name: String, route: String, content: @Composable () -> Unit) = shot(name, "1.5") {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { content() }
+            dev.dickey.hearth.ui.components.TabBar(route, {})
+        }
     }
 
     private fun photo(): ImageData {
@@ -161,7 +173,14 @@ class ScreensTest {
     @Test fun voice() = shot("voice-mode") { VoiceModeContent(VoiceUi(VoicePhase.Speaking, "Is it going to rain tomorrow?", "Light rain after lunch, about 3 mm."), true, {}, {}, {}) }
     @Test fun voiceNotSetUp() = shot("voice-mode-unset") { VoiceModeContent(VoiceUi(), false, {}, {}, {}) }
 
-    @Test fun brain() = shot("brain") { BrainContent(15, 2, 1, 3, listOf(Change("c3", "2026-12-18T11:50:00Z", "Agent", "Add memory/allergic-to-penicillin"), Change("c2", "2026-12-18T10:20:00Z", "App", "Update skills/weekly-review"), Change("c1", "2026-12-17T09:00:00Z", "Agent", "Add memory/bin-day")), {}, {}) }
+    private val changes = listOf(Change("c3", "2026-12-18T11:50:00Z", "Agent", "Add memory/allergic-to-penicillin"), Change("c2", "2026-12-18T10:20:00Z", "App", "Update skills/weekly-review"), Change("c1", "2026-12-17T09:00:00Z", "Agent", "Add memory/bin-day"))
+    @Test fun tabChat() = tabShot("tab-chat", "chat") { ChatContent(null, chatState(false), 14_000L, ComposerState(dictationAvailable = true), ChatActions()) }
+    @Test fun tabBrain() = tabShot("tab-brain", "brain") { BrainContent(15, 2, 1, 3, changes, {}) }
+    @Test fun tabActivity() = tabShot("tab-activity", "activity") { ActivityContent(chatState(false).transcript.copy(running = true), 14_000L) }
+    @Test fun tabActivityEmpty() = tabShot("tab-activity-empty", "activity") { ActivityContent(null, 0L) }
+    @Test fun tabSettings() = tabShot("tab-settings", "settings") { SettingsContent(settingsUi(), SettingsActions()) }
+    private fun settingsUi() = SettingsUi(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), NotifyPrefs(), Appearance(ThemeChoice.Dark, AccentChoice.Gold),
+        access = mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), haValue = "Connected")
 
     @Test fun memory() = shot("memory") {
         MemoryContent(listOf(
@@ -188,17 +207,11 @@ class ScreensTest {
         ), {}, {}, {}, {})
     }
 
-    @Test fun settings() = shot("settings") {
-        SettingsContent(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), true, Appearance(ThemeChoice.Dark, AccentChoice.Gold),
-            {}, {}, {}, {}, {}, {}, {}, {}, {})
-    }
-    private val rel = ReleaseInfo("v1.4.0", "1.4.0", 5, "hearth-1.4.0.apk", "u", 8_400_000, "s", null, "Faster chat start.\nFixes a crash when the phone rotates.\n\n---\nsha256: abc")
-    @Test fun updatesUpToDate() = shot("updates-current") { UpdatesContent(UpdateState.UpToDate(0), "1.4.0", {}) }
-    @Test fun updatesAvailable() = shot("updates-available") { UpdatesContent(UpdateState.Available(rel), "1.4.0", {}) }
-    @Test fun updatesDownloading() = shot("updates-downloading") { UpdatesContent(UpdateState.Downloading(rel, 3_100_000, 8_400_000), "1.4.0", {}) }
-    @Test fun updatesOffline() = shot("updates-offline") { UpdatesContent(UpdateState.Failed(dev.dickey.hearth.update.GitHubUpdateSource.OFFLINE), "1.4.0", {}) }
-    @Test fun access() = shot("access") { AccessContent(mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), null, { _, _ -> }, {}, haValue = "Connected", onHa = {}) }
-    @Test fun accessError() = shot("access-error") { AccessContent(mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), "The server had a problem", { _, _ -> }, {}) }
+    private val rel = ReleaseInfo("v1.4.0", "1.5.0", 5, "hearth-1.4.0.apk", "u", 8_400_000, "s", null, "Faster chat start.\nFixes a crash when the phone rotates.\n\n---\nsha256: abc")
+    @Test fun updatesUpToDate() = shot("updates-current") { UpdatesContent(UpdateState.UpToDate(0), "1.5.0", {}) }
+    @Test fun updatesAvailable() = shot("updates-available") { UpdatesContent(UpdateState.Available(rel), "1.5.0", {}) }
+    @Test fun updatesDownloading() = shot("updates-downloading") { UpdatesContent(UpdateState.Downloading(rel, 3_100_000, 8_400_000), "1.5.0", {}) }
+    @Test fun updatesOffline() = shot("updates-offline") { UpdatesContent(UpdateState.Failed(dev.dickey.hearth.update.GitHubUpdateSource.OFFLINE), "1.5.0", {}) }
     @Test fun sttEndpoint() = shot("endpoint-stt") {
         EndpointContent("Speech to text", true, "Connected", "https://speech.example.com/v1", {}, "whisper-1", {}, null, {}, "", {}, true, false, null, {}, {}, {})
     }
