@@ -103,7 +103,8 @@ fun UserBubble(item: UserItem) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item.images.forEach { ImageThumb(it, Modifier.size(width = 220.dp, height = 165.dp)) }
-                if (item.text.isNotEmpty()) Text(item.text, style = HearthType.rowTitle, color = c.text)
+                val shown = Blocks18.splitFormAnswer(item.text)?.first ?: Ui18.splitChoiceAnswer(item.text)?.first ?: item.text
+                if (shown.isNotEmpty()) Text(shown, style = HearthType.rowTitle, color = c.text)
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
@@ -222,6 +223,19 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
         is MdBlock.Card -> CardView(b)
         is MdBlock.Calc -> CalcView(b, idx)
         is MdBlock.Artifact -> ArtifactCard(b)
+        is ChoicesBlock -> ChoicesView(b)
+        is FormBlock -> FormView(b)
+        is MapBlock -> MapView(b)
+        is WeatherBlock -> WeatherView(b)
+        is AudioBlock -> AudioView(b)
+        is DeviceBlock -> DeviceView(b)
+        is DetailsBlock -> DetailsView(b, idx)
+        is DiffBlock -> DiffView(b)
+        is TimelineBlock -> TimelineView(b)
+        is CompareBlock -> CompareView(b)
+        is StepsBlock -> StepsView(b)
+        is SourcesBlock -> SourcesView(b)
+        is UiBlock -> UiView(b)
     }
 }
 

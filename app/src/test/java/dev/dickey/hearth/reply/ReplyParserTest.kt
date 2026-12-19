@@ -119,7 +119,7 @@ class ReplyParserTest {
         val v = mapOf("Number of guests" to 6.0)
         assertEquals(2.0, CalcExpr.eval((c.lines[0].parts[1] as CalcPart.Value).expr, v)!!, 0.0)
         assertEquals(27.0, CalcExpr.eval((c.lines[1].parts[1] as CalcPart.Value).expr, v)!!, 0.0)
-        assertTrue(one("```calc\nA b = slider 1 to 5\nX: {a b + c}\n```") is MdBlock.Code)               // an unknown word is still refused
+        assertTrue(one("```calc\nA b = slider 1 to 5\nX: {a b + c}\n```") is MdBlock.Calc)                // an unknown word gives a dash on that line
         assertTrue(one("```calc\nA b = slider 1 to 5\nA B = slider 1 to 5\nX: {a b}\n```") is MdBlock.Code)   // the same name twice
     }
     @Test fun `checklist list index counts runs, fences skipped`() {
@@ -127,15 +127,16 @@ class ReplyParserTest {
         assertEquals(listOf(0, 1), b.map { it.index }); assertEquals(2, b[0].items.size)
     }
     @Test fun `calc is arithmetic only`() {
-        for (bad in listOf("System.exit(0)", "Servings.toString()", "eval(1)", "Servings; 1", "foo", "Servings ** 2 +", "\"a\"", "1 + (2", "round()", "min(1)", "java.lang.Runtime")) {
-            assertTrue("should refuse: $bad", one("```calc\nServings = slider 1 to 12, start 4\nX: {$bad}\n```") is MdBlock.Code)
+        for (bad in listOf("System.exit(0)", "Servings.toString()", "eval(1)", "Servings; 1", "foo", "Servings ** 2 +", "\"a\"", "1 + (2", "round()", "java.lang.Runtime")) {
+            // 1.8: a line that cannot be read shows a dash; it never runs anything
+            val c = one("```calc\nServings = slider 1 to 12, start 4\nX: {$bad}\n```") as MdBlock.Calc
+            assertNull("should refuse: $bad", CalcExpr.eval((c.lines[0].parts.last { it is CalcPart.Value } as CalcPart.Value).expr, mapOf("Servings" to 4.0)))
         }
     }
     @Test fun `calc malformed shows code`() {
         assertTrue(one("```calc\nX = slider 5 to 1\nY: {X}\n```") is MdBlock.Code)        // empty range
         assertTrue(one("```calc\nX = slider 1 to 5\n```") is MdBlock.Code)                  // no output
         assertTrue(one("```calc\nY: {1}\n```") is MdBlock.Code)                             // no input
-        assertTrue(one("```calc\nX = slider 1 to 5\nY: {1/0}\n```") is MdBlock.Code)        // fails at the start value
         assertTrue(one("```calc\nX = slider 1 to 5\nY: {X\n```") is MdBlock.Code)
         assertTrue(one("```calc\nX = slider 1 to 5\nX = slider 1 to 5\nY: {X}\n```") is MdBlock.Code)
     }
@@ -160,7 +161,7 @@ class ReplyParserTest {
         for (s in listOf("", "|", "||\n||", "```", "$$", "\$", "![](", "[](files/", "> [!", "- [ ]", "```calc", "```chart", "\\", "\u0000", "```artifact", "| a |\n|-|\n")) Markdown.parse(s)
     }
     @Test fun `mixed reply keeps order`() {
-        val b = Markdown.parse("Night saver wins.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```chart bar\n| a | b |\n|-|-|\n| x | 1 |\n```\n\nDone.")
+        val b = Markdown.parse("Night saver wins.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```chart bar\n| a | b |\n|-|-|\n| x | 1 |\n| y | 2 |\n```\n\nDone.")
         assertEquals(listOf("Para", "Table", "Chart", "Para"), b.map { it::class.simpleName })
     }
 }

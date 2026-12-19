@@ -20,7 +20,7 @@ class Release161Test {
     }
     @Test fun `without a unit line a chart is as before, and a unit line in any case works`() {
         assertEquals("", (Markdown.parse("```chart line\n| a | b |\n|---|---|\n| x | 1 |\n| y | 2 |\n```").single() as MdBlock.Chart).unit)
-        assertEquals("ms", (Markdown.parse("```chart line\n\n  UNIT : ms\n| a | b |\n|---|---|\n| x | 1 |\n```").single() as MdBlock.Chart).unit)
+        assertEquals("ms", (Markdown.parse("```chart line\n\n  UNIT : ms\n| a | b |\n|---|---|\n| x | 1 |\n| y | 2 |\n```").single() as MdBlock.Chart).unit)
     }
     @Test fun `the artifact page starts with a base sheet the page can override`() {
         val doc = ArtifactPage.build("<!doctype html><html><head><style>body{padding:0}</style></head><body><input type=range></body></html>", hearthColors(true, AccentChoice.Gold))

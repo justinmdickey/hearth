@@ -59,6 +59,10 @@ class FakePiHost(val token: String = "test-token") {
     /** With [strictAttach], pi.command on a session this server has not seen attached answers "sessions.attach first" (like the real one). */
     @Volatile var strictAttach = false
     val attached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** How many times each session was attached without a detach between: like a daemon that adds a subscription per attach, every event is then sent that many times. */
+    val subscriptions = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val tracked = HashSet<String>()
+    var attachDelayMs = 60L
 
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
@@ -127,7 +131,8 @@ class FakePiHost(val token: String = "test-token") {
         (dev.dickey.hearth.net.HJson.parseToJsonElement((File("../docs/fixtures/$name").takeIf { it.exists() } ?: File("docs/fixtures/$name")).readText()) as JsonArray).map { it as JsonObject }
 
     fun push(frame: JsonObject) { val s = sockets.lastOrNull() ?: return; s.send(frame.toString()) }
-    fun pushEvent(sessionId: String, event: JsonObject) = push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", sessionId); put("event", event) })
+    fun pushEvent(sessionId: String, event: JsonObject) = repeat(maxOf(1, subscriptions[sessionId] ?: 1)) { push1(sessionId, event) }
+    private fun push1(sessionId: String, event: JsonObject) = push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", sessionId); put("event", event) })
     /** The server asks for approval: pi.ui_request, then pending_ui with the full set. */
     fun requestApproval(sessionId: String, id: String, title: String, message: String) {
         val req = buildJsonObject { put("type", "extension_ui_request"); put("id", id); put("method", "confirm"); put("title", title); put("message", message); put("timeout", 300000) }
@@ -175,9 +180,12 @@ class FakePiHost(val token: String = "test-token") {
                     sessions.add(0, s); reply(webSocket, id, buildJsonObject { put("session", s) })
                 }
                 "sessions.rename" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid); put("name", m.str("name")) })
-                "sessions.detach" -> { attached.remove(sid); reply(webSocket, id, buildJsonObject { put("sessionId", sid) }) }
+                "sessions.detach" -> { attached.remove(sid); sid?.let { s0 -> synchronized(tracked) { if (tracked.remove(s0)) subscriptions.merge(s0, -1, Int::plus) } }; reply(webSocket, id, buildJsonObject { put("sessionId", sid) }) }
                 "sessions.attach" -> if (sid in goneSessions) fail(webSocket, id, "not_found", "no such session") else {
-                    sid?.let { attached.add(it) }
+                    // Like the daemon: a second attach drops the tracked subscription first, then the new one is made only after an async open, and only the last is tracked.
+                    sid?.let { s0 -> synchronized(tracked) { if (tracked.remove(s0)) subscriptions.merge(s0, -1, Int::plus) } }
+                    val finish: () -> Unit = {
+                    sid?.let { attached.add(it); synchronized(tracked) { if (tracked.add(it)) subscriptions.merge(it, 1, Int::plus) } }
                     val all = entries[sid].orEmpty()
                     val since = m.str("since")
                     val idx = if (since == null) -1 else all.indexOfFirst { it.str("id") == since }
@@ -187,6 +195,8 @@ class FakePiHost(val token: String = "test-token") {
                         put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", "idle")
                         put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
                     })
+                    }
+                    Thread { Thread.sleep(attachDelayMs); finish() }.start()
                 }
                 "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")

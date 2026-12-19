@@ -163,7 +163,7 @@ fun CodeBlockView(b: MdBlock.Code) {
             IconTap(HIcons.Copy, "Copy code", c.textSecondary, { clip.setText(AnnotatedString(b.text)) })
             IconTap(HIcons.Expand, "Full screen", c.textSecondary, { env.openCode(b.lang, b.text) })
         }
-        Text(text, style = HearthType.code, color = c.text, softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
+        Text(text, style = HearthType.code, color = c.text, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
     }
 }
 
@@ -203,8 +203,34 @@ fun TableView(b: MdBlock.Table, index: Int) {
     val cols = b.header.size
     fun len(col: Int) = max(b.header[col].sumOf { it.text.length }, rows.maxOfOrNull { r -> r.getOrNull(col)?.sumOf { it.text.length } ?: 0 } ?: 0).coerceIn(4, 28)
     val weights = (0 until cols).map { len(it) }
-    val scroll = cols > 4 || weights.sum() > 44
-    Box(if (scroll) Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
+    val scroll = false
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
+    val stacked = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp)
+    if (stacked) Column(Modifier.fillMaxWidth()) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            b.header.forEachIndexed { i, h ->
+                val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
+                Text(h.joinToString("") { it.text } + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
+                    modifier = Modifier.heightIn(min = 40.dp).clickable(onClickLabel = "Sort by ${h.joinToString("") { it.text }}") { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
+            }
+        }
+        rows.forEach { r ->
+            HorizontalDivider(color = c.hairline)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                (0 until cols).forEach { i ->
+                    val spans = r.getOrNull(i).orEmpty()
+                    if (i == 0) Text(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(b.header[i].joinToString("") { it.text }, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(0.4f))
+                        Text(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
+                    }
+                }
+            }
+        }
+    } else
+    Box(Modifier.fillMaxWidth()) {
         Column(if (scroll) Modifier.width((weights.sum() * 9 + cols * 16).dp) else Modifier.fillMaxWidth()) {
             fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(weights[i].toFloat())
             Row(Modifier.fillMaxWidth()) {
@@ -231,6 +257,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
                 }
             }
         }
+    }
     }
 }
 
@@ -433,8 +460,10 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 val room = maxWidth * 0.45f
                 val fits = b.labels.map { wDp(it) <= room }
                 val labelW = b.labels.filterIndexed { i, _ -> fits[i] }.maxOfOrNull { wDp(it) } ?: 0.dp
-                val values = b.labels.indices.map { r -> b.series.joinToString(" · ") { chartValue(it.values[r], b.unit) } }
+                val unitTail = if (b.series.size > 1 && b.unit.isNotEmpty()) chartValue(0.0, b.unit).removePrefix("0") else ""
+                val values = b.labels.indices.map { r -> if (b.series.size > 1) b.series.joinToString(" · ") { chartValue(it.values[r], "") } + unitTail else chartValue(b.series[0].values[r], b.unit) }
                 val valueW = values.maxOfOrNull { wDp(it) } ?: 0.dp
+                val stackValues = valueW > maxWidth * 0.4f                  // many series: the numbers sit on the label line and the bars get the full width
                 Column(Modifier.fillMaxWidth()) {
                     b.labels.forEachIndexed { r, label ->
                         val dim = pick != null && pick != r
@@ -447,7 +476,10 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                         }
                         @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
                         Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
-                            if (fits[r]) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (stackValues) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); value() }
+                                bars(Modifier.fillMaxWidth())
+                            } else if (fits[r]) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(label, style = HearthType.body, color = labelColor, maxLines = 1, softWrap = false, modifier = Modifier.width(labelW))
                                 bars(Modifier.weight(1f)); value()
                             } else {

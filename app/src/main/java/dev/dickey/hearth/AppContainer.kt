@@ -66,9 +66,11 @@ class AppContainer(val app: Application) {
     )
     val brainApi = BrainApi(http) { settings.serverNow() }
     val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
+    val devices = dev.dickey.hearth.net.DevicesApi(http) { settings.serverNow() }
     val libraryApi = dev.dickey.hearth.net.LibraryApi(http) { settings.serverNow() }
     val library = dev.dickey.hearth.data.LibraryRepository(libraryApi, scope, File(app.filesDir, "library"), settings)
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
+    val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
     val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
     val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }

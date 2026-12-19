@@ -26,7 +26,7 @@ class ReplyExtrasTest {
     }
 
     // ---- read aloud and notifications ----
-    private val reply = "Night saver wins, by about \$165 a year.\n\n| Plan | Year |\n|---|---|\n| Flex | 1240 |\n\n```chart bar\n| Plan | Year |\n|---|---|\n| Flex | 1240 |\n```\n\n```python\nprint('never read')\n```\n\n\$\$x^2\$\$"
+    private val reply = "Night saver wins, by about \$165 a year.\n\n| Plan | Year |\n|---|---|\n| Flex | 1240 |\n\n```chart bar\n| Plan | Year |\n|---|---|\n| Flex | 1240 |\n| Night | 1075 |\n```\n\n```python\nprint('never read')\n```\n\n\$\$x^2\$\$"
     @Test fun `only the sentences are spoken, never code tables charts or math`() {
         val say = ReplySpeech.speak(reply)
         assertEquals("Night saver wins, by about \$165 a year.", say)

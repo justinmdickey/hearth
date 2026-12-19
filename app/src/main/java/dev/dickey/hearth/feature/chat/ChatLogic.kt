@@ -82,6 +82,16 @@ object ChatLogic {
         else -> "Context use isn't known yet"
     }
 
+    /** 6.3K, 262K, 1.2M. */
+    fun shortTokens(n: Long): String = when { n >= 1_000_000 -> "%.1fM".format(n / 1_000_000.0); n >= 10_000 -> "%.0fK".format(n / 1000.0); n >= 1000 -> "%.1fK".format(n / 1000.0); else -> n.toString() }.replace(".0M", "M").replace(".0K", "K")
+    fun tokensLine(u: ContextUsage?): String = when {
+        u?.tokens != null && u.maxTokens != null -> shortTokens(u.tokens) + " of " + shortTokens(u.maxTokens) + " tokens"
+        u?.tokens != null -> shortTokens(u.tokens) + " tokens"
+        else -> "Not known yet"
+    }
+    fun kindLabel(k: String) = when (k) { "system" -> "System"; "tools" -> "Tools"; "summary" -> "Summary"; "messages" -> "Messages"; "toolResults" -> "Tool results"; "images" -> "Images"; else -> k.replaceFirstChar { it.uppercase() } }
+    fun agoLine(ms: Long): String { val m = (ms / 60000).coerceAtLeast(0); return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 1440 -> "${m / 60} h ago"; else -> "${m / 1440} d ago" } }
+
     const val MIC_OFF = "The microphone is off for Hearth"
 
     /** The one line above the field. One thing at a time: a notice you just caused, else offline, else a run in progress. */

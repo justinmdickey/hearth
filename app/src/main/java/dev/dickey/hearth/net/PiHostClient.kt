@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -201,7 +202,15 @@ class PiHostClient(
     }
 
     /** Send a request and wait for its `result`. Throws [ProtocolException] for `ok:false`, [LinkClosedException] when the link drops. */
+    /** Attach and detach for one session run one at a time: two attaches in flight at once made the daemon subscribe twice. A second attach is a resync on the server, so no detach first. */
+    private val attachLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
     suspend fun request(type: String, sessionId: String? = null, timeoutMs: Long = 20_000, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject {
+        if (sessionId == null || (type != "sessions.attach" && type != "sessions.detach")) return rawRequest(type, sessionId, timeoutMs, build)
+        return attachLocks.getOrPut(sessionId) { kotlinx.coroutines.sync.Mutex() }.withLock { rawRequest(type, sessionId, timeoutMs, build) }
+    }
+
+    private suspend fun rawRequest(type: String, sessionId: String? = null, timeoutMs: Long = 20_000, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject {
         val ws = socket ?: throw LinkClosedException()
         if (_state.value != LinkState.Connected) throw LinkClosedException()
         val id = "r${ids.incrementAndGet()}"

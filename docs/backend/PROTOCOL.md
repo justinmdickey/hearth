@@ -704,3 +704,13 @@ Found by driving the real daemon from the real PWA against a real model — ever
 | C17 | `editor` dialogs carry no `timeout` and are never swept; `contextUsage.percent` is 0–100; `AttachSnapshot.status` outranks `state.isStreaming` | Three details a client gets silently wrong: a discarded draft, a `1250 %` gauge, and a badge that says "streaming" while the agent is blocked |
 | C18 | `sessions.queue.remove` does not exist and is deferred to pi | pi's `clear_queue` (0.84.4) clears the whole queue, not one item; "remove queued item" is client-local rendering, and the next `queue_update` overrules it |
 | C19 | The daemon spawns pi with `--no-extensions` (default); since pi 0.89.0 this also disables pi's built-in extensions (`builtin:mcp`, `builtin:codemode`, `builtin:tool-search`, llama.cpp). The built-ins are re-enabled explicitly via `pi.builtins` (default `["mcp"]`), emitted as `-e builtin:<name>`, which pi honours even under `--no-extensions`. GUI sessions also load `<agentDir>/extensions/subagent/index.ts` when present (`pi.subagent`, default true), which is what makes subagent cards/tabs appear; a bash `pi -p` spawn renders as an ordinary bash card (issue #75), and a long-silent running bash card carries a "possibly a spawned agent" hint | GUI sessions load MCP by default and user-extension discovery stays off; `pi.builtins: []` turns the built-ins off, `["mcp","codemode"]` etc. adds more (issue #71) |
+
+## Reply blocks (1.8)
+
+Fenced blocks in assistant messages (three or more backticks or tildes; closed; a block inside a longer fence is plain text). A block that breaks its rules shows as ordinary code. Full rules: the server contract. Blocks: `choices`, `form`, `map`, `weather`, `audio`, `device`, `details`, `diff`, `timeline`, `compare`, `steps`, `sources`, `chart [bar|line] [stacked]`, `calc` (more functions).
+
+- Block id: `<entryId>:<n>`, n = index among blocks of the same name in that message.
+- The app sends to the model only on a choices tap (the label as the next user message) or a form submit (readable lines plus a final fenced `json` object with `"hearth":"form"`, `id`, `title`, `values`). The user bubble hides that json fence.
+- `sources`: one line each, `Title | https://link or files/path | optional note`, 1 to 12 lines. Tap opens the link or saves the file.
+- `audio` fetches `GET /api/files/<path>`. `device` uses `GET /api/devices/<entity>` and `POST /api/devices/<entity>/action` with `{"action","data","session"}`.
+- No block scrolls sideways. Narrow tables become stacked rows; code, diffs and chips wrap.

@@ -27,7 +27,7 @@ sealed interface MdBlock {
     /** [path] is relative to the server's files folder ("files/x.png" without the prefix). */
     data class Picture(val alt: String, val path: String) : MdBlock
     data class FileLink(val name: String, val path: String) : MdBlock
-    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "") : MdBlock
+    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "", val stacked: Boolean = false) : MdBlock
     data class Card(val rows: List<Pair<String, String>>) : MdBlock
     data class Calc(val inputs: List<CalcInput>, val lines: List<CalcLine>) : MdBlock
     data class Artifact(val title: String, val html: String, val index: Int = 0) : MdBlock
@@ -48,7 +48,21 @@ sealed interface CalcPart { data class Text(val s: String) : CalcPart; data clas
 data class Span(val text: String, val bold: Boolean = false, val italic: Boolean = false, val code: Boolean = false, val link: String? = null, val math: List<TexNode>? = null)
 
 object Markdown {
-    fun parse(src: String, listBase: Int = 0): List<MdBlock> {
+    /** An opening fence: three or more backticks or tildes, then the block name and its title. */
+    fun fenceOpen(t: String): Fence? {
+        val c = t.firstOrNull() ?: return null
+        if (c != '`' && c != '~') return null
+        val n = t.takeWhile { it == c }.length
+        if (n < 3) return null
+        val info = t.drop(n).trim()
+        if (c == '`' && '`' in info) return null
+        return Fence(c, n, info)
+    }
+
+    /** A closing fence: the same character, at least as long, nothing else on the line. */
+    fun isFenceClose(t: String, f: Fence) = t.length >= f.len && t.all { it == f.char }
+
+    fun parse(src: String, listBase: Int = 0, inDetails: Boolean = false): List<MdBlock> {
         val out = ArrayList<MdBlock>()
         val lines = src.replace("\r\n", "\n").split('\n')
         var i = 0
@@ -59,12 +73,13 @@ object Markdown {
             val line = lines[i]
             val t = line.trim()
             when {
-                t.startsWith("```") -> {
+                fenceOpen(t) != null -> {
                     flush()
-                    val info = t.removePrefix("```").trim(); val body = ArrayList<String>(); i++
+                    val f = fenceOpen(t)!!
+                    val body = ArrayList<String>(); i++
                     var closed = false
-                    while (i < lines.size) { if (lines[i].trim() == "```") { closed = true; break }; body += lines[i]; i++ }
-                    out += fenced(info, body.joinToString("\n"), closed)
+                    while (i < lines.size) { if (isFenceClose(lines[i].trim(), f)) { closed = true; break }; body += lines[i]; i++ }
+                    out += fenced(f.info, body.joinToString("\n"), closed, inDetails)
                 }
                 t.startsWith("$$") -> {
                     flush()
@@ -111,14 +126,23 @@ object Markdown {
         }
         flush()
         // The server names a page by its position among the artifact blocks of the message: number them the same way.
-        var n = 0
-        for (k in out.indices) { val b = out[k]; if (b is MdBlock.Artifact) out[k] = b.copy(index = n++) }
+        var n = 0; var ch = 0; var fm = 0; var st = 0; var ui = 0
+        for (k in out.indices) {
+            when (val b = out[k]) {
+                is MdBlock.Artifact -> out[k] = b.copy(index = n++)
+                is ChoicesBlock -> out[k] = b.copy(index = ch++)
+                is FormBlock -> out[k] = b.copy(index = fm++)
+                is StepsBlock -> out[k] = b.copy(index = st++)
+                is UiBlock -> out[k] = b.copy(index = ui++)
+                else -> {}
+            }
+        }
         return out
     }
 
     // ---- fenced blocks ----
 
-    private fun fenced(info: String, body: String, closed: Boolean): MdBlock {
+    private fun fenced(info: String, body: String, closed: Boolean, inDetails: Boolean = false): MdBlock {
         val tag = info.substringBefore(' ').lowercase()
         val rest = info.substringAfter(' ', "").trim()
         val code = MdBlock.Code(info.substringBefore(' '), body)
@@ -129,6 +153,19 @@ object Markdown {
             "card" -> card(body)
             "calc" -> calc(body)
             "artifact" -> if (body.isBlank()) null else MdBlock.Artifact(rest.ifBlank { "Page" }, body)
+            "choices" -> Blocks18.choices(body)
+            "form" -> Blocks18.form(rest, body)
+            "map" -> Blocks18.map(body)
+            "weather" -> Blocks18.weather(body)
+            "audio" -> Blocks18.audio(body)
+            "device" -> Blocks18.device(body)
+            "details" -> if (inDetails) null else Blocks18.details(rest, body)
+            "diff" -> Blocks18.diff(rest, body)
+            "timeline" -> Blocks18.timeline(rest, body)
+            "compare" -> Blocks18.compare(rest, body)
+            "steps" -> Blocks18.steps(rest, body)
+            "sources" -> Blocks18.sources(body)
+            "ui" -> Ui18.parse(rest, body)
             else -> return code
         }
         return parsed ?: if (tag == "chart") (tableOf(body) ?: code) else code
@@ -137,20 +174,25 @@ object Markdown {
     private fun tableOf(body: String): MdBlock? { val l = body.lines().filter { it.isNotBlank() }; return if (l.size >= 2 && isTableStart(l, 0)) table(l, 0).first else null }
 
     private fun chart(kind: String, body: String): MdBlock? {
-        val k = when (kind) { "bar" -> ChartKind.Bar; "line" -> ChartKind.Line; else -> return null }
+        val words = kind.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val k = when (words.firstOrNull()) { "bar" -> ChartKind.Bar; "line" -> ChartKind.Line; else -> return null }
+        val extra = words.drop(1)
+        if (extra.size > 1 || extra.any { it != "stacked" }) return null
+        val stacked = extra.isNotEmpty() && k == ChartKind.Bar
         // An optional first line `unit: GB` gives the unit shown after every value ("16 GB").
         val unitLine = Regex("^\\s*unit\\s*:\\s*(.{1,12}?)\\s*$", RegexOption.IGNORE_CASE)
         val lines = body.lines()
         val at = lines.indexOfFirst { it.isNotBlank() }
         val unit = if (at >= 0) unitLine.find(lines[at])?.groupValues?.get(1).orEmpty() else ""
         val t = tableOf(if (unit.isNotEmpty()) lines.drop(at + 1).joinToString("\n") else body) as? MdBlock.Table ?: return null
-        if (t.header.size < 2 || t.rows.isEmpty()) return null
+        if (t.header.size !in 2..7 || t.rows.size !in 2..40) return null
         val cols = t.header.size
+        // An empty cell or a lone "-" is a gap (NaN): a line breaks there, a bar is missing.
         val series = (1 until cols).map { c ->
-            val vs = t.rows.map { r -> number(r.getOrNull(c)?.joinToString("") { it.text }.orEmpty()) ?: return null }
+            val vs = t.rows.map { r -> val cell = r.getOrNull(c)?.joinToString("") { it.text }.orEmpty().trim(); if (cell.isEmpty() || cell == "-") Double.NaN else number(cell) ?: return null }
             ChartSeries(t.header[c].joinToString("") { it.text }, vs)
         }
-        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series, unit)
+        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series, unit, stacked)
     }
 
     /** "1,145", "$12.50", "34%" -> number. Anything else is not plain. */
@@ -175,35 +217,32 @@ object Markdown {
             val l = raw.trim(); if (l.isEmpty()) continue
             val m = inputLine.matchEntire(l)
             if (m != null) {
-                if (outs.isNotEmpty()) return null                               // inputs come first
                 val g = m.groupValues
                 val a = g[3].toDoubleOrNull() ?: return null; val b = g[4].toDoubleOrNull() ?: return null
                 val name = g[1].trim().replace(Regex("\\s+"), " ")
-                if (b <= a || inputs.any { it.name.equals(name, ignoreCase = true) }) return null
-                val start = (g[5].ifEmpty { g[3] }).toDoubleOrNull()?.coerceIn(a, b) ?: return null
+                if (b < a || inputs.any { it.name.equals(name, ignoreCase = true) }) return null
+                val start = (g[5].ifEmpty { g[3] }).toDoubleOrNull() ?: return null
+                if (start < a || start > b) return null
                 val step = g[6].toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
                 inputs += CalcInput(name, g[2] == "stepper", a, b, start, step)
-            } else outs += l
+            } else if ('{' in l && '}' in l) outs += l                          // anything else is ignored
         }
-        if (inputs.isEmpty() || outs.isEmpty() || inputs.size > 6) return null
+        if (inputs.isEmpty() || outs.isEmpty() || inputs.size > 8) return null
         val names = inputs.map { it.name }.toSet()
         val lines = outs.map { l ->
             val parts = ArrayList<CalcPart>(); var i = 0; var label = ""
             while (i < l.length) {
                 val o = l.indexOf('{', i)
                 if (o < 0) { parts += CalcPart.Text(l.substring(i)); break }
-                val c = l.indexOf('}', o); if (c < 0) return null
+                val c = l.indexOf('}', o); if (c < 0) { parts += CalcPart.Text(l.substring(i)); break }
                 if (o > i) parts += CalcPart.Text(l.substring(i, o))
-                parts += CalcPart.Value(CalcExpr.parse(l.substring(o + 1, c), names) ?: return null)
+                parts += CalcPart.Value(CalcExpr.parse(l.substring(o + 1, c), names) ?: Expr.Invalid)
                 i = c + 1
             }
             if (parts.none { it is CalcPart.Value }) return null
             label = (parts.first() as? CalcPart.Text)?.s?.substringBefore(':', "").orEmpty()
             CalcLine(label, parts)
         }
-        // every line must work at the start values, else the model made a mistake worth showing as code
-        val start = inputs.associate { it.name to it.start }
-        if (lines.any { ln -> ln.parts.any { p -> p is CalcPart.Value && CalcExpr.eval(p.expr, start) == null } }) return null
         return MdBlock.Calc(inputs, lines)
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -109,7 +110,8 @@ class ChatActions(
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
     var overlay by remember { mutableStateOf<Overlay?>(null) }
-    val scoped = remember(env) { env.copy(openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
+    val items = chat.transcript.items
+    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }, openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
     CompositionLocalProvider(LocalReplyEnv provides scoped) {
         ChatColumn(connection, chat, now, composer, a, runElapsedSec)
         when (val o = overlay) {
@@ -320,18 +322,63 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit) {
+fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis()) {
     val c = Hearth.colors
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.raised) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(ChatLogic.usageLine(usage), style = HearthType.rowTitle, color = c.text)
-            Text("The model can only keep so much of this conversation in mind. When it fills up, older turns are summarized to make room.", style = HearthType.body, color = c.textSecondary)
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (canCompact) c.accent else c.track)
-                    .clickable(enabled = canCompact, role = androidx.compose.ui.semantics.Role.Button, onClick = onCompact),
-                contentAlignment = Alignment.Center,
-            ) { Text("Compact now", style = HearthType.label, color = if (canCompact) c.onAccent else c.textMuted) }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
+        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp))
+    }
+}
+
+/** Data only: the meter with a tick where it compacts by itself, the numbers, what fills it, when it last compacted, and the button. */
+@Composable
+fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier) {
+    val c = Hearth.colors
+    val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
+    val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
+    val tick = (usage?.autoCompactPct ?: 80).coerceIn(1, 99)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val w = 10.dp.toPx(); val d = size.minDimension - w; val tl = androidx.compose.ui.geometry.Offset(w / 2, w / 2); val sz = androidx.compose.ui.geometry.Size(d, d)
+                    drawArc(c.track, 0f, 360f, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    if (usage?.percent != null) drawArc(color, -90f, 360f * pct / 100f, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    val a = Math.toRadians(-90.0 + 360.0 * tick / 100.0); val r = d / 2; val cx = size.width / 2; val cy = size.height / 2
+                    drawLine(c.text, androidx.compose.ui.geometry.Offset(cx + ((r - w * 0.7f) * Math.cos(a)).toFloat(), cy + ((r - w * 0.7f) * Math.sin(a)).toFloat()), androidx.compose.ui.geometry.Offset(cx + ((r + w * 0.7f) * Math.cos(a)).toFloat(), cy + ((r + w * 0.7f) * Math.sin(a)).toFloat()), 2.dp.toPx())
+                }
+                Text(if (usage?.percent != null) "%.0f%%".format(usage.percent) else "—", style = HearthType.title, color = c.text)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ChatLogic.tokensLine(usage), style = HearthType.rowTitle, color = c.text)
+                Text("auto-compacts at $tick%", style = HearthType.caption, color = c.textMuted)
+            }
         }
+        val parts = usage?.breakdown?.filter { it.second > 0 }.orEmpty()
+        if (parts.isNotEmpty()) {
+            val total = parts.sumOf { it.second }.toFloat()
+            val tones = listOf(c.accentText, c.textSecondary, c.info, c.textMuted, c.accentText.copy(alpha = 0.5f), c.info.copy(alpha = 0.5f))
+            fun toneOf(kind: String) = tones[(listOf("system", "tools", "summary", "messages", "toolResults", "images").indexOf(kind)).coerceAtLeast(0)]
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    parts.forEach { (k, n) -> Box(Modifier.weight(n / total).fillMaxHeight().background(toneOf(k))) }
+                }
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    parts.forEach { (k, n) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(toneOf(k)))
+                            Text(ChatLogic.kindLabel(k) + " " + ChatLogic.shortTokens(n), style = HearthType.caption, color = c.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+        Text("Last compacted: " + (usage?.compactedAt?.let { ChatLogic.agoLine(now - it) } ?: "Never"), style = HearthType.body, color = c.textSecondary)
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (canCompact) c.accent else c.track)
+                .clickable(enabled = canCompact, role = androidx.compose.ui.semantics.Role.Button, onClick = onCompact),
+            contentAlignment = Alignment.Center,
+        ) { Text("Compact now", style = HearthType.label, color = if (canCompact) c.onAccent else c.textMuted) }
     }
 }
 

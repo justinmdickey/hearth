@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.focus.focusRequester
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -127,6 +129,31 @@ fun FileRow(f: FileItem, i: Int, n: Int, thumb: suspend (FileItem) -> Bitmap?, o
     ItemRow(f.name, f.automation, LibraryLogic.size(f.size) + " · " + LibraryLogic.day(f.modified), f.pinned, shapeAt(i, n), { FileTile(f, bmp) }, onOpen, onActions)
 }
 
+/** An Artifacts grid card: a picture of the page (its type tile until, or unless, it renders), then the title and the day. Tap opens, long press or the corner opens actions. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun ArtifactCard(a: ArtifactItem, thumb: suspend (ArtifactItem, dev.dickey.hearth.ui.theme.HearthColors, Boolean) -> Bitmap?, onOpen: () -> Unit, onActions: () -> Unit) {
+    val c = Hearth.colors
+    val dark = c.background.red < 0.5f
+    var bmp by remember(a.id, a.created, dark) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(a.id, a.created, dark) { bmp = thumb(a, c, dark) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)
+            .combinedClickable(onClickLabel = "Open ${a.title}", onLongClickLabel = "Actions", onLongClick = onActions, onClick = onOpen),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(c.raised), contentAlignment = Alignment.Center) {
+            val b = bmp
+            if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Text("HTML", style = HearthType.settingsLabel, color = c.textSecondary)
+            if (a.pinned) Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { HIcon(HIcons.Pin, "Pinned", c.textSecondary, 18.dp) }
+        }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(a.title, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            SecondLine(a.automation, LibraryLogic.day(a.created))
+        }
+    }
+}
+
 // ---------------- list page ----------------
 
 /** The page itself, without any state of its own beyond the search box: header, search, sort, the rows, the Undo line. */
@@ -135,7 +162,7 @@ fun <T> LibraryListContent(
     title: String, state: LibState<T>, sorts: List<LibSort>, emptyLine: String,
     onBack: (() -> Unit)?, onQuery: (String) -> Unit, onSort: (LibSort) -> Unit, onUndo: () -> Unit,
     problem: String?, onProblemDismiss: () -> Unit,
-    searchOpen: Boolean = false, searchText: String = "",
+    searchOpen: Boolean = false, searchText: String = "", grid: Boolean = false,
     row: @Composable (item: T, index: Int, count: Int) -> Unit,
 ) {
     val c = Hearth.colors
@@ -157,6 +184,11 @@ fun <T> LibraryListContent(
             when {
                 state.items.isEmpty() && state.loaded && !state.loading -> StateBlock(if (state.query.isNotBlank()) "No matches" else emptyLine)
                 state.items.isEmpty() -> Box(Modifier.fillMaxSize())
+                grid -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (state.pendingTitle != null) 72.dp else 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) { items(state.items.size, key = { keyOf(state.items[it]) }) { i -> row(state.items[i], i, state.items.size) } }
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = if (state.pendingTitle != null) 72.dp else 12.dp)) {
                     itemsIndexed(state.items, key = { _, it -> keyOf(it) }) { i, it -> row(it, i, state.items.size) }
                 }
@@ -218,8 +250,8 @@ fun ArtifactsScreen(c: AppContainer, onOpen: (ArtifactItem) -> Unit, onShowInCha
     LaunchedEffect(Unit) { c.library.restoreSort(); list.refresh() }
     LibraryListContent(
         "Artifacts", st, listOf(LibSort.Newest, LibSort.Name), "No artifacts yet", null,
-        onQuery = { scope.launch { list.search(it) } }, onSort = { scope.launch { list.sort(it) } }, onUndo = list::undo, problem = problem, onProblemDismiss = list::clearProblem,
-    ) { a, i, n -> ArtifactRow(a, i, n, { onOpen(a) }, { acting = a }) }
+        onQuery = { scope.launch { list.search(it) } }, onSort = { scope.launch { list.sort(it) } }, onUndo = list::undo, problem = problem, onProblemDismiss = list::clearProblem, grid = true,
+    ) { a, _, _ -> ArtifactCard(a, c.artifactThumbs::get, { onOpen(a) }, { acting = a }) }
     acting?.let { a ->
         ActionsSheet(
             LibraryRef.Artifact(a), st.offline, c, { acting = null }, current = c.sessions.current.value,

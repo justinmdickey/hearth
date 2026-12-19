@@ -38,6 +38,58 @@ const fail = (ws, id, code, message) => frame(ws, { type: 'result', id, ok: fals
 const ev = (ws, sid, event) => frame(ws, { type: 'pi.event', sessionId: sid, event });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const fence = (n, b) => '```' + n + '\n' + b + '\n```';
+const SAMPLES = {
+  choices: fence('choices', 'Which day suits you?\n- Tuesday 3 PM\n- Wednesday 10 AM\n- Friday 9 AM'),
+  form: fence('form Trip details', 'city | text | City | required | placeholder=Where to?\nnights | number | Nights | min=1 | max=30 | default=3\nstart | date | Start date | default=2026-12-24\nseat | choice | Seat | options=Window, Aisle | default=Window\nextras | multi | Extras | options=Bags, Meal, Lounge | default=Bags\nflex | toggle | Flexible | default=off\nsubmit: Book it'),
+  map: fence('map', 'Place: Cafe Central\nAddress: Herrengasse 14\nNote: Closed Mondays') + '\n\n' + fence('map', 'From: Vienna\nTo: Salzburg\nDistance: 295 km\nDuration: 2 h 50 min\nMode: drive'),
+  weather: fence('weather', 'Place: Vienna\nUnits: C, km/h, mm\nNow: 3 | cloudy | feels 0 | wind 12 | humidity 78\n' + [10,11,12,13,14,15,16].map((h,i)=>`Hour: 2026-12-19T${h}:00 | ${3+i} | ${i>3?'rain':'cloudy'} | ${i*10}`).join('\n') + '\nDay: 2026-12-19 | 0 | 5 | rain | 1.2\nDay: 2026-12-20 | -2 | 3 | snow | 3'),
+  audio: fence('audio', 'Title: Morning briefing\nSrc: files/briefing.wav\nDuration: 0:03') + '\n\n' + fence('audio', 'Title: Missing\nSrc: files/missing.mp3') + '\n\n' + fence('audio', 'Title: Deleted\nSrc: files/gone.mp3'),
+  device: fence('device', 'Entity: light.kitchen\nName: Kitchen light') + '\n\n' + fence('device', 'Entity: lock.front_door') + '\n\n' + fence('device', 'Entity: light.offline') + '\n\n' + fence('device', 'Entity: switch.nope'),
+  details: '````details More about the warranty\nCovers parts and labour for **2 years**.\n````',
+  diff: fence('diff src/app.py', '@@ -1,3 +1,3 @@\n def total(xs):\n-    return sum(xs)\n+    return sum(x for x in xs if x is not None and x > 0 and x < 1000000 and x != 13)'),
+  timeline: fence('timeline Project plan', 'Dec 20 | Kickoff | Everyone in the room\nJan 8 | Design review\nFeb 1 | Beta | Invite 20 testers'),
+  compare: fence('compare Two laptops', 'Aria | Brisa\nPrice | $199 | $299\nBattery | 40 min | 70 min\nPick: Brisa'),
+  steps: fence('steps Change a tire', '1. Loosen the lug nuts | Turn counter-clockwise.\n2. Jack up the car | Under the frame.\n3. Swap the tire'),
+  sources: fence('sources', 'Tyre safety guide | https://example.org/tyres | Updated 2026\nTrip notes | files/notes.txt'),
+  chart: fence('chart bar stacked', 'unit: $ thousand\n| Month | Food | Rent | Fun |\n|---|---|---|---|\n| Oct | 1.2 | 2.0 | 0.4 |\n| Nov | 1.4 | 2.0 | 0.9 |'),
+  table: '| Item | Qty | Price | Where | Notes |\n|---|---:|---:|---|---|\n| Tent | 1 | 120 | Shop A | Light |\n| Stove | 2 | 45 | Shop B | Gas |',
+};
+const textFor = msg => { const m = /^show (\w+)/i.exec(msg || ''); if (m && SAMPLES[m[1].toLowerCase()]) return 'Here it is.\n\n' + SAMPLES[m[1].toLowerCase()]; return 'Here is a **fake reply** to: ' + msg + '. It streams in a few words at a time so the pacing can be seen.'; };
+
+// Devices: an allowlist, one read-only (safety), one the home system cannot reach.
+const devices = {
+  'light.kitchen': { entity_id: 'light.kitchen', domain: 'light', name: 'Kitchen light', state: 'on', brightness: 60 },
+  'lock.front_door': { entity_id: 'lock.front_door', domain: 'lock', name: 'Front door', state: 'locked' },
+  'light.offline': { entity_id: 'light.offline', domain: 'light', name: 'Hall light', state: 'on', down: true },
+};
+const view = d => d.domain === 'lock'
+  ? { entity_id: d.entity_id, domain: 'lock', name: d.name, state: d.state, display: 'Locked', available: true, readonly: true, readonly_reason: 'safety', updated: now(), controls: [], details: [{ label: 'Battery', value: '88%' }] }
+  : { entity_id: d.entity_id, domain: 'light', name: d.name, state: d.state, display: d.state === 'on' ? `On · ${d.brightness}%` : 'Off', available: true, readonly: false, updated: now(),
+      controls: [{ type: 'toggle', on: d.state === 'on' }, { type: 'slider', key: 'brightness', label: 'Brightness', min: 1, max: 100, step: 1, unit: '%', value: d.brightness, action: 'turn_on', field: 'brightness_pct' }], details: [] };
+function devApi(req, res, u, body) {
+  const j = (o, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const parts = u.pathname.split('/').filter(Boolean); const id = parts[2]; const d = devices[id];
+  if (!d) return j({ error: 'not_found', message: 'Not an allowed device' }, 404);
+  if (d.down) return j({ error: 'ha_unavailable', message: 'The home system is not reachable' }, 502);
+  if (req.method === 'POST' && parts[3] === 'action') {
+    const b = JSON.parse(body || '{}'); log.push({ device: id, ...b });
+    if (d.domain === 'lock') return j({ error: 'forbidden', message: 'Read only for safety' }, 403);
+    if (b.action === 'turn_off') d.state = 'off'; else if (b.action === 'turn_on') { d.state = 'on'; if (b.data && b.data.brightness_pct) d.brightness = b.data.brightness_pct; }
+    return j({ ok: true, state: view(d) });
+  }
+  return j(view(d));
+}
+// A 3 second 440 Hz tone, built once.
+const wav = (() => { const sr = 8000, n = sr * 3, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / sr)), 44 + i * 2); return b; })();
+function audioApi(req, res, name) {
+  if (name === 'gone.mp3') { res.writeHead(410); return res.end('deleted'); }
+  if (name !== 'briefing.wav') { res.writeHead(404); return res.end('file not found'); }
+  const r = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  if (r) { const a = +r[1], z = r[2] ? +r[2] : wav.length - 1; res.writeHead(206, { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${a}-${z}/${wav.length}` }); return res.end(wav.subarray(a, z + 1)); }
+  res.writeHead(200, { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': wav.length }); res.end(wav);
+}
+
 async function reply(ws, sid, text) {
   frame(ws, { type: 'sessions.status', sessionId: sid, status: 'streaming', running: true });
   ev(ws, sid, { type: 'agent_start' });
@@ -74,7 +126,7 @@ async function onFrame(ws, m) {
         list.push(user); const s = sessions.find(x => x.id === sid); if (s && !s.firstMessage) s.firstMessage = c.message;
         ok(ws, id, { response: { id: c.id, type: 'response', command: 'prompt', success: true } });
         ev(ws, sid, { type: 'entry_appended', entry: user });
-        reply(ws, sid, 'Here is a **fake reply** to: ' + c.message + '. It streams in a few words at a time so the pacing can be seen.'); return;
+        reply(ws, sid, textFor(c.message)); return;
       }
       if (c.type === 'get_session_stats') return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage } } });
       if (c.type === 'compact') {
@@ -95,6 +147,8 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/artifacts') return json({ items: artifacts, next: null });
   if (u.pathname === '/api/files') return json({ items: files, next: null });
   if (u.pathname.startsWith('/api/artifacts/')) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<!doctype html><html><head><title>Meal plan</title></head><body><h1>Weekly meal plan</h1><p>Mon lentil stew</p><input type=range style="width:600px"></body></html>'); }
+  if (u.pathname.startsWith('/api/devices/')) { let b = ''; req.on('data', d => b += d); req.on('end', () => devApi(req, res, u, b)); return; }
+  if (u.pathname.startsWith('/api/files/') && /^\/api\/files\/(briefing\.wav|gone\.mp3|missing\.mp3)$/.test(u.pathname)) return audioApi(req, res, u.pathname.split('/').pop());
   if (u.pathname.startsWith('/api/files/')) { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('buy lentils\n'); }
   json({ error: 'not_found' }, 404);
 });

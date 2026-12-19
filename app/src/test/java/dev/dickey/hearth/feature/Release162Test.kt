@@ -12,6 +12,7 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.SessionInfo
 import dev.dickey.hearth.net.Backoff
 import dev.dickey.hearth.net.PiHostClient
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -143,5 +144,27 @@ class Release162Test {
         eventually(what = "listed") { sessions.sessions.value.size == 5 && sessions.current.value == "cur" }
         assertEquals(listOf("a", "b"), sessions.earlier().map { it.id })
         assertTrue(!earlierDetail(sessions.earlier().first()).contains("0 messages"))
+    }
+
+    /** 1.7.2: the probe attaches the saved conversation and the chat attaches it again on the same connection; a daemon that adds a subscription per attach
+     *  then sent every streamed chunk twice, and the reply came out doubled and interleaved. One subscription per connection and session, always. */
+    @Test fun `a reply streams once even though the probe and the chat both attached`() = runBlocking {
+        host.session("mine", "Mine")
+        settings.setCurrentSession("mine")
+        open()
+        val sessions = SessionsRepository(client, settings, scope)
+        eventually(what = "resolved") { sessions.resolve.value == dev.dickey.hearth.data.Resolve.Ready }
+        val c = dev.dickey.hearth.feature.chat.ChatController("mine", client, sessions, dev.dickey.hearth.data.TranscriptCache(tmp.newFolder("tc")), scope)
+        // At connect the probe, the run watcher and the chat (twice) all attach at once; the daemon opens the session before it subscribes.
+        val early = (1..2).map { kotlinx.coroutines.GlobalScope.launch { runCatching { client.request("sessions.attach", "mine") } } }
+        c.start(); eventually(what = "attached") { c.state.value.attached }
+        early.forEach { it.join() }; delay(200)
+        assertEquals(1, host.subscriptions["mine"])
+        fun ev(o: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = host.pushEvent("mine", kotlinx.serialization.json.buildJsonObject { put("type", "message_update"); put("assistantMessageEvent", kotlinx.serialization.json.buildJsonObject(o)) })
+        ev { put("type", "text_start"); put("contentIndex", 0) }
+        listOf("A focus timer ", "built as a fire.").forEach { d -> ev { put("type", "text_delta"); put("contentIndex", 0); put("delta", d) } }
+        eventually(what = "text") { (c.state.value.transcript.items.lastOrNull() as? dev.dickey.hearth.feature.chat.AssistantItem)?.text?.length ?: 0 >= 30 }
+        delay(300)
+        assertEquals("A focus timer built as a fire.", (c.state.value.transcript.items.last() as dev.dickey.hearth.feature.chat.AssistantItem).text)
     }
 }

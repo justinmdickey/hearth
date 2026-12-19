@@ -25,6 +25,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import org.junit.After
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -104,6 +106,21 @@ class Release17ComposerTest {
         host.pushEvent("s1", buildJsonObject { put("type", "compaction_end"); put("errorMessage", "Summary failed") })
         eventually(what = "error") { c.state.value.compactingSince == null && c.state.value.error == "Summary failed" }
         assertNotNull(c.state.value.error)
+        c.stop()
+    }
+
+    /** The shape the live server sent: contextWindow beside maxTokens, and all six kinds in order (zeros included). */
+    @Test fun `the context breakdown and the compaction time are read`() = runBlocking {
+        host.contextUsage = Json.parseToJsonElement("""{"tokens":6934,"maxTokens":262144,"contextWindow":262144,"percent":2.64,"breakdown":[{"kind":"system","tokens":4915},{"kind":"tools","tokens":1873},{"kind":"summary","tokens":0},{"kind":"messages","tokens":146},{"kind":"toolResults","tokens":0},{"kind":"images","tokens":0}]}""") as JsonObject
+        val c = ChatController("s1", client, sessions, cache, scope); c.start()
+        eventually(what = "usage") { c.state.value.usage?.breakdown?.size == 6 }
+        val u = c.state.value.usage!!
+        assertEquals(listOf("system", "tools", "summary", "messages", "toolResults", "images"), u.breakdown.map { it.first })
+        assertEquals(6934L, u.breakdown.sumOf { it.second })
+        assertEquals("6.9K of 262K tokens", dev.dickey.hearth.feature.chat.ChatLogic.tokensLine(u))
+        assertNull(u.compactedAt)
+        host.pushEvent("s1", buildJsonObject { put("type", "compaction_end") })
+        eventually(what = "compacted") { c.state.value.usage?.compactedAt != null }
         c.stop()
     }
 }

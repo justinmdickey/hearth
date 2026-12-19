@@ -26,7 +26,33 @@ data class ReplyEnv(
     /** A message to scroll to and tint for a moment (Show in chat), and the call that says it is done. */
     val focusEntry: String? = null,
     val focusDone: () -> Unit = {},
+    /** Send a user message (a choices tap, a form submit). */
+    val send: (String) -> Unit = {},
+    /** The texts of the user's messages after the message with this list key, oldest first (locks for choices and forms). */
+    val userAfter: (messageKey: String) -> List<String> = { emptyList() },
+    /** What survives a restart: form drafts, step progress. */
+    val blocks: BlockStore = MemoryBlockStore(),
+    val devices: dev.dickey.hearth.net.DevicesApi? = null,
+    /** Where downloaded audio goes. */
+    val cacheDir: java.io.File? = null,
+    /** Fire a maps intent. False when nothing can handle it. */
+    val openMaps: (uri: String) -> Boolean = { false },
 )
+
+/** Small key/value memory for what a person did to a block. */
+interface BlockStore { fun get(id: String): String?; fun put(id: String, value: String?) }
+
+class MemoryBlockStore : BlockStore {
+    private val m = java.util.concurrent.ConcurrentHashMap<String, String>()
+    override fun get(id: String) = m[id]
+    override fun put(id: String, value: String?) { if (value == null) m.remove(id) else m[id] = value }
+}
+
+class PrefsBlockStore(context: android.content.Context) : BlockStore {
+    private val p = context.getSharedPreferences("hearth_blocks", android.content.Context.MODE_PRIVATE)
+    override fun get(id: String): String? = p.getString(id, null)
+    override fun put(id: String, value: String?) { p.edit().apply { if (value == null) remove(id) else putString(id, value) }.apply() }
+}
 
 /** Which message a block belongs to: its list key and, once the server has stored it, the entry id the checklist ticks hang on. */
 data class MsgCtx(val key: String = "", val entryId: String? = null, val streaming: Boolean = false)

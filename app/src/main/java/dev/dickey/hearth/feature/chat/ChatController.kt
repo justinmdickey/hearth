@@ -58,7 +58,15 @@ data class ChatState(
 }
 
 /** How full the context window is. Any part can be unknown (the model has no known window). [percent] is 0–100. */
-data class ContextUsage(val tokens: Long?, val maxTokens: Long?, val percent: Double?) {
+data class ContextUsage(
+    val tokens: Long?, val maxTokens: Long?, val percent: Double?,
+    /** What fills the context, in the server's fixed order (system, tools, summary, messages, toolResults, images). Empty when unknown. */
+    val breakdown: List<Pair<String, Long>> = emptyList(),
+    /** Percent at which the server compacts by itself (the profile setting; 80 until a profile says otherwise). */
+    val autoCompactPct: Int = 80,
+    /** When the conversation was last compacted (epoch ms), if known. */
+    val compactedAt: Long? = null,
+) {
     val known get() = percent != null
 }
 
@@ -81,6 +89,7 @@ class ChatController(
     private var entries = ArrayList<JsonObject>()
     private var local = 0
     private var thinkingSet = false
+    private var lastCompacted: Long? = null
     private var jobs = mutableListOf<Job>()
 
     fun start() {
@@ -142,6 +151,7 @@ class ChatController(
                     "agent_settled" -> { persist(); scope.launch { refreshUsage() } }
                     "compaction_start" -> _state.update { it.copy(compactingSince = System.currentTimeMillis(), transcript = it.transcript.copy(running = true)) }
                     "compaction_end" -> {
+                        lastCompacted = System.currentTimeMillis()
                         _state.update { it.copy(compactingSince = null, error = ev.str("errorMessage")?.takeIf { m -> m.isNotBlank() } ?: it.error) }
                         scope.launch { refreshUsage() }
                     }
@@ -209,7 +219,9 @@ class ChatController(
         try {
             val data = client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) }
             val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
-            _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens"), u.dbl("percent"))) }
+            val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
+            val at = _state.value.transcript.items.filterIsInstance<CompactItem>().lastOrNull()?.at ?: lastCompacted
+            _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens") ?: u.long("contextWindow"), u.dbl("percent"), bd, compactedAt = at)) }
         } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
     }
 

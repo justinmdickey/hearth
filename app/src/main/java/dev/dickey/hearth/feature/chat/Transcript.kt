@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 sealed interface ChatItem { val key: String }
 
 /** The earlier turns were replaced by [summary] (a compaction). */
-data class CompactItem(override val key: String, val summary: String, val tokensBefore: Long?) : ChatItem
+data class CompactItem(override val key: String, val summary: String, val tokensBefore: Long?, val at: Long? = null) : ChatItem
 
 /** [automation] is the automation's name when this message came from one, not from the person. */
 data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null) : ChatItem
@@ -86,7 +86,7 @@ object TranscriptReducer {
         val id = entry.str("id")
         var out = t
         if (entry.str("type") == "message") entry.obj("message")?.let { out = applyMessage(out, it, entry.str("timestamp"), now, id) }
-        if (entry.str("type") == "compaction" && id != null) out = out.withItem(CompactItem("c:$id", entry.str("summary").orEmpty(), entry.long("tokensBefore")))
+        if (entry.str("type") == "compaction" && id != null) out = out.withItem(CompactItem("c:$id", entry.str("summary").orEmpty(), entry.long("tokensBefore"), entry.str("timestamp")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }))
         return if (id != null) out.copy(lastEntryId = id) else out
     }
 

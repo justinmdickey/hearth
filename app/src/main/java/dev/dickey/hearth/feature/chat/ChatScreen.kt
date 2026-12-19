@@ -80,6 +80,12 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         sendNow()
     }
 
+    /** A choices tap or a form submit: goes out as the next user message, as if typed. */
+    fun sendBlock(text: String) {
+        if (!container.client.isConnected) { _composer.update { it.copy(notice = "Not connected") }; return }
+        container.scope.launch { if (!controller.send(text)) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
+    }
+
     private fun sendNow() {
         val s = _composer.value
         val text = s.text.trim()
@@ -234,6 +240,8 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
             files = container.files, checks = vm.checks, diagrams = container.diagrams, state = vm.replyState, reduceMotion = reduce,
             saveFile = { path, name -> dev.dickey.hearth.reply.saveToDownloads(ctx, container.files, path, name) },
             session = id, artifactGone = { it in gone }, focusEntry = focus, focusDone = { container.chatFocus.value = null },
+            send = vm::sendBlock, blocks = dev.dickey.hearth.reply.PrefsBlockStore(ctx), devices = container.devices, cacheDir = ctx.cacheDir,
+            openMaps = { uri -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
         )
     }
 

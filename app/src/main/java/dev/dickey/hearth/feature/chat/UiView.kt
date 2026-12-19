@@ -1,0 +1,209 @@
+package dev.dickey.hearth.feature.chat
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.reply.LocalMsg
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthColors
+import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** The composable `ui` block: a tree of primitives, drawn with the same pieces as the standalone blocks. */
+@Composable
+fun UiView(b: UiBlock) {
+    val id = blockId(b.index)
+    val formIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "form") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
+    val choiceIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "choices") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
+    UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index))
+}
+
+private class UiCtx(val blockId: String, val forms: List<UiNode>, val choices: List<UiNode>, val index: Int) {
+    fun formId(n: UiNode): String { val k = forms.indexOf(n); return if (k <= 0) blockId else "$blockId.$k" }
+    fun choiceId(n: UiNode): String = blockId + "/" + (n.s("id") ?: "c${choices.indexOf(n)}")
+}
+
+private fun UiNode.tone(c: HearthColors): Color = when (s("level")) { "success" -> c.success; "warning" -> c.warning; "error" -> c.error; "info" -> c.info; else -> c.textSecondary }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UiNodeView(n: UiNode, x: UiCtx) {
+    val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
+    when (n.type) {
+        "stack" -> if (n.b("row")) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            n.kids.forEach { k -> Box(Modifier.widthIn(min = 140.dp)) { UiNodeView(k, x) } }
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
+        "grid" -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
+            n.kids.forEach { k -> Box(Modifier.weight(1f).widthIn(min = 140.dp)) { UiNodeView(k, x) } }
+        }
+        "card" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            n.s("title")?.let { T(it, HearthType.title, if (n.s("level") != null) n.tone(c) else c.text) }
+            n.kids.forEach { UiNodeView(it, x) }
+        }
+        "section" -> {
+            var open by rememberSaveable(x.blockId, n.s("title")) { mutableStateOf(!n.b("collapsed")) }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); T(if (open) "−" else "+", HearthType.title, c.textSecondary)
+                }
+                if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
+            }
+        }
+        "tabs" -> {
+            var at by rememberSaveable(x.blockId, n.tabs.firstOrNull()?.first) { mutableIntStateOf(0) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    n.tabs.forEachIndexed { i, (t, _) ->
+                        Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (i == at) c.accentMuted else c.raised).clickable { at = i }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                            T(t, HearthType.label, if (i == at) c.accentText else c.textSecondary)
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
+            }
+        }
+        "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i, false) } } }
+        "stat" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                T(n.s("value").orEmpty(), HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
+                n.s("unit")?.let { T(it, HearthType.body, c.textSecondary) }
+            }
+            n.s("delta")?.let { d -> T((when (n.s("trend")) { "up" -> "↑ "; "down" -> "↓ "; else -> "" }) + d, HearthType.caption, c.textMuted) }
+        }
+        "meter" -> {
+            val lo = n.n("min") ?: 0.0; val hi = n.n("max") ?: 100.0; val v = n.n("value") ?: 0.0
+            val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
+            val col = if (n.s("level") != null) n.tone(c) else c.accentText
+            val text = Blocks18.plain(v) + (n.s("unit") ?: "")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
+                } else {
+                    Row(Modifier.fillMaxWidth()) { T(n.s("label").orEmpty(), HearthType.title, modifier = Modifier.weight(1f)); T(text, HearthType.body, c.textSecondary) }
+                    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track)) { Box(Modifier.fillMaxWidth(f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(col)) }
+                }
+            }
+        }
+        "notice" -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(n.tone(c)))
+            Column { n.s("title")?.let { T(it, HearthType.body.copy(fontWeight = FontWeight.SemiBold)) }; T(n.s("text").orEmpty(), HearthType.body, c.textSecondary) }
+        }
+        "tags" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
+        }
+        "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable fun row(o: JsonObject, bold: Boolean) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                T((o["label"] as? JsonPrimitive)?.content.orEmpty(), HearthType.rowTitle, if (bold) c.text else c.textSecondary, Modifier.weight(1f))
+                T((o["value"] as? JsonPrimitive)?.content.orEmpty(), HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), align = TextAlign.End)
+            }
+            n.arr("items")?.forEach { (it as? JsonObject)?.let { o -> row(o, false) } }
+            (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
+        }
+        "list" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            n.arr("items")?.forEachIndexed { i, it ->
+                val (t, d) = if (it is JsonObject) (it["text"] as? JsonPrimitive)?.content.orEmpty() to (it["detail"] as? JsonPrimitive)?.content else (it as? JsonPrimitive)?.content.orEmpty() to null
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { T(t, HearthType.rowTitle); d?.let { T(it, HearthType.body, c.textSecondary) } } }
+            }
+        }
+        "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
+        "image" -> PictureView(MdBlock.Picture(n.s("alt").orEmpty(), Markdown.safePath(n.s("src").orEmpty()).orEmpty()))
+        "chart" -> Ui18.chartOf(n)?.let { ChartView(it, 3000 + x.index) }
+        "table" -> Ui18.tableOf(n)?.let { TableView(it, 3100 + x.index) }
+        "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
+        "map" -> Ui18.mapOf(n)?.let { MapView(it) }
+        "weather" -> Ui18.weatherOf(n)?.let { WeatherView(it) }
+        "audio" -> Ui18.audioOf(n)?.let { AudioView(it) }
+        "device" -> Ui18.deviceOf(n)?.let { DeviceView(it) }
+        "form" -> Ui18.formOf(n)?.let { FormView(it, x.formId(n)) }
+        "button" -> {
+            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming
+            if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
+        }
+        "choices" -> UiChoices(n, x.choiceId(n))
+    }
+}
+
+@Composable
+private fun MeterRing(f: Float, col: Color, text: String, modifier: Modifier) {
+    val c = Hearth.colors
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxWidth().height(64.dp)) {
+            val w = 6.dp.toPx(); val d = size.minDimension - w
+            drawArc(c.track, 0f, 360f, false, Offset(w / 2, w / 2), Size(d, d), style = Stroke(w))
+            drawArc(col, -90f, 360f * f, false, Offset(w / 2, w / 2), Size(d, d), style = Stroke(w, cap = StrokeCap.Round))
+        }
+        T(text, HearthType.label, c.text)
+    }
+}
+
+/** A choices node: tap sends the label (single) or toggles and sends (multi). Answered once the person speaks next. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UiChoices(n: UiNode, id: String) {
+    val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
+    val options = n.arr("options")!!.map { (it as JsonPrimitive).content }; val multi = n.b("multi")
+    val next = env.userAfter(msg.key).firstOrNull()
+    val answer = next?.let { Ui18.splitChoiceAnswer(it) }
+    val picked: Set<Int>? = when {
+        next == null -> null
+        answer != null && answer.second == id -> answer.third.toSet()
+        else -> options.indices.filter { options[it].equals(next.trim(), true) }.toSet()
+    }
+    val live = next == null && !msg.streaming
+    var sel by remember { mutableStateOf(setOf<Int>()) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        n.s("prompt")?.let { T(it, HearthType.rowTitle) }
+        options.forEachIndexed { i, o ->
+            val on = if (picked != null) i in picked else i in sel
+            val dim = picked != null && !on
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface).alpha(if (dim) 0.4f else 1f)
+                    .clickable(enabled = live, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Choose $o") {
+                        if (multi) sel = if (i in sel) sel - i else sel + i else env.send(Ui18.choiceAnswer(id, options, setOf(i)))
+                    }.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                T(o, HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), c.text, Modifier.weight(1f))
+                if (on) T("✓", HearthType.rowTitle, c.accentText)
+            }
+        }
+        if (multi && picked == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Send", { env.send(Ui18.choiceAnswer(id, options, sel)) }, enabled = sel.isNotEmpty() && live) }
+    }
+}

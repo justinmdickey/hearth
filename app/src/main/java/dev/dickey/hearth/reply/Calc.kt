@@ -18,14 +18,18 @@ sealed interface Expr {
     data class Neg(val e: Expr) : Expr
     data class Bin(val op: Char, val l: Expr, val r: Expr) : Expr
     data class Fn(val name: String, val args: List<Expr>) : Expr
+    /** A line the evaluator cannot read (unknown name, wrong arguments, too long): its result shows an em dash. */
+    data object Invalid : Expr
 }
 
 object CalcExpr {
-    private val fns = mapOf("round" to 1..2, "ceil" to 1..1, "floor" to 1..1, "min" to 2..8, "max" to 2..8, "abs" to 1..1)
+    private val fns: Map<String, IntRange> = (listOf("sqrt", "cbrt", "abs", "floor", "ceil", "trunc", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan").associateWith { 1..1 }) +
+        mapOf("round" to 1..2, "log" to 1..2, "pow" to 2..2, "min" to 1..8, "max" to 1..8)
 
     /** The parsed expression, or null if it is not plain arithmetic (or uses a name not in [known]). */
     fun parse(src: String, known: Set<String>): Expr? {
         // Input names may be several words and are matched without regard to case or extra spaces: swap each for a one-word stand-in first.
+        if (src.length > 400) return null
         val order = known.sortedByDescending { it.length }
         var text = src.replace('×', '*').replace('÷', '/').replace('−', '-').replace('–', '-')
         order.forEachIndexed { i, n ->
@@ -41,7 +45,7 @@ object CalcExpr {
         is Expr.Neg -> Expr.Neg(rename(e.e, order))
         is Expr.Bin -> Expr.Bin(e.op, rename(e.l, order), rename(e.r, order))
         is Expr.Fn -> Expr.Fn(e.name, e.args.map { rename(it, order) })
-        is Expr.Num -> e
+        is Expr.Num, Expr.Invalid -> e
     }
 
     /** The value, or null when it is not a number (divide by zero, overflow). */
@@ -50,18 +54,24 @@ object CalcExpr {
     private class Bad : Exception()
 
     private fun ev(e: Expr, v: Map<String, Double>): Double = when (e) {
+        is Expr.Invalid -> throw Bad()
         is Expr.Num -> e.v
         is Expr.Name -> v[e.n] ?: throw Bad()
         is Expr.Neg -> -ev(e.e, v)
         is Expr.Bin -> {
             val a = ev(e.l, v); val b = ev(e.r, v)
-            when (e.op) { '+' -> a + b; '-' -> a - b; '*' -> a * b; '/' -> if (b == 0.0) throw Bad() else a / b; '^' -> a.pow(b); else -> throw Bad() }
+            when (e.op) { '+' -> a + b; '-' -> a - b; '*' -> a * b; '/' -> if (b == 0.0) throw Bad() else a / b; '%' -> if (b == 0.0) throw Bad() else a % b; '^' -> a.pow(b); else -> throw Bad() }
         }
         is Expr.Fn -> {
             val a = e.args.map { ev(it, v) }
             when (e.name) {
-                "round" -> if (a.size == 2) { val k = 10.0.pow(a[1].coerceIn(0.0, 9.0).toInt()); (a[0] * k).roundToLong() / k } else a[0].roundToLong().toDouble()
-                "ceil" -> ceil(a[0]); "floor" -> floor(a[0]); "abs" -> abs(a[0])
+                "round" -> { val d = if (a.size == 2) a[1].toInt() else 0; if (d !in 0..10 || !a[0].isFinite()) throw Bad(); java.math.BigDecimal(a[0].toString()).setScale(d, java.math.RoundingMode.HALF_UP).toDouble() }
+                "ceil" -> ceil(a[0]); "floor" -> floor(a[0]); "abs" -> abs(a[0]); "trunc" -> kotlin.math.truncate(a[0])
+                "sqrt" -> kotlin.math.sqrt(a[0]); "cbrt" -> Math.cbrt(a[0]); "exp" -> kotlin.math.exp(a[0]); "ln" -> kotlin.math.ln(a[0])
+                "log" -> if (a.size == 2) kotlin.math.ln(a[0]) / kotlin.math.ln(a[1]) else kotlin.math.log10(a[0])
+                "log2" -> kotlin.math.log2(a[0]); "log10" -> kotlin.math.log10(a[0]); "pow" -> a[0].pow(a[1])
+                "sin" -> kotlin.math.sin(a[0]); "cos" -> kotlin.math.cos(a[0]); "tan" -> kotlin.math.tan(a[0])
+                "asin" -> kotlin.math.asin(a[0]); "acos" -> kotlin.math.acos(a[0]); "atan" -> kotlin.math.atan(a[0])
                 "min" -> a.reduce { x, y -> min(x, y) }; "max" -> a.reduce { x, y -> max(x, y) }
                 else -> throw Bad()
             }
@@ -70,6 +80,8 @@ object CalcExpr {
 
     private class P(val s: String, val known: Set<String>) {
         var i = 0
+        var depth = 0
+        fun deeper(): Boolean { if (++depth > 20) throw Bad(); return true }
         fun ws() { while (i < s.length && s[i].isWhitespace()) i++ }
         fun top(): Expr { val e = sum(); ws(); if (i != s.length) throw Bad(); return e }
         fun sum(): Expr {
@@ -78,17 +90,21 @@ object CalcExpr {
         }
         fun prod(): Expr {
             var l = unary()
-            while (true) { ws(); val c = s.getOrNull(i); if (c == '*' || c == '/') { i++; l = Expr.Bin(c, l, unary()) } else return l }
+            while (true) { ws(); val c = s.getOrNull(i); if (c == '*' || c == '/' || c == '%') { i++; l = Expr.Bin(c, l, unary()) } else return l }
         }
-        fun unary(): Expr { ws(); return if (s.getOrNull(i) == '-') { i++; Expr.Neg(unary()) } else if (s.getOrNull(i) == '+') { i++; unary() } else power() }
+        fun unary(): Expr { ws(); deeper(); try { return if (s.getOrNull(i) == '-') { i++; Expr.Neg(unary()) } else if (s.getOrNull(i) == '+') { i++; unary() } else power() } finally { depth-- } }
         fun power(): Expr { val b = atom(); ws(); return if (s.getOrNull(i) == '^') { i++; Expr.Bin('^', b, unary()) } else b }
         fun atom(): Expr {
             ws()
             val c = s.getOrNull(i) ?: throw Bad()
-            if (c == '(') { i++; val e = sum(); ws(); if (s.getOrNull(i) != ')') throw Bad(); i++; return e }
+            if (c == '(') { i++; deeper(); val e = try { sum() } finally { depth-- }; ws(); if (s.getOrNull(i) != ')') throw Bad(); i++; return e }
             if (c.isDigit() || c == '.') {
                 val st = i
                 while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
+                if (s.getOrNull(i) == 'e' || s.getOrNull(i) == 'E') {                                  // 1e3, 2.5e-2
+                    var j = i + 1; if (s.getOrNull(j) == '+' || s.getOrNull(j) == '-') j++
+                    if (s.getOrNull(j)?.isDigit() == true) { while (j < s.length && s[j].isDigit()) j++; i = j }
+                }
                 return Expr.Num(s.substring(st, i).toDoubleOrNull() ?: throw Bad())
             }
             if (c.isLetter() || c == '_') {
@@ -106,8 +122,8 @@ object CalcExpr {
                     if (args.size !in range) throw Bad()
                     return Expr.Fn(name, args)
                 }
-                if (name !in known) throw Bad()
-                return Expr.Name(name)
+                if (name in known) return Expr.Name(name)
+                return when (name) { "pi" -> Expr.Num(Math.PI); "e" -> Expr.Num(Math.E); else -> throw Bad() }
             }
             throw Bad()
         }
