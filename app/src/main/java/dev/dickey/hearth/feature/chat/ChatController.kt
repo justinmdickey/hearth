@@ -142,7 +142,7 @@ class ChatController(
 
     private fun addApproval(r: JsonObject) {
         val card = cardOf(r) ?: return
-        _state.update { s -> if (s.approvals.any { it.id == card.id }) s else s.copy(approvals = s.approvals + card) }
+        _state.update { s -> if (s.approvals.any { it.id == card.id }) s else s.copy(approvals = s.approvals + card.copy(after = s.transcript.items.lastOrNull()?.key)) }
     }
 
     /** [pending] is the full current set. A card that is no longer in it ended: our answer, or else expired (denied, not run). */
@@ -153,7 +153,7 @@ class ChatController(
                 if (old.status != ApprovalStatus.Pending || live.any { it.id == old.id }) old
                 else old.copy(status = when (chosen[old.id]) { true -> ApprovalStatus.Allowed; false -> ApprovalStatus.Denied; null -> ApprovalStatus.Expired })
             }
-            s.copy(approvals = known + live.filter { n -> known.none { it.id == n.id } })
+            s.copy(approvals = known + live.filter { n -> known.none { it.id == n.id } }.map { it.copy(after = s.transcript.items.lastOrNull()?.key) })
         }
     }
 

@@ -27,6 +27,12 @@ class FakeBrain(private val token: String) {
     @Volatile var revertConflict = false
     val access: MutableMap<String, Boolean> = java.util.Collections.synchronizedMap(linkedMapOf("web" to true, "shell" to true, "home_assistant" to false, "homelab_read" to false, "homelab_admin" to false))
     @Volatile var failAccess = false
+    /** Home Assistant. The token is kept only to answer GET; it is never returned. [haError] simulates a saved token HA stopped accepting. */
+    @Volatile var haToken: String? = null
+    @Volatile var haUrl = "http://ha.test:8123"
+    @Volatile var haUser: String? = "Sam"
+    @Volatile var haError: String? = null
+    val haPuts = CopyOnWriteArrayList<JsonObject>()
     /** Pending approvals by id, and what was decided over REST. */
     val approvals = LinkedHashMap<String, JsonObject>()
     val decisions = CopyOnWriteArrayList<Pair<String, String>>()
@@ -39,6 +45,27 @@ class FakeBrain(private val token: String) {
             put("id", id); put("kind", kind); put("updated", "2026-12-18T10:00:00.000Z")
             fields.forEach { (k, v) -> if (v is Boolean) put(k, v) else put(k, v.toString()) }
         }
+    }
+
+    private fun haJson() = buildJsonObject {
+        val t = haToken
+        put("connected", t != null && haError == null); put("url", haUrl)
+        put("user", if (t != null && haError == null) haUser else null); put("error", if (t != null) haError else null)
+    }
+
+    private fun haPut(b: JsonObject?): MockResponse {
+        haPuts.add(b ?: JsonObject(emptyMap()))
+        val token = b?.str("token"); val url = b?.str("url")
+        if (token == null && url == null) return err(400, "bad_request", "Send a token, an address, or both.")
+        if (url != null && !Regex("https?://[^/@?#\\s]+.*").matches(url)) return err(400, "bad_request", "The address must start with http:// or https://")
+        if (token != null && token.any { it.isWhitespace() }) return err(400, "bad_request", "The token can't contain spaces or line breaks.")
+        if (token == null && haToken == null) return err(400, "bad_request", "There is no token yet. Add one first.")
+        if (token == "bad") return err(400, "bad_request", "Home Assistant rejected the token. Create a new long-lived access token and try again.")
+        if (url != null && url.contains("unreachable")) return err(400, "bad_request", "Can't reach Home Assistant at $url")
+        if (token != null) haToken = token
+        if (url != null) haUrl = url.trimEnd('/')
+        haError = null
+        return json(200, haJson())
     }
 
     private fun accessJson() = buildJsonObject { access.forEach { (k, v) -> put(k, v) } }
@@ -71,6 +98,9 @@ class FakeBrain(private val token: String) {
                 b.forEach { (k, v) -> access[k] = (v as JsonPrimitive).boolean }
                 json(200, accessJson())
             }
+            parts[0] == "ha" && method == "GET" -> json(200, haJson())
+            parts[0] == "ha" && method == "PUT" -> haPut(body)
+            parts[0] == "ha" && method == "DELETE" -> { haToken = null; haError = null; json(200, haJson()) }
             parts[0] == "approvals" && parts.size == 1 && method == "GET" -> json(200, buildJsonObject { put("approvals", JsonArray(approvals.values.toList())) })
             parts[0] == "approvals" && parts.size == 2 && method == "POST" -> {
                 val d = body?.str("decision")

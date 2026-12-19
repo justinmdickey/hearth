@@ -37,10 +37,13 @@ data class Change(val commit: String, val date: String, val author: String, val 
 enum class Access(val key: String, val label: String, val real: Boolean, val note: String? = null) {
     Web("web", "Web", true),
     Shell("shell", "Shell and files", true),
-    HomeAssistant("home_assistant", "Home Assistant", true, "Needs a token on the server"),
+    HomeAssistant("home_assistant", "Home Assistant", true, "Separate from the connection"),
     HomelabRead("homelab_read", "Homelab, read only", false),
     HomelabAdmin("homelab_admin", "Homelab, admin", false),
 }
+
+/** Home Assistant, as the server sees it. The token is never here: the server never returns it. */
+data class HaStatus(val connected: Boolean, val url: String, val user: String?, val error: String?)
 
 /** One thing the agent wants to do and is waiting on you for. */
 enum class ApprovalStatus { Pending, Allowed, Denied, Expired }
@@ -52,4 +55,6 @@ data class ApprovalCard(
     /** The exact command or call. */
     val detail: String = "",
     val status: ApprovalStatus = ApprovalStatus.Pending,
+    /** Key of the last transcript item when it was raised: the card is drawn right after it. null = at the end. */
+    val after: String? = null,
 )

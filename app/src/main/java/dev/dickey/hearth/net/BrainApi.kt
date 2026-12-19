@@ -1,5 +1,6 @@
 package dev.dickey.hearth.net
 
+import dev.dickey.hearth.model.HaStatus
 import dev.dickey.hearth.model.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,6 +63,13 @@ class BrainApi(private val http: OkHttpClient, private val server: suspend () ->
     suspend fun access(): Map<String, Boolean> = call("GET", "/access").let { o -> o.keys.mapNotNull { k -> o.bool(k)?.let { k to it } }.toMap() }
     suspend fun setAccess(changes: Map<String, Boolean>): Map<String, Boolean> =
         call("PUT", "/access", buildJsonObject { changes.forEach { (k, v) -> put(k, v) } }).let { o -> o.keys.mapNotNull { k -> o.bool(k)?.let { k to it } }.toMap() }
+
+    /** Home Assistant connection. The token goes up once and is never returned. */
+    suspend fun ha(): HaStatus = haOf(call("GET", "/ha"))
+    suspend fun connectHa(url: String?, token: String?): HaStatus =
+        haOf(call("PUT", "/ha", buildJsonObject { if (!url.isNullOrBlank()) put("url", url); if (!token.isNullOrBlank()) put("token", token) }))
+    suspend fun disconnectHa(): HaStatus = haOf(call("DELETE", "/ha"))
+    private fun haOf(o: JsonObject) = HaStatus(o.bool("connected") == true, o.str("url").orEmpty(), o.str("user"), o.str("error"))
 
     /** Approvals waiting, for any session or one. Each is `{id, summary, detail, ...}`. */
     suspend fun approvals(sessionId: String? = null): List<JsonObject> =

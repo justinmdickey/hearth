@@ -19,10 +19,12 @@ object ChatLogic {
     const val KEEP_STEPS = 3
 
     fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList()): List<Row> =
-        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true) + approvals.map { Row.Approval(it) }
+        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals) +
+            approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }
 
-    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean): List<Row> {
+    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList()): List<Row> {
         val out = ArrayList<Row>()
+        fun cards(vararg keys: String) { approvals.filter { it.after != null && it.after in keys }.forEach { out += Row.Approval(it) } }
         var i = 0
         val items = t.items
         if (items.isNotEmpty()) out += Row.Fresh(items.firstNotNullOfOrNull { it.key.substringAfter(":", "").substringBefore(":").toLongOrNull() }, freshKey)
@@ -39,12 +41,14 @@ object ChatLogic {
                 val foldKey = "fold:${run.first().key}"
                 if (foldCount > 0 && foldKey !in expanded) {
                     out += Row.Folded(foldKey, run.take(foldCount))
-                    run.drop(foldCount).forEach { out += Row.Message(it) }
-                } else run.forEach { out += Row.Message(it) }
+                    cards(*run.take(foldCount).map { it.key }.toTypedArray())
+                    run.drop(foldCount).forEach { out += Row.Message(it); cards(it.key) }
+                } else run.forEach { out += Row.Message(it); cards(it.key) }
                 i = j
                 continue
             }
             out += Row.Message(it)
+            cards(it.key)
             i++
         }
         if (queue) t.queued.forEachIndexed { n, q -> out += Row.Queued(n, q) }

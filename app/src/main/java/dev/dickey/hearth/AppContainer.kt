@@ -68,6 +68,7 @@ class AppContainer(val app: Application) {
     val knowledge = ServerKnowledgeRepository(ServerBrainRepository(brainApi, BrainCodecs.knowledge))
     val changes = ChangesRepository(brainApi)
     val access = AccessRepository(brainApi)
+    val ha = dev.dickey.hearth.data.HaRepository(brainApi)
 
     /** Reload everything the Brain screens show. */
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh(); changes.refresh() }

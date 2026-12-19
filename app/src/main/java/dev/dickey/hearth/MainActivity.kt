@@ -29,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.dickey.hearth.data.Appearance
 import dev.dickey.hearth.feature.settings.AccessScreen
+import dev.dickey.hearth.feature.settings.HomeAssistantScreen
 import dev.dickey.hearth.feature.brain.AutomationsScreen
 import dev.dickey.hearth.feature.brain.BrainScreen
 import dev.dickey.hearth.feature.brain.KnowledgeScreen
@@ -99,7 +100,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("access") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
         composable("stt") { Page { SttScreen(container) { nav.popBackStack() } } }
         composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
-        composable("access") { Page { AccessScreen(container.access) { nav.popBackStack() } } }
+        composable("access") { Page { AccessScreen(container.access, container.ha, { nav.navigate("ha") }) { nav.popBackStack() } } }
+        composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
         composable("updates") { Page { UpdatesScreen(container) { nav.popBackStack() } } }
         composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }
     }
