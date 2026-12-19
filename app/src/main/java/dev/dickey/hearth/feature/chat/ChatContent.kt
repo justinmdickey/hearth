@@ -223,8 +223,15 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val dict = s.dict
     var tfv by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))) }
+    // Only move the cursor when the text was changed from outside (dictation, slash pick, clear), never on a keystroke:
+    // re-applying a stale s.cursor after every key made typing come out backwards (1.7.0).
+    var appliedSeq by remember { mutableStateOf(s.cursorSeq) }
+    val sent = remember { ArrayDeque<String>() } // recent texts we emitted; a late echo of one is not an outside change
     LaunchedEffect(s.text, s.cursorSeq) {
-        if (tfv.text != s.text || s.cursorSeq > 0) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))
+        val newSeq = s.cursorSeq != appliedSeq
+        appliedSeq = s.cursorSeq
+        if (newSeq) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))
+        else if (tfv.text != s.text && (s.text.isEmpty() || s.text !in sent)) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(s.text.length))
     }
     // Dictation: the keyboard goes down while listening. Tapping the words brings it back with the cursor where you tapped.
     LaunchedEffect(dict != null) {
@@ -263,7 +270,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 else {
                     if (s.text.isEmpty()) Text("Message", style = HearthType.rowTitle, color = c.textMuted)
                     androidx.compose.foundation.text.BasicTextField(
-                        tfv, { v -> val changed = v.text != tfv.text; tfv = v; if (changed) a.onText(v.text) }, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                        tfv, { v -> val changed = v.text != tfv.text; tfv = v; if (changed) { sent.addLast(v.text); if (sent.size > 16) sent.removeFirst(); a.onText(v.text) } }, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
                         maxLines = 6, modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                 }
