@@ -101,7 +101,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { Page { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } }
+            composable("chat") { Page { androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.ui.components.LocalHeaderMenu provides listOf(dev.dickey.hearth.ui.components.HeaderMenuItem("Earlier conversations") { nav.navigate("earlier") })) { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } } }
+            composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.popBackStack("chat", false) }) } }
             composable("brain") { Page { BrainScreen(container) { nav.navigate(it) } } }
             composable("activity") { Page { ActivityScreen(container) } }
             composable("settings") { Page { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }

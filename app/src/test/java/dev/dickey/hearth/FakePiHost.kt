@@ -46,6 +46,9 @@ class FakePiHost(val token: String = "test-token") {
     val address: String get() = "http://${server.hostName}:${server.port}"
 
     val brain = FakeBrain(token)
+    /** Sessions the server answers not_found for (deleted), even if listed. */
+    val goneSessions: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
@@ -161,7 +164,7 @@ class FakePiHost(val token: String = "test-token") {
                 }
                 "sessions.rename" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid); put("name", m.str("name")) })
                 "sessions.detach" -> reply(webSocket, id, buildJsonObject { put("sessionId", sid) })
-                "sessions.attach" -> {
+                "sessions.attach" -> if (sid in goneSessions) fail(webSocket, id, "not_found", "no such session") else {
                     val all = entries[sid].orEmpty()
                     val since = m.str("since")
                     val idx = if (since == null) -1 else all.indexOfFirst { it.str("id") == since }

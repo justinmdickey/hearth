@@ -114,6 +114,11 @@ class SessionsRepository(
     private suspend fun resolveCurrent(): String? {
         val saved = settings.currentSession.first()
         val listed = all.value
+        // An update, a slow first list or a server-side filter can leave the remembered conversation out of the list. That is never
+        // a reason to switch: ask the server about that one conversation, and only replace it when the server says it is gone.
+        if (saved != null && client.isConnected && listed.none { it.id == saved } && saved !in created) {
+            when (probe(saved)) { Probe.Exists, Probe.Unknown -> { created += saved; _resolve.value = Resolve.Ready; return saved }; Probe.Gone -> settings.archive(saved) }
+        }
         return when {
             saved != null && (listed.isEmpty() && !client.isConnected || listed.any { it.id == saved } || saved in created) -> { _resolve.value = Resolve.Ready; saved }
             !client.isConnected -> { _resolve.value = if (saved != null) Resolve.Ready else Resolve.Failed; saved }
@@ -122,6 +127,18 @@ class SessionsRepository(
                 _resolve.value = if (saved != null) Resolve.Ready else Resolve.Failed; saved
             }
         }
+    }
+
+    enum class Probe { Exists, Gone, Unknown }
+
+    /** Is this conversation still there? Only a clear not_found says Gone; any other trouble says Unknown (and the id is kept). */
+    private suspend fun probe(id: String): Probe = try {
+        client.request("sessions.attach", id)
+        runCatching { client.request("sessions.detach", id) }
+        Probe.Exists
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        if ((e as? dev.dickey.hearth.net.ProtocolException)?.code == "not_found") Probe.Gone else Probe.Unknown
     }
 
     private suspend fun create(archive: String?): String {
@@ -138,7 +155,25 @@ class SessionsRepository(
     /** /new: a fresh durable session; the old one is archived (hidden) here. */
     suspend fun startNew(): String = lock.withLock { create(settings.currentSession.first()).also { runCatching { onTarget(it) } } }
 
+    /** Reopen an earlier conversation. The one on screen is kept in the earlier list. */
+    suspend fun switchTo(id: String) = lock.withLock {
+        settings.currentSession.first()?.takeIf { it != id }?.let { settings.archive(it) }
+        settings.setCurrentSession(id)
+        created += id
+        runCatching { onTarget(id) }
+    }
+
+    /** Earlier conversations, newest first: everything the server lists except the current one and test/e2e ones. */
+    fun earlier(): List<SessionInfo> {
+        val cur = current.value
+        return all.value.filter { it.id != cur && it.messageCount > 0 && !isTestName(it.name) }.sortedByDescending { it.modified.orEmpty() }.take(60)
+    }
+
     suspend fun archived(): List<String> = settings.archivedIds()
+
+    companion object {
+        fun isTestName(n: String?): Boolean = n != null && (n.startsWith("test-") || n.startsWith("e2e-") || n == "test" || n == "e2e")
+    }
 
     suspend fun retry() { _resolve.value = Resolve.Loading; refresh(); ensureCurrent() }
 

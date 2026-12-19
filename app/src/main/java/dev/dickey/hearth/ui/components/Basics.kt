@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,6 +43,12 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
+/** One row of the small menu at the top left of a tab's header. */
+data class HeaderMenuItem(val label: String, val onClick: () -> Unit)
+
+/** The ⋯ menu every tab header carries (Files lives in it). Set only around the four tab pages; null elsewhere. */
+val LocalHeaderMenu = androidx.compose.runtime.compositionLocalOf<List<HeaderMenuItem>?> { null }
+
 data class HeaderAction(val icon: ImageVector, val description: String, val tint: Color? = null, val onClick: () -> Unit)
 
 /** 48 dp row: optional back, title, optional live dot, at most two actions. */
@@ -51,11 +59,25 @@ fun AppHeader(
     onBack: (() -> Unit)? = null,
     live: Boolean = false,
     actions: List<HeaderAction> = emptyList(),
+    /** Replaces the title (the search field); the buttons around it stay where they are. */
+    titleContent: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
 ) {
     val c = Hearth.colors
+    val menu = LocalHeaderMenu.current
+    var menuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Row(modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconTap(HIcons.Back, "Back", c.text, onBack) else Spacer(Modifier.width(16.dp))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onBack != null) IconTap(HIcons.Back, "Back", c.text, onBack)
+        else if (menu != null) Box {
+            IconTap(HIcons.More, "Menu", c.textSecondary, { menuOpen = true })
+            androidx.compose.material3.DropdownMenu(menuOpen, { menuOpen = false }, containerColor = c.raised, shape = RoundedCornerShape(12.dp)) {
+                menu.forEach { m ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(m.label, style = HearthType.rowTitle, color = c.text) }, onClick = { menuOpen = false; m.onClick() }, modifier = Modifier.widthIn(min = 160.dp).heightIn(min = 48.dp))
+                }
+            }
+        }
+        else Spacer(Modifier.width(16.dp))
+        if (titleContent != null) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { titleContent() }
+        else Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (live) RunDot()
         }
