@@ -49,11 +49,52 @@ class FakePiHost(val token: String = "test-token") {
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.url.encodedPath.startsWith("/api/brain")) brain.handle(request) else super.dispatch(request)
+                when {
+                    request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
+                    request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
+                    request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
+                    else -> super.dispatch(request)
+                }
         }
         server.start()
     }
     fun stop() { runCatching { server.close() } }
+
+    /** Files the assistant "wrote": path under files/ -> bytes. */
+    val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    val fileRequests = CopyOnWriteArrayList<String>()
+    private fun serveFile(r: RecordedRequest): MockResponse {
+        fileRequests.add(r.url.encodedPath)
+        if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
+        val bytes = files[r.url.encodedPath.removePrefix("/api/files/")] ?: return MockResponse.Builder().code(404).build()
+        return MockResponse.Builder().code(200).body(okio.Buffer().write(bytes)).build()
+    }
+
+    /** What the live speech socket does. Each audio frame number n (1-based) sends `script[n]`; `stop` sends `done`. */
+    class SttScript(
+        val script: Map<Int, String> = emptyMap(), val done: String = """{"type":"done","text":""}""",
+        /** Sent right after `start`. */
+        val onStart: String? = null, val failUpgrade: Int? = null,
+    )
+    @Volatile var sttScript = SttScript()
+    val sttFrames = CopyOnWriteArrayList<String>()           // "start", "audio:<bytes>", "stop"
+    @Volatile var sttAuth: String? = null
+    private fun sttUpgrade(r: RecordedRequest): MockResponse {
+        sttAuth = r.headers["Authorization"]
+        if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
+        sttScript.failUpgrade?.let { return MockResponse.Builder().code(it).build() }
+        val sc = sttScript
+        return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            var n = 0
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val t = parseObject(text)?.str("type")
+                sttFrames.add(t ?: "?")
+                if (t == "start") sc.onStart?.let { webSocket.send(it) }
+                if (t == "stop") { webSocket.send(sc.done); webSocket.close(1000, "done") }
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { n++; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) } }
+        }).build()
+    }
 
     /** Accept the next websocket upgrade. */
     fun acceptNext(times: Int = 1) = repeat(times) {

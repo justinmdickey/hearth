@@ -45,11 +45,11 @@ sealed interface CalcPart { data class Text(val s: String) : CalcPart; data clas
 data class Span(val text: String, val bold: Boolean = false, val italic: Boolean = false, val code: Boolean = false, val link: String? = null, val math: List<TexNode>? = null)
 
 object Markdown {
-    fun parse(src: String): List<MdBlock> {
+    fun parse(src: String, listBase: Int = 0): List<MdBlock> {
         val out = ArrayList<MdBlock>()
         val lines = src.replace("\r\n", "\n").split('\n')
         var i = 0
-        var lists = 0
+        var lists = listBase
         val para = StringBuilder()
         fun flush() { if (para.isNotEmpty()) { out += MdBlock.Para(inline(para.toString().trimEnd())); para.setLength(0) } }
         while (i < lines.size) {
@@ -156,7 +156,7 @@ object Markdown {
         return if (rows.isEmpty() || rows.any { it.first.isEmpty() }) null else MdBlock.Card(rows)
     }
 
-    private val inputLine = Regex("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(slider|stepper)\\s+(-?[\\d.]+)\\s+to\\s+(-?[\\d.]+)(?:\\s*,\\s*start\\s+(-?[\\d.]+))?(?:\\s*,\\s*step\\s+([\\d.]+))?\\s*$")
+    private val inputLine = Regex("^([\\p{L}_][\\p{L}\\p{N}_ ]*?)\\s*=\\s*(slider|stepper)\\s+(-?[\\d.]+)\\s+to\\s+(-?[\\d.]+)(?:\\s*,\\s*start\\s+(-?[\\d.]+))?(?:\\s*,\\s*step\\s+([\\d.]+))?\\s*$")
 
     private fun calc(body: String): MdBlock? {
         val inputs = ArrayList<CalcInput>(); val outs = ArrayList<String>()
@@ -167,10 +167,11 @@ object Markdown {
                 if (outs.isNotEmpty()) return null                               // inputs come first
                 val g = m.groupValues
                 val a = g[3].toDoubleOrNull() ?: return null; val b = g[4].toDoubleOrNull() ?: return null
-                if (b <= a || inputs.any { it.name == g[1] }) return null
+                val name = g[1].trim().replace(Regex("\\s+"), " ")
+                if (b <= a || inputs.any { it.name.equals(name, ignoreCase = true) }) return null
                 val start = (g[5].ifEmpty { g[3] }).toDoubleOrNull()?.coerceIn(a, b) ?: return null
                 val step = g[6].toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
-                inputs += CalcInput(g[1], g[2] == "stepper", a, b, start, step)
+                inputs += CalcInput(name, g[2] == "stepper", a, b, start, step)
             } else outs += l
         }
         if (inputs.isEmpty() || outs.isEmpty() || inputs.size > 6) return null

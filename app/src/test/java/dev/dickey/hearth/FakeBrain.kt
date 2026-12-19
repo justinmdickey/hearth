@@ -37,6 +37,10 @@ class FakeBrain(private val token: String) {
     val approvals = LinkedHashMap<String, JsonObject>()
     val decisions = CopyOnWriteArrayList<Pair<String, String>>()
 
+    /** Saved checklist ticks: "<session>|<entry>:<list>" -> ticks. */
+    val checks = java.util.concurrent.ConcurrentHashMap<String, MutableList<Boolean>>()
+    @Volatile var failChecks = false
+
     private val id = Regex("[a-z0-9][a-z0-9_-]{0,63}")
     private val cron = Regex("\\S+ \\S+ \\S+ \\S+ \\S+")
 
@@ -97,6 +101,19 @@ class FakeBrain(private val token: String) {
                 if (b.any { (k, v) -> k !in access || (v as? JsonPrimitive)?.booleanOrNull == null }) return err(400, "bad_request", "unknown key or not a boolean")
                 b.forEach { (k, v) -> access[k] = (v as JsonPrimitive).boolean }
                 json(200, accessJson())
+            }
+            parts[0] == "checks" && method == "GET" -> {
+                val s = r.url.queryParameter("session") ?: return err(400, "bad_request", "session")
+                if (failChecks) return err(503, "unavailable")
+                json(200, buildJsonObject { put("checks", buildJsonObject { checks.filterKeys { it.startsWith("$s|") }.forEach { (k, v) -> put(k.substringAfter('|'), kotlinx.serialization.json.JsonArray(v.map { JsonPrimitive(it) })) } }) })
+            }
+            parts[0] == "checks" && method == "PUT" -> {
+                if (failChecks) return err(503, "unavailable")
+                val b = body ?: return err(400, "bad_request")
+                val list = checks.getOrPut("${b.str("session")}|${b.str("entry")}:${(b["list"] as? JsonPrimitive)?.content}") { java.util.Collections.synchronizedList(ArrayList()) }
+                val i = (b["index"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return err(400, "bad_request", "index")
+                synchronized(list) { while (list.size <= i) list.add(false); list[i] = b.bool("checked") == true }
+                json(200, buildJsonObject { put("ok", true) })
             }
             parts[0] == "ha" && method == "GET" -> json(200, haJson())
             parts[0] == "ha" && method == "PUT" -> haPut(body)

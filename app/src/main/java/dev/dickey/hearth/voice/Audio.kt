@@ -44,6 +44,8 @@ interface SpeechToText { suspend fun transcribe(wav: ByteArray): String }
 interface SpeechOut {
     /** Speaks and returns when done. Cancelling the coroutine stops it at once (barge-in). */
     suspend fun speak(text: String)
+    /** Same, and says how far along it is (0..1) as each piece starts, so the screen can brighten what has been said. */
+    suspend fun speak(text: String, onProgress: (Float) -> Unit) = speak(text)
 }
 
 class Recorder : MicInput {
@@ -125,15 +127,21 @@ class RemoteSpeech(
         }
     }
 
-    override suspend fun speak(text: String) {
+    override suspend fun speak(text: String) = speak(text) { }
+
+    override suspend fun speak(text: String, onProgress: (Float) -> Unit) {
         val cfg = config()
         val pieces = VoiceLogic.chunks(VoiceLogic.speakable(text))
         if (pieces.isEmpty()) return
+        val total = pieces.sumOf { it.length + 1 }.toFloat()
+        var before = 0
         kotlinx.coroutines.coroutineScope {
             var next = async { fetch(pieces[0], cfg) }
             for (i in pieces.indices) {
                 val audio = next.await()
                 if (i + 1 < pieces.size) next = async { fetch(pieces[i + 1], cfg) }
+                before += pieces[i].length + 1
+                onProgress(before / total)
                 play(audio, dir)
             }
         }

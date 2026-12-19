@@ -15,6 +15,9 @@ import dev.dickey.hearth.R
 
 object NotifyLogic {
     /** First line of the answer, trimmed for a notification. */
+    /** What a finished run says: the first sentence with all markup removed; a reply with no sentence names what it holds. */
+    fun summary(text: String?): String = if (text.isNullOrBlank()) "" else dev.dickey.hearth.reply.ReplySpeech.notification(text).take(140)
+
     fun firstLine(text: String?): String = text.orEmpty().lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotEmpty() }?.take(140).orEmpty()
 
     /** "Hearth wants to: run a command" -> "run a command". */
@@ -26,6 +29,8 @@ object NotifyLogic {
 /** What the app says to the person while it is not on screen. A seam, so tests need no Android. */
 interface Alerts {
     fun done(sessionId: String, title: String, text: String)
+    /** A reply that holds a picture shows the picture. */
+    fun donePicture(sessionId: String, title: String, text: String, picture: android.graphics.Bitmap) { done(sessionId, title, text) }
     fun automation(sessionId: String, name: String, text: String)
     fun approval(sessionId: String, approvalId: String, summary: String)
     fun clearApproval(approvalId: String)
@@ -105,6 +110,14 @@ class Notifier(private val ctx: Context) : Alerts {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
             .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
+        NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
+    }
+
+    override fun donePicture(sessionId: String, title: String, text: String, picture: android.graphics.Bitmap) {
+        if (!canPost()) return
+        val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth).setLargeIcon(picture)
+            .setStyle(NotificationCompat.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as android.graphics.Bitmap?))
+            .setContentTitle(title).setContentText(text.ifEmpty { "Picture" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
         NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
     }
 

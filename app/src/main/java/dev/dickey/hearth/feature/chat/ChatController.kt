@@ -45,9 +45,13 @@ data class ChatState(
     val approvals: List<ApprovalCard> = emptyList(),
     /** When this conversation was created (epoch ms), for the "New" line before its first message. */
     val freshAt: Long? = null,
+    /** Where a Live session sat in the transcript (item index) and how long it lasted: drawn as one "Live · N min" line. */
+    val liveMarks: List<LiveMark> = emptyList(),
 ) {
     val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
 }
+
+data class LiveMark(val index: Int, val minutes: Int)
 
 /** One open conversation: cached transcript first, then attach{since}, then live events. */
 class ChatController(
@@ -228,6 +232,9 @@ class ChatController(
 
     /** The last assistant text, for notifications and voice replies. */
     fun lastAssistantText(): String? = (_state.value.transcript.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text
+
+    /** A Live session ended: the turns since [index] are in the transcript as ordinary messages; put one line above them. */
+    fun markLive(index: Int, minutes: Int) { _state.update { s -> if (s.transcript.items.size > index) s.copy(liveMarks = (s.liveMarks + LiveMark(index, minutes)).distinctBy { it.index }) else s } }
 
     fun dismissError() = _state.update { it.copy(error = null) }
 }

@@ -10,6 +10,8 @@ sealed interface Row {
     data class Folded(override val key: String, val steps: List<StepItem>) : Row
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
     data class Fresh(val time: Long?, override val key: String = "fresh") : Row
+    /** One line over the turns of a Live session: "Live · 3 min". */
+    data class Live(val minutes: Int, override val key: String = "live:$minutes") : Row
     data class Away(override val key: String = "away") : Row
     data class Approval(val card: ApprovalCard) : Row { override val key get() = "apr:${card.id}" }
     data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
@@ -18,13 +20,13 @@ sealed interface Row {
 object ChatLogic {
     const val KEEP_STEPS = 3
 
-    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null): List<Row> =
-        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals) +
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList()): List<Row> =
+        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks) +
             // Right after /new the new conversation has nothing yet, but the line must be there: it is how /new is seen.
             (if (history.isNotEmpty() && t.items.isEmpty()) listOf(Row.Fresh(freshAt, "fresh")) else emptyList()) +
             approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }
 
-    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList()): List<Row> {
+    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList(), marks: List<LiveMark> = emptyList()): List<Row> {
         val out = ArrayList<Row>()
         fun cards(vararg keys: String) { approvals.filter { it.after != null && it.after in keys }.forEach { out += Row.Approval(it) } }
         var i = 0
@@ -32,6 +34,7 @@ object ChatLogic {
         if (items.isNotEmpty()) out += Row.Fresh(items.firstNotNullOfOrNull { it.key.substringAfter(":", "").substringBefore(":").toLongOrNull() }, freshKey)
         while (i < items.size) {
             val it = items[i]
+            marks.firstOrNull { m -> m.index == i }?.let { m -> out += Row.Live(m.minutes, "live:${m.index}") }
             if (it.key == awayKey) out += Row.Away()
             if (it is StepItem) {
                 // a run of consecutive steps

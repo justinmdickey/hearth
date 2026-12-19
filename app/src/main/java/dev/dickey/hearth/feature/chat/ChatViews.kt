@@ -136,14 +136,55 @@ fun spansToAnnotated(spans: List<Span>, c: HearthColors): AnnotatedString = buil
 
 @Composable
 fun MarkdownText(text: String, streaming: Boolean) {
-    val c = Hearth.colors
-    val blocks = remember(text, streaming) { if (streaming) Markdown.parse(StreamCut.visible(text)) else Markdown.parse(text) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        blocks.forEachIndexed { idx, b ->
-            val last = idx == blocks.lastIndex
-            Box(Modifier.fadeInOnce(streaming && b.isRich())) { BlockView(b, idx, streaming && last) }
+    if (streaming) { StreamingMarkdown(text); return }
+    val blocks = remember(text) { Markdown.parse(text) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { BlockView(b, idx, false) } } }
+}
+
+/** What the tail paragraph needs to fade its newest words: the pacer and its clock. */
+class StreamFade(val pacer: Pacer, val clockMs: androidx.compose.runtime.LongState)
+val LocalStreamFade = androidx.compose.runtime.compositionLocalOf<StreamFade?> { null }
+
+/**
+ * A reply that is still arriving. Text is released at a steady pace (see [Pacer]) and each new word fades in; blocks that are not
+ * whole yet are held back and appear once, whole. Only the tail is parsed and drawn each frame: everything before the last blank line is
+ * parsed once and its blocks are the same objects on every frame, so Compose skips them.
+ */
+@Composable
+private fun StreamingMarkdown(text: String) {
+    val env = dev.dickey.hearth.reply.LocalReplyEnv.current
+    val pacer = remember { Pacer() }
+    val latest by androidx.compose.runtime.rememberUpdatedState(text)
+    val shown = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val clock = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    // Frames run only while there is something to reveal or fade; the next burst of text restarts this.
+    LaunchedEffect(text.length) {
+        var last = androidx.compose.runtime.withFrameNanos { it }
+        while (true) {
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            val ms = now / 1_000_000
+            val n = pacer.step(latest, (now - last) / 1_000_000, ms)
+            last = now
+            if (n != shown.intValue) shown.intValue = n
+            if (!env.reduceMotion && pacer.slices.isNotEmpty()) { clock.longValue = ms; pacer.fades(ms) }
+            if (n >= latest.length && (env.reduceMotion || pacer.slices.isEmpty())) break
         }
-        if (streaming && (blocks.isEmpty() || blocks.last().let { it !is MdBlock.Para && it !is MdBlock.Item })) StreamCaret()
+    }
+    val vis = StreamCut.visible(text.take(shown.intValue))
+    val (stable, tail) = remember(vis) { StreamSplit.split(vis) }
+    val stableBlocks = remember(stable) { Markdown.parse(stable) }
+    val tailBlocks = remember(tail, stableBlocks) { Markdown.parse(tail, stableBlocks.count { it is MdBlock.Checklist }) }
+    val fade = remember(pacer) { StreamFade(pacer, clock) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalStreamFade provides if (env.reduceMotion) null else fade) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            stableBlocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, false) } } }
+            tailBlocks.forEachIndexed { i, b ->
+                val idx = stableBlocks.size + i
+                androidx.compose.runtime.key(idx, b::class) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, i == tailBlocks.lastIndex) } }
+            }
+            val last = tailBlocks.lastOrNull() ?: stableBlocks.lastOrNull()
+            if (last == null || (last !is MdBlock.Para && last !is MdBlock.Item)) StreamCaret()
+        }
     }
 }
 
@@ -196,7 +237,20 @@ private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text
     // The caret trails the last line: draw it as an inline block character.
     val t = rememberInfiniteTransition(label = "c")
     val a by t.animateFloat(1f, 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "b")
-    val withCaret = buildAnnotatedString { append(text); withStyle(SpanStyle(color = c.accentText.copy(alpha = a), background = c.accentText.copy(alpha = a))) { append("\u2002") } }
+    val fade = LocalStreamFade.current
+    val now = fade?.clockMs?.value ?: 0L            // read here, so only this paragraph redraws as the words fade
+    val fades = if (fade != null) fade.pacer.fades(now) else emptyList()
+    val withCaret = buildAnnotatedString {
+        append(text)
+        // the newest words, newest last: from the end of the paragraph backwards, each step's characters at its own opacity
+        var end = text.length
+        for ((len, alpha) in fades.asReversed()) {
+            val start = (end - len).coerceAtLeast(0)
+            if (start < end) addStyle(SpanStyle(color = c.text.copy(alpha = alpha)), start, end)
+            end = start
+        }
+        withStyle(SpanStyle(color = c.accentText.copy(alpha = a), background = c.accentText.copy(alpha = a))) { append("\u2002") }
+    }
     Text(withCaret, style = style, color = c.text)
 }
 
@@ -294,6 +348,17 @@ fun FreshDivider(time: Long?) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
         Text(label, style = HearthType.captionHeading, color = c.textMuted)
+        Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
+    }
+}
+
+/** "Live · 3 min": the turns below were a spoken conversation. */
+@Composable
+fun LiveDivider(minutes: Int) {
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
+        Text("LIVE · $minutes MIN", style = HearthType.captionHeading, color = c.textMuted)
         Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
     }
 }

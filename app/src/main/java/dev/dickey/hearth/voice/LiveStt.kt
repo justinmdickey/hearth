@@ -54,7 +54,6 @@ class WsSttConnector(private val http: OkHttpClient, private val server: suspend
         val url = cfg.address.trimEnd('/') + "/api/voice/stt"
         val events = Channel<SttEvent>(Channel.UNLIMITED)
         val ws = http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer ${cfg.token}").build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("""{"type":"start","sample_rate":16000}""") }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val o = parseObject(text) ?: return
                 when (o.str("type")) {
@@ -70,6 +69,7 @@ class WsSttConnector(private val http: OkHttpClient, private val server: suspend
                 events.trySend(SttEvent.Error(if (refused) "The server refused the token" else "Can't reach the speech service", false)); events.trySend(SttEvent.Closed); events.close()
             }
         })
+        ws.send("""{"type":"start","sample_rate":16000}""")          // queued first: audio sent before the socket is open must come after it
         return object : SttLink {
             override val events = events.receiveAsFlow()
             override fun audio(pcm: ByteArray, len: Int) { ws.send(pcm.toByteString(0, len)) }

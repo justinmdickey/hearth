@@ -81,7 +81,7 @@ class AppContainer(val app: Application) {
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh(); changes.refresh() }
 
     val notifier by lazy { Notifier(app) }
-    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope) }
+    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files) }
     /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
     val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
         .stateIn(scope, SharingStarted.Eagerly, false)

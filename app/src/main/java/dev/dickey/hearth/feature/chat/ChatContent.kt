@@ -125,7 +125,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
+    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt, chat.liveMarks, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt, chat.liveMarks) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
     Column(Modifier.fillMaxSize()) {
@@ -159,6 +159,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
                     is Row.Fresh -> FreshDivider(r.time)
+                    is Row.Live -> LiveDivider(r.minutes)
                     is Row.Folded -> FoldedRow(ChatLogic.foldedLabel(r.steps.size)) { expanded = expanded + r.key }
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
                     is Row.Queued -> UserBubble(UserItem("q", r.text, queued = true))

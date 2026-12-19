@@ -113,6 +113,19 @@ class ReplyParserTest {
         assertEquals(3.0, CalcExpr.eval((c.lines[1].parts[1] as CalcPart.Value).expr, mapOf("Servings" to 5.0))!!, 0.0)
         assertTrue((one("```calc\nN = stepper 0 to 10, start 2, step 2\nX: {N+1}\n```") as MdBlock.Calc).inputs[0].stepper)
     }
+    @Test fun `calc names may be several words and match without case`() {
+        val c = one("```calc\nNumber of guests = stepper 2 to 20, start 6\nPizzas: {ceil(number  of GUESTS / 3)}\nCost: {Number of guests * 4.5} dollars\n```") as MdBlock.Calc
+        assertEquals("Number of guests", c.inputs[0].name); assertTrue(c.inputs[0].stepper)
+        val v = mapOf("Number of guests" to 6.0)
+        assertEquals(2.0, CalcExpr.eval((c.lines[0].parts[1] as CalcPart.Value).expr, v)!!, 0.0)
+        assertEquals(27.0, CalcExpr.eval((c.lines[1].parts[1] as CalcPart.Value).expr, v)!!, 0.0)
+        assertTrue(one("```calc\nA b = slider 1 to 5\nX: {a b + c}\n```") is MdBlock.Code)               // an unknown word is still refused
+        assertTrue(one("```calc\nA b = slider 1 to 5\nA B = slider 1 to 5\nX: {a b}\n```") is MdBlock.Code)   // the same name twice
+    }
+    @Test fun `checklist list index counts runs, fences skipped`() {
+        val b = Markdown.parse("- [ ] a\n- [x] b\n\n```\n- [ ] in code\n```\n\n- [ ] c").filterIsInstance<MdBlock.Checklist>()
+        assertEquals(listOf(0, 1), b.map { it.index }); assertEquals(2, b[0].items.size)
+    }
     @Test fun `calc is arithmetic only`() {
         for (bad in listOf("System.exit(0)", "Servings.toString()", "eval(1)", "Servings; 1", "foo", "Servings ** 2 +", "\"a\"", "1 + (2", "round()", "min(1)", "java.lang.Runtime")) {
             assertTrue("should refuse: $bad", one("```calc\nServings = slider 1 to 12, start 4\nX: {$bad}\n```") is MdBlock.Code)

@@ -38,6 +38,8 @@ class RunWatcher(
     private val alerts: Alerts,
     private val visible: StateFlow<Boolean>,
     private val scope: CoroutineScope,
+    /** Pictures the assistant made, for the notification. */
+    private val files: dev.dickey.hearth.net.FilesApi? = null,
 ) {
     /** Only the foreground-service paths need the real thing. */
     private val notifier get() = alerts as Notifier
@@ -119,8 +121,12 @@ class RunWatcher(
         if (visible.value && sessions.open.value == id) return
         val reply = lastReply(id)
         val auto = reply?.automation
-        if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.firstLine(reply.text)) }
-        else if (settings.notifyDone.first()) alerts.done(id, "Hearth", NotifyLogic.firstLine(reply?.text))
+        if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.summary(reply.text)) }
+        else if (settings.notifyDone.first()) {
+            val text = NotifyLogic.summary(reply?.text)
+            val pic = reply?.text?.let { dev.dickey.hearth.reply.ReplySpeech.firstPicture(it) }?.let { p -> files?.bytes(p, maxBytes = 6_000_000) }?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            if (pic != null) alerts.donePicture(id, "Hearth", text, pic) else alerts.done(id, "Hearth", text)
+        }
     }
 
     /** Read the newest assistant text without touching the chat's own cursor or cache. */

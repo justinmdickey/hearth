@@ -60,9 +60,12 @@ data class VoiceUi(
     val yours: String = "",
     val reply: String = "",
     val muted: Boolean = false,
-    val captions: Boolean = true,
     val level: Float = 0f,
     val error: String? = null,
+    /** How much of [reply] has been spoken, 0..1: the spoken part is drawn bright, the rest grey. */
+    val spoken: Float = 0f,
+    /** What the reply holds that can't be said ("Table and chart"): one quiet row. */
+    val holds: String? = null,
 )
 
 /**
@@ -86,6 +89,7 @@ class VoiceModeController(
     fun start() {
         if (job?.isActive == true) return
         _ui.value = VoiceUi()
+        liveFrom = chat.state.value.transcript.items.size; liveAt = System.currentTimeMillis()
         job = scope.launch {
             var carried: ByteArray? = null          // the words that interrupted the last reply
             while (isActive) {
@@ -102,9 +106,10 @@ class VoiceModeController(
                 _ui.update { it.copy(yours = text, reply = "", error = null) }
                 val before = chat.lastAssistantText()
                 if (!chat.send(text)) { fail("Couldn't send"); continue }
-                val reply = awaitReply(before) ?: continue
-                _ui.update { it.copy(reply = reply) }
-                carried = speakWithBargeIn(reply)
+                val raw = awaitReply(before) ?: continue
+                val say = dev.dickey.hearth.reply.ReplySpeech.speak(raw)
+                _ui.update { it.copy(reply = say, spoken = 0f, holds = dev.dickey.hearth.reply.ReplySpeech.label(raw)) }
+                carried = speakWithBargeIn(say)
             }
         }
     }
@@ -126,7 +131,7 @@ class VoiceModeController(
         val ep = Endpointer(threshold = BARGE_THRESHOLD)
         val barged = java.util.concurrent.atomic.AtomicBoolean(false)
         val say = launch {
-            try { speech.speak(reply) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _ui.update { it.copy(error = e.message ?: "Couldn't speak") } }
+            try { speech.speak(reply) { f -> _ui.update { it.copy(spoken = f) } } } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _ui.update { it.copy(error = e.message ?: "Couldn't speak") } }
         }
         speaking = say
         val rec = async {
@@ -157,34 +162,58 @@ class VoiceModeController(
     /** A tap while it speaks: stop talking and listen. */
     fun interrupt() { speaking?.cancel() }
     fun toggleMute() = _ui.update { it.copy(muted = !it.muted) }
-    fun toggleCaptions() = _ui.update { it.copy(captions = !it.captions) }
-    fun end() { job?.cancel(); job = null; speaking?.cancel() }
+    fun end() { job?.cancel(); job = null; speaking?.cancel(); markLive() }
+
+    private var liveFrom: Int? = null
+    private var liveAt = 0L
+    private fun markLive() {
+        val from = liveFrom ?: return
+        liveFrom = null
+        chat.markLive(from, ((System.currentTimeMillis() - liveAt) / 60_000.0).let { kotlin.math.ceil(it).toInt().coerceAtLeast(1) })
+    }
 
     companion object { const val BARGE_THRESHOLD = 0.06f }
 }
 
 @Composable
-fun VoiceModeContent(ui: VoiceUi, configured: Boolean, onMute: () -> Unit, onEnd: () -> Unit, onCaptions: () -> Unit, onOpenSettings: () -> Unit = {}, onInterrupt: () -> Unit = {}) {
+fun VoiceModeContent(ui: VoiceUi, configured: Boolean, onMute: () -> Unit, onEnd: () -> Unit, onOpenSettings: () -> Unit = {}, onInterrupt: () -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize().background(c.background).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.padding(top = 12.dp))
-        Column(Modifier.weight(1f).fillMaxWidth().padding(top = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().padding(top = 32.dp), verticalArrangement = Arrangement.Bottom) {
             if (!configured) {
-                Text("Live chat isn't set up", style = HearthType.title, color = c.textSecondary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextAction("Open settings", onOpenSettings) }
-            } else if (ui.captions) {
-                if (ui.yours.isNotEmpty()) Text(ui.yours, style = HearthType.body, color = c.textMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                if (ui.reply.isNotEmpty()) Text(ui.reply.take(400), style = HearthType.title.copy(fontSize = 22.sp, lineHeight = 30.sp), color = c.text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Text("Live chat isn't set up", style = HearthType.title, color = c.textSecondary, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+                Box(Modifier.fillMaxWidth()) { TextAction("Open settings", onOpenSettings) }
+            } else if (ui.reply.isNotEmpty()) {
+                // it answers: what you asked, small; the answer large, bright where it has been said and grey where it hasn't
+                if (ui.yours.isNotEmpty()) Text(ui.yours, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(bottom = 12.dp))
+                val cut = (ui.reply.length * ui.spoken).toInt().coerceIn(0, ui.reply.length)
+                val say = androidx.compose.ui.text.buildAnnotatedString {
+                    append(ui.reply)
+                    addStyle(androidx.compose.ui.text.SpanStyle(color = if (ui.phase == VoicePhase.Speaking || ui.spoken >= 1f) c.textMuted else c.text), cut, ui.reply.length)
+                }
+                Text(say, style = HearthType.title.copy(fontSize = 26.sp, lineHeight = 34.sp), color = c.text)
+                if (ui.holds != null) Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HIcon(HIcons.Doc, null, c.textMuted, size = 16.dp); Text(ui.holds, style = HearthType.body, color = c.textMuted)
+                }
+            } else if (ui.yours.isNotEmpty()) {
+                Text(ui.yours, style = HearthType.title.copy(fontSize = 26.sp, lineHeight = 34.sp), color = c.text)
             }
         }
-        Box(Modifier.clickable(onClickLabel = "Stop talking", onClick = onInterrupt)) { Breathing(ui, c.accentText) }
-        Text(ui.error ?: ui.phase.word, style = HearthType.body, color = if (ui.error != null) c.error else c.textSecondary, modifier = Modifier.padding(top = 12.dp))
-        Row(Modifier.padding(top = 32.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundControl(48, if (ui.muted) c.accent else c.raised, "Mute", onMute) { HIcon(HIcons.Mic, null, if (ui.muted) c.onAccent else c.text) }
-            RoundControl(56, c.text, "End", onEnd) { HIcon(HIcons.Close, null, c.background) }
-            RoundControl(48, if (ui.captions) c.raised else c.track, "Captions", onCaptions) { Text("CC", style = HearthType.label, color = if (ui.captions) c.text else c.textMuted) }
+        Box(Modifier.padding(top = 24.dp).clickable(onClickLabel = "Stop talking", onClick = onInterrupt)) { Breathing(ui, c.accentText) }
+        Text(
+            ui.error ?: (if (ui.phase == VoicePhase.Speaking) "Speaking · talk to interrupt" else ui.phase.word), style = HearthType.body,
+            color = if (ui.error != null) c.error else c.textSecondary, modifier = Modifier.padding(top = 12.dp),
+        )
+        Row(Modifier.padding(top = 28.dp, bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.Top) {
+            Labelled("Mute") { RoundControl(56, if (ui.muted) c.accent else c.raised, "Mute", onMute) { HIcon(HIcons.Mic, null, if (ui.muted) c.onAccent else c.text) } }
+            Labelled("End") { RoundControl(56, c.text, "End", onEnd) { HIcon(HIcons.Close, null, c.background) } }
         }
     }
+}
+
+@Composable
+private fun Labelled(label: String, content: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) { content(); Text(label, style = HearthType.caption, color = Hearth.colors.textSecondary) }
 }
 
 @Composable

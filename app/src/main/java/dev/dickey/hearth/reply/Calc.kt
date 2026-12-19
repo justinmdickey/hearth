@@ -25,8 +25,23 @@ object CalcExpr {
 
     /** The parsed expression, or null if it is not plain arithmetic (or uses a name not in [known]). */
     fun parse(src: String, known: Set<String>): Expr? {
-        val p = P(src.replace('×', '*').replace('÷', '/').replace('−', '-').replace('–', '-'), known)
-        return try { p.top() } catch (_: Bad) { null }
+        // Input names may be several words and are matched without regard to case or extra spaces: swap each for a one-word stand-in first.
+        val order = known.sortedByDescending { it.length }
+        var text = src.replace('×', '*').replace('÷', '/').replace('−', '-').replace('–', '-')
+        order.forEachIndexed { i, n ->
+            val words = n.trim().split(Regex("\\s+")).joinToString("\\s+") { Regex.escape(it) }
+            text = Regex("(?<![\\p{L}\\p{N}_])$words(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE).replace(text) { "_v$i" }
+        }
+        val p = P(text, order.indices.map { "_v$it" }.toSet())
+        return try { rename(p.top(), order) } catch (_: Bad) { null }
+    }
+
+    private fun rename(e: Expr, order: List<String>): Expr = when (e) {
+        is Expr.Name -> Expr.Name(order[e.n.removePrefix("_v").toInt()])
+        is Expr.Neg -> Expr.Neg(rename(e.e, order))
+        is Expr.Bin -> Expr.Bin(e.op, rename(e.l, order), rename(e.r, order))
+        is Expr.Fn -> Expr.Fn(e.name, e.args.map { rename(it, order) })
+        is Expr.Num -> e
     }
 
     /** The value, or null when it is not a number (divide by zero, overflow). */

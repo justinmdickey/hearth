@@ -282,7 +282,7 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
             }
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Hearth.colors.background)) {
-            VoiceModeContent(ui, voiceCfg.enabled, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false }, vm.voice::toggleCaptions,
+            VoiceModeContent(ui, voiceCfg.enabled, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
                 onOpenSettings = { vm.voice.end(); voiceOpen = false; onOpenSettings() }, onInterrupt = vm.voice::interrupt)
         }
     }
