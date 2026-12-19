@@ -126,6 +126,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt, chat.liveMarks, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt, chat.liveMarks) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
+    // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
+    val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
     Column(Modifier.fillMaxSize()) {
@@ -154,7 +156,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(rows.size, key = { rows[it].key }) { i ->
+            items(rows.size, key = { keys[it] }) { i ->
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f)) {
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
