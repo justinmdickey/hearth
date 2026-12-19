@@ -7,7 +7,7 @@ import dev.dickey.hearth.data.ChecksStore
 import dev.dickey.hearth.net.FilesApi
 
 /** What a reply's components need from the app. All of it is optional: a component without it still draws (screenshots, tests). */
-class ReplyEnv(
+data class ReplyEnv(
     val files: FilesApi? = null,
     val checks: ChecksStore? = null,
     val diagrams: DiagramSource? = null,

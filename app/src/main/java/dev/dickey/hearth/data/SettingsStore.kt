@@ -28,7 +28,7 @@ data class VoiceConfig(val stt: SttConfig = SttConfig(), val tts: TtsConfig = Tt
     val enabled get() = stt.enabled && tts.enabled
 }
 
-data class Appearance(val theme: ThemeChoice = ThemeChoice.Dark, val accent: AccentChoice = AccentChoice.Gold)
+data class Appearance(val theme: ThemeChoice = ThemeChoice.Dark, val accent: AccentChoice = AccentChoice.Gold, val reduceMotion: Boolean = false)
 
 /** Typed settings over DataStore. Secrets are stored sealed. Defaults live here and nowhere else. */
 class SettingsStore(private val store: DataStore<Preferences>, private val box: SecretBox) {
@@ -51,13 +51,14 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val notifyApproval = booleanPreferencesKey("notify_approval")
         val notifyAutomation = booleanPreferencesKey("notify_automation")
         val listen = booleanPreferencesKey("listen_background")
+        val reduceMotion = booleanPreferencesKey("reduce_motion")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
         val a = p[K.address]; val t = p[K.token]?.let(box::open)
         if (a.isNullOrBlank() || t.isNullOrBlank()) null else ServerConfig(a, t)
     }
-    val appearance: Flow<Appearance> = store.data.map { Appearance(ThemeChoice.from(it[K.theme]), AccentChoice.from(it[K.accent])) }
+    val appearance: Flow<Appearance> = store.data.map { Appearance(ThemeChoice.from(it[K.theme]), AccentChoice.from(it[K.accent]), it[K.reduceMotion] ?: false) }
     val stt: Flow<SttConfig> = store.data.map { p -> SttConfig(p[K.sttAddress].orEmpty(), p[K.sttModel] ?: "whisper-1", p[K.sttKey]?.let(box::open).orEmpty()) }
     val tts: Flow<TtsConfig> = store.data.map { p -> TtsConfig(p[K.ttsAddress].orEmpty(), p[K.ttsModel] ?: "tts-1", p[K.ttsVoice] ?: "alloy", p[K.ttsKey]?.let(box::open).orEmpty()) }
     val voice: Flow<VoiceConfig> = kotlinx.coroutines.flow.combine(stt, tts) { a, b -> VoiceConfig(a, b) }
@@ -74,6 +75,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     suspend fun saveServer(c: ServerConfig) = store.edit { it[K.address] = c.address; it[K.token] = box.seal(c.token) }
     suspend fun signOut() = store.edit { it.remove(K.address); it.remove(K.token) }
     suspend fun setTheme(t: ThemeChoice) = store.edit { it[K.theme] = t.name }
+    suspend fun setReduceMotion(v: Boolean) = store.edit { it[K.reduceMotion] = v }
     suspend fun setAccent(a: AccentChoice) = store.edit { it[K.accent] = a.name }
     suspend fun setNotifyDone(v: Boolean) = store.edit { it[K.notifyDone] = v }
     suspend fun setNotifyApproval(v: Boolean) = store.edit { it[K.notifyApproval] = v }

@@ -2,7 +2,7 @@ package dev.dickey.hearth.feature
 
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.ChatLogic
-import dev.dickey.hearth.feature.chat.ChatLogic.Slot
+import dev.dickey.hearth.feature.chat.LineKind
 import dev.dickey.hearth.feature.chat.ImageLogic
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.MdBlock
@@ -12,6 +12,7 @@ import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.Transcript
 import dev.dickey.hearth.feature.chat.UserItem
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,13 +63,15 @@ class ChatLogicTest {
         assertEquals("later", (rows.last() as Row.Queued).text)
     }
 
-    @Test fun `last composer slot is mic, send or stop`() {
-        assertEquals(Slot.Mic, ChatLogic.slot(false, false, false, true))
-        assertEquals(Slot.None, ChatLogic.slot(false, false, false, false))
-        assertEquals(Slot.Send, ChatLogic.slot(true, false, false, true))
-        assertEquals(Slot.Send, ChatLogic.slot(false, true, false, true))
-        assertEquals(Slot.Stop, ChatLogic.slot(false, false, true, true))
-        assertEquals(Slot.Send, ChatLogic.slot(true, false, true, true))   // sending during a run queues
+    @Test fun `the line above the field carries one thing at a time`() {
+        assertNull(ChatLogic.composerLine(null, false, 0, null))
+        val run = ChatLogic.composerLine(null, true, 13, null)!!
+        assertEquals("Working · 13 s", run.text); assertEquals("Stop", run.action); assertEquals(LineKind.Run, run.kind)
+        assertEquals("Working · 2 min", ChatLogic.composerLine(null, true, 130, null)!!.text)
+        assertEquals(LineKind.Offline, ChatLogic.composerLine("Offline", true, 5, null)!!.kind)        // offline wins over a run
+        val mic = ChatLogic.composerLine("Offline", true, 5, ChatLogic.MIC_OFF)!!
+        assertEquals("Open settings", mic.action); assertEquals(LineKind.Mic, mic.kind)                  // a notice you just caused wins
+        assertEquals(LineKind.Error, ChatLogic.composerLine(null, false, 0, "Too large")!!.kind)
     }
 
     @Test fun `images shrink to the longest side and never grow`() {

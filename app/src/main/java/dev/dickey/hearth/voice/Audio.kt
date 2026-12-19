@@ -34,6 +34,9 @@ import kotlin.coroutines.resume
 interface MicInput {
     /** Records until [stopWhen] says stop or the coroutine is cancelled. Returns WAV bytes, or null if nothing was recorded. */
     suspend fun record(onLevel: (Float) -> Unit, stopWhen: (level: Float, nowMs: Long, startMs: Long) -> Boolean): ByteArray?
+
+    /** Streams 16 kHz mono PCM16 chunks as they are heard, until the coroutine is cancelled (dictation). */
+    suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit) {}
 }
 
 interface SpeechToText { suspend fun transcribe(wav: ByteArray): String }
@@ -44,6 +47,25 @@ interface SpeechOut {
 }
 
 class Recorder : MicInput {
+    @SuppressLint("MissingPermission")
+    override suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit): Unit = withContext(Dispatchers.IO) {
+        val rate = 16_000
+        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (min <= 0) throw IllegalStateException("No microphone")
+        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, rate))
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException("No microphone") }
+        val buf = ByteArray(rate / 10 * 2)          // 100 ms
+        try {
+            rec.startRecording()
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = rec.read(buf, 0, buf.size)
+                if (n <= 0) break
+                onPcm(buf, n); onLevel(VoiceLogic.level(buf, n))
+            }
+        } finally { runCatching { rec.stop() }; rec.release() }
+    }
+
     /** 16 kHz mono from the "communication" source, which asks the phone to cancel echo of its own speaker. */
     @SuppressLint("MissingPermission")
     override suspend fun record(onLevel: (Float) -> Unit, stopWhen: (Float, Long, Long) -> Boolean): ByteArray? = withContext(Dispatchers.IO) {

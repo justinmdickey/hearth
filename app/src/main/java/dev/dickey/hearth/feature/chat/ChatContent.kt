@@ -24,6 +24,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.reply.ReplyEnv
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -32,6 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
@@ -45,32 +53,83 @@ import dev.dickey.hearth.ui.components.IconTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
+/** The words being dictated, drawn in the field: what was typed before the cursor, the spoken words, what was typed after it. */
+data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false) {
+    private val spoken get() = dev.dickey.hearth.voice.joinWords(settled, partial)
+    private val lead get() = if (spoken.isNotEmpty() && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+    private val trail get() = if (spoken.isNotEmpty() && after.isNotEmpty() && !after.first().isWhitespace()) " " else ""
+    /** Where the grey part starts, and the whole text. */
+    val settledEnd get() = before.length + lead.length + settled.length
+    val spokenEnd get() = before.length + lead.length + spoken.length
+    val text get() = before + lead + spoken + trail + after
+    /** True once a word has settled: Send turns gold (a live model that went down settles nothing until stop). */
+    val hasWords get() = settled.isNotBlank()
+}
+
+enum class MicLook { Ready, Grey }
+
 data class ComposerState(
     val text: String = "",
     val attachments: List<ImageData> = emptyList(),
     val dictating: Boolean = false,
+    /** Speech to text is set up (the mic works). Not set up: the mic stays, grey, and a tap opens that setting. */
     val dictationAvailable: Boolean = false,
-    /** One `error` line under the composer ("Too large", "Couldn't transcribe"). */
+    /** The person said no to the microphone. */
+    val micDenied: Boolean = false,
+    /** One line above the field ("Too large", "Couldn't transcribe"). */
     val notice: String? = null,
+    val dict: DictView? = null,
+    /** Cursor to set when the text is changed from outside (-1 = at the end); [cursorSeq] says it is new. */
+    val cursor: Int = -1,
+    val cursorSeq: Int = 0,
+    /** Typed while offline: waiting to go. */
+    val outbox: List<String> = emptyList(),
+    /** The last dictation ended with a tap on the words: show the keyboard. */
+    val edit: Boolean = false,
 )
 
 class ChatActions(
     val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, val onAttach: () -> Unit = {},
-    val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {}, val onDictate: () -> Unit = {},
+    val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {},
+    /** The mic was tapped; the argument is the cursor position in the field. */
+    val onDictate: (cursor: Int) -> Unit = {},
+    /** The dictated text was tapped: stop listening, cursor at this offset. */
+    val onEditDictation: (offset: Int) -> Unit = {},
+    val onOpenMicSettings: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
 )
 
 @Composable
-fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions) {
+fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    val scoped = remember(env) { env.copy(openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
+    CompositionLocalProvider(LocalReplyEnv provides scoped) {
+        ChatColumn(connection, chat, now, composer, a, runElapsedSec)
+        when (val o = overlay) {
+            is Overlay.CodeFull -> CodeFullScreen(o.lang, o.text) { overlay = null }
+            is Overlay.Page -> ArtifactFullScreen(o.title, o.html) { overlay = null }
+            is Overlay.Picture -> PictureFullScreen(o.title, o.bitmap) { overlay = null }
+            null -> {}
+        }
+    }
+}
+
+sealed interface Overlay {
+    data class CodeFull(val lang: String, val text: String) : Overlay
+    data class Page(val title: String, val html: String) : Overlay
+    data class Picture(val title: String, val bitmap: android.graphics.Bitmap) : Overlay
+}
+
+@Composable
+private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, runElapsedSec: Long?) {
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt) }
+    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Hearth", live = chat.transcript.running)
-        ConnectionLine(connection)
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
         val tail = rows.lastOrNull().let { r -> (r as? Row.Message)?.item.let { (it as? AssistantItem)?.text?.length ?: 0 } }
@@ -118,17 +177,36 @@ fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: Compo
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
             ) { Text("Jump to latest", style = HearthType.label, color = c.text) }
         }
-        Composer(composer, chat.transcript.running, a)
+        val running = chat.transcript.running
+        var runStart by remember { mutableLongStateOf(now) }
+        LaunchedEffect(running) { if (running) runStart = now }
+        val line = ChatLogic.composerLine(connection, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice)
+        Composer(composer, line, offline = connection != null, a)
     }
 }
 
 @Composable
-fun Composer(s: ComposerState, running: Boolean, a: ChatActions) {
+fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions) {
     val c = Hearth.colors
-    val slot = ChatLogic.slot(s.text.isNotBlank(), s.attachments.isNotEmpty(), running, s.dictationAvailable)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val dict = s.dict
+    var tfv by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))) }
+    LaunchedEffect(s.text, s.cursorSeq) {
+        if (tfv.text != s.text || s.cursorSeq > 0) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))
+    }
+    // Dictation: the keyboard goes down while listening. Tapping the words brings it back with the cursor where you tapped.
+    LaunchedEffect(dict != null) {
+        if (dict != null) { keyboard?.hide(); focusManager.clearFocus() }
+        else if (s.edit) { runCatching { focus.requestFocus() }; keyboard?.show() }
+    }
+    val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || (dict?.hasWords == true)
+    val micGrey = !s.dictationAvailable || offline || s.micDenied
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (line != null) ComposerLineRow(line, a)
         val suggestions = SlashCommands.suggest(s.text)
-        if (suggestions.isNotEmpty()) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.raised)) {
+        if (suggestions.isNotEmpty() && dict == null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.raised)) {
             suggestions.forEach { cmd ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { a.onText(cmd.primary) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(cmd.primary, style = HearthType.label, color = c.accentText)
@@ -146,25 +224,72 @@ fun Composer(s: ComposerState, running: Boolean, a: ChatActions) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.surface), verticalAlignment = Alignment.Bottom) {
-            IconTap(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-                if (s.text.isEmpty()) Text(if (s.dictating) "Listening" else "Message", style = HearthType.rowTitle, color = c.textMuted)
-                BasicTextField(
-                    s.text, a.onText, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-                    maxLines = 6, modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            IconTap(HIcons.Wave, "Voice mode", c.text, a.onVoiceMode)
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                when (slot) {
-                    ChatLogic.Slot.Send -> Box(Modifier.size(34.dp).clip(CircleShape).background(c.accent).clickable(onClickLabel = "Send", onClick = a.onSend), contentAlignment = Alignment.Center) { HIcon(HIcons.Send, "Send", c.onAccent, size = 20.dp) }
-                    ChatLogic.Slot.Stop -> Box(Modifier.size(34.dp).clip(CircleShape).background(c.text).clickable(onClickLabel = "Stop", onClick = a.onStop), contentAlignment = Alignment.Center) { HIcon(HIcons.Stop, "Stop", c.background, size = 20.dp) }
-                    ChatLogic.Slot.Mic -> IconTap(HIcons.Mic, if (s.dictating) "Stop dictation" else "Dictate", if (s.dictating) c.accentText else c.textSecondary, a.onDictate)
-                    ChatLogic.Slot.None -> {}
+        // Plus, the field with the mic inside it, the wave, Send. Nothing here ever appears, leaves, moves or changes meaning.
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(c.surface), verticalAlignment = Alignment.Bottom) {
+            ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
+            Box(Modifier.weight(1f).heightIn(min = 52.dp).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+                if (dict != null) DictatedText(dict, a)
+                else {
+                    if (s.text.isEmpty()) Text("Message", style = HearthType.rowTitle, color = c.textMuted)
+                    androidx.compose.foundation.text.BasicTextField(
+                        tfv, { v -> val changed = v.text != tfv.text; tfv = v; if (changed) a.onText(v.text) }, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                        maxLines = 6, modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
                 }
             }
+            val listening = dict != null
+            Box(
+                Modifier.size(52.dp).padding(4.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
+                contentAlignment = Alignment.Center,
+            ) { HIcon(HIcons.Mic, if (listening) "Stop dictation" else "Dictate", if (listening) c.accentText else if (micGrey) c.textMuted else c.text) }
+            ComposerButton(HIcons.Wave, "Live", if (offline || s.micDenied) c.textMuted else c.text, a.onVoiceMode)
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                val on = hasContent
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(if (on) c.accent else c.track).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send", onClick = a.onSend),
+                    contentAlignment = Alignment.Center,
+                ) { HIcon(HIcons.Send, "Send", if (on) c.onAccent else c.textMuted, size = 20.dp) }
+            }
         }
-        if (s.notice != null) Text(s.notice, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
+
+@Composable
+private fun ComposerButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Box(Modifier.size(52.dp).padding(4.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { HIcon(icon, label, tint) }
+}
+
+/** The one line above the field: Working · 13 s · Stop, Offline, or a notice (the microphone is off · Open settings). */
+@Composable
+private fun ComposerLineRow(line: ComposerLine, a: ChatActions) {
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
+        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = 2)
+        if (line.action != null) dev.dickey.hearth.ui.components.TextAction(line.action, { if (line.kind == LineKind.Run) a.onStop() else a.onOpenMicSettings() })
+    }
+}
+
+/** What is being dictated: your words, then the grey words still settling, and a line under them that moves with your voice. Tap to stop and edit. */
+@Composable
+private fun DictatedText(d: DictView, a: ChatActions) {
+    val c = Hearth.colors
+    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val text = remember(d.text, d.settledEnd) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(d.text)
+            if (d.settledEnd < d.spokenEnd) addStyle(androidx.compose.ui.text.SpanStyle(color = c.textMuted), d.settledEnd, d.spokenEnd)
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (d.text.isEmpty()) Text("Listening", style = HearthType.rowTitle, color = c.textMuted)
+        else Text(
+            text, style = HearthType.rowTitle, color = c.text, onTextLayout = { layout = it },
+            modifier = Modifier.fillMaxWidth().pointerInput(d.text) { detectTapGestures { p -> a.onEditDictation(layout?.getOffsetForPosition(p) ?: d.text.length) } },
+        )
+        val k by androidx.compose.animation.core.animateFloatAsState((0.12f + d.level * 6f).coerceIn(0.12f, 1f), label = "level")
+        Box(Modifier.fillMaxWidth().height(2.dp).background(c.track)) { Box(Modifier.fillMaxWidth(k).height(2.dp).background(c.accent)) }
+    }
+}
+

@@ -209,7 +209,9 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         if (item.automation != null && (item.text.isNotEmpty() || item.streaming)) AutomationLabel(item.automation)
         if (item.text.isNotEmpty() || item.streaming) Box {
-            Box(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) { MarkdownText(item.text, item.streaming) }
+            Box(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+                androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.reply.LocalMsg provides dev.dickey.hearth.reply.MsgCtx(item.key, item.entryId, item.streaming)) { MarkdownText(item.text, item.streaming) }
+            }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
                 DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onRetry() })

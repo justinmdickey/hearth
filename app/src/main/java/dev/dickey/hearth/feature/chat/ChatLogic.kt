@@ -62,12 +62,17 @@ object ChatLogic {
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
     fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)
 
-    /** The right-hand composer slot. */
-    enum class Slot { Mic, Send, Stop, None }
-    fun slot(hasText: Boolean, hasAttachment: Boolean, running: Boolean, dictationAvailable: Boolean): Slot = when {
-        running && !hasText && !hasAttachment -> Slot.Stop
-        hasText || hasAttachment -> Slot.Send
-        dictationAvailable -> Slot.Mic
-        else -> Slot.None
+    const val MIC_OFF = "The microphone is off for Hearth"
+
+    /** The one line above the field. One thing at a time: a notice you just caused, else offline, else a run in progress. */
+    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?): ComposerLine? = when {
+        notice == MIC_OFF -> ComposerLine(LineKind.Mic, MIC_OFF, "Open settings")
+        notice != null -> ComposerLine(LineKind.Error, notice, null)
+        connection != null -> ComposerLine(LineKind.Offline, connection, null)
+        running -> ComposerLine(LineKind.Run, "Working · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
+        else -> null
     }
 }
+
+enum class LineKind { Run, Offline, Error, Mic }
+data class ComposerLine(val kind: LineKind, val text: String, val action: String?)

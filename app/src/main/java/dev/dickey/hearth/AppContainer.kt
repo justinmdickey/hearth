@@ -63,6 +63,9 @@ class AppContainer(val app: Application) {
         PackageInstallerApkInstaller(app), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, app.cacheDir, scope, enabled = !BuildConfig.DEBUG,
     )
     val brainApi = BrainApi(http) { settings.serverNow() }
+    val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
+    val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
+    val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
     val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
 
