@@ -37,6 +37,10 @@ data class ChatState(
     val transcript: Transcript = Transcript(),
     /** Earlier conversations (after /new), oldest first. Read-only, shown above the New line. */
     val history: List<Transcript> = emptyList(),
+    /** One title per entry of [history] when it came from the profile timeline (shown collapsed as "Earlier: <title>"); empty for the old local history. */
+    val historyTitles: List<String> = emptyList(),
+    /** Cursor for older topics of the profile, or null when there are no more. */
+    val moreEarlier: String? = null,
     /** Key of the first item that arrived while the user was away; the divider goes above it. */
     val awayKey: String? = null,
     val attached: Boolean = false,
@@ -79,6 +83,10 @@ class ChatController(
     private val sessions: SessionsRepository,
     private val cache: TranscriptCache,
     private val scope: CoroutineScope,
+    /** The profile timeline: topics before the given conversation (or cursor), oldest first. Null = not available, use the local history. */
+    private val earlier: (suspend (before: String) -> dev.dickey.hearth.model.TimelinePage?)? = null,
+    /** The percent the profile compacts at (read each time the numbers are fetched). */
+    private val autocompact: () -> Int = { 80 },
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
 ) {
@@ -98,12 +106,29 @@ class ChatController(
         sessions.open.value = sessionId
         sessions.info(sessionId)?.created?.let { c -> runCatching { java.time.Instant.parse(c).toEpochMilli() }.getOrNull() }?.let { t -> _state.update { it.copy(freshAt = t) } }
         scope.launch {
-            val old = sessions.archived().filter { it != sessionId }.mapNotNull { id -> TranscriptReducer.fromEntries(cache.load(id)).takeIf { it.items.isNotEmpty() } }
-            if (old.isNotEmpty()) _state.update { it.copy(history = old) }
+            val page = earlier?.invoke(sessionId)
+            if (page != null) applyEarlier(page, replace = true)
+            else {
+                val old = sessions.archived().filter { it != sessionId }.mapNotNull { id -> TranscriptReducer.fromEntries(cache.load(id)).takeIf { it.items.isNotEmpty() } }
+                if (old.isNotEmpty()) _state.update { it.copy(history = old) }
+            }
         }
         jobs += client.frames.onEach { onFrame(it) }.launchIn(scope)
         jobs += client.connected.onEach { attach() }.launchIn(scope)
         if (client.isConnected) scope.launch { attach() }
+    }
+
+    private fun applyEarlier(page: dev.dickey.hearth.model.TimelinePage, replace: Boolean) {
+        val topics = page.topics.filter { it.sessionId != sessionId && !it.gone }
+        val ts = topics.map { TranscriptReducer.fromEntries(it.entries) }
+        val titles = topics.mapIndexed { i, t -> t.title?.takeIf { it.isNotBlank() } ?: (ts[i].items.firstOrNull { it is UserItem } as? UserItem)?.text?.take(60)?.takeIf { it.isNotBlank() } ?: "Earlier" }
+        _state.update { s -> if (replace) s.copy(history = ts, historyTitles = titles, moreEarlier = page.nextBefore) else s.copy(history = ts + s.history, historyTitles = titles + s.historyTitles, moreEarlier = page.nextBefore) }
+    }
+
+    /** Older topics of the profile, added above the ones already shown. */
+    fun loadMoreEarlier() {
+        val before = _state.value.moreEarlier ?: return
+        scope.launch { earlier?.invoke(before)?.let { applyEarlier(it, replace = false) } }
     }
 
     fun stop() {
@@ -221,7 +246,7 @@ class ChatController(
             val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
             val at = _state.value.transcript.items.filterIsInstance<CompactItem>().lastOrNull()?.at ?: lastCompacted
-            _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens") ?: u.long("contextWindow"), u.dbl("percent"), bd, compactedAt = at)) }
+            _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens") ?: u.long("contextWindow"), u.dbl("percent"), bd, autoCompactPct = autocompact(), compactedAt = at)) }
         } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
     }
 

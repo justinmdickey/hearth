@@ -10,6 +10,10 @@ sealed interface Row {
     data class Folded(override val key: String, val steps: List<StepItem>) : Row
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
     data class Fresh(val time: Long?, override val key: String = "fresh") : Row
+    /** A topic before the current one, folded to one line: "Earlier: <title>". Tap opens it. */
+    data class Earlier(val title: String, val open: Boolean, override val key: String) : Row
+    /** Older topics exist: "Show older topics". */
+    data class MoreEarlier(override val key: String = "more-earlier") : Row
     /** One line over the turns of a Live session: "Live · 3 min". */
     data class Live(val minutes: Int, override val key: String = "live:$minutes") : Row
     data class Away(override val key: String = "away") : Row
@@ -20,8 +24,12 @@ sealed interface Row {
 object ChatLogic {
     const val KEEP_STEPS = 3
 
-    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList()): List<Row> =
-        history.flatMapIndexed { n, h -> segment(h, null, expanded, "fresh:h$n", queue = false) } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks) +
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false): List<Row> =
+        (if (more) listOf(Row.MoreEarlier()) else emptyList()) +
+        history.flatMapIndexed { n, h ->
+            if (titles.size != history.size) segment(h, null, expanded, "fresh:h$n", queue = false)
+            else { val open = "earlier:$n" in expanded; listOf<Row>(Row.Earlier(titles[n], open, "earlier:$n")) + (if (open) segment(h, null, expanded, "fresh:h$n", queue = false) else emptyList()) }
+        } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks) +
             // Right after /new the new conversation has nothing yet, but the line must be there: it is how /new is seen.
             (if (history.isNotEmpty() && t.items.isEmpty()) listOf(Row.Fresh(freshAt, "fresh")) else emptyList()) +
             approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }

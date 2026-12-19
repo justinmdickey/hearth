@@ -1,5 +1,6 @@
 package dev.dickey.hearth
 
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -74,7 +75,9 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            HearthTheme(look.theme, look.accent) {
+            val profileState by container.profiles.state.collectAsState()
+            val profileAccents by container.profiles.accents.collectAsState()
+            HearthTheme(look.theme, container.profiles.accentFor(profileState, profileAccents, look.accent)) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { HearthNav(container, pendingSession) }
             }
         }
@@ -96,6 +99,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val keyboard = WindowInsets.isImeVisible
     // The ⋯ at the top left of every tab's header: a small menu, Files in it.
     val menu = androidx.compose.runtime.remember(nav) { listOf(HeaderMenuItem("Files") { nav.navigate("files") { launchSingleTop = true } }, HeaderMenuItem("Earlier conversations") { nav.navigate("earlier") { launchSingleTop = true } }) }
+    val chatMenu = androidx.compose.runtime.remember(nav, menu) { listOf(HeaderMenuItem("New topic") { container.scope.launch { runCatching { container.sessions.startNew() } } }) + menu }
     // Show in chat: land on the message that made the item (when it is in this conversation).
     val showInChat: (LibraryRef) -> Unit = { ref -> container.chatFocus.value = ref.message; nav.selectTab("chat") }
     val onTab = route in TabRoutes
@@ -111,13 +115,16 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { TabPage(menu) { ChatScreen(container, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } }
+            composable("chat") { TabPage(chatMenu) { ChatScreen(container, onManageProfiles = { nav.navigate("profiles") }, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } }
             composable("artifacts") { TabPage(menu) { ArtifactsScreen(container, onOpen = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("brain") { TabPage(menu) { BrainScreen(container) { nav.navigate(it) } } }
             composable("files") { Page { FilesScreen(container, onBack = { nav.popBackStack() }, onOpen = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
-            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }) } }
+            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("profiles") }, { nav.navigate("serverdetails") }) } }
             composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.selectTab("chat") }) } }
+            composable("profiles") { Page { dev.dickey.hearth.feature.profiles.ProfilesScreen(container, { nav.popBackStack() }) { nav.navigate("profile/$it") } } }
+            composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
+            composable("serverdetails") { Page { dev.dickey.hearth.feature.profiles.ServerDetailsScreen(container) { nav.popBackStack() } } }
             composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
             composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
             composable("automations") { Page { AutomationsScreen(container) { nav.popBackStack() } } }

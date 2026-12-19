@@ -74,6 +74,8 @@ class AppContainer(val app: Application) {
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
     val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
     val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }
+    val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
+    val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
 
     val memory = ServerMemoryRepository(ServerBrainRepository(brainApi, BrainCodecs.memory))
@@ -99,7 +101,15 @@ class AppContainer(val app: Application) {
     /** Set by the open live chat so the notification's End button can hang up. */
     @Volatile var liveEnd: (() -> Unit)? = null
 
-    fun chat(id: String) = ChatController(id, client, sessions, transcripts, scope) { approval, allow -> brainApi.answerApproval(approval, allow) }
+    fun chat(id: String) = ChatController(
+        id, client, sessions, transcripts, scope,
+        earlier = { before ->
+            if (profiles.state.value.available == null) profiles.refresh()
+            if (profiles.state.value.available == true) profiles.timeline(before) else null
+        },
+        autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
+        restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
+    )
 
     fun start() {
         // The socket is up while the app is visible or a run is live; otherwise it is closed to save battery.

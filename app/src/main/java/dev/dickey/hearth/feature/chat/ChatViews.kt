@@ -373,6 +373,19 @@ fun FreshDivider(time: Long?) {
     }
 }
 
+/** "Earlier: Trip planning" (closed) or the same with the turns below it (open). Tap flips it. */
+@Composable
+fun EarlierRow(title: String, open: Boolean, more: Boolean = false, onClick: () -> Unit) {
+    val c = Hearth.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).clickable(onClickLabel = if (open) "Close" else "Open", onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(if (more) title else "Earlier: $title", style = HearthType.body, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (!more) Text(if (open) "−" else "+", style = HearthType.title, color = c.textMuted)
+    }
+}
+
 /** "Live · 3 min": the turns below were a spoken conversation. */
 @Composable
 fun LiveDivider(minutes: Int) {

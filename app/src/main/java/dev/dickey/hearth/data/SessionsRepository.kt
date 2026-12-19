@@ -42,6 +42,14 @@ object NewSessionPolicy {
     }
 }
 
+/** What the profiles layer gives the conversation list: a new topic, and which conversation to be on. Null/false = not available (older server): the app keeps its own single conversation. */
+interface TopicGateway {
+    /** `/new` for the active profile: the id of the fresh conversation, or null when profiles are not available. */
+    suspend fun newTopic(): String?
+    /** The conversation to be on when [saved] is not a topic of the active profile (the server's active topic), else null. */
+    suspend fun target(saved: String?): String?
+}
+
 /** Where the app stands on finding its one conversation. */
 sealed interface Resolve { data object Loading : Resolve; data object Ready : Resolve; data object Failed : Resolve }
 
@@ -56,6 +64,8 @@ class SessionsRepository(
     /** Tells the server which conversation automations post into. Called with the current id after connect, /new and /clear. */
     private val onTarget: suspend (String) -> Unit = {},
 ) {
+    /** Set once by the container: the profiles repository. */
+    @Volatile var topics: TopicGateway? = null
     private val all = MutableStateFlow<List<SessionInfo>>(emptyList())
     val sessions: StateFlow<List<SessionInfo>> = all.asStateFlow()
     private val _resolve = MutableStateFlow<Resolve>(Resolve.Loading)
@@ -112,7 +122,11 @@ class SessionsRepository(
     }
 
     private suspend fun resolveCurrent(): String? {
-        val saved = settings.currentSession.first()
+        var saved = settings.currentSession.first()
+        if (client.isConnected) topics?.let { g ->
+            val t = runCatching { g.target(saved) }.getOrNull()
+            if (t != null && t != saved) { if (saved != null) settings.hide(saved); settings.setCurrentSession(t); created += t; saved = t; _resolve.value = Resolve.Ready; return t }
+        }
         val listed = all.value
         // An update, a slow first list or a server-side filter can leave the remembered conversation out of the list. That is never
         // a reason to switch: ask the server about that one conversation, and only replace it when the server says it is gone.
@@ -141,6 +155,10 @@ class SessionsRepository(
     }
 
     private suspend fun create(archive: String?): String {
+        topics?.let { g ->
+            val id = runCatching { g.newTopic() }.getOrNull()
+            if (id != null) { settings.setCurrentSession(id); created += id; return id }
+        }
         val fields = NewSessionPolicy.fields(client.hello.value)
         val data = client.request("sessions.create") { fields.forEach { (k, v) -> put(k, v) } }
         val s = HJson.decodeFromJsonElement(SessionInfo.serializer(), data["session"] ?: throw IllegalStateException("no session"))
@@ -153,6 +171,12 @@ class SessionsRepository(
 
     /** /new: a fresh durable session; the old one is archived (hidden) here. */
     suspend fun startNew(): String = lock.withLock { create(settings.currentSession.first()).also { runCatching { onTarget(it) } } }
+
+    /** Be on this conversation (a profile's topic): nothing is archived or hidden, it just becomes the open one. */
+    suspend fun adopt(id: String) = lock.withLock {
+        settings.setCurrentSession(id); created += id
+        runCatching { onTarget(id) }
+    }
 
     /** Reopen an earlier conversation. The one on screen is kept in the earlier list. */
     suspend fun switchTo(id: String) = lock.withLock {

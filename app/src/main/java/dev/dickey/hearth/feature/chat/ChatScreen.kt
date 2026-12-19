@@ -182,7 +182,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
 /** Home. There is one conversation; this finds it and shows it. */
 @Composable
-fun ChatScreen(container: AppContainer, onOpenSettings: () -> Unit, onOpenStt: () -> Unit = onOpenSettings) {
+fun ChatScreen(container: AppContainer, onOpenSettings: () -> Unit, onOpenStt: () -> Unit = onOpenSettings, onManageProfiles: () -> Unit = onOpenSettings) {
     val id by container.sessions.current.collectAsState()
     val resolve by container.sessions.resolve.collectAsState()
     val scope = rememberCoroutineScope()
@@ -193,12 +193,12 @@ fun ChatScreen(container: AppContainer, onOpenSettings: () -> Unit, onOpenStt: (
             AppHeader("Hearth")
             if (resolve == Resolve.Failed) StateBlock("Couldn't reach Hearth", action = "Try again", onAction = { scope.launch { container.sessions.retry() } })
         }
-    } else key(current) { ChatBody(container, current, onOpenSettings, onOpenStt) }
+    } else key(current) { ChatBody(container, current, onOpenSettings, onOpenStt, onManageProfiles) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> Unit, onOpenStt: () -> Unit) {
+private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> Unit, onOpenStt: () -> Unit, onManageProfiles: () -> Unit) {
     val vm: ChatViewModel = viewModel(key = id, factory = ChatViewModel.Factory(container, id))
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -245,7 +245,18 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
         )
     }
 
+    val ps by container.profiles.state.collectAsState()
+    val accents by container.profiles.accents.collectAsState()
+    val profileUi = remember(ps, accents, look.accent) {
+        fun item(p: dev.dickey.hearth.model.Profile) = dev.dickey.hearth.feature.profiles.ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((accents[p.id] ?: look.accent).value), p.topicCount)
+        ps.current?.takeIf { ps.available == true }?.let { cur ->
+            dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), ps.profiles.filter { !it.archived }.map(::item),
+                onSwitch = { pid -> container.scope.launch { container.profiles.activate(pid)?.let { container.sessions.adopt(it) } } }, onManage = onManageProfiles)
+        }
+    }
+
     val actions = ChatActions(
+        profile = profileUi, onMoreEarlier = vm.controller::loadMoreEarlier,
         onText = vm::text,
         onSend = {
             if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

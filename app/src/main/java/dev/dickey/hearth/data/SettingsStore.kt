@@ -54,6 +54,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val reduceMotion = booleanPreferencesKey("reduce_motion")
         val artifactSort = stringPreferencesKey("artifact_sort")
         val fileSort = stringPreferencesKey("file_sort")
+        val profileAccents = stringPreferencesKey("profile_accents")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
@@ -77,6 +78,12 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     val fileSort: Flow<dev.dickey.hearth.model.LibSort> = store.data.map { dev.dickey.hearth.model.LibSort.fromWire(it[K.fileSort]) }
     suspend fun setArtifactSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.artifactSort] = v.wire }
     suspend fun setFileSort(v: dev.dickey.hearth.model.LibSort) = store.edit { it[K.fileSort] = v.wire }
+    /** The accent each profile wears on this phone (the server does not store one): "id=Blue,id2=Teal". */
+    val profileAccents: Flow<Map<String, AccentChoice>> = store.data.map { p -> p[K.profileAccents].orEmpty().split(",").mapNotNull { e -> e.split("=").takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to AccentChoice.from(it[1]) } }.toMap() }
+    suspend fun setProfileAccent(profile: String, a: AccentChoice?) = store.edit { p ->
+        val cur = p[K.profileAccents].orEmpty().split(",").filter { it.isNotBlank() && !it.startsWith("$profile=") }
+        p[K.profileAccents] = (if (a == null) cur else cur + "$profile=${a.name}").joinToString(",")
+    }
     suspend fun serverNow(): ServerConfig? = server.first()
 
     suspend fun saveServer(c: ServerConfig) = store.edit { it[K.address] = c.address; it[K.token] = box.seal(c.token) }

@@ -1,0 +1,94 @@
+package dev.dickey.hearth.data
+
+import dev.dickey.hearth.model.*
+import dev.dickey.hearth.net.ProfileException
+import dev.dickey.hearth.net.ProfilesApi
+import dev.dickey.hearth.ui.theme.AccentChoice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
+
+/** What the app knows about profiles. [available] is null until the server answered, false on a server without profiles (the app then keeps its one conversation). */
+data class ProfilesState(
+    val profiles: List<Profile> = emptyList(), val active: String? = null, val activeTopic: String? = null, val available: Boolean? = null,
+    val engines: List<EngineInfo> = emptyList(), val models: List<ModelInfo> = emptyList(), val info: ServerInfo? = null, val error: String? = null,
+) {
+    val current: Profile? get() = profiles.firstOrNull { it.id == active } ?: profiles.firstOrNull()
+}
+
+class ProfilesRepository(private val api: ProfilesApi, private val settings: SettingsStore, private val scope: CoroutineScope) : TopicGateway {
+    private val _state = MutableStateFlow(ProfilesState())
+    val state: StateFlow<ProfilesState> = _state.asStateFlow()
+
+    /** The accent the person picked for each profile on this phone. */
+    val accents: StateFlow<Map<String, AccentChoice>> = settings.profileAccents.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** The accent to wear now: the active profile's own, else the app-wide one. */
+    fun accentFor(state: ProfilesState, accents: Map<String, AccentChoice>, appWide: AccentChoice): AccentChoice =
+        if (state.available == true) state.active?.let { accents[it] } ?: appWide else appWide
+
+    /** Returns false when the server can't be reached or has no profiles. */
+    suspend fun refresh(): Boolean = try {
+        val l = api.list()
+        _state.update { it.copy(profiles = l.profiles, active = l.active, activeTopic = l.activeTopic, available = true, error = null) }
+        true
+    } catch (e: ProfileException) {
+        _state.update { it.copy(available = if (e.unsupported) false else it.available, error = if (e.unsupported || e.offline) null else e.message) }
+        false
+    }
+
+    override suspend fun newTopic(): String? {
+        val s = _state.value.takeIf { it.available == true } ?: run { if (!refresh()) return null; _state.value }
+        val id = s.active ?: return null
+        return try { api.newTopic(id).also { refresh() } } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
+    }
+
+    override suspend fun target(saved: String?): String? {
+        if (!refresh()) return null
+        val s = _state.value
+        val active = s.active ?: return null
+        val topic = s.activeTopic ?: return null
+        if (saved == null) return topic
+        val topics = try { api.topics(active) } catch (e: ProfileException) { return null }
+        // An empty list is not proof the saved conversation is elsewhere (test and hidden ones are left out): keep it.
+        return if (topics.isEmpty() || topics.any { it.sessionId == saved }) null else topic
+    }
+
+    /** Make [id] the active profile. Returns the conversation to open (its newest topic, or a fresh one), or null on failure. */
+    suspend fun activate(id: String): String? = try {
+        api.setActive(id); refresh()
+        _state.value.activeTopic ?: api.newTopic(id).also { refresh() }
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
+
+    suspend fun patch(id: String, patch: JsonObject): Boolean = try {
+        val p = api.patch(id, patch)
+        _state.update { s -> s.copy(profiles = s.profiles.map { if (it.id == id) p.copy(activeTopic = it.activeTopic) else it }, error = null) }
+        true
+    } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
+
+    suspend fun create(name: String, template: String?): Profile? = try { api.create(name, template).also { refresh() } } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
+    suspend fun archive(id: String): Boolean = try { api.archive(id); refresh(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
+    fun clearError() = _state.update { it.copy(error = null) }
+
+    suspend fun loadServer() {
+        runCatching { _state.update { it.copy(engines = api.engines()) } }
+        runCatching { _state.update { it.copy(models = api.models()) } }
+        runCatching { _state.update { it.copy(info = api.serverInfo()) } }
+    }
+    suspend fun refreshModels() { runCatching { _state.update { it.copy(models = api.models()) } } }
+
+    /** Earlier topics of the profile, oldest first, each with its entries; [before] pages further back. */
+    suspend fun timeline(before: String?, limit: Int = 3): TimelinePage? = try {
+        val id = _state.value.active ?: return null
+        api.timeline(id, limit, before).let { it.copy(topics = it.topics.sortedBy { t -> t.startedAt }) }
+    } catch (e: ProfileException) { null }
+
+    suspend fun setAccent(profile: String, a: AccentChoice?) = settings.setProfileAccent(profile, a)
+}

@@ -105,6 +105,9 @@ class ChatActions(
     val onOpenMicSettings: () -> Unit = {},
     val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
+    val onMoreEarlier: () -> Unit = {},
+    /** The profile on the Chat bar; null on a server without profiles. */
+    val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
 )
 
 @Composable
@@ -134,13 +137,19 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(chat.transcript, chat.history, chat.awayKey, expanded, chat.approvals, chat.freshAt, chat.liveMarks, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt, chat.liveMarks) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
+    val rows = remember(chat.transcript, chat.history, chat.historyTitles, chat.moreEarlier, chat.awayKey, expanded, chat.approvals, chat.freshAt, chat.liveMarks, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt, chat.liveMarks, chat.historyTitles, chat.moreEarlier != null) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
     val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Hearth", live = chat.transcript.running)
+        var profileSheet by remember { mutableStateOf(false) }
+        val pr = a.profile
+        if (pr == null) AppHeader("Hearth", live = chat.transcript.running)
+        else {
+            AppHeader("Hearth", titleContent = { dev.dickey.hearth.feature.profiles.ProfileTitle(pr, chat.transcript.running) { profileSheet = true } })
+            if (profileSheet) dev.dickey.hearth.feature.profiles.ProfileSheet(pr) { profileSheet = false }
+        }
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
         val tail = rows.lastOrNull().let { r -> (r as? Row.Message)?.item.let { (it as? AssistantItem)?.text?.length ?: 0 } }
@@ -190,6 +199,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
                     is Row.Fresh -> FreshDivider(r.time)
+                    is Row.Earlier -> EarlierRow(r.title, r.open) { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }
+                    is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Folded -> FoldedRow(ChatLogic.foldedLabel(r.steps.size)) { expanded = expanded + r.key }
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })

@@ -138,11 +138,55 @@ async function onFrame(ws, m) {
   }
 }
 
+
+// ---- 1.9 profiles (shaped like the live server's REST routes) ----
+const mkEntries = (t, a) => [{ type: 'message', id: 'u' + t, timestamp: '2026-12-1' + (t % 9) + 'T10:00:00.000Z', message: { role: 'user', timestamp: 1000 + t, content: t % 2 ? 'Plan the trip' : 'Taxes' } }, { type: 'message', id: 'a' + t, timestamp: '2026-12-1' + (t % 9) + 'T10:00:05.000Z', message: { role: 'assistant', timestamp: 2000 + t, content: [{ type: 'text', text: a }] } }];
+entries['sess-old1'] = mkEntries(1, 'Here is a trip outline.'); entries['sess-old2'] = mkEntries(2, 'Your taxes are due in April.'); entries['sess-work1'] = mkEntries(3, 'Work notes.');
+for (const [sid, t] of [['sess-old1', 'Trip planning'], ['sess-old2', 'Taxes 2026'], ['sess-work1', 'Quarterly plan']]) { addSession(sid, t, 'x', 2); hidden.add(sid); }
+const prof = (id, name, icon, template, extra = {}) => ({ id, name, icon, template, archived: false, active: false, engine: 'durable', model: null, thinking: null, autocompactPercent: null, permissions: { shell: 'full', files: true, devices: true, weather: true, web: true }, knowledgeDirs: [], notifications: { enabled: true }, customInstructions: false, topicCount: 0, createdAt: now(), ...extra });
+const profiles = [prof('personal', 'Personal', 'home', 'personal'), prof('homelab', 'Homelab', 'server', 'homelab'), prof('work', 'Work', 'briefcase', 'work', { autocompactPercent: 75, permissions: { shell: 'workspace', files: true, devices: false, weather: false, web: true } })];
+const topicsOf = { personal: [['sess-old1', 'Trip planning', '2026-12-10T10:00:00.000Z'], ['sess-old2', 'Taxes 2026', '2026-12-12T10:00:00.000Z'], ['sess-current', null, '2026-12-18T10:00:00.000Z']], homelab: [], work: [['sess-work1', 'Quarterly plan', '2026-12-15T10:00:00.000Z']] };
+let activeProfile = 'personal';
+const profView = p => ({ ...p, active: p.id === activeProfile, topicCount: topicsOf[p.id].length, activeTopic: (topicsOf[p.id].slice(-1)[0] || [])[0] || null });
+const topicObj = ([sessionId, title, startedAt]) => ({ sessionId, startedAt, title, gone: false });
+function profilesApi(req, res, u, body, json) {
+  const parts = u.pathname.split('/').filter(Boolean);                                  // api profiles ...
+  const b = (() => { try { return JSON.parse(body || '{}'); } catch { return {}; } })();
+  const act = () => { const t = topicsOf[activeProfile].slice(-1)[0]; return t ? t[0] : null; };
+  if (u.pathname === '/api/profiles' && req.method === 'GET') return json({ profiles: profiles.map(profView), active: activeProfile, activeTopic: act() });
+  if (u.pathname === '/api/profiles/active' && req.method === 'PUT') { if (!profiles.some(p => p.id === b.id)) return json({ error: 'not_found', message: 'no such profile' }, 404); activeProfile = b.id; return json({ profile: profView(profiles.find(p => p.id === b.id)), activeTopic: act() }); }
+  if (u.pathname === '/api/profiles/engines') return json({ engines: [{ id: 'durable', name: 'Hearth', available: true }, { id: 'claude-code', name: 'Claude Code', available: false, installed: false, loggedIn: false, reason: 'the Claude Code engine is disabled in the server config' }] });
+  const p = profiles.find(x => x.id === parts[2]); if (!p) return json({ error: 'not_found', message: 'no such profile' }, 404);
+  if (parts.length === 3 && req.method === 'GET') return json(profView(p));
+  if (parts.length === 3 && req.method === 'PATCH') {
+    if (b.engine === 'claude-code') return json({ error: 'engine_unavailable', message: 'Claude Code is not set up on the server' }, 409);
+    for (const [k, v] of Object.entries(b)) { if (k === 'permissions' || k === 'notifications') Object.assign(p[k] ||= {}, v); else p[k] = v; }
+    return json(profView(p));
+  }
+  if (parts.length === 3 && req.method === 'DELETE') { if (p.id === 'personal') return json({ error: 'conflict', message: 'Personal cannot be archived' }, 409); p.archived = true; return json({ ok: true }); }
+  if (parts[3] === 'topics' && req.method === 'GET') return json({ topics: topicsOf[p.id].map(topicObj) });
+  if (parts[3] === 'topics' && req.method === 'POST') {
+    const sid = `sess-new-${sessions.length + 1}`; addSession(sid, null, '', 0); sessions.unshift(sessions.pop());
+    topicsOf[p.id].push([sid, b.title || null, now()]); activeProfile = p.id;
+    return json({ profile: profView(p), topic: topicObj(topicsOf[p.id].slice(-1)[0]), session: sessions[0] });
+  }
+  if (parts[3] === 'timeline') {
+    const all = topicsOf[p.id], before = u.searchParams.get('before'), limit = +(u.searchParams.get('limit') || 3);
+    const end = before ? all.findIndex(t => t[0] === before) : all.length; const older = (end < 0 ? all : all.slice(0, end));
+    const page = older.slice(-limit); const rest = older.length - page.length;
+    return json({ profile: profView(p), topics: page.reverse().map(t => ({ ...topicObj(t), entries: entries[t[0]] || [] })), nextBefore: rest > 0 ? page[page.length - 1][0] : null });
+  }
+  return json({ error: 'not_found', message: 'no such route' }, 404);
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); const json = (o, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (u.pathname === '/_log') return json(log);
   if (u.pathname === '/_hide') { hidden.add(u.searchParams.get('id')); return json({ hidden: [...hidden] }); }
   if (u.pathname === '/_unhide') { hidden.clear(); return json({}); }
+  if (u.pathname === '/api/models') return json({ models: [{ id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B', provider: 'llm-collective', contextWindow: 262144 }, { id: 'small-8b', name: 'Small 8B', provider: 'llm-collective', contextWindow: 32768 }], cachedAt: now() });
+  if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
+  if (u.pathname.startsWith('/api/profiles')) { let b = ''; req.on('data', d => b += d); req.on('end', () => profilesApi(req, res, u, b, json)); return; }
   if (u.pathname === '/api/sessions') return json({ sessions });
   if (u.pathname === '/api/artifacts') return json({ items: artifacts, next: null });
   if (u.pathname === '/api/files') return json({ items: files, next: null });
