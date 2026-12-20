@@ -8,6 +8,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +57,16 @@ import kotlinx.serialization.json.JsonPrimitive
 /** The composable `ui` block: a tree of primitives, drawn with the same pieces as the standalone blocks. */
 @Composable
 fun UiView(b: UiBlock) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val key = remember(b) { UiGuard.key(b) }
+    // A block that took the app down on an earlier run is never drawn again.
+    if (remember(key) { UiGuard.blocked(ctx, key) }) { UiFailedView(UiFailed(b.root.p.toString())); return }
+    remember(key) { UiGuard.drawing(ctx, key) }   // written down before the first measure; cleared once it was laid out
+    Box(Modifier.onGloballyPositioned { UiGuard.drawn(ctx, key) }) { UiViewBody(b) }
+}
+
+@Composable
+private fun UiViewBody(b: UiBlock) {
     val id = blockId(b.index)
     val formIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "form") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     val choiceIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "choices") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
@@ -81,11 +100,11 @@ private fun UiNode.tone(c: HearthColors): Color = when (s("level")) { "success" 
 private fun UiNodeView(n: UiNode, x: UiCtx) {
     val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
     when (n.type) {
-        "stack" -> if (n.b("row")) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            n.kids.forEach { k -> Box(Modifier.widthIn(min = 140.dp)) { UiNodeView(k, x) } }
+        "stack" -> if (n.b("row")) UiWrap(columns = 0) {
+            n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
-        "grid" -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-            n.kids.forEach { k -> Box(Modifier.weight(1f).widthIn(min = 140.dp)) { UiNodeView(k, x) } }
+        "grid" -> UiWrap(columns = 2) {
+            n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         }
         "card" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             n.s("title")?.let { T(it, HearthType.title, if (n.s("level") != null) n.tone(c) else c.text) }
@@ -221,4 +240,37 @@ private fun UiChoices(n: UiNode, id: String) {
         }
         if (multi && picked == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Send", { env.send(Ui18.choiceAnswer(id, options, sel)) }, enabled = sel.isNotEmpty() && live) }
     }
+}
+
+
+/**
+ * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under 2 x 140 dp);
+ * 0: children keep their own width (at least 140 dp) and wrap. Plain measuring, no intrinsics and no subcomposition of its own, so it
+ * is safe around tables and charts (1.12.1's FlowRow asked them for intrinsic sizes and they cannot answer: the app crashed).
+ */
+@Composable
+private fun UiWrap(columns: Int, content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth(), object : MeasurePolicy {
+        override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+            val gap = 8.dp.roundToPx(); val minW = 140.dp.roundToPx()
+            val full = if (constraints.hasBoundedWidth) constraints.maxWidth else minW * 2 + gap
+            val cols = if (columns > 0 && full >= columns * minW + (columns - 1) * gap) columns else 1
+            val placed = ArrayList<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()
+            var x = 0; var y = 0; var rowH = 0; var inRow = 0
+            val colW = if (columns > 0) (full - (cols - 1) * gap) / cols else 0
+            for (m in measurables) {
+                val c = if (columns > 0) Constraints.fixedWidth(colW) else Constraints(minWidth = minOf(minW, full), maxWidth = full)
+                val pl = m.measure(c.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                if (inRow > 0 && (x + pl.width > full || (columns > 0 && inRow >= cols))) { y += rowH + gap; x = 0; rowH = 0; inRow = 0 }
+                placed += Triple(pl, x, y); x += pl.width + gap; rowH = maxOf(rowH, pl.height); inRow++
+            }
+            val h = if (placed.isEmpty()) 0 else y + rowH
+            return layout(full, h.coerceIn(constraints.minHeight, maxOf(constraints.minHeight, constraints.maxHeight))) { placed.forEach { (p, px, py) -> p.placeRelative(px, py) } }
+        }
+        // Nothing here needs to answer an ancestor's intrinsic query; give a plain, safe answer instead of throwing.
+        override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = 0
+        override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = 0
+        override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = 0
+        override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = 0
+    })
 }

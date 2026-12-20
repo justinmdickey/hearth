@@ -53,6 +53,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const fence = (n, b) => '```' + n + '\n' + b + '\n```';
 const SAMPLES_EXTRA = {
+  uicrash: '```ui\n' + require('fs').readFileSync(__dirname + '/../../app/src/test/resources/fixtures/ui-crash-1219.json', 'utf8').trim() + '\n```',
   uibroken: '```ui\n{"type":"stack","children":[{"type":"text","text":"Page ready"},{"type":"sources","items":[{"title":"Notes","file:"files/x.html"}]},{"type":"stat","label":"Items","value":"3"}]}\n```',
   uipartial: '```ui\n{"type":"stack","children":[{"type":"text","text":"This part works"},{"type":"stat","label":"No value"}]}\n```',
   uifail: '```ui\n{"type":"stat","label":"x"}\n```',
