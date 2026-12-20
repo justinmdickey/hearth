@@ -28,7 +28,8 @@ jobs:
       - name: Android SDK pieces the project needs
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" > /dev/null || [ $? -eq 141 ]
       - name: Unit tests
-        run: ./gradlew --max-workers=4 --console=plain testDebugUnitTest
+        # roborazzi record switch: without it captureRoboImage writes nothing and the review artifact has no screenshots (AGENTS.md).
+        run: ./gradlew --max-workers=4 --console=plain testDebugUnitTest -Proborazzi.test.record=true
       - name: Minified release build (unsigned)
         run: ./gradlew --max-workers=4 --console=plain assembleRelease
       - name: R8 kept what is created by name

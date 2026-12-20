@@ -27,7 +27,7 @@ sealed interface MdBlock {
     /** [path] is relative to the server's files folder ("files/x.png" without the prefix). */
     data class Picture(val alt: String, val path: String) : MdBlock
     data class FileLink(val name: String, val path: String) : MdBlock
-    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "", val stacked: Boolean = false) : MdBlock
+    data class Chart(val kind: ChartKind, val labels: List<String>, val series: List<ChartSeries>, val unit: String = "", val stacked: Boolean = false, val ref: ChartRef? = null) : MdBlock
     data class Card(val rows: List<Pair<String, String>>) : MdBlock
     data class Calc(val inputs: List<CalcInput>, val lines: List<CalcLine>) : MdBlock
     data class Artifact(val title: String, val html: String, val index: Int = 0) : MdBlock
@@ -40,6 +40,8 @@ enum class ChartKind { Bar, Line }
 /** A chart value with its unit: "16 GB", "34%". */
 fun chartValue(v: Double, unit: String): String = dev.dickey.hearth.reply.CalcExpr.format(v) + if (unit.isEmpty()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
 data class ChartSeries(val name: String, val values: List<Double>)
+/** A reference value a chart is measured against, e.g. a memory limit: shown as a dashed line, a caption and part of the scale. */
+data class ChartRef(val value: Double, val label: String = "")
 data class CalcInput(val name: String, val stepper: Boolean, val min: Double, val max: Double, val start: Double, val step: Double)
 /** One output line: text pieces and expressions alternate, starting with text ("Flour: ", {expr}, " g"). */
 data class CalcLine(val label: String, val parts: List<CalcPart>)
@@ -179,12 +181,23 @@ object Markdown {
         val extra = words.drop(1)
         if (extra.size > 1 || extra.any { it != "stacked" }) return null
         val stacked = extra.isNotEmpty() && k == ChartKind.Bar
-        // An optional first line `unit: GB` gives the unit shown after every value ("16 GB").
+        // Optional head lines before the table: `unit: GB` gives the unit shown after every value ("16 GB"),
+        // `ref: 32 limit` marks a reference value ("limit 32 GB"). At most one of each, in either order.
         val unitLine = Regex("^\\s*unit\\s*:\\s*(.{1,12}?)\\s*$", RegexOption.IGNORE_CASE)
+        val refLine = Regex("^\\s*ref\\s*:\\s*(-?\\d+(?:\\.\\d+)?)\\s*(.{0,24}?)\\s*$", RegexOption.IGNORE_CASE)
         val lines = body.lines()
-        val at = lines.indexOfFirst { it.isNotBlank() }
-        val unit = if (at >= 0) unitLine.find(lines[at])?.groupValues?.get(1).orEmpty() else ""
-        val t = tableOf(if (unit.isNotEmpty()) lines.drop(at + 1).joinToString("\n") else body) as? MdBlock.Table ?: return null
+        var unit = ""; var ref: ChartRef? = null; var head = 0; var i = lines.indexOfFirst { it.isNotBlank() }
+        while (i >= 0 && head < 2) {
+            val l = lines[i]
+            val u = unitLine.matchEntire(l); val r = refLine.matchEntire(l)
+            when {
+                u != null && unit.isEmpty() -> { unit = u.groupValues[1]; head++; i++ }
+                r != null && ref == null -> { ref = ChartRef(r.groupValues[1].toDouble(), r.groupValues[2].trim()); head++; i++ }
+                l.trimStart().lowercase().startsWith("unit") || l.trimStart().lowercase().startsWith("ref") -> return null   // a head line, malformed
+                else -> i = -1
+            }
+        }
+        val t = tableOf(if (head > 0) lines.drop(lines.indexOfFirst { it.isNotBlank() } + head).joinToString("\n") else body) as? MdBlock.Table ?: return null
         if (t.header.size !in 2..7 || t.rows.size !in 2..40) return null
         val cols = t.header.size
         // An empty cell or a lone "-" is a gap (NaN): a line breaks there, a bar is missing.
@@ -192,7 +205,7 @@ object Markdown {
             val vs = t.rows.map { r -> val cell = r.getOrNull(c)?.joinToString("") { it.text }.orEmpty().trim(); if (cell.isEmpty() || cell == "-") Double.NaN else number(cell) ?: return null }
             ChartSeries(t.header[c].joinToString("") { it.text }, vs)
         }
-        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series, unit, stacked)
+        return MdBlock.Chart(k, t.rows.map { it.firstOrNull()?.joinToString("") { s -> s.text }.orEmpty() }, series, unit, stacked, ref)
     }
 
     /** "1,145", "$12.50", "34%" -> number. Anything else is not plain. */

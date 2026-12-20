@@ -159,7 +159,13 @@ object Ui18 {
             ChartSeries((so["name"] as? JsonPrimitive)?.content.orEmpty(), vals)
         } ?: return null
         if (series.size !in 1..6 || labels.size !in 1..40) return null
-        return MdBlock.Chart(kind, labels, series, n.s("unit").orEmpty(), n.b("stacked") && kind == ChartKind.Bar)
+        val ref = when (val r = n.p["ref"]) {
+            null, is JsonNull -> null
+            is JsonPrimitive -> ChartRef(r.doubleOrNull ?: return null)
+            is JsonObject -> ChartRef((r["value"] as? JsonPrimitive)?.doubleOrNull ?: return null, ((r["label"] as? JsonPrimitive)?.content ?: "").trim().take(24))
+            else -> return null
+        }
+        return MdBlock.Chart(kind, labels, series, n.s("unit").orEmpty(), n.b("stacked") && kind == ChartKind.Bar, ref)
     }
 
     fun tableOf(n: UiNode): MdBlock.Table? {
