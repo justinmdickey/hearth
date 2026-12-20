@@ -81,7 +81,7 @@ class RunWatcher(
                 val name = ev.str("toolName").orEmpty()
                 val step = dev.dickey.hearth.feature.chat.StepItem("x", TranscriptReducer.kindOf(name), name, input = ev["args"]?.toString().orEmpty())
                 liveStep.value = liveStep.value + (id to StepText.title(step))
-                if (widgetOk(id)) widgets?.step(id, StepText.title(step), step.kind.name.lowercase(), name)
+                if (widgetOk(id)) widgets?.step(id, StepText.plain(step), step.kind.name.lowercase(), name)
             }
         }.launchIn(scope)
         combine(visible, sessions.sessions) { v, list -> !v && list.any { it.status == "streaming" || it.status == "needs_input" } }

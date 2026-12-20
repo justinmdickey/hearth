@@ -270,6 +270,28 @@ object StepText {
         }?.take(60)
     }
 
+    /**
+     * The same step as one plain-English phrase for the home-screen widgets (issue #4): no raw tool names, no markup.
+     * Known tools get a real verb; anything unknown falls back to its name with underscores turned into spaces.
+     */
+    fun plain(s: StepItem): String {
+        val subj = subject(s)
+        return when (s.kind) {
+            StepKind.Search -> if (subj != null) "Looking up $subj" else "Searching the web"
+            StepKind.Read -> if (s.toolName == "web_fetch") (if (subj != null) "Reading $subj" else "Opening a page") else "Reading a file"
+            StepKind.Thought -> "Thinking"
+            StepKind.Tool -> when (s.toolName) {
+                "bash", "shell", "exec" -> "Running a command"
+                "read" -> "Reading a file"
+                "edit", "write", "multiedit", "patch" -> "Editing a file"
+                "web_search" -> "Searching the web"
+                "web_fetch" -> "Opening a page"
+                "list", "ls", "glob", "grep", "find" -> "Looking around"
+                else -> s.toolName.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }.take(40)
+            }
+        }
+    }
+
     fun elapsed(s: StepItem, now: Long): String? {
         val start = s.startedAt ?: return null
         val sec = ((now - start) / 1000).coerceAtLeast(0)

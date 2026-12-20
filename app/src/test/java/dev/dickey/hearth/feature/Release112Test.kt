@@ -74,11 +74,11 @@ class Release112Test {
     @Test fun `a run shows the step, the tool, the chip and the elapsed time at 2x2 and larger`() {
         val st = WidgetState(WidgetState.Phase.Running, "s1", "Searching · lentil stew", "search", "web_search", startedAt = 1000, profile = "Personal")
         live(st) { onNode(hasText("Searching · lentil stew")).assertExists(); onNode(hasText("Working")).assertExists(); onNode(hasText("Personal")).assertExists(); onNode(hasText("elapsed")).assertExists() }
-        live(st, DpSize(300.dp, 300.dp)) { onNode(hasText("web search")).assertExists() }          // the tool, when there is room
+        live(st, DpSize(300.dp, 300.dp)) { onNode(hasText("Searching · lentil stew")).assertExists() }   // the plain step, not the raw tool name (issue #4)
     }
 
     @Test fun `waiting for approval says so in the chip`() {
-        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Needs OK")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
+        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Waiting on you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
     }
 
     @Test fun `idle shows the first line of the last reply and its time`() {
