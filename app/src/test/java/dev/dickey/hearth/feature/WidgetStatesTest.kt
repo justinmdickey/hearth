@@ -45,7 +45,7 @@ class WidgetStatesTest {
         assertEquals("Reading example.org", StepText.plain(step("web_fetch", StepKind.Read, """{"url":"https://www.example.org/a/b"}""")))
         assertEquals("Opening a page", StepText.plain(step("web_fetch", StepKind.Read)))
         // an unknown tool still reads as a sentence, not a stack trace
-        assertEquals("Some New Tool", StepText.plain(step("some_new_tool", StepKind.Tool)))
+        assertEquals("Some new tool", StepText.plain(step("some_new_tool", StepKind.Tool)))
     }
 
     @Test fun `each state says what it is in the chip`() {

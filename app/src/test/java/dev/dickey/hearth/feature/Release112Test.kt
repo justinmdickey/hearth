@@ -139,7 +139,7 @@ class Release112FeedTest {
     @Test(timeout = 30000) fun `a run goes in as running, then a tool step, then idle with the reply's first line`() = runBlocking {
         status("streaming"); eventually(what = "running") { sink.log.any { it.startsWith("run:s1:false") } }
         host.push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", "s1"); put("event", buildJsonObject { put("type", "tool_execution_start"); put("toolName", "web_search"); put("args", buildJsonObject { put("query", "bin day") }) }) })
-        eventually(what = "step") { sink.log.any { it.startsWith("step:Searching · bin day:search:web_search") } }
+        eventually(what = "step") { sink.log.any { it.startsWith("step:Looking up bin day:search:web_search") } }
         status("idle"); eventually(what = "idle") { sink.log.any { it.startsWith("idle:s1:") && it.length > "idle:s1:".length } }
     }
 

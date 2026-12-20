@@ -162,7 +162,6 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
                     Spacer(GlanceModifier.width(8.dp))
                     Column(GlanceModifier.defaultWeight()) {
                         Text(if (st.phase == WidgetState.Phase.NeedsInput) "Waiting for your OK" else st.step ?: "Working", style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = if (big || wide) 3 else 2)
-                        if ((big || wide) && !st.tool.isNullOrBlank() && st.phase != WidgetState.Phase.NeedsInput) Text(st.step?.let { null } ?: st.tool.replace('_', ' '), style = TextStyle(color = WColors.muted, fontSize = 11.sp), maxLines = 1)
                     }
                 }
                 Spacer(GlanceModifier.defaultWeight())
