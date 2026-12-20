@@ -23,5 +23,4 @@ keystore.properties
 secrets/
 signing.env
 /.claude/
-/CLAUDE.md
 /docs/PROGRESS.md
