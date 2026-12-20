@@ -51,7 +51,7 @@ class Release17Test {
     @Before fun setUp() {
         host.start()
         val cfg = ServerConfig(host.address, host.token)
-        api = LibraryApi(OkHttpClient(), { cfg })
+        api = LibraryApi(OkHttpClient(), server = { cfg })
         fun art(n: Int, title: String, pinned: Boolean = false, auto: Pair<String, String>? = null) =
             FakeLibrary.Art(artifactId("s1", "m$n", 0), title, "2026-12-%02dT10:00:00.000Z".format(n), pinned, "s1", "m$n", auto, "<html><body>$title</body></html>")
         listOf(art(1, "Cabin cost splitter"), art(2, "Seed starting calendar"), art(3, "Weekly power report", auto = "weekly-report" to "Sunday report"), art(4, "paint colour picker"), art(5, "Bike gear ratio chart", pinned = true))
@@ -156,7 +156,7 @@ class Release17Test {
     }
 
     @Test fun `a wrong token is a plain line`() = runBlocking {
-        val bad = LibraryApi(OkHttpClient(), { ServerConfig(host.address, "nope") })
+        val bad = LibraryApi(OkHttpClient(), server = { ServerConfig(host.address, "nope") })
         try { bad.artifacts(); fail("no error") } catch (e: LibraryException) { assertEquals(401, e.status); assertEquals("The token was refused", e.message) }
     }
 

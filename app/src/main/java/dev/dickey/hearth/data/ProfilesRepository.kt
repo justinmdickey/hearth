@@ -33,7 +33,7 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
 
     /** The accent to wear now: the active profile's own, else the app-wide one. */
     fun accentFor(state: ProfilesState, accents: Map<String, AccentChoice>, appWide: AccentChoice): AccentChoice =
-        if (state.available == true) state.active?.let { accents[it] } ?: appWide else appWide
+        if (state.available == true) state.current?.let { p -> accents[p.id] ?: ProfileAccents.defaultFor(p, appWide) } ?: appWide else appWide
 
     /** Returns false when the server can't be reached or has no profiles. */
     suspend fun refresh(): Boolean = try {
@@ -61,6 +61,9 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         // An empty list is not proof the saved conversation is elsewhere (test and hidden ones are left out): keep it.
         return if (topics.isEmpty() || topics.any { it.sessionId == saved }) null else topic
     }
+
+    /** 1.14: become [id] (like switching accounts). No conversation is made here; the caller opens the profile's last chat or the empty new chat. */
+    suspend fun switchTo(id: String): Boolean = try { api.setActive(id); refresh() } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
 
     /** Make [id] the active profile. Returns the conversation to open (its newest topic, or a fresh one), or null on failure. */
     suspend fun activate(id: String): String? = try {
@@ -113,7 +116,7 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
 
     /** Switch this conversation's model (from its next turn on) and remember it as recent. */
     suspend fun chooseModel(sessionId: String, m: ModelRef): Boolean = try {
-        api.setSessionModel(sessionId, m.provider, m.modelId); settings.addRecentModel(m.provider, m.modelId); true
+        api.setSessionModel(sessionId, m.provider, m.modelId); settings.addRecentModel(m.provider, m.modelId, _state.value.active); true
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
 
     /** Make [m] the profile's default model. */
@@ -133,4 +136,21 @@ object ProfileEngines {
     const val HEARTH = "durable"
     const val CLAUDE = "claude-code"
     val CLAUDE_MODELS = listOf("opus", "sonnet", "haiku", "fable").map { ModelInfo(it, it.replaceFirstChar { c -> c.uppercase() }, CLAUDE, null) }
+}
+
+/** The colour each profile wears unless the person picked another on this phone: Personal keeps the app accent, Work is blue, Homelab green, the rest a stable pick from the id. */
+object ProfileAccents {
+    private val palette = listOf(AccentChoice.Teal, AccentChoice.Purple, AccentChoice.Pink, AccentChoice.Orange, AccentChoice.Red)
+    fun defaultFor(p: Profile, appWide: AccentChoice): AccentChoice = when {
+        p.id == "personal" || p.template == "personal" -> appWide
+        p.id == "work" || p.template == "work" -> AccentChoice.Blue
+        p.id == "homelab" || p.template == "homelab" -> AccentChoice.Green
+        else -> forId(p.id)
+    }
+    fun forId(id: String): AccentChoice = palette[Math.floorMod(id.fold(7) { h, ch -> h * 31 + ch.code }, palette.size)]
+}
+
+object ProfileRouting {
+    /** The profile to switch to before opening a chat (notification, widget, link), or null when it is already the active one or unknown. */
+    fun switchTarget(chatProfile: String?, active: String?): String? = chatProfile?.takeIf { active != null && it != active }
 }

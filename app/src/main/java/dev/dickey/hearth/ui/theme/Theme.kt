@@ -56,7 +56,7 @@ enum class ThemeChoice(val label: String) {
 }
 
 enum class AccentChoice(val label: String, val value: Long, val textLight: Long) {
-    Gold("Gold", 0xFFE9B949, 0xFFE9B949),
+    Gold("Gold", 0xFFE9B949, 0xFF8A6100),
     Orange("Orange", 0xFFF08A4B, 0xFFAC5002),
     Red("Red", 0xFFE5646E, 0xFFC53046),
     Pink("Pink", 0xFFE883B5, 0xFFB0417D),

@@ -50,6 +50,8 @@ interface ChatIndex {
     /** The server could not be asked (offline, or older than 1.13): one line, else null. */
     val problem: StateFlow<String?>
     suspend fun refresh(): Boolean
+    /** 1.14: the profile changed. Forget the old list first (nothing of the other profile may show), then ask again. */
+    suspend fun reload(): Boolean = refresh()
     /** Create a chat. With [text] it is the first message and the server sends it; without, a draft (photos go over the socket). */
     suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null): CreatedChat
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
@@ -127,6 +129,8 @@ class ServerChatIndex(
 
     private fun upsert(c: ChatSummary) = _chats.update { l -> (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
+
+    override suspend fun reload(): Boolean { _chats.value = emptyList(); _unread.value = 0; return refresh() }
 
     override suspend fun refresh(): Boolean = try {
         val p = api.list(limit = 200)

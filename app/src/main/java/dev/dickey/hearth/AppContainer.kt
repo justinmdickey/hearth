@@ -27,6 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -64,10 +67,12 @@ class AppContainer(val app: Application) {
         GitHubUpdateSource(http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()),
         PackageInstallerApkInstaller(app), BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, app.cacheDir, scope, enabled = !BuildConfig.DEBUG,
     )
-    val brainApi = BrainApi(http) { settings.serverNow() }
+    /** The profile every list is asked for (1.14): the active one. Null until the server answered = the server's default (Personal). */
+    private val activeProfile: () -> String? = { profiles.state.value.active }
+    val brainApi = BrainApi(http, activeProfile) { settings.serverNow() }
     val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
     val devices = dev.dickey.hearth.net.DevicesApi(http) { settings.serverNow() }
-    val libraryApi = dev.dickey.hearth.net.LibraryApi(http) { settings.serverNow() }
+    val libraryApi = dev.dickey.hearth.net.LibraryApi(http, activeProfile) { settings.serverNow() }
     val library = dev.dickey.hearth.data.LibraryRepository(libraryApi, scope, File(app.filesDir, "library"), settings)
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
@@ -78,7 +83,7 @@ class AppContainer(val app: Application) {
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
-    val chatsApi = dev.dickey.hearth.net.ChatsApi(http) { settings.serverNow() }
+    val chatsApi = dev.dickey.hearth.net.ChatsApi(http, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
@@ -92,6 +97,45 @@ class AppContainer(val app: Application) {
     val changes = ChangesRepository(brainApi)
     val access = AccessRepository(brainApi)
     val ha = dev.dickey.hearth.data.HaRepository(brainApi)
+
+    private val scopeLock = kotlinx.coroutines.sync.Mutex()
+    private var scopedFor: String? = null
+
+    /** Everything that belongs to the profile on screen is dropped and asked for again (the chat list, Brain, Files, the disk copies). */
+    suspend fun reloadProfileScope() = scopeLock.withLock {
+        val p = profiles.state.value.active ?: return@withLock
+        if (p == scopedFor) return@withLock
+        val first = scopedFor == null
+        scopedFor = p
+        library.switchProfile(p)
+        if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
+        if (first) chatIndex.refresh() else chatIndex.reload()
+    }
+
+    /**
+     * Switch profile like switching account: the lists follow, the old profile's last chat is remembered, and this one's last chat
+     * (or the empty new chat) opens. False when the server refused.
+     */
+    suspend fun switchProfile(id: String): Boolean {
+        val old = profiles.state.value.active
+        if (id == old) return true
+        old?.let { settings.setLastChat(it, sessions.current.value) }
+        if (!profiles.switchTo(id)) return false
+        reloadProfileScope()
+        val last = settings.lastChat(id)
+        if (last != null && chatIndex.chats.value.any { it.id == last }) sessions.openChat(last) else sessions.blank()
+        return true
+    }
+
+    /** A notification, widget or search result for a chat that may belong to another profile: switch first, then open it. */
+    suspend fun openAcrossProfiles(sid: String) {
+        if (profiles.state.value.available == null) profiles.refresh()
+        val chat = chatIndex.chats.value.firstOrNull { it.id == sid } ?: runCatching { chatsApi.get(sid) }.getOrNull()
+        val pid = chat?.profileId
+        val active = profiles.state.value.active
+        dev.dickey.hearth.data.ProfileRouting.switchTarget(pid, active)?.let { switchProfile(it) }
+        sessions.openChat(sid)
+    }
 
     /** Reload everything the Brain screens show. */
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
@@ -132,6 +176,7 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         client.connected.onEach { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } }.launchIn(scope)
         // The widgets show the current profile's name and accent (stored on the phone).

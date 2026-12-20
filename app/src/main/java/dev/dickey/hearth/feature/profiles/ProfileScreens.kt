@@ -107,7 +107,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
                 ChoiceRow("Engine", if (onClaude) "Claude Code" else "Hearth") { dlg = "engine" }
                 if (claude != null && !claude.available && !onClaude) InfoRow("Claude Code", claude.reason?.takeIf { it.isNotBlank() } ?: "Not set up on the server")
                 val models = if (onClaude) ProfileEngines.CLAUDE_MODELS else st.models
-                ChoiceRow("Model", p.model?.let { m -> models.firstOrNull { it.id == m.modelId }?.name ?: m.modelId } ?: "Server default") { dlg = "model" }
+                ChoiceRow("Model", p.model?.let { m -> ModelFormat.shortModelName(m.modelId, models.firstOrNull { it.id == m.modelId }?.name) } ?: "Server default") { dlg = "model" }
                 // Only the levels the chosen model supports. A model that does not think has no row.
                 val info = models.firstOrNull { it.id == p.model?.modelId }
                 val levels = ThinkingLevels.of(info)
@@ -139,7 +139,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
             { e -> if (e != p.engine) scope.launch { container.profiles.setEngine(id, e) } }) { dlg = null }
         "model" -> {
             val claudeEngine = p.engine == ProfileEngines.CLAUDE
-            val recent by container.settings.recentModels.collectAsState(emptyList())
+            val recent by container.settings.recentModelsFor(st.active).collectAsState(emptyList())
             val models = if (claudeEngine) ProfileEngines.CLAUDE_MODELS else st.models
             // The profile's own model first, then the ones used lately.
             val recents = (listOfNotNull(p.model) + recent.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { ModelRef(it[0], it[1]) } }).distinct()

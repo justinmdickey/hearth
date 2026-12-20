@@ -83,7 +83,13 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     /** The accent each profile wears on this phone (the server does not store one): "id=Blue,id2=Teal". */
     /** The last models chosen, newest first, as "provider|modelId". */
     val recentModels: Flow<List<String>> = store.data.map { p -> p[K.recentModels].orEmpty().split("\n").filter { it.isNotBlank() } }
-    suspend fun addRecentModel(provider: String, modelId: String) { store.edit { p -> val k = "$provider|$modelId"; p[K.recentModels] = (listOf(k) + p[K.recentModels].orEmpty().split("\n").filter { it.isNotBlank() && it != k }).take(5).joinToString("\n") } }
+    /** Per profile (1.14): Personal keeps the original key, every other profile has its own list, so nothing from one shows in another. */
+    private fun recentKey(profile: String?) = if (profile == null || profile == "personal") K.recentModels else stringPreferencesKey("recent_models.$profile")
+    fun recentModelsFor(profile: String?): Flow<List<String>> = recentKey(profile).let { k -> store.data.map { p -> p[k].orEmpty().split("\n").filter { it.isNotBlank() } } }
+    suspend fun addRecentModel(provider: String, modelId: String, profile: String? = null) { val key = recentKey(profile); store.edit { p -> val k = "$provider|$modelId"; p[key] = (listOf(k) + p[key].orEmpty().split("\n").filter { it.isNotBlank() && it != k }).take(5).joinToString("\n") } }
+    /** The chat each profile was last on (1.14): switching back returns to it. */
+    suspend fun lastChat(profile: String): String? = store.data.first()[stringPreferencesKey("last_chat.$profile")]
+    suspend fun setLastChat(profile: String, id: String?) { store.edit { p -> val k = stringPreferencesKey("last_chat.$profile"); if (id == null) p.remove(k) else p[k] = id } }
     val profileAccents: Flow<Map<String, AccentChoice>> = store.data.map { p -> p[K.profileAccents].orEmpty().split(",").mapNotNull { e -> e.split("=").takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to AccentChoice.from(it[1]) } }.toMap() }
     suspend fun setProfileAccent(profile: String, a: AccentChoice?) = store.edit { p ->
         val cur = p[K.profileAccents].orEmpty().split(",").filter { it.isNotBlank() && !it.startsWith("$profile=") }

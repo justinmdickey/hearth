@@ -1,5 +1,14 @@
 package dev.dickey.hearth.feature.brain
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -287,34 +296,66 @@ private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automat
     if (confirm) ConfirmDialog("Remove ${a.name}?", "The automation is deleted.", "Remove", { onRemove(a); onBack() }, { confirm = false })
 }
 
-/** Day and time, no cron: day chips (several allowed) and a time dial. */
+/** Day and time, no cron: presets, seven equal day circles in one row, and a centred time dial. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SchedulePicker(initial: Schedule, onSave: (Schedule) -> Unit, onDismiss: () -> Unit) {
     val c = Hearth.colors
     var days by remember { mutableStateOf(initial.days) }
     val time = androidx.compose.material3.rememberTimePickerState(initial.hour, initial.minute, is24Hour = false)
-    HDialog("When", onDismiss, confirm = { TextAction("Save", { if (days.isNotEmpty()) { onSave(Schedule(days, time.hour, time.minute)); onDismiss() } }, enabled = days.isNotEmpty()) }, body = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Every day" to (1..7).toSet(), "Weekdays" to Schedule.WEEKDAYS).forEach { (l, d) -> DayChip(l, days == d) { days = d } }
-            }
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Schedule.NAMES.forEachIndexed { i, n -> DayChip(n.take(3), (i + 1) in days) { days = if ((i + 1) in days) days - (i + 1) else days + (i + 1) } }
-            }
-            androidx.compose.material3.TimePicker(time, colors = androidx.compose.material3.TimePickerDefaults.colors(
-                clockDialColor = c.surface, selectorColor = c.accent,
-                timeSelectorSelectedContainerColor = c.accentMuted, timeSelectorSelectedContentColor = c.accentText,
-                periodSelectorSelectedContainerColor = c.accentMuted, periodSelectorSelectedContentColor = c.accentText))
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.raised)) {
+            SchedulePickerContent(days, { days = it }, time, onCancel = onDismiss, onSave = { onSave(Schedule(days, time.hour, time.minute)); onDismiss() })
         }
-    })
+    }
 }
 
+/** The dialog body, split out so it can be screenshotted. Everything sits on one 24 dp padding grid. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayChip(label: String, on: Boolean, onClick: () -> Unit) {
+fun SchedulePickerContent(days: Set<Int>, onDays: (Set<Int>) -> Unit, time: androidx.compose.material3.TimePickerState, onCancel: () -> Unit, onSave: () -> Unit) {
     val c = Hearth.colors
-    Box(Modifier.heightIn(min = 40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(if (on) c.accentMuted else c.surface).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text(label, style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("When", style = HearthType.sectionTitle, color = c.text)
+        // Presets: a small two-part segmented control.
+        Row(Modifier.fillMaxWidth().height(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(c.surface).padding(3.dp)) {
+            listOf("Every day" to (1..7).toSet(), "Weekdays" to Schedule.WEEKDAYS).forEach { (l, d) ->
+                val on = days == d
+                Box(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp)).background(if (on) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onDays(d) }, contentAlignment = Alignment.Center) {
+                    Text(l, style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+                }
+            }
+        }
+        // Seven equal circles, always one row: single letters, spread evenly.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Schedule.NAMES.forEachIndexed { i, n ->
+                val on = (i + 1) in days
+                Box(Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) c.accentMuted else c.surface)
+                    .semantics { contentDescription = n; selected = on }
+                    .clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { onDays(if ((i + 1) in days) days - (i + 1) else days + (i + 1)) }, contentAlignment = Alignment.Center) {
+                    Text(n.take(1), style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+                }
+            }
+        }
+        // The time dial, centred; scaled down (never up) when the dialog is narrower than its natural 328 dp.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val natural = 328.dp
+            val k = minOf(1f, maxWidth.value / natural.value)
+            Box(Modifier.layout { m, cs ->
+                val p = m.measure(androidx.compose.ui.unit.Constraints(minWidth = natural.roundToPx(), maxWidth = natural.roundToPx()))
+                layout((p.width * k).toInt(), (p.height * k).toInt()) { p.placeWithLayer(-((p.width - p.width * k) / 2).toInt(), 0) { scaleX = k; scaleY = k; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f) } }
+            }, contentAlignment = Alignment.TopCenter) {
+                androidx.compose.material3.TimePicker(time, colors = androidx.compose.material3.TimePickerDefaults.colors(
+                    clockDialColor = c.surface, selectorColor = c.accent,
+                    timeSelectorSelectedContainerColor = c.accentMuted, timeSelectorSelectedContentColor = c.accentText,
+                    periodSelectorSelectedContainerColor = c.accentMuted, periodSelectorSelectedContentColor = c.accentText))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextAction("Cancel", onCancel, color = c.textSecondary)
+            TextAction("Save", { if (days.isNotEmpty()) onSave() }, enabled = days.isNotEmpty())
+        }
     }
 }
 

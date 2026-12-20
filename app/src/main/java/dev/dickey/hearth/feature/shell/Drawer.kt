@@ -71,16 +71,15 @@ fun DrawerPanel(
     chats: List<ChatSummary>, currentId: String?, waiting: Int, connected: Boolean, a: DrawerActions,
     search: suspend (String) -> List<SearchHit> = { emptyList() },
     today: LocalDate = LocalDate.now(), initialQuery: String = "",
-    profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
+    profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, onProfile: () -> Unit = {},
 ) {
     val c = Hearth.colors
     var query by remember { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
-    var profiles by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(c.background)) {
         // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
-        if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { profiles = true } }
+        if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { onProfile() } }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
             // 1.13.2: no text field exists until the row is tapped, so nothing in the drawer can take focus (and raise the keyboard) when it opens.
@@ -135,7 +134,6 @@ fun DrawerPanel(
             HIcon(HIcons.Gear, "Settings", c.textSecondary, size = 22.dp)
         }
     }
-    if (profile != null && profiles) dev.dickey.hearth.feature.profiles.ProfileSheet(profile) { profiles = false }
 }
 
 @Composable private fun State(t: String) = Text(t, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))

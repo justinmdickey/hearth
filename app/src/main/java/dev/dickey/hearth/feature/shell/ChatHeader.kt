@@ -42,22 +42,27 @@ data class ChatHeaderUi(
     /** Some other chat has a reply you have not seen: the dot on the ☰. */
     val unreadElsewhere: Boolean = false, val running: Boolean = false,
     val onMenu: () -> Unit = {}, val onTitle: () -> Unit = {}, val onNewChat: () -> Unit = {},
+    /** 1.14: the profile this chat is in, as a chip under the title (null on a server without profiles). */
+    val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val onProfile: () -> Unit = {},
 )
 
 /** ☰ (with the unread dot), the title (tap: Pin / Rename / Delete), New chat. */
 @Composable
 fun ChatHeader(h: ChatHeaderUi) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Box { IconTap(HIcons.Menu, "Menu", c.text, h.onMenu); if (h.unreadElsewhere) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(9.dp).clip(CircleShape).background(c.accent)) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).then(if (h.id != null) Modifier.clickable(role = Role.Button, onClickLabel = "Chat actions", onClick = h.onTitle) else Modifier),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (h.id != null) Modifier.clickable(role = Role.Button, onClickLabel = "Chat actions", onClick = h.onTitle) else Modifier),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             if (h.kind == ChatKind.Auto) HIcon(HIcons.Clock, "Automation", c.textMuted, size = 16.dp)
             if (h.kind == ChatKind.Live) HIcon(HIcons.Wave, "Live", c.textMuted, size = 16.dp)
             Text(h.title, style = HearthType.title, color = if (h.id == null) c.textSecondary else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (h.running) RunDot()
+        }
+        if (h.profile != null) Box(Modifier.padding(bottom = 6.dp)) { dev.dickey.hearth.feature.profiles.ProfileChip(h.profile, h.onProfile) }
         }
         Box(Modifier.alpha(if (h.id == null) 0.4f else 1f)) { IconTap(HIcons.NewChat, "New chat", c.text, { if (h.id != null) h.onNewChat() }) }
     }

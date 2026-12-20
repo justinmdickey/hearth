@@ -21,6 +21,7 @@ fun LicencesScreen(onBack: () -> Unit) {
                 InfoRow("Kotlin, kotlinx", "Apache 2.0")
                 InfoRow("OkHttp", "Apache 2.0")
                 InfoRow("Mermaid (diagrams, drawn offline)", "MIT")
+                InfoRow("Model logos (lobe-icons, LobeHub)", "MIT")
             }
         }
     }

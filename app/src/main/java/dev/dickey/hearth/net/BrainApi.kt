@@ -22,13 +22,13 @@ class BrainException(message: String, val status: Int = 0) : Exception(message)
  * The server's /api/brain (docs/backend/BRAIN-API.md). Same address and bearer token as the agent socket.
  * Every method throws [BrainException] only.
  */
-class BrainApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) : dev.dickey.hearth.data.ChecksApi {
+class BrainApi(private val http: OkHttpClient, private val profile: () -> String? = { null }, private val server: suspend () -> ServerConfig?) : dev.dickey.hearth.data.ChecksApi {
     private val json = "application/json".toMediaType()
 
     private suspend fun call(method: String, path: String, body: JsonObject? = null, query: Map<String, String> = emptyMap(), bodyNull: Boolean = false): JsonObject {
         val cfg = server() ?: throw BrainException("No server set")
         val url = try {
-            (cfg.address.trimEnd('/') + "/api/brain" + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+            (cfg.address.trimEnd('/') + "/api/brain" + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) }; profile()?.let { addQueryParameter("profile", it) } }.build()
         } catch (_: IllegalArgumentException) { throw BrainException("Bad server address") }
         val payload = when { body != null -> body.toString(); bodyNull -> "null"; else -> null }
         val req = Request.Builder().url(url).header("Authorization", "Bearer ${cfg.token}")

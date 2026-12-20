@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as App).container
         pendingSession.value = intent?.getStringExtra(Notifier.EXTRA_SESSION)
+        pendingSession.value?.let { sid -> container.scope.launch { runCatching { container.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
         setContent {
             val look by container.settings.appearance.collectAsState(Appearance())
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { pendingSession.value = it }
+        intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; val c = (application as App).container; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
     }
 
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity() {
     private fun widgetIntent(i: Intent?) {
         i ?: return
         val c = (application as App).container
-        i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.sessions.openChat(sid) } } }
+        i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
         // 1.13: New chat from the widget opens the empty new chat; no session is made until the first message.
         when (val a = i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_ACTION)) {
             dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.sessions.blank() } } }
@@ -116,6 +117,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     var longChat by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
     var renaming by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
 
+    var showProfiles by androidx.compose.runtime.remember { mutableStateOf(false) }
     fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
     fun openChat(id: String, message: String?) { scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
     // 1.13.1: the keyboard never follows you out of the chat or into the drawer. Focus is cleared on every page change and when the drawer opens.
@@ -127,11 +129,12 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val profileAccents by container.profiles.accents.collectAsState()
     LaunchedEffect(link) { if (link == dev.dickey.hearth.net.LinkState.Connected) container.profiles.refresh() }
     val profileUi = if (profileState.available == true && profileState.profiles.any { !it.archived }) {
-        fun item(p: dev.dickey.hearth.model.Profile) = dev.dickey.hearth.feature.profiles.ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((profileAccents[p.id] ?: dev.dickey.hearth.ui.theme.AccentChoice.Gold).value), p.topicCount)
+        val appWide = container.settings.appearance.collectAsState(dev.dickey.hearth.data.Appearance()).value.accent
+        fun item(p: dev.dickey.hearth.model.Profile) = dev.dickey.hearth.feature.profiles.ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((profileAccents[p.id] ?: dev.dickey.hearth.data.ProfileAccents.defaultFor(p, appWide)).value), p.topicCount, p.icon)
         val items = profileState.profiles.filter { !it.archived }.map(::item)
         profileState.current?.let { cur ->
             dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), items,
-                onSwitch = { id -> scope.launch { container.profiles.activate(id)?.let { openChat(it, null) } } },
+                onSwitch = { id -> scope.launch { if (container.switchProfile(id)) { nav.popBackStack("chat", false); drawer.close() } } },
                 onManage = { page("profiles") })
         }
     } else null
@@ -146,7 +149,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
-                dev.dickey.hearth.feature.shell.DrawerPanel(chats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi)
+                dev.dickey.hearth.feature.shell.DrawerPanel(chats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true })
             }
         },
     ) {
@@ -162,7 +165,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { Page { ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") })) } }
+            composable("chat") { Page { ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") })) } }
             composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
             composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }
@@ -189,6 +192,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         dev.dickey.hearth.feature.shell.SnackLayer(container.snacks, Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
         }
     }
+    if (showProfiles && profileUi != null) dev.dickey.hearth.feature.profiles.ProfileSheet(profileUi) { showProfiles = false }
     // Long press on a drawer row: Pin / Rename / Delete (with Undo).
     longChat?.let { c ->
         dev.dickey.hearth.feature.shell.ChatActionsSheet(c, null,

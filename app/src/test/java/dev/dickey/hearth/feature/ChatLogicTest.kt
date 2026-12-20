@@ -129,6 +129,20 @@ class ChatLogicTest {
         assertEquals("DeepSeek V4", n("deepseek/deepseek-v4", "DeepSeek: DeepSeek V4"))
         assertEquals("Grok 5", n("x-ai/grok-5", "xAI: Grok 5"))
         assertEquals("Kimi K3", n("moonshotai/kimi-k3", "MoonshotAI: Kimi K3"))
+        assertEquals("GLM 4.6", n("z-ai/glm-4.6", "Z.ai: GLM 4.6"))
+        assertEquals("MiniMax M2", n("minimax/minimax-m2", "MiniMax: MiniMax M2"))
+        assertEquals("Mistral Large 3", n("mistralai/mistral-large-3", "Mistral: Mistral Large 3"))
         assertNull(n(null, null))
+    }
+
+    @Test fun `model families pick the right logo`() {
+        fun f(id: String?, name: String? = null, p: String? = null) = dev.dickey.hearth.ui.components.ModelFamilies.of(id, name, p)
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Claude, f("anthropic/claude-opus-5.5")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Claude, f("sonnet"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Qwen, f("qwen/qwen4-35b-a3b")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.OpenAI, f("openai/gpt-5"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Gemini, f("google/gemini-3-pro")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Llama, f("meta-llama/llama-4-maverick"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Mistral, f("mistralai/mistral-large-3")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.DeepSeek, f("deepseek/deepseek-v4"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Grok, f("x-ai/grok-5")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Kimi, f("moonshotai/kimi-k3"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Glm, f("z-ai/glm-4.6")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.MiniMax, f("minimax/minimax-m2"))
+        assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Other, f("justin-dickey/auto")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Other, f(null))
     }
 }

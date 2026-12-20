@@ -28,7 +28,7 @@ import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
-data class ProfileItem(val id: String, val name: String, val accent: Color, val topics: Int)
+data class ProfileItem(val id: String, val name: String, val accent: Color, val topics: Int, val icon: String = "")
 
 /** What the Chat bar needs to show the profile and switch it. */
 class ProfileUi(
@@ -36,12 +36,30 @@ class ProfileUi(
     val onSwitch: (String) -> Unit = {}, val onManage: () -> Unit = {},
 )
 
-/** A round tag: the profile's first letter on its accent. */
+/** A round tag: the profile's icon (home, briefcase, server) or, without one, its first letter, on its accent. */
 @Composable
-fun ProfileAvatar(name: String, accent: Color, size: Int = 28) {
+fun ProfileAvatar(name: String, accent: Color, size: Int = 28, icon: String = "") {
     val c = Hearth.colors
+    val tone = accent.copy(alpha = 1f).let { if (c.background.red > 0.5f) c.text else it }
+    val glyph = when (icon) { "home" -> dev.dickey.hearth.ui.components.HIcons.Home; "briefcase" -> dev.dickey.hearth.ui.components.HIcons.Briefcase; "server" -> dev.dickey.hearth.ui.components.HIcons.Server; else -> null }
     Box(Modifier.size(size.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
-        Text(name.trim().firstOrNull()?.uppercase() ?: "?", style = HearthType.label, color = accent.copy(alpha = 1f).let { if (c.background.red > 0.5f) c.text else it })
+        if (glyph != null) dev.dickey.hearth.ui.components.HIcon(glyph, null, tone, size = (size * 0.6f).dp)
+        else Text(name.trim().firstOrNull()?.uppercase() ?: "?", style = HearthType.label, color = tone)
+    }
+}
+
+/** Under the chat title: the profile this chat is in, in its colour. Tap opens the switcher. */
+@Composable
+fun ProfileChip(p: ProfileUi, onClick: () -> Unit) {
+    val c = Hearth.colors
+    val tone = p.active.accent.copy(alpha = 1f).let { if (c.background.red > 0.5f) c.text else it }
+    Row(
+        Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(p.active.accent.copy(alpha = 0.18f))
+            .clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onClick).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ProfileAvatar(p.active.name, p.active.accent, 16, p.active.icon)
+        Text(p.active.name, style = HearthType.caption, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -53,7 +71,7 @@ fun ProfileTitle(p: ProfileUi, live: Boolean, onClick: () -> Unit) {
         Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).clickable(role = Role.Button, onClickLabel = "Switch profile", onClick = onClick).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ProfileAvatar(p.active.name, p.active.accent)
+        ProfileAvatar(p.active.name, p.active.accent, 28, p.active.icon)
         Text(p.active.name, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text("▾", style = HearthType.body, color = c.textMuted)
         if (live) dev.dickey.hearth.ui.components.RunDot()
@@ -80,7 +98,7 @@ fun ProfileSheetContent(p: ProfileUi, onDismiss: () -> Unit) {
                         .clickable(role = Role.Button, onClickLabel = "Switch to ${it.name}") { onDismiss(); if (!on) p.onSwitch(it.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ProfileAvatar(it.name, it.accent, 36)
+                    ProfileAvatar(it.name, it.accent, 36, it.icon)
                     Column(Modifier.weight(1f)) {
                         Text(it.name, style = HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (it.topics == 1) "1 topic" else "${it.topics} topics", style = HearthType.caption, color = c.textSecondary)

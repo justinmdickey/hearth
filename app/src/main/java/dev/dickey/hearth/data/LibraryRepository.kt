@@ -85,7 +85,7 @@ object LibraryLogic {
  */
 class LibraryList<T>(
     private val scope: CoroutineScope,
-    private val cache: File?,
+    private var cache: File?,
     private val sortOf: (LibSort) -> Unit,
     private val key: (T) -> String,
     private val fetch: suspend (q: String, sort: LibSort) -> List<T>,
@@ -108,6 +108,13 @@ class LibraryList<T>(
     private val _problem = MutableStateFlow<String?>(null)
     val problem: StateFlow<String?> = _problem.asStateFlow()
     fun clearProblem() { _problem.value = null }
+
+    /** The profile changed: forget the list, the pending delete and the old disk copy; the next refresh reads this profile's own. */
+    fun reset(newCache: File?) {
+        pending?.second?.cancel(); pending = null
+        cache = newCache; loadedCache = false; all = emptyList()
+        _state.update { LibState<T>(sort = it.sort) }
+    }
 
     private fun loadCache() {
         if (loadedCache) return
@@ -225,6 +232,13 @@ class LibraryRepository(private val api: LibraryApi, private val scope: Coroutin
     private val _gone = MutableStateFlow<Set<String>>(emptySet())
     /** Ids of deleted artifacts in the open conversation (the chat card reads "Deleted"). */
     val gone: StateFlow<Set<String>> = _gone.asStateFlow()
+
+    /** 1.14: each profile has its own lists and its own disk copy (Personal keeps the original place). */
+    fun switchProfile(profile: String?) {
+        val d = if (dir == null || profile == null || profile == "personal") dir else File(dir, "p-$profile")
+        artifacts.reset(d?.let { File(it, "artifacts.json") }); files.reset(d?.let { File(it, "files.json") })
+        _gone.value = emptySet()
+    }
 
     /** A `library.changed` event, or a reconnect: refresh whatever has been opened. */
     suspend fun changed() {

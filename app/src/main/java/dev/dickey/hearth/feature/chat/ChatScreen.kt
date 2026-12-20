@@ -119,7 +119,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
         container.scope.launch {
             try {
-                val r = container.chatIndex.create(text.takeIf { images.isEmpty() && it.isNotEmpty() }, draftProfile.value, draftModel.value, if (live) "live" else null)
+                val r = container.chatIndex.create(text.takeIf { images.isEmpty() && it.isNotEmpty() }, container.profiles.state.value.active, draftModel.value, if (live) "live" else null)
                 if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
                 container.sessions.openChat(r.chat.id)
@@ -215,7 +215,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 /** What the chat screen asks of the shell around it. */
 val NEW_CHAT_SUGGESTIONS = listOf("Is the backup drive mounted?", "Weather this afternoon", "Show guest memory", "Is the garage closed?")
 
-class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {})
+class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {}, val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val openProfiles: () -> Unit = {})
 
 /** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
@@ -280,7 +280,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val ps by container.profiles.state.collectAsState()
     val accents by container.profiles.accents.collectAsState()
     // The model picker: the short name sits in the composer row; a pick switches this conversation, then offers the profile default.
-    val recentKeys by container.settings.recentModels.collectAsState(emptyList())
+    val recentKeys by container.settings.recentModelsFor(ps.active).collectAsState(emptyList())
     var modelSheet by remember { mutableStateOf(false) }
     var pickedModel by remember { mutableStateOf<dev.dickey.hearth.model.ModelInfo?>(null) }
     var madeDefault by remember { mutableStateOf(false) }
@@ -288,6 +288,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val dm by vm.draftModel.collectAsState()
     val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(chat.modelName, chat.model?.modelId)
         ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) }
+    val modelFam = (if (vm.draft) dm else chat.model ?: ps.current?.model).let { m -> dev.dickey.hearth.ui.components.ModelFamilies.of(m?.modelId, m?.let { r -> ps.models.firstOrNull { it.ref == r }?.name } ?: chat.modelName, m?.provider) }
     if (modelSheet) {
         LaunchedEffect(Unit) { if (ps.models.isEmpty()) container.profiles.loadServer(); container.profiles.loadProviders() }
         dev.dickey.hearth.feature.profiles.ModelSheet(
@@ -307,7 +308,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var renaming by remember { mutableStateOf(false) }
     val header = dev.dickey.hearth.feature.shell.ChatHeaderUi(
         id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
-        unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true },
+        unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile, onProfile = shell.openProfiles,
         onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
     )
     // Opening a chat reads it.
@@ -326,8 +327,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // New chat: the profile chips and four things to ask.
     val draftProfile by vm.draftProfile.collectAsState()
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
-        val items = ps.profiles.filter { !it.archived }.map { it.id to it.name }
-        dev.dickey.hearth.feature.shell.NewChatEmpty(items, draftProfile ?: ps.active, { vm.draftProfile.value = it }, NEW_CHAT_SUGGESTIONS, { vm.text(it); vm.send() }, Modifier.fillMaxSize())
+        // 1.14: a new chat always goes into the active profile; no profile chips here.
+        dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, NEW_CHAT_SUGGESTIONS, { vm.text(it); vm.send() }, Modifier.fillMaxSize())
     })
 
     val actions = ChatActions(
@@ -338,7 +339,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
                 speakJob = scope.launch { try { container.speech.speak(text) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; vm.notice(e.message ?: "Couldn't speak") } finally { if (speaking == key) speaking = null } }
             }
         },
-        modelName = modelLabel, onModel = { modelSheet = true },
+        modelName = modelLabel, modelFamily = modelFam, onModel = { modelSheet = true },
         onMoreEarlier = vm.controller::loadMoreEarlier,
         onText = vm::text,
         onSend = {

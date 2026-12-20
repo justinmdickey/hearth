@@ -84,7 +84,7 @@ class Release113ChatsTest {
     // ---- the index against a fake server ----
 
     private fun index(server: MockWebServer, frames: MutableSharedFlow<Frame>, scope: TestScope): ServerChatIndex {
-        val api = ChatsApi(OkHttpClient(), { dev.dickey.hearth.model.ServerConfig(server.url("/").toString().trimEnd('/'), "tok") })
+        val api = ChatsApi(OkHttpClient(), server = { dev.dickey.hearth.model.ServerConfig(server.url("/").toString().trimEnd('/'), "tok") })
         return ServerChatIndex(api, frames, kotlinx.coroutines.flow.emptyFlow(), kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.SupervisorJob()))
     }
     private fun ok(body: String) = MockResponse.Builder().addHeader("Content-Type", "application/json").body(body).build()

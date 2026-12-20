@@ -25,6 +25,8 @@ interface BrainRepository<T : BrainItem> {
     /** Last problem from the server (a validation message, "Offline"), or null. */
     val error: StateFlow<String?>
     suspend fun refresh()
+    /** The profile changed: drop what is held (it belongs to the other profile). */
+    fun reset() {}
     /** Create with an id the server derives from the name. */
     suspend fun create(item: T)
     /** Create or update with this item's id. Used for edits, toggles and undo. */
@@ -50,6 +52,8 @@ class ServerBrainRepository<T : BrainItem>(private val api: BrainApi, private va
     private suspend fun <R> guard(block: suspend () -> R): R? = try {
         block().also { _error.value = null }
     } catch (e: BrainException) { _error.value = e.message; null }
+
+    override fun reset() { _items.value = emptyList(); _error.value = null }
 
     override suspend fun refresh() { guard { _items.value = api.list(codec.kind).mapNotNull(codec.decode) } }
 
@@ -122,6 +126,7 @@ class ChangesRepository(private val api: BrainApi) {
     private val _items = MutableStateFlow<List<Change>>(emptyList())
     val items: StateFlow<List<Change>> = _items.asStateFlow()
 
+    fun reset() { _items.value = emptyList() }
     suspend fun refresh() { try { _items.value = api.log(10).mapNotNull(BrainCodecs::change) } catch (_: BrainException) { } }
 
     /** Undo one change. Returns null on success, else one line for the screen. */

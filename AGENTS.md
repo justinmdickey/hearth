@@ -14,6 +14,7 @@ The server is a separate **private** repo, `hearth-server` (GitHub `justinmdicke
 
 - Transport: one WebSocket `/ws` (sessions, streaming, approvals) plus REST under `/api/*`. Both use the same `Authorization: Bearer <client token>`. The token is entered by the user on first run and stored encrypted with the Android Keystore (`data/SecretBox.kt`). Server address is never compiled in.
 - **Profiles** (Personal, Homelab, Work, custom): each has its own instructions, brain, workspace, model, thinking level, permissions and engine.
+- **Active profile = account** (1.14): `AppContainer.switchProfile` scopes the chat list, Brain, Files and approvals (`?profile=<id>` / `profile=<id>` via the `profile` supplier on `ChatsApi`, `BrainApi`, `LibraryApi`), the library disk cache, recent models and last-open chat. New chats go into the active profile; a notification or widget tap for another profile switches first (`openAcrossProfiles`). Devices and Home Assistant stay global. Each profile has a default accent (`ProfileAccents`).
 - **Engines** per profile: the durable **Hearth** engine (pi-durable, the default) or **Claude Code** (server runs `claude` in a sandbox). The app mostly sees the same wire either way; `GET /api/profiles/engines` says which are available.
 - **Chats** (1.13): separate named chats with a drawer, search, pinning, unread. A chat id equals the `sessionId` used by `sessions.attach` and `get_entries`. The REST list is `GET /api/chats`; `chats.changed` is the one WebSocket push for list updates. Contract: `hearth-113-contract.md` in the owner's separate `assistant-design` repo (backend/); it is in neither repo, so the executable form is the server's `server/test/hearth113.test.ts` and `server/src/durable/hearth-chats*.ts`.
 - **Brain**: per-profile memory, skills, automations, knowledge notes, edited through `/api/brain/*`. An automation posts into its own chat (`kind:"auto"`).
@@ -127,7 +128,7 @@ Public-repo author: `justinmdickey <justinmdickey@users.noreply.github.com>`. Us
 
 ## 6. Releasing the app
 
-The version lives in `app/build.gradle.kts` as defaults: `versionName = (findProperty("versionName") as String?) ?: "1.13.1"` and `versionCode = ... ?: "23"`. The workflow reads both with `sed` from exactly those two lines, so keep their shape. versionCode is a plain increment (1.13.1 is 23), **not** derived from the tag; always raise it.
+The version lives in `app/build.gradle.kts` as defaults: `versionName = (findProperty("versionName") as String?) ?: "1.14.0"` and `versionCode = ... ?: "25"`. The workflow reads both with `sed` from exactly those two lines, so keep their shape. versionCode is a plain increment (1.13.1 is 23), **not** derived from the tag; always raise it.
 
 Steps (owner approves the push and tag):
 1. Bump `versionName` and `versionCode` in `app/build.gradle.kts`. Commit as `<version>: <summary>`.

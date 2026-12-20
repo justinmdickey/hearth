@@ -37,7 +37,7 @@ fun artifactId(session: String, message: String, n: Int): String =
  * The 1.7 server routes (`/api/artifacts`, `/api/files` list, patch, delete, thumbnails). Same address and bearer token as the rest.
  * Every method throws [LibraryException] only. Open so tests can stand in for the network.
  */
-open class LibraryApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) {
+open class LibraryApi(private val http: OkHttpClient, private val profile: () -> String? = { null }, private val server: suspend () -> ServerConfig?) {
     private val json = "application/json".toMediaType()
 
     private suspend fun base(): HttpUrl {
@@ -89,7 +89,7 @@ open class LibraryApi(private val http: OkHttpClient, private val server: suspen
     }
 
     open suspend fun artifacts(q: String = "", sort: LibSort = LibSort.Newest, cursor: String? = null, limit: Int = 200, session: String? = null, message: String? = null, deleted: Boolean = false): LibraryPage<ArtifactItem> =
-        send(url("api", "artifacts", query = mapOf("q" to q.trim(), "sort" to sort.wire, "cursor" to cursor, "limit" to limit.toString(), "session" to session, "message" to message, "deleted" to if (deleted) "1" else null))) { r ->
+        send(url("api", "artifacts", query = mapOf("q" to q.trim(), "sort" to sort.wire, "cursor" to cursor, "limit" to limit.toString(), "session" to session, "message" to message, "profile" to profile(), "deleted" to if (deleted) "1" else null))) { r ->
             val o = parseObject(r.body.string()) ?: throw LibraryException("The server had a problem")
             LibraryPage(o.arr("items")?.mapNotNull { artifactOf(it.asObj() ?: return@mapNotNull null) } ?: emptyList(), o.str("next"))
         }
@@ -105,7 +105,7 @@ open class LibraryApi(private val http: OkHttpClient, private val server: suspen
     open suspend fun deleteArtifact(id: String) { send(url("api", "artifacts", id), "DELETE") { } }
 
     open suspend fun files(q: String = "", sort: LibSort = LibSort.Newest, cursor: String? = null, limit: Int = 200): LibraryPage<FileItem> =
-        send(url("api", "files", query = mapOf("q" to q.trim(), "sort" to sort.wire, "cursor" to cursor, "limit" to limit.toString()))) { r ->
+        send(url("api", "files", query = mapOf("q" to q.trim(), "sort" to sort.wire, "cursor" to cursor, "limit" to limit.toString(), "profile" to profile()))) { r ->
             val o = parseObject(r.body.string()) ?: throw LibraryException("The server had a problem")
             LibraryPage(o.arr("items")?.mapNotNull { fileOf(it.asObj() ?: return@mapNotNull null) } ?: emptyList(), o.str("next"))
         }

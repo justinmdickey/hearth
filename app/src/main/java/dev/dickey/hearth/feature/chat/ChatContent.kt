@@ -111,7 +111,7 @@ class ChatActions(
     /** The profile on the Chat bar; null on a server without profiles. */
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
     /** The model's short name for the bar and the context sheet (null = unknown) and what a tap on it does. */
-    val modelName: String? = null, val onModel: () -> Unit = {},
+    val modelName: String? = null, val modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, val onModel: () -> Unit = {},
     /** 1.13: the header (menu, title, New chat) and the Try again on the offline bar. */
     val header: dev.dickey.hearth.feature.shell.ChatHeaderUi = dev.dickey.hearth.feature.shell.ChatHeaderUi(),
     val onReconnect: () -> Unit = {},
@@ -303,7 +303,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
                 ContextRing(usage, compacting) { sheet = true }
-                if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel) } else Spacer(Modifier.weight(1f))
+                if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel, a.modelFamily) } else Spacer(Modifier.weight(1f))
                 val listening = dict != null
                 Box(
                     Modifier.size(46.dp).padding(3.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
@@ -321,17 +321,19 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
         }
-        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false }, model = a.modelName, onModel = { sheet = false; a.onModel() })
+        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false }, model = a.modelName, modelFamily = a.modelFamily, onModel = { sheet = false; a.onModel() })
     }
 }
 
 /** The model in a word, in the controls row. Tap to choose another. Shrinks and cuts with an ellipsis; never wider than the room it is given. */
 @Composable
-fun ModelChip(name: String, onClick: () -> Unit) {
+fun ModelChip(name: String, onClick: () -> Unit, family: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other) {
     val c = Hearth.colors
     Box(Modifier.heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
-        Text(name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(c.track).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp))
+        Row(Modifier.clip(RoundedCornerShape(14.dp)).background(c.track).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(family), null, c.textSecondary, size = 14.dp)
+            Text(name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -356,19 +358,19 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}) {
+fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other) {
     val c = Hearth.colors
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusManager.clearFocus(); keyboard?.hide() }   // 1.13.1: no keyboard over the sheet
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
-        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel)
+        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel, modelFamily)
     }
 }
 
 /** Data only: the meter with a tick where it compacts by itself, the numbers, what fills it, when it last compacted, and the button. */
 @Composable
-fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier, model: String? = null, onModel: () -> Unit = {}) {
+fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier, model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other) {
     val c = Hearth.colors
     val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
     val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
@@ -376,6 +378,7 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
+            if (model != null) HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(modelFamily), null, c.accentText, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

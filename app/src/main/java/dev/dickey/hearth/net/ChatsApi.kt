@@ -33,7 +33,7 @@ class ChatsException(message: String, val status: Int = 0, val code: String? = n
 data class CreatedChat(val chat: ChatSummary, val draft: Boolean)
 
 /** The 1.13 REST routes (hearth-113-contract.md): the chat index, create-on-first-send, search, the approvals log. Open so tests can stand in for the network. */
-open class ChatsApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) {
+open class ChatsApi(private val http: OkHttpClient, private val profile: () -> String? = { null }, private val server: suspend () -> ServerConfig?) {
     private val json = "application/json".toMediaType()
 
     private suspend fun call(method: String, vararg path: String, query: Map<String, String?> = emptyMap(), body: JsonObject? = null): JsonObject {
@@ -55,7 +55,7 @@ open class ChatsApi(private val http: OkHttpClient, private val server: suspend 
 
     private fun line(code: Int) = when (code) { 400 -> "That wasn't accepted"; 401 -> "The token was refused"; 404 -> "Not found"; 409 -> "That can't be done now"; 413 -> "That's too big"; else -> "The server had a problem" }
 
-    open suspend fun list(limit: Int = 100, before: String? = null, deleted: Boolean = false): ChatPage = call("GET", "api", "chats", query = mapOf("limit" to limit.toString(), "before" to before, "deleted" to if (deleted) "1" else null)).let { o ->
+    open suspend fun list(limit: Int = 100, before: String? = null, deleted: Boolean = false): ChatPage = call("GET", "api", "chats", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before, "deleted" to if (deleted) "1" else null)).let { o ->
         ChatPage(o.arr("chats")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::chat) }.orEmpty(), o.str("nextBefore"), o.long("unreadCount")?.toInt() ?: 0)
     }
     open suspend fun get(id: String): ChatSummary = ChatParse.chat(call("GET", "api", "chats", id).obj("chat")) ?: throw ChatsException("Unexpected answer from the server")
@@ -78,11 +78,11 @@ open class ChatsApi(private val http: OkHttpClient, private val server: suspend 
     open suspend fun delete(id: String): ChatSummary? = ChatParse.chat(call("DELETE", "api", "chats", id).obj("chat"))
     open suspend fun restore(id: String): ChatSummary? = ChatParse.chat(call("POST", "api", "chats", id, "restore").obj("chat"))
 
-    open suspend fun search(q: String, limit: Int = 30, before: String? = null): SearchPage = call("GET", "api", "chats", "search", query = mapOf("q" to q, "limit" to limit.toString(), "before" to before)).let { o ->
+    open suspend fun search(q: String, limit: Int = 30, before: String? = null): SearchPage = call("GET", "api", "chats", "search", query = mapOf("profile" to profile(), "q" to q, "limit" to limit.toString(), "before" to before)).let { o ->
         SearchPage(o.arr("results")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::hit) }.orEmpty(), o.str("nextBefore"))
     }
 
-    open suspend fun approvalsLog(limit: Int = 50, before: String? = null): Pair<List<ApprovalEntry>, String?> = call("GET", "api", "approvals", "log", query = mapOf("limit" to limit.toString(), "before" to before)).let { o ->
+    open suspend fun approvalsLog(limit: Int = 50, before: String? = null): Pair<List<ApprovalEntry>, String?> = call("GET", "api", "approvals", "log", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before)).let { o ->
         (o.arr("entries")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::approval) }.orEmpty()) to o.str("nextBefore")
     }
 }
