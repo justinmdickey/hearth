@@ -57,7 +57,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.DashPathEffect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -509,8 +508,12 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 fun y(v: Double) = padY + h - (h * ((v - lo) / (hi - lo))).toFloat()
                 drawLine(c.hairline, Offset(padX, y(0.0)), Offset(padX + w, y(0.0)), 1.dp.toPx())
                 b.ref?.let { rf ->
-                    val yr = y(rf.value)
-                    drawLine(c.textMuted, Offset(padX, yr), Offset(padX + w, yr), 1.dp.toPx(), pathEffect = DashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
+                    val yr = y(rf.value)   // a dashed reference line, drawn by hand so no extra dependency is needed
+                    var dx = padX
+                    while (dx < padX + w) {
+                        drawLine(c.textMuted, Offset(dx, yr), Offset(minOf(dx + 6.dp.toPx(), padX + w), yr), 1.dp.toPx())
+                        dx += 11.dp.toPx()
+                    }
                 }
                 b.series.forEachIndexed { si, s ->
                     val col = colors[si % colors.size]
