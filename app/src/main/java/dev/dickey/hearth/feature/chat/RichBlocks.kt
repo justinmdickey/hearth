@@ -451,7 +451,8 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
             b.series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); Text(s.name, style = HearthType.caption, color = c.textSecondary) } }
         }
         if (b.kind == ChartKind.Bar) {
-            val top = b.series.maxOf { s -> s.values.maxOf { abs(it) } }.takeIf { it > 0 } ?: 1.0
+            val raw = maxOf(b.series.maxOf { s -> s.values.maxOf { abs(it) } }, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
+            val top = if (raw > 0) raw else 1.0
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val tm = androidx.compose.ui.text.rememberTextMeasurer()
                 val density = androidx.compose.ui.platform.LocalDensity.current
@@ -491,7 +492,7 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 }
             }
         } else {
-            val all = b.series.flatMap { it.values }
+            val all = b.series.flatMap { it.values } + listOfNotNull(b.ref?.value)
             val lo = minOf(0.0, all.min()); val hi = all.max().let { if (it == lo) lo + 1 else it }
             Canvas(
                 Modifier.fillMaxWidth().height(160.dp).pointerInput(b) {
@@ -506,6 +507,14 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 fun x(i: Int) = padX + if (b.labels.size <= 1) w / 2 else w * i / (b.labels.size - 1)
                 fun y(v: Double) = padY + h - (h * ((v - lo) / (hi - lo))).toFloat()
                 drawLine(c.hairline, Offset(padX, y(0.0)), Offset(padX + w, y(0.0)), 1.dp.toPx())
+                b.ref?.let { rf ->
+                    val yr = y(rf.value)   // a dashed reference line, drawn by hand so no extra dependency is needed
+                    var dx = padX
+                    while (dx < padX + w) {
+                        drawLine(c.textMuted, Offset(dx, yr), Offset(minOf(dx + 6.dp.toPx(), padX + w), yr), 1.dp.toPx())
+                        dx += 11.dp.toPx()
+                    }
+                }
                 b.series.forEachIndexed { si, s ->
                     val col = colors[si % colors.size]
                     val path = Path()
@@ -519,6 +528,10 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 Text(b.labels.first(), style = HearthType.caption, color = c.textMuted); if (b.labels.size > 1) Text(b.labels.last(), style = HearthType.caption, color = c.textMuted)
             }
             if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
+        }
+        b.ref?.let { rf ->
+            // One quiet line under the chart names the reference: "— limit 32 GB" (or "— Reference 32 GB" without a label).
+            Text("— " + (if (rf.label.isEmpty()) "Reference" else rf.label) + " " + chartValue(rf.value, b.unit), style = HearthType.caption, color = c.textMuted)
         }
     }
 }

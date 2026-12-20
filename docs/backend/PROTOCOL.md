@@ -473,6 +473,7 @@ All use the same bearer token as `/ws`.
 - `GET /api/files/<path>` returns a file the assistant made. In replies, links and images that start with `files/` are resolved against `/api/files/`.
 - New fenced blocks in assistant text: ```` ```chart bar|line ````, ```` ```card ````, ```` ```calc ````, ```` ```artifact <Title> ````, plus the existing mermaid, math, callout, table and checklist forms. A block that does not parse is shown as code.
 - Chart units: an optional first line `unit: GB` inside the fence (before the table) adds the unit to every value ("16 GB"; "%" sticks to the number). Example: ```` ```chart bar ```` / `unit: GB` / `| Model | Size |` / `|---|---|` / `| Qwen3.8 27B | 16 |`. Long labels (over 45% of the width) go on their own line above the bar.
+- Chart reference line: an optional head line `ref: 32 limit` (before or after `unit:`, at most one of each) marks the value a chart is measured against. A line chart draws it dashed at its height and scales to include it; a bar chart scales to include it; both show a quiet caption under the chart ("— limit 32 GB", or "— Reference 32 GB" without a label). The `ui` block's chart node takes `"ref": 32` or `"ref": {"value": 32, "label": "limit"}`; anything else makes the block malformed.
 
 ## 11. Example sequences
 
