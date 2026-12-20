@@ -122,7 +122,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(route) { focusManager.clearFocus(); keyboard?.hide() }
-    LaunchedEffect(drawer.targetValue, drawer.currentValue) { if (drawer.targetValue == androidx.compose.material3.DrawerValue.Open || drawer.currentValue == androidx.compose.material3.DrawerValue.Open) { focusManager.clearFocus(); keyboard?.hide() } }
+    DrawerKeyboardGuard(drawer)
     val profileState by container.profiles.state.collectAsState()
     val profileAccents by container.profiles.accents.collectAsState()
     LaunchedEffect(link) { if (link == dev.dickey.hearth.net.LinkState.Connected) container.profiles.refresh() }
@@ -201,4 +201,18 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             onDismiss = { longChat = null })
     }
     renaming?.let { c -> dev.dickey.hearth.ui.components.EditDialog("Rename", c.title, onSave = { t -> renaming = null; scope.launch { container.chatIndex.rename(c.id, t) } }, onDismiss = { renaming = null }) }
+}
+
+/** The keyboard never rides along with the drawer: focus is dropped and the IME hidden on the first pixel of a swipe, when it is told to open, and once it is open. */
+@Composable
+fun DrawerKeyboardGuard(drawer: androidx.compose.material3.DrawerState) {
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(drawer) {
+        var last: Float? = null
+        androidx.compose.runtime.snapshotFlow { drawer.currentOffset }.collect { o -> if (last != null && o != last) { focusManager.clearFocus(); keyboard?.hide() }; last = o }
+    }
+    LaunchedEffect(drawer.targetValue, drawer.currentValue) {
+        if (drawer.targetValue == androidx.compose.material3.DrawerValue.Open || drawer.currentValue == androidx.compose.material3.DrawerValue.Open) { focusManager.clearFocus(); keyboard?.hide() }
+    }
 }

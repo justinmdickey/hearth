@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.shell
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,9 +83,19 @@ fun DrawerPanel(
         if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { profiles = true } }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
+            // 1.13.2: no text field exists until the row is tapped, so nothing in the drawer can take focus (and raise the keyboard) when it opens.
+            var searching by remember { mutableStateOf(initialQuery.isNotEmpty()) }
             Box(Modifier.weight(1f).heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) Text("Search", style = HearthType.rowTitle, color = c.textMuted)
-                BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search chats" })
+                if (!searching) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Search chats") { searching = true }.semantics { contentDescription = "Search chats" }, contentAlignment = Alignment.CenterStart) {
+                        Text("Search", style = HearthType.rowTitle, color = c.textMuted)
+                    }
+                } else {
+                    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LaunchedEffect(Unit) { if (initialQuery.isEmpty()) runCatching { focus.requestFocus() } }
+                    if (query.isEmpty()) Text("Search", style = HearthType.rowTitle, color = c.textMuted)
+                    BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search chats" })
+                }
             }
         }
         if (query.isBlank()) {
