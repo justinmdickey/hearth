@@ -124,7 +124,7 @@ class Screens17Test {
     @Test fun actionsFileNoMessage() = shot("actions-file-no-message", sheet(false, false, false, fileList(LibState(files, loaded = true))))
     @Test fun actionsOffline() = shot("actions-offline", sheet(false, true, true, artifactList(LibState(artifacts, loaded = true, offline = true))))
 
-    @Test fun brainWithoutChanges() = shot("brain", tab("brain") { BrainContent(12, 4, 3, 1, {}) })
+    @Test fun brainWithoutChanges() = shot("brain", tab("brain") { BrainContent(12, 4, 3, {}, {}) })
 
     private fun viewer(title: String, body: @Composable () -> Unit): @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {

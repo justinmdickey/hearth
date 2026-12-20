@@ -34,6 +34,8 @@ data class Profile(
     val engine: String = "durable", val model: ModelRef? = null, val thinking: String? = null, val autocompactPercent: Int? = null,
     val permissions: Permissions = Permissions(), val knowledgeDirs: List<String> = emptyList(), val notifications: ProfileNotifications = ProfileNotifications(),
     val topicCount: Int = 0, val activeTopic: String? = null,
+    /** 1.13: per capability (shell, files, devices, weather, web) off, ask or allow. Empty on a server older than 1.13. */
+    val levels: Map<String, String> = emptyMap(),
 ) {
     /** The percent the server compacts at; 80 when the profile leaves it to the default. */
     val autocompact get() = autocompactPercent ?: DEFAULT_AUTOCOMPACT
@@ -53,6 +55,7 @@ data class Profile(
                 o.arr("knowledgeDirs")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
                 ProfileNotifications(n?.bool("enabled") != false, q?.let { Quiet(it.str("from").orEmpty(), it.str("to").orEmpty()) }),
                 o.long("topicCount")?.toInt() ?: 0, o.str("activeTopic"),
+                o.obj("permissionLevels")?.let { l -> l.keys.mapNotNull { k -> l.str(k)?.let { k to it } }.toMap() }.orEmpty(),
             )
         }
     }
@@ -62,7 +65,9 @@ data class ProfileList(val profiles: List<Profile>, val active: String?, val act
 data class Topic(val sessionId: String, val startedAt: String?, val title: String?, val gone: Boolean = false, val entries: List<JsonObject> = emptyList())
 data class TimelinePage(val topics: List<Topic>, val nextBefore: String?)
 data class EngineInfo(val id: String, val name: String, val available: Boolean, val reason: String?)
-data class ModelInfo(val id: String, val name: String, val provider: String, val contextWindow: Long?, val images: Boolean = false, val costIn: Double? = null, val costOut: Double? = null) {
+data class ModelInfo(val id: String, val name: String, val provider: String, val contextWindow: Long?, val images: Boolean = false, val costIn: Double? = null, val costOut: Double? = null,
+    /** The thinking levels this model supports, in order (1.13). Empty = the server did not say. */
+    val thinkingLevels: List<String> = emptyList(), val reasoning: Boolean = false) {
     val ref get() = ModelRef(provider, id)
     /** Free when both prices are zero; unknown when neither is given. */
     val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0

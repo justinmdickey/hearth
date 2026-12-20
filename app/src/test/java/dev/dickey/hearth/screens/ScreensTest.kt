@@ -174,10 +174,9 @@ class ScreensTest {
 
     private val changes = listOf(Change("c3", "2026-12-18T11:50:00Z", "Agent", "Add memory/allergic-to-penicillin"), Change("c2", "2026-12-18T10:20:00Z", "App", "Update skills/weekly-review"), Change("c1", "2026-12-17T09:00:00Z", "Agent", "Add memory/bin-day"))
     @Test fun tabChat() = tabShot("tab-chat", "chat") { ChatContent(null, chatState(false), 14_000L, ComposerState(dictationAvailable = true), ChatActions()) }
-    @Test fun tabBrain() = tabShot("tab-brain", "brain") { BrainContent(15, 2, 1, 3, {}) }
+    @Test fun tabBrain() = tabShot("tab-brain", "brain") { BrainContent(15, 2, 1, {}, {}) }
     @Test fun tabSettings() = tabShot("tab-settings", "settings") { SettingsContent(settingsUi(), SettingsActions()) }
-    private fun settingsUi() = SettingsUi(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), NotifyPrefs(), Appearance(ThemeChoice.Dark, AccentChoice.Gold),
-        access = mapOf(Access.Web to true, Access.Shell to true, Access.HomeAssistant to false, Access.HomelabRead to false, Access.HomelabAdmin to false), haValue = "Connected")
+    private fun settingsUi() = SettingsUi(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), NotifyPrefs(), Appearance(ThemeChoice.Dark, AccentChoice.Gold))
 
     @Test fun memory() = shot("memory") {
         MemoryContent(listOf(

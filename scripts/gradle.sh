@@ -16,6 +16,6 @@ if [ -f "$SIGN_DIR/hearth-release.jks" ] && [ -f "$SIGN_DIR/signing.env" ]; then
 fi
 # HEARTH_JAVA_HOME=/home/builder/jdk17 runs the build on that JDK (CI uses 17; JDK 21 hides Java 21-only calls such as List.removeLast).
 JAVA=(); [ -n "${HEARTH_JAVA_HOME:-}" ] && JAVA=(-e "JAVA_HOME=$HEARTH_JAVA_HOME")
-exec flock "${HEARTH_BUILD_LOCK:-/tmp/android-build.lock}" docker run --rm --name hearth-gradle --memory=8g --cpus=6 --user "$(id -u):$(id -g)" "${SIGN[@]}" "${JAVA[@]}" \
+exec flock "${HEARTH_BUILD_LOCK:-/tmp/android-build.lock}" docker run --rm --name hearth-gradle --memory="${HEARTH_GRADLE_MEM:-8g}" --cpus=6 --user "$(id -u):$(id -g)" "${SIGN[@]}" "${JAVA[@]}" \
   -e HOME=/home/builder -v "$VOLUME":/home/builder -v "$REPO":/work -w /work "$IMAGE" \
   ./gradlew --max-workers=4 -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m' --stacktrace "$@"

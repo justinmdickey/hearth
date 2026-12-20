@@ -1,0 +1,169 @@
+package dev.dickey.hearth.data
+
+import dev.dickey.hearth.model.ModelRef
+import dev.dickey.hearth.net.ChatParse
+import dev.dickey.hearth.net.ChatsApi
+import dev.dickey.hearth.net.ChatsException
+import dev.dickey.hearth.net.CreatedChat
+import dev.dickey.hearth.net.Frame
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** What kind of chat a row is: a normal one, one an automation writes into (clock mark), or a Live one (wave mark). */
+enum class ChatKind { Chat, Auto, Live }
+
+/** One row of the drawer's chat list. [lastAt] is the time of the last message (epoch ms). */
+data class ChatSummary(
+    val id: String, val title: String, val kind: ChatKind = ChatKind.Chat, val profileId: String? = null,
+    val pinned: Boolean = false, val unread: Boolean = false, val lastAt: Long = 0L, val automationId: String? = null, val running: Boolean = false,
+    val preview: String = "", val model: ModelRef? = null, val deletedAt: Long? = null, val messageCount: Int = 0, val titleSource: String = "",
+)
+
+data class ChatPage(val chats: List<ChatSummary>, val next: String?, val unread: Int)
+
+/** A message that matched a search: the chat, a short piece of text around the match ([ranges] inside [snippet]), and where it sits. */
+data class SearchHit(
+    val chatId: String, val chatTitle: String, val kind: ChatKind, val snippet: String, val at: Long, val messageId: String? = null,
+    val ranges: List<IntRange> = emptyList(), val titleMatch: Boolean = false,
+)
+data class SearchPage(val hits: List<SearchHit>, val next: String?)
+
+/** One line of the approvals log. [result]: allow, deny, timeout, cancelled or pending. */
+data class ApprovalEntry(val id: String, val chatId: String, val chatTitle: String, val messageId: String?, val what: String, val where: String, val result: String, val askedAt: Long, val decidedAt: Long?)
+
+/** The list of separate chats (hearth-113-contract.md). The app talks to this interface; [ServerChatIndex] is the real one, tests use a fake. */
+interface ChatIndex {
+    val chats: StateFlow<List<ChatSummary>>
+    val unreadCount: StateFlow<Int>
+    /** The server could not be asked (offline, or older than 1.13): one line, else null. */
+    val problem: StateFlow<String?>
+    suspend fun refresh(): Boolean
+    /** Create a chat. With [text] it is the first message and the server sends it; without, a draft (photos go over the socket). */
+    suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null): CreatedChat
+    /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
+    suspend fun rename(id: String, title: String?): Boolean
+    suspend fun setPinned(id: String, pinned: Boolean)
+    /** Leaves the list at once (a tombstone); [restore] is the Undo. */
+    suspend fun delete(id: String)
+    suspend fun restore(id: String)
+    suspend fun markRead(id: String)
+    suspend fun search(query: String, limit: Int = 30): List<SearchHit>
+    suspend fun approvals(): List<ApprovalEntry>
+}
+
+/** The drawer's sections. Pure, so it is tested without a screen. */
+object ChatGroups {
+    data class Section(val label: String, val chats: List<ChatSummary>)
+
+    fun label(at: Long, today: LocalDate, zone: ZoneId): String {
+        val d = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val days = java.time.temporal.ChronoUnit.DAYS.between(d, today)
+        return when {
+            days <= 0 -> "Today"
+            days == 1L -> "Yesterday"
+            days < 7 -> "Previous 7 days"
+            else -> d.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + if (d.year != today.year) " ${d.year}" else ""
+        }
+    }
+
+    /** Pinned first, then the rest newest first under Today / Yesterday / Previous 7 days / month. */
+    fun group(chats: List<ChatSummary>, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): List<Section> {
+        val out = ArrayList<Section>()
+        val pins = chats.filter { it.pinned }.sortedByDescending { it.lastAt }
+        if (pins.isNotEmpty()) out += Section("Pinned", pins)
+        var label: String? = null; var cur = ArrayList<ChatSummary>()
+        for (c in chats.filter { !it.pinned }.sortedByDescending { it.lastAt }) {
+            val l = label(c.lastAt, today, zone)
+            if (l != label) { if (label != null) out += Section(label, cur); label = l; cur = ArrayList() }
+            cur += c
+        }
+        if (label != null) out += Section(label, cur)
+        return out
+    }
+}
+
+/** [ChatIndex] on the 1.13 REST API. The list is kept fresh by the `chats.changed` push and a refresh on every (re)connection. */
+class ServerChatIndex(
+    private val api: ChatsApi,
+    frames: Flow<Frame>,
+    connected: Flow<Int>,
+    private val scope: CoroutineScope,
+) : ChatIndex {
+    private val _chats = MutableStateFlow<List<ChatSummary>>(emptyList())
+    override val chats: StateFlow<List<ChatSummary>> = _chats.asStateFlow()
+    private val _unread = MutableStateFlow(0)
+    override val unreadCount: StateFlow<Int> = _unread.asStateFlow()
+    private val _problem = MutableStateFlow<String?>(null)
+    override val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    init {
+        connected.onEach { scope.launch { refresh() } }.launchIn(scope)
+        frames.onEach { f -> if (f.type == "chats.changed") onChanged(f.raw) }.launchIn(scope)
+    }
+
+    private fun onChanged(raw: kotlinx.serialization.json.JsonObject) {
+        val change = raw.str("change"); val id = raw.str("chatId")
+        val chat = ChatParse.chat(raw.obj("chat"))
+        when {
+            change == "purged" && id != null -> _chats.update { l -> l.filter { it.id != id } }
+            chat == null -> scope.launch { refresh() }
+            chat.deletedAt != null || change == "deleted" -> _chats.update { l -> l.filter { it.id != chat.id } }
+            else -> upsert(chat)
+        }
+        recount()
+    }
+
+    private fun upsert(c: ChatSummary) = _chats.update { l -> (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    private fun recount() { _unread.value = _chats.value.count { it.unread } }
+
+    override suspend fun refresh(): Boolean = try {
+        val p = api.list(limit = 200)
+        _chats.value = p.chats; _unread.value = p.unread; _problem.value = null; true
+    } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
+
+    override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?): CreatedChat {
+        val r = api.create(text, profile, kind, model)
+        if (!r.draft) upsert(r.chat)
+        return r
+    }
+
+    private suspend inline fun optimistic(id: String, change: (ChatSummary) -> ChatSummary, call: () -> ChatSummary?): Boolean {
+        val before = _chats.value
+        _chats.update { l -> l.map { if (it.id == id) change(it) else it } }
+        return try { call()?.let { upsert(it) }; recount(); true } catch (e: ChatsException) { _chats.value = before; recount(); false }
+    }
+
+    override suspend fun rename(id: String, title: String?): Boolean {
+        val t = title?.trim()?.take(80)
+        if (title != null && t.isNullOrEmpty()) return false
+        return optimistic(id, { if (t != null) it.copy(title = t, titleSource = "user") else it }) { api.patch(id, title = t, titleNull = title == null) }
+    }
+    override suspend fun setPinned(id: String, pinned: Boolean) { optimistic(id, { it.copy(pinned = pinned) }) { api.patch(id, pinned = pinned) } }
+    override suspend fun markRead(id: String) { if (_chats.value.firstOrNull { it.id == id }?.unread == true) optimistic(id, { it.copy(unread = false) }) { api.patch(id, lastRead = true) } }
+
+    override suspend fun delete(id: String) {
+        val before = _chats.value
+        _chats.update { l -> l.filter { it.id != id } }; recount()
+        try { api.delete(id) } catch (e: ChatsException) { _chats.value = before; recount() }
+    }
+    override suspend fun restore(id: String) { try { api.restore(id)?.let { upsert(it); recount() } } catch (_: ChatsException) { refresh() } }
+
+    override suspend fun search(query: String, limit: Int): List<SearchHit> {
+        val q = query.trim(); if (q.length < 2) return emptyList()
+        return try { api.search(q, limit).hits } catch (_: ChatsException) { emptyList() }
+    }
+
+    override suspend fun approvals(): List<ApprovalEntry> = try { api.approvalsLog().first } catch (_: ChatsException) { emptyList() }
+}

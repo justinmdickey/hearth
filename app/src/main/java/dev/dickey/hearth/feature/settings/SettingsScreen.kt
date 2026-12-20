@@ -44,46 +44,38 @@ import kotlinx.coroutines.launch
 /** Notification switches. */
 data class NotifyPrefs(val done: Boolean = true, val approval: Boolean = true, val automation: Boolean = true, val listen: Boolean = true)
 
-/** What Settings shows. [access] is null until the server answered (or when it can't). */
+/** What Settings shows: this app on this phone. */
 data class SettingsUi(
     val server: ServerConfig?, val serverOk: Boolean?, val stt: SttConfig, val tts: TtsConfig, val notify: NotifyPrefs, val appearance: Appearance,
-    val profilesValue: String? = null,
-    val access: Map<Access, Boolean>? = null, val accessError: String? = null, val haValue: String? = null, val updateNote: String? = null,
+    val providers: String? = null, val updateNote: String? = null,
 )
 
 class SettingsActions(
-    val onServer: () -> Unit = {}, val onStt: () -> Unit = {}, val onTts: () -> Unit = {}, val onHa: () -> Unit = {},
-    val onAccess: (Access, Boolean) -> Unit = { _, _ -> }, val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
-    val onTheme: (ThemeChoice) -> Unit = {}, val onReduceMotion: (Boolean) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {}, val onUpdates: () -> Unit = {},
-    val onProfiles: () -> Unit = {}, val onServerDetails: () -> Unit = {}, val onProviders: () -> Unit = {},
+    val onServer: () -> Unit = {}, val onStt: () -> Unit = {}, val onTts: () -> Unit = {},
+    val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
+    val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {}, val onUpdates: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
 
-/** The Settings tab: what the agent may reach first, then the standard order. */
+/** Settings: Connection, Voice, Notifications, Appearance, About. What the agent may reach lives in Controls. */
 @Composable
 fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
     var themeDialog by remember { mutableStateOf(false) }
-    val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Settings")
+        AppHeader("Settings", onBack = a.onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsSection("Access") {
-                val acc = ui.access
-                if (acc != null) Access.entries.filter { it.real }.forEach { ToggleRow(it.label, acc[it] == true, { on -> a.onAccess(it, on) }, second = it.note) }
-                OpenRow("Home Assistant", ui.haValue, onClick = a.onHa)
+            SettingsSection("Connection") {
+                OpenRow("Server", when { ui.server == null -> "Not set"; ui.serverOk == true -> "Connected"; ui.serverOk == false -> "Offline"; else -> "…" }, onClick = a.onServer)
+                OpenRow("Models", ui.providers, onClick = a.onModels)
             }
-            if (ui.accessError != null) Text(ui.accessError, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            if (ui.profilesValue != null) SettingsSection("Profiles") { OpenRow("Profiles", ui.profilesValue, onClick = a.onProfiles) }
-            SettingsSection("Server") {
-                ServerRow("Agent server", ui.server?.let { ServerUrl.host(it.address) } ?: "Not set", if (ui.server == null) null else ui.serverOk, a.onServer)
-                if (ui.profilesValue != null) OpenRow("Providers", onClick = a.onProviders)
-                if (ui.profilesValue != null) OpenRow("Server details", onClick = a.onServerDetails)
+            SettingsSection("Voice") {
                 OpenRow("Speech to text", if (ui.stt.enabled) "Set" else "Not set", onClick = a.onStt)
                 OpenRow("Text to speech", if (ui.tts.enabled) "Set" else "Not set", onClick = a.onTts)
             }
             SettingsSection("Notifications") {
-                ToggleRow("Run finished", ui.notify.done, { a.onNotify(NotifyKind.Done, it) })
+                ToggleRow("Reply finished", ui.notify.done, { a.onNotify(NotifyKind.Done, it) })
                 ToggleRow("Approval needed", ui.notify.approval, { a.onNotify(NotifyKind.Approval, it) })
                 ToggleRow("Automation result", ui.notify.automation, { a.onNotify(NotifyKind.Automation, it) })
                 ToggleRow("Listen in background", ui.notify.listen, { a.onNotify(NotifyKind.Listen, it) }, second = "Keeps a quiet notification")
@@ -91,7 +83,6 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
             SettingsSection("Appearance") {
                 ChoiceRow("Theme", ui.appearance.theme.label) { themeDialog = true }
                 AccentRow(ui.appearance.accent, a.onAccent)
-                ToggleRow("Reduce motion", ui.appearance.reduceMotion, a.onReduceMotion, second = "New words appear without fading")
             }
             SettingsSection("About") {
                 InfoRow("Version", BuildConfig.VERSION_NAME)
@@ -105,7 +96,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 }
 
 @Composable
-fun SettingsScreen(container: AppContainer, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onHa: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onProfiles: () -> Unit = {}, onServerDetails: () -> Unit = {}, onProviders: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onModels: () -> Unit) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -118,19 +109,15 @@ fun SettingsScreen(container: AppContainer, onServer: () -> Unit, onStt: () -> U
     val look by s.appearance.collectAsState(Appearance())
     val link by container.client.state.collectAsState()
     val upd by container.updates.state.collectAsState()
-    val access by container.access.state.collectAsState()
-    val accessError by container.access.error.collectAsState()
-    val haStatus by container.ha.status.collectAsState()
-    LaunchedEffect(Unit) { container.access.refresh(); container.ha.refresh() }
     val ps by container.profiles.state.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) { container.profiles.loadProviders() }
     val ui = SettingsUi(
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
-        if (ps.available == true) ps.current?.name ?: "" else null, access, accessError, haStatus?.let { if (it.connected) "Connected" else if (it.error != null) "Problem" else "Not connected" }, updateSummary(upd),
+        if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, updateSummary(upd),
     )
     SettingsContent(ui, SettingsActions(
-        onServer, onStt, onTts, onHa,
-        { lv, on -> scope.launch { container.access.set(lv, on) } },
+        onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
-        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setReduceMotion(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onProfiles, onServerDetails, onProviders,
+        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onModels, onBack,
     ))
 }

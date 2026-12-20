@@ -281,3 +281,84 @@ fun FilesScreen(c: AppContainer, onBack: () -> Unit, onOpen: (FileItem) -> Unit,
         )
     }
 }
+
+// ---------------- Files (1.13): pages and files on one page ----------------
+
+private sealed interface FilesRow { val pinned: Boolean; val name: String; val time: String; val size: Long }
+private data class PageRow(val a: ArtifactItem) : FilesRow { override val pinned get() = a.pinned; override val name get() = a.title; override val time get() = a.created; override val size get() = 0L }
+private data class FileRowItem(val f: FileItem) : FilesRow { override val pinned get() = f.pinned; override val name get() = f.name; override val time get() = f.modified; override val size get() = f.size }
+
+/** The merged list: kind filter, pinned first, then the sort (Newest, Name, Size). Pure, so it is tested. */
+object FilesMerge {
+    fun merge(pages: List<ArtifactItem>, files: List<FileItem>, kind: String, sort: LibSort): List<Any> {
+        val all = ArrayList<FilesRow>()
+        if (kind != "Files") pages.forEach { all += PageRow(it) }
+        if (kind != "Pages") files.forEach { all += FileRowItem(it) }
+        val cmp: Comparator<FilesRow> = when (sort) {
+            LibSort.Name -> compareBy<FilesRow> { it.name.lowercase() }
+            LibSort.Size -> compareByDescending<FilesRow> { it.size }
+            LibSort.Newest -> compareByDescending<FilesRow> { it.time }
+        }
+        return all.sortedWith(compareByDescending<FilesRow> { it.pinned }.then(cmp)).map { when (it) { is PageRow -> it.a; is FileRowItem -> it.f; else -> it } }
+    }
+}
+
+/** Files: everything Hearth made, pages and files, with search, All / Pages / Files, and sort. */
+@Composable
+fun FilesPage(c: AppContainer, onBack: () -> Unit, onOpenPage: (ArtifactItem) -> Unit, onOpenFile: (FileItem) -> Unit, onShowInChat: (LibraryRef) -> Unit) {
+    val ast by c.library.artifacts.state.collectAsState()
+    val fst by c.library.files.state.collectAsState()
+    val aprob by c.library.artifacts.problem.collectAsState()
+    val fprob by c.library.files.problem.collectAsState()
+    val scope = rememberCoroutineScope()
+    val col = Hearth.colors
+    var kind by remember { mutableStateOf("All") }
+    var text by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(LibSort.Newest) }
+    var sortOpen by remember { mutableStateOf(false) }
+    var actingPage by remember { mutableStateOf<ArtifactItem?>(null) }
+    var actingFile by remember { mutableStateOf<FileItem?>(null) }
+    LaunchedEffect(Unit) { c.library.restoreSort(); c.library.artifacts.refresh(); c.library.files.refresh(); sort = fst.sort }
+    LaunchedEffect(text) { delay(250); c.library.artifacts.search(text); c.library.files.search(text) }
+    val rows = remember(ast.items, fst.items, kind, sort) { FilesMerge.merge(ast.items, fst.items, kind, sort) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            AppHeader("", onBack = onBack, actions = listOf(HeaderAction(HIcons.Sort, "Sort") { sortOpen = true }), titleContent = { SearchField(text) { text = it } })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("All", "Pages", "Files").forEach { k ->
+                    val on = kind == k
+                    Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(if (on) col.accentMuted else col.surface).clickable { kind = k }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(k, style = HearthType.label, color = if (on) col.accentText else col.textSecondary) }
+                }
+            }
+            ConnectionLine(if (ast.offline && fst.offline) "Offline" else null)
+            val loading = !(ast.loaded && fst.loaded)
+            when {
+                rows.isEmpty() && !loading -> StateBlock(if (text.isNotBlank()) "No matches" else "Nothing yet")
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 12.dp)) {
+                    itemsIndexed(rows, key = { _, r -> if (r is ArtifactItem) "a:" + r.id else "f:" + (r as FileItem).path }) { i, r ->
+                        when (r) {
+                            is ArtifactItem -> ArtifactRow(r, i, rows.size, { onOpenPage(r) }, { actingPage = r })
+                            is FileItem -> FileRow(r, i, rows.size, c.thumbs::get, { onOpenFile(r) }, { actingFile = r })
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 48.dp)) {
+            DropdownMenu(sortOpen, { sortOpen = false }, containerColor = col.raised, shape = RoundedCornerShape(12.dp)) {
+                LibSort.entries.forEach { s ->
+                    DropdownMenuItem(text = { Text(s.label, style = HearthType.rowTitle, color = if (s == sort) col.accentText else col.text) },
+                        onClick = { sortOpen = false; sort = s; scope.launch { c.library.artifacts.sort(if (s == LibSort.Size) LibSort.Newest else s); c.library.files.sort(s) } }, modifier = Modifier.widthIn(min = 160.dp).heightIn(min = 48.dp))
+                }
+            }
+        }
+        Column(Modifier.align(Alignment.BottomCenter)) {
+            (aprob ?: fprob)?.let { Text(it, style = HearthType.body, color = col.error, modifier = Modifier.fillMaxWidth().background(col.raised).clickable { c.library.artifacts.clearProblem(); c.library.files.clearProblem() }.padding(16.dp)) }
+            (ast.pendingTitle ?: fst.pendingTitle)?.let { t -> UndoLine(t) { if (ast.pendingTitle != null) c.library.artifacts.undo() else c.library.files.undo() } }
+        }
+    }
+    actingPage?.let { a -> ActionsSheet(LibraryRef.Artifact(a), ast.offline, c, { actingPage = null }, current = c.sessions.current.value,
+        onPin = { scope.launch { c.library.artifacts.pin(a, !a.pinned) } }, onRename = { n -> scope.launch { c.library.artifacts.rename(a, n) } }, onDelete = { c.library.artifacts.delete(a) }, onShowInChat = onShowInChat) }
+    actingFile?.let { f -> ActionsSheet(LibraryRef.File(f), fst.offline, c, { actingFile = null }, current = c.sessions.current.value,
+        onPin = { scope.launch { c.library.files.pin(f, !f.pinned) } }, onRename = { n -> scope.launch { c.library.files.rename(f, n) } }, onDelete = { c.library.files.delete(f) }, onShowInChat = onShowInChat) }
+}

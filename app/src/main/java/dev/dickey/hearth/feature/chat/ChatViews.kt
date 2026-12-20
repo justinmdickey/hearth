@@ -62,6 +62,7 @@ import dev.dickey.hearth.model.ImageData
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.IconTap
 import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
@@ -91,7 +92,7 @@ fun ImageThumb(img: ImageData, modifier: Modifier = Modifier, radius: Int = 8) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun UserBubble(item: UserItem) {
+fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -111,6 +112,10 @@ fun UserBubble(item: UserItem) {
             }
         }
         if (item.queued) Text("Queued", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp, end = 4.dp))
+        if (item.failed) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Not sent", style = HearthType.caption, color = c.error)
+            if (onResend != null) TextAction("Retry", onResend)
+        }
     }
 }
 
@@ -279,7 +284,7 @@ private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit) {
+fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = false, canRetry: Boolean = true, speaking: Boolean = false, onSpeak: () -> Unit = {}) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -291,8 +296,15 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit) {
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
-                DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onRetry() })
+                DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
+                DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
+        }
+        // Under the last reply only: Copy, Retry, Read aloud.
+        if (last && !item.streaming && item.text.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            IconTap(HIcons.Copy, "Copy", c.textSecondary, { clip.setText(AnnotatedString(item.text)) })
+            IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
+            IconTap(HIcons.Speak, "Read aloud", if (speaking) c.accentText else c.textSecondary, onSpeak)
         }
         if (item.error != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(item.error, style = HearthType.body, color = c.error)

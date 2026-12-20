@@ -90,7 +90,7 @@ fun ActionsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.surface) {
         if (line != null) Text(line!!, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
         ActionRows(
-            ref.pinned, offline, canShow = ref.message != null && ref.session != null && ref.session == current,
+            ref.pinned, offline, canShow = ref.message != null && ref.session != null,
             onPin = { onPin(); onDismiss() }, onRename = { renaming = true },
             onShare = { scope.launch { val err = LibraryShare.share(ctx, container, ref); if (err == null) onDismiss() else line = err } },
             onShow = { onShowInChat(ref); onDismiss() }, onDelete = { onDelete(); onDismiss() },

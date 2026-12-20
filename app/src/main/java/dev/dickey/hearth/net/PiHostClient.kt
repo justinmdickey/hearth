@@ -90,6 +90,9 @@ class PiHostClient(
         job = scope.launch { loop(config, gen) }
     }
 
+    /** Try again now: drop the link and connect with the same settings (the offline bar's button). */
+    fun reconnectNow() { val c = config ?: return; disconnect(); connect(c) }
+
     fun disconnect() {
         generation++
         job?.cancel(); job = null

@@ -73,10 +73,17 @@ class AppContainer(val app: Application) {
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
     val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
-    val sessions = SessionsRepository(client, settings, scope) { brainApi.setTarget(it) }
+    val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
+    /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
+    val chatsApi = dev.dickey.hearth.net.ChatsApi(http) { settings.serverNow() }
+    val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    /** The first message of a new chat, waiting for its session to open. */
+    val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
+    /** A line at the bottom of the screen, with an optional Undo. */
+    val snacks = kotlinx.coroutines.flow.MutableSharedFlow<dev.dickey.hearth.feature.shell.Snack>(extraBufferCapacity = 8)
 
     val memory = ServerMemoryRepository(ServerBrainRepository(brainApi, BrainCodecs.memory))
     val skills = ServerSkillsRepository(ServerBrainRepository(brainApi, BrainCodecs.skills))
@@ -125,6 +132,8 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        // 1.13: automations post into their own chats; a post target left by an older app must go, once.
+        client.connected.onEach { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } }.launchIn(scope)
         // The widgets show the current profile's name and accent (stored on the phone).
         combine(profiles.state, profiles.accents, settings.appearance) { st, acc, look -> st.current?.takeIf { st.available == true }?.name to profiles.accentFor(st, acc, look.accent).value }
             .onEach { (name, accent) -> widgetBridge.profile(name, accent) }.launchIn(scope)

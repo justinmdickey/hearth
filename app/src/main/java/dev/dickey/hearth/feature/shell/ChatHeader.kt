@@ -1,0 +1,153 @@
+package dev.dickey.hearth.feature.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.data.ChatKind
+import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.RunDot
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthType
+
+/** What the chat header shows. A new chat (nothing sent yet) has no [id]; its New chat button is greyed. */
+data class ChatHeaderUi(
+    val id: String? = null, val title: String = "New chat", val kind: ChatKind = ChatKind.Chat,
+    /** Some other chat has a reply you have not seen: the dot on the ☰. */
+    val unreadElsewhere: Boolean = false, val running: Boolean = false,
+    val onMenu: () -> Unit = {}, val onTitle: () -> Unit = {}, val onNewChat: () -> Unit = {},
+)
+
+/** ☰ (with the unread dot), the title (tap: Pin / Rename / Delete), New chat. */
+@Composable
+fun ChatHeader(h: ChatHeaderUi) {
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box { IconTap(HIcons.Menu, "Menu", c.text, h.onMenu); if (h.unreadElsewhere) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(9.dp).clip(CircleShape).background(c.accent)) }
+        Row(
+            Modifier.weight(1f).heightIn(min = 48.dp).then(if (h.id != null) Modifier.clickable(role = Role.Button, onClickLabel = "Chat actions", onClick = h.onTitle) else Modifier),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            if (h.kind == ChatKind.Auto) HIcon(HIcons.Clock, "Automation", c.textMuted, size = 16.dp)
+            if (h.kind == ChatKind.Live) HIcon(HIcons.Wave, "Live", c.textMuted, size = 16.dp)
+            Text(h.title, style = HearthType.title, color = if (h.id == null) c.textSecondary else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (h.running) RunDot()
+        }
+        Box(Modifier.alpha(if (h.id == null) 0.4f else 1f)) { IconTap(HIcons.NewChat, "New chat", c.text, { if (h.id != null) h.onNewChat() }) }
+    }
+}
+
+/** A bottom sheet in the app's look. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { content() }
+}
+
+@Composable
+fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructive: Boolean = false, enabled: Boolean = true, small: String? = null, selected: Boolean = false) {
+    val c = Hearth.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (icon != null) HIcon(icon, null, if (destructive) c.error else c.textSecondary, size = 22.dp)
+        Text(label, style = HearthType.rowTitle, color = if (destructive) c.error else if (selected) c.accentText else c.text, modifier = Modifier.weight(1f))
+        if (small != null) Text(small, style = HearthType.caption, color = c.textMuted)
+        if (selected) HIcon(HIcons.Check, null, c.accentText, size = 20.dp)
+    }
+}
+
+/** Pin / Rename / Delete for one chat, with its profile and model underneath its name. */
+@Composable
+fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    val c = Hearth.colors
+    HSheet(onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            Text(chat.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+            if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
+            SheetItem(HIcons.Pin, if (chat.pinned) "Unpin" else "Pin", onPin)
+            SheetItem(HIcons.Edit, "Rename…", onRename)
+            SheetItem(HIcons.Trash, "Delete", onDelete, destructive = true)
+        }
+    }
+}
+
+/** The empty new chat: the Hearth mark, one chip per profile, and four things to ask. */
+@Composable
+fun NewChatEmpty(profiles: List<Pair<String, String>>, selected: String?, onProfile: (String) -> Unit, suggestions: List<String>, onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
+    val c = Hearth.colors
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.size(56.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.sectionTitle, color = c.accentText) }
+        if (profiles.size > 1) androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            profiles.forEach { (id, name) ->
+                val on = id == selected
+                Box(Modifier.heightIn(min = 36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(if (on) c.accentMuted else c.surface).clickable(role = Role.RadioButton) { onProfile(id) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Text(name, style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+                }
+            }
+        }
+        Column(Modifier.padding(top = 28.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            suggestions.forEach { s ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).background(c.surface).clickable { onSuggestion(s) }.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(s, style = HearthType.rowTitle, color = c.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+/** Under the header while the phone cannot reach the server: what is wrong, and Try again. */
+@Composable
+fun OfflineBar(text: String?, onRetry: () -> Unit) {
+    if (text == null) return
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().background(c.surface).heightIn(min = 40.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(c.warning))
+        Text(text, style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
+        if (text == "Offline") Box(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = "Try again", onClick = onRetry).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { Text("Try again", style = HearthType.label, color = c.accentText) }
+    }
+}
+
+/** One line at the bottom of the screen; [undo] shows an Undo button. */
+data class Snack(val text: String, val undo: (() -> Unit)? = null, val label: String = "Undo")
+
+/** The line at the bottom of the screen: a short note, with Undo when there is something to undo. Gone after five seconds. */
+@Composable
+fun SnackLayer(snacks: kotlinx.coroutines.flow.Flow<Snack>, modifier: Modifier = Modifier) {
+    val c = Hearth.colors
+    var cur by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Snack?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(snacks) { snacks.collect { s -> cur = s; kotlinx.coroutines.delay(if (s.undo != null) 5000 else 2200); if (cur == s) cur = null } }
+    val s = cur ?: return
+    Row(modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.raised).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(s.text, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (s.undo != null) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { s.undo.invoke(); cur = null }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(s.label, style = HearthType.label, color = c.accentText) }
+    }
+}

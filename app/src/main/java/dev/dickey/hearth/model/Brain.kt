@@ -23,6 +23,8 @@ data class Automation(
     val tell: Tell = Tell.Always,
     val enabled: Boolean = false,
     val failed: Boolean = false,
+    /** The automation's own chat; null until its first run. */
+    val chatId: String? = null,
 ) : BrainItem
 
 /** A plain markdown note: the server's Knowledge. */

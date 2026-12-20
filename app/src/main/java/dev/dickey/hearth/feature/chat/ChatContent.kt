@@ -58,6 +58,8 @@ import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.HeaderAction
 import dev.dickey.hearth.ui.components.IconTap
 import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.feature.shell.ChatHeader
+import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.ui.theme.HearthType
 
 /** The words being dictated, drawn in the field: what was typed before the cursor, the spoken words, what was typed after it. */
@@ -110,6 +112,14 @@ class ChatActions(
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
     /** The model's short name for the bar and the context sheet (null = unknown) and what a tap on it does. */
     val modelName: String? = null, val onModel: () -> Unit = {},
+    /** 1.13: the header (menu, title, New chat) and the Try again on the offline bar. */
+    val header: dev.dickey.hearth.feature.shell.ChatHeaderUi = dev.dickey.hearth.feature.shell.ChatHeaderUi(),
+    val onReconnect: () -> Unit = {},
+    val onResendOutbox: (Int) -> Unit = {},
+    /** Drawn in place of the list while there is nothing yet (the new chat: profile chips and suggestions). */
+    val empty: (@Composable () -> Unit)? = null,
+    /** Read aloud: the message key that is being spoken (or null) and what a tap does. */
+    val speaking: String? = null, val onSpeak: (key: String, text: String) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -139,19 +149,18 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    val rows = remember(chat.transcript, chat.history, chat.historyTitles, chat.moreEarlier, chat.awayKey, expanded, chat.approvals, chat.freshAt, chat.liveMarks, composer.outbox) { ChatLogic.rows(chat.transcript, chat.awayKey, expanded, chat.history, chat.approvals, chat.freshAt, chat.liveMarks, chat.historyTitles, chat.moreEarlier != null) + composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) } }
+    // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox) {
+        ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+            composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
+    }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
     val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
-    val freshIndex = rows.indexOfLast { it is Row.Fresh && it.key == "fresh" }
+    val freshIndex = -1
     Column(Modifier.fillMaxSize()) {
-        var profileSheet by remember { mutableStateOf(false) }
-        val pr = a.profile
-        if (pr == null) AppHeader("Hearth", live = chat.transcript.running)
-        else {
-            AppHeader("Hearth", titleContent = { dev.dickey.hearth.feature.profiles.ProfileTitle(pr, chat.transcript.running) { profileSheet = true } })
-            if (profileSheet) dev.dickey.hearth.feature.profiles.ProfileSheet(pr) { profileSheet = false }
-        }
+        ChatHeader(a.header.copy(running = chat.transcript.running))
+        OfflineBar(connection, a.onReconnect)
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
         val tail = rows.lastOrNull().let { r -> (r as? Row.Message)?.item.let { (it as? AssistantItem)?.text?.length ?: 0 } }
@@ -195,6 +204,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (rows.isEmpty() && a.empty != null) a.empty.invoke()
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
@@ -206,10 +216,10 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Folded -> FoldedRow(ChatLogic.foldedLabel(r.steps.size)) { expanded = expanded + r.key }
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
-                    is Row.Queued -> UserBubble(UserItem("q", r.text, queued = true))
+                    is Row.Queued -> if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
-                        is AssistantItem -> AssistantBlock(it, a.onRetry)
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) })
                         is StepItem -> StepRowView(it, now)
                         is CompactItem -> CompactMarker(it)
                     }
@@ -225,7 +235,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         val running = chat.transcript.running
         var runStart by remember { mutableLongStateOf(now) }
         LaunchedEffect(running) { if (running) runStart = now }
-        val line = ChatLogic.composerLine(connection, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
+        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
         Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null)
     }
 }
@@ -303,10 +313,11 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 ComposerButton(HIcons.Wave, "Live", if (offline || s.micDenied) c.textMuted else c.text, a.onVoiceMode)
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     val on = hasContent
+                    val stopMode = running && !hasContent
                     Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(if (on) c.accent else c.track).clickable(enabled = on, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Send", onClick = a.onSend),
+                        Modifier.size(36.dp).clip(CircleShape).background(if (on || stopMode) c.accent else c.track).clickable(enabled = on || stopMode, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (stopMode) "Stop" else "Send", onClick = if (stopMode) a.onStop else a.onSend),
                         contentAlignment = Alignment.Center,
-                    ) { HIcon(HIcons.Send, "Send", if (on) c.onAccent else c.textMuted, size = 20.dp) }
+                    ) { if (stopMode) HIcon(HIcons.Stop, "Stop", c.onAccent, size = 20.dp) else HIcon(HIcons.Send, "Send", if (on) c.onAccent else c.textMuted, size = 20.dp) }
                 }
             }
         }
@@ -447,3 +458,6 @@ private fun DictatedText(d: DictView, a: ChatActions) {
     }
 }
 
+
+/** The first message of a new chat, waiting for its session. */
+data class PendingFirst(val text: String, val images: List<ImageData> = emptyList())

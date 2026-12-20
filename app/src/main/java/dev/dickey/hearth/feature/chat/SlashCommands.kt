@@ -1,8 +1,8 @@
 package dev.dickey.hearth.feature.chat
 
 enum class SlashCommand(val names: List<String>, val hint: String) {
-    New(listOf("/new", "/clear"), "Start a fresh conversation"),
-    Compact(listOf("/compact"), "Shrink the conversation");
+    New(listOf("/new"), "Start a new chat"),
+    Compact(listOf("/compact"), "Shrink this chat");
 
     val primary get() = names.first()
 }

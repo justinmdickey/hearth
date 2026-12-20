@@ -56,6 +56,7 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val fileSort = stringPreferencesKey("file_sort")
         val profileAccents = stringPreferencesKey("profile_accents")
         val recentModels = stringPreferencesKey("recent_models")
+        val targetCleared = booleanPreferencesKey("brain_target_cleared")
     }
 
     val server: Flow<ServerConfig?> = store.data.map { p ->
@@ -88,6 +89,9 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val cur = p[K.profileAccents].orEmpty().split(",").filter { it.isNotBlank() && !it.startsWith("$profile=") }
         p[K.profileAccents] = (if (a == null) cur else cur + "$profile=${a.name}").joinToString(",")
     }
+    /** 1.13: automations post into their own chats; a post target left by an older app must go, once. */
+    suspend fun targetCleared(): Boolean = store.data.first()[K.targetCleared] == true
+    suspend fun setTargetCleared() = store.edit { it[K.targetCleared] = true }
     suspend fun serverNow(): ServerConfig? = server.first()
 
     suspend fun saveServer(c: ServerConfig) = store.edit { it[K.address] = c.address; it[K.token] = box.seal(c.token) }

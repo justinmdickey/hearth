@@ -71,7 +71,8 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
         val cost = o["cost"]
         val cin = (cost as? JsonObject)?.dbl("input") ?: (cost as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
         val cout = (cost as? JsonObject)?.dbl("output") ?: cin
-        return ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow"), o.arr("input")?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "image" } == true, cin, cout)
+        return ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow"), o.arr("input")?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "image" } == true, cin, cout,
+            o.arr("thinkingLevels")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty(), o.bool("reasoning") == true)
     }
 
     open suspend fun providers(): List<ProviderInfo> = call("GET", "api", "providers").arr("providers")?.mapNotNull { (it as? JsonObject)?.let(::providerOf) }.orEmpty()

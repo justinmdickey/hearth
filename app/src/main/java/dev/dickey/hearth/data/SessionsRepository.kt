@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -77,9 +78,19 @@ class SessionsRepository(
     /** The conversation on screen; it never needs a finish notification. */
     val open = MutableStateFlow<String?>(null)
     val current: StateFlow<String?> = settings.currentSession.stateIn(scope, SharingStarted.Eagerly, null)
+    /** False until the saved current chat has been read, so the screen does not flash the empty new chat. */
+    val currentLoaded: StateFlow<Boolean> = settings.currentSession.map { true }.stateIn(scope, SharingStarted.Eagerly, false)
     private val lock = Mutex()
     /** Conversations this process created: the server list may not show them yet, so they must not be replaced. */
     private val created = mutableSetOf<String>()
+
+    // ---- 1.13: separate chats. No session exists until the first message is sent. ----
+
+    /** The empty new chat: nothing is open. The first send creates the session ([createChat]). */
+    suspend fun blank() { settings.setCurrentSession(null); open.value = null }
+
+    /** Open a chat from the drawer, a search result, a widget or a notification. Nothing is archived or hidden. */
+    suspend fun openChat(id: String) = lock.withLock { settings.setCurrentSession(id); created += id; Unit }
 
     init {
         client.connected.onEach { scope.launch { refresh(); ensureCurrent() } }.launchIn(scope)
@@ -122,11 +133,9 @@ class SessionsRepository(
     }
 
     private suspend fun resolveCurrent(): String? {
-        var saved = settings.currentSession.first()
-        if (client.isConnected) topics?.let { g ->
-            val t = runCatching { g.target(saved) }.getOrNull()
-            if (t != null && t != saved) { if (saved != null) settings.hide(saved); settings.setCurrentSession(t); created += t; saved = t; _resolve.value = Resolve.Ready; return t }
-        }
+        val saved = settings.currentSession.first()
+        // 1.13: separate chats. With none open, the empty new chat stays; the server's active profile topic never takes over a chat.
+        if (saved == null) { _resolve.value = Resolve.Ready; return null }
         val listed = all.value
         // An update, a slow first list or a server-side filter can leave the remembered conversation out of the list. That is never
         // a reason to switch: ask the server about that one conversation, and only replace it when the server says it is gone.

@@ -98,7 +98,7 @@ object BrainCodecs {
 
     val automations = Codec<Automation>("automations", { o ->
         val st = o.str("lastStatus")
-        Automation(o.str("id") ?: return@Codec null, o.s("name"), o.s("whenText"), o.s("schedule"), o.s("prompt"), Tell.fromWire(o.str("tell")), o.bool("enabled") == true, st != null && st.startsWith("error"))
+        Automation(o.str("id") ?: return@Codec null, o.s("name"), o.s("whenText"), o.s("schedule"), o.s("prompt"), Tell.fromWire(o.str("tell")), o.bool("enabled") == true, st != null && st.startsWith("error"), o.str("chatId"))
     }, { a ->
         buildJsonObject {
             put("name", a.name); put("prompt", a.prompt); put("enabled", a.enabled); put("tell", a.tell.wire)

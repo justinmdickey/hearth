@@ -26,7 +26,8 @@ const conns = new Set();
 
 // ---- 1.10 providers and models ----
 const PROVIDERS = [{ id: 'llm-collective', name: 'LLM Collective', enabled: true, key: 'sk-local-a1b2', builtin: true, baseUrl: 'https://example.invalid/v1', fetchedAt: new Date(Date.now() - 12 * 60000).toISOString() }, { id: 'openrouter', name: 'OpenRouter', enabled: true, key: '', builtin: true, baseUrl: 'https://openrouter.ai/api/v1', fetchedAt: null }, { id: 'my-box', name: 'My box', enabled: true, key: '', builtin: false, baseUrl: 'http://my-box.local:8080/v1', fetchedAt: new Date(Date.now() - 3 * 3600000).toISOString() }];
-const MODELS = [
+const LEVELS = { 'qwen4-35b-a3b': ['off', 'low', 'medium', 'high'], 'small-8b': ['off'], 'anthropic/claude-sonnet-5-5': ['minimal', 'low', 'medium', 'high', 'xhigh'] };
+const MODELS0 = [
   { id: 'qwen4-35b-a3b', name: 'Qwen4-35B-A3B', provider: 'llm-collective', input: ['text', 'image'], contextWindow: 262144, cost: { input: 0, output: 0 } },
   { id: 'small-8b', name: 'Small 8B', provider: 'llm-collective', input: ['text'], contextWindow: 32768, cost: { input: 0, output: 0 } },
   { id: 'anthropic/claude-sonnet-5-5', name: 'Anthropic: Claude Sonnet 5.5', provider: 'openrouter', input: ['text', 'image'], contextWindow: 1000000, cost: { input: 3, output: 15 } },
@@ -34,6 +35,7 @@ const MODELS = [
   { id: 'meta/llama-4-70b', name: 'Llama 4 70B', provider: 'openrouter', input: ['text'], contextWindow: 131072, cost: { input: 0.35, output: 0.4 } },
   { id: 'google/gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', input: ['text', 'image'], contextWindow: 1048576, cost: { input: 0.1, output: 0.4 } },
 ];
+const MODELS = MODELS0.map(m => ({ ...m, reasoning: (LEVELS[m.id] || ['off']).length > 1, thinkingLevels: LEVELS[m.id] || ['off', 'minimal', 'low', 'medium', 'high'] }));
 let curModel = MODELS[0];
 const pv = p => ({ id: p.id, name: p.name, kind: 'openai', baseUrl: p.baseUrl, builtin: !!p.builtin, fetchedAt: p.fetchedAt, configured: !!p.key, enabled: p.enabled, modelCount: (p.key || !p.builtin) && p.enabled ? MODELS.filter(m => m.provider === p.id).length : 0, status: (p.key || !p.builtin) ? 'ok' : 'no_key', error: null, keyHint: p.key ? '…' + p.key.slice(-4) : null });
 const hidden = new Set();   // ids left out of sessions.list (they still attach): the "saved session missing from the list" case
@@ -143,10 +145,10 @@ async function onFrame(ws, m) {
       const c = m.command || {};
       if (c.type === 'prompt') {
         const list = (entries[sid] ||= []); const user = { type: 'message', id: 'u' + Date.now(), parentId: list.length ? list[list.length - 1].id : null, timestamp: now(), message: { role: 'user', content: [{ type: 'text', text: c.message }], timestamp: Date.now() } };
-        list.push(user); const s = sessions.find(x => x.id === sid); if (s && !s.firstMessage) s.firstMessage = c.message;
+        list.push(user); const s = sessions.find(x => x.id === sid); if (s && !s.firstMessage) s.firstMessage = c.message; onUserMessage(sid, c.message);
         ok(ws, id, { response: { id: c.id, type: 'response', command: 'prompt', success: true } });
         ev(ws, sid, { type: 'entry_appended', entry: user });
-        reply(ws, sid, textFor(c.message)); return;
+        reply(ws, sid, textFor(c.message)).then(() => onReplyDone(sid)); return;
       }
       if (c.type === 'get_session_stats') return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage, model: { provider: curModel.provider, modelId: curModel.id, name: curModel.name } } } });
       if (c.type === 'compact') {
@@ -167,7 +169,8 @@ const prof = (id, name, icon, template, extra = {}) => ({ id, name, icon, templa
 const profiles = [prof('personal', 'Personal', 'home', 'personal'), prof('homelab', 'Homelab', 'server', 'homelab'), prof('work', 'Work', 'briefcase', 'work', { autocompactPercent: 75, permissions: { shell: 'workspace', files: true, devices: false, weather: false, web: true } })];
 const topicsOf = { personal: [['sess-old1', 'Trip planning', '2026-12-10T10:00:00.000Z'], ['sess-old2', 'Taxes 2026', '2026-12-12T10:00:00.000Z'], ['sess-current', null, '2026-12-18T10:00:00.000Z']], homelab: [], work: [['sess-work1', 'Quarterly plan', '2026-12-15T10:00:00.000Z']] };
 let activeProfile = 'personal';
-const profView = p => ({ ...p, active: p.id === activeProfile, topicCount: topicsOf[p.id].length, activeTopic: (topicsOf[p.id].slice(-1)[0] || [])[0] || null });
+const levelsOf = p => { const o = {}; for (const cap of ['shell', 'files', 'devices', 'weather', 'web']) { const v = (p.permissions || {})[cap]; o[cap] = (cap === 'shell' ? v === 'off' : v === false) ? 'off' : ((p.permissionLevels || {})[cap] === 'ask' ? 'ask' : 'allow'); } return o; };
+const profView = p => ({ ...p, permissionLevels: levelsOf(p), ask: Object.entries(levelsOf(p)).filter(([, v]) => v === 'ask').map(([k]) => k), active: p.id === activeProfile, topicCount: topicsOf[p.id].length, activeTopic: (topicsOf[p.id].slice(-1)[0] || [])[0] || null });
 const topicObj = ([sessionId, title, startedAt]) => ({ sessionId, startedAt, title, gone: false });
 function profilesApi(req, res, u, body, json) {
   const parts = u.pathname.split('/').filter(Boolean);                                  // api profiles ...
@@ -180,7 +183,10 @@ function profilesApi(req, res, u, body, json) {
   if (parts.length === 3 && req.method === 'GET') return json(profView(p));
   if (parts.length === 3 && req.method === 'PATCH') {
     if (b.engine === 'claude-code') return json({ error: 'engine_unavailable', message: 'Claude Code is not set up on the server' }, 409);
-    for (const [k, v] of Object.entries(b)) { if (k === 'permissions' || k === 'notifications') Object.assign(p[k] ||= {}, v); else p[k] = v; }
+    for (const [k, v] of Object.entries(b)) {
+      if (k === 'permissionLevels') { p.permissionLevels = { ...levelsOf(p), ...v }; for (const [cap, lv] of Object.entries(v)) { if (lv === 'off') (p.permissions ||= {})[cap] = cap === 'shell' ? 'off' : false; else if (cap === 'shell') p.permissions.shell = p.permissions.shell === 'off' ? 'full' : p.permissions.shell; else (p.permissions ||= {})[cap] = true; } }
+      else if (k === 'permissions' || k === 'notifications') Object.assign(p[k] ||= {}, v); else p[k] = v;
+    }
     return json(profView(p));
   }
   if (parts.length === 3 && req.method === 'DELETE') { if (p.id === 'personal') return json({ error: 'conflict', message: 'Personal cannot be archived' }, 409); p.archived = true; return json({ ok: true }); }
@@ -199,6 +205,111 @@ function profilesApi(req, res, u, body, json) {
   return json({ error: 'not_found', message: 'no such route' }, 404);
 }
 
+
+// ---- 1.13 chats (hearth-113-contract.md) ----
+const chatsById = new Map();
+const DAY = 86400000;
+function chatOf(id) { return chatsById.get(id); }
+function chatView(c) {
+  const list = entries[c.id] || [];
+  const texts = list.filter(e => e.type === 'message').map(e => ({ role: e.message.role, text: (Array.isArray(e.message.content) ? e.message.content.map(x => x.text || '').join('') : String(e.message.content || '')), ts: e.message.timestamp || 0 }));
+  const last = texts[texts.length - 1];
+  return { id: c.id, title: c.title, titleSource: c.titleSource, profile: c.profile, kind: c.kind, pinned: c.pinned, unread: c.unread, lastReadAt: c.lastReadAt || null,
+    createdAt: c.createdAt, updatedAt: c.updatedAt, preview: last ? last.text.replace(/\s+/g, ' ').slice(0, 140) : '', previewRole: last ? last.role : null, model: { provider: 'llm-collective', modelId: 'qwen4-35b-a3b' },
+    automationId: c.automationId || null, messageCount: texts.length || c.messageCount || 0, deletedAt: c.deletedAt || null };
+}
+function seedChat(id, title, profile, ageMin, extra = {}) {
+  const t = Date.now() - ageMin * 60000;
+  chatsById.set(id, { id, title, titleSource: 'user', profile, kind: 'chat', pinned: false, unread: false, createdAt: t - 60000, updatedAt: t, deletedAt: null, messageCount: 2, ...extra });
+  if (!entries[id]) entries[id] = [
+    { type: 'message', id: id + '-u', parentId: null, timestamp: new Date(t - 60000).toISOString(), message: { role: 'user', timestamp: t - 60000, content: [{ type: 'text', text: title }] } },
+    { type: 'message', id: id + '-a', parentId: id + '-u', timestamp: new Date(t).toISOString(), message: { role: 'assistant', stopReason: 'stop', timestamp: t, content: [{ type: 'text', text: 'Here is a short answer about ' + title.toLowerCase() + '.' }] } }];
+  if (!sessions.some(x => x.id === id)) { addSession(id, title, title, ageMin, 2); }
+}
+seedChat('sess-current', 'Dinner plans', 'personal', 5, { unread: false });
+seedChat('sess-old-1', 'Compare electricity plans', 'personal', 90, { titleSource: 'model' });
+seedChat('sess-old-2', 'Trip to the coast', 'personal', 600, { pinned: true });
+seedChat('sess-w1', 'Quarterly plan', 'work', 60 * 26, { unread: true });
+seedChat('sess-w2', 'Weekly review notes', 'work', 60 * 24 * 3);
+seedChat('sess-a1', 'Morning briefing', 'personal', 60 * 7, { kind: 'auto', automationId: 'auto-1', unread: true, titleSource: 'automation' });
+seedChat('sess-h1', 'Fix the garden gate', 'personal', 60 * 24 * 12);
+seedChat('sess-h2', 'Taxes 2026', 'personal', 60 * 24 * 40);
+seedChat('sess-h3', 'Recipe ideas', 'personal', 60 * 24 * 400);
+const approvalsLog = [
+  { id: 'ap1', chatId: 'sess-w1', chatTitle: 'Quarterly plan', messageId: null, tool: 'bash', what: 'Hearth wants to run a command', where: 'ls /workspace/reports', risk: 'shell', result: 'allow', by: 'app', askedAt: Date.now() - 3600000, decidedAt: Date.now() - 3590000 },
+  { id: 'ap2', chatId: 'sess-current', chatTitle: 'Dinner plans', messageId: null, tool: 'web_search', what: 'Hearth wants to use web_search (Personal profile): recipes', where: 'web_search', risk: 'ask', result: 'deny', by: 'app', askedAt: Date.now() - 7200000, decidedAt: Date.now() - 7190000 },
+];
+function pushChat(change, c) { const m = JSON.stringify({ type: 'chats.changed', change, chatId: c.id, ...(change === 'purged' ? {} : { chat: chatView(c) }) }); for (const w of conns) frame(w, JSON.parse(m)); }
+// First user message promotes a draft; the provisional title is the first words, a model title follows the first reply.
+function onUserMessage(sid, text) {
+  let c = chatOf(sid);
+  if (!c) { c = { id: sid, title: '', titleSource: 'first-words', profile: 'personal', kind: 'chat', pinned: false, unread: false, createdAt: Date.now(), updatedAt: Date.now(), deletedAt: null, messageCount: 0, draft: true }; chatsById.set(sid, c); }
+  c.updatedAt = Date.now();
+  if (c.draft) { c.draft = false; c.title = (text || 'New chat').split(/\s+/).slice(0, 8).join(' ').slice(0, 48); c.titleSource = 'first-words'; pushChat('created', c); } else pushChat('updated', c);
+}
+function onReplyDone(sid) {
+  const c = chatOf(sid); if (!c) return; c.updatedAt = Date.now();
+  if (c.titleSource === 'first-words') { c.title = c.title.split(' ').slice(0, 3).join(' '); c.titleSource = 'model'; pushChat('title', c); } else pushChat('updated', c);
+}
+const searchable = c => (entries[c.id] || []).filter(e => e.type === 'message').map(e => ({ id: e.id, role: e.message.role, ts: e.message.timestamp || 0, text: Array.isArray(e.message.content) ? e.message.content.map(x => x.text || '').join('') : String(e.message.content || '') }));
+function chatsApi(req, res, u, body, json) {
+  const parts = u.pathname.split('/').filter(Boolean);   // api chats ...
+  const b = (() => { try { return JSON.parse(body || '{}'); } catch { return {}; } })();
+  const q = k => u.searchParams.get(k);
+  if (parts.length === 2 && req.method === 'GET') {
+    const dels = q('deleted') === '1';
+    let l = [...chatsById.values()].filter(c => !c.draft && (dels ? c.deletedAt : !c.deletedAt) && !/^e2e-|^test-/.test(c.title));
+    l.sort((a, c) => c.updatedAt - a.updatedAt || (a.id < c.id ? -1 : 1));
+    if (q('profile')) l = l.filter(c => c.profile === q('profile')); if (q('kind')) l = l.filter(c => c.kind === q('kind')); if (q('pinned') === '1') l = l.filter(c => c.pinned);
+    const lim = Math.min(+(q('limit') || 50), 200); const start = q('before') ? +q('before') : 0;
+    return json({ chats: l.slice(start, start + lim).map(chatView), nextBefore: start + lim < l.length ? String(start + lim) : null, unreadCount: [...chatsById.values()].filter(c => !c.draft && !c.deletedAt && c.unread).length });
+  }
+  if (parts[2] === 'search' && req.method === 'GET') {
+    const words = (q('q') || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if ((q('q') || '').trim().length < 2) return json({ error: 'bad_request', message: 'q is too short' }, 400);
+    const out = [];
+    for (const c of chatsById.values()) {
+      if (c.draft || c.deletedAt || /^e2e-|^test-/.test(c.title)) continue;
+      if (words.every(w => c.title.toLowerCase().includes(w))) out.push({ chatId: c.id, chatTitle: c.title, profile: c.profile, kind: c.kind, messageId: null, role: null, ts: c.updatedAt, snippet: c.title, ranges: [[Math.max(0, c.title.toLowerCase().indexOf(words[0])), Math.max(0, c.title.toLowerCase().indexOf(words[0])) + words[0].length]], match: 'title' });
+      for (const m of searchable(c)) { const low = m.text.toLowerCase(); if (words.every(w => low.includes(w))) { const i = low.indexOf(words[0]); const a = Math.max(0, i - 40); out.push({ chatId: c.id, chatTitle: c.title, profile: c.profile, kind: c.kind, messageId: m.id, role: m.role, ts: m.ts, snippet: (a > 0 ? '…' : '') + m.text.slice(a, a + 160), ranges: [[i - a + (a > 0 ? 1 : 0), i - a + (a > 0 ? 1 : 0) + words[0].length]], match: 'message' }); } }
+    }
+    out.sort((a, c) => c.ts - a.ts);
+    return json({ results: out.slice(0, +(q('limit') || 30)), nextBefore: null });
+  }
+  if (parts.length === 2 && req.method === 'POST') {
+    const id = 'sess-new-' + (sessions.length + 1); addSession(id, null, '', 0); sessions.unshift(sessions.pop());
+    const c = { id, title: '', titleSource: 'first-words', profile: b.profile || 'personal', kind: b.kind || 'chat', pinned: false, unread: false, createdAt: Date.now(), updatedAt: Date.now(), deletedAt: null, messageCount: 0, draft: true };
+    chatsById.set(id, c); entries[id] = [];
+    if (b.text) {
+      const user = { type: 'message', id: 'u' + Date.now(), parentId: null, timestamp: now(), message: { role: 'user', content: [{ type: 'text', text: b.text }], timestamp: Date.now() } }; entries[id].push(user);
+      onUserMessage(id, b.text);
+      // The reply runs once a socket attaches; the fake simply answers into whoever is attached.
+      setTimeout(() => { const w = [...conns].find(x => x.attached.has(id)); if (w) reply(w, id, textFor(b.text)).then(() => onReplyDone(id)); }, 400);
+      return json({ chat: chatView(c), session: sessions[0] }, 201);
+    }
+    return json({ chat: chatView(c), session: sessions[0], draft: true }, 201);
+  }
+  const id = parts[2]; const c = chatOf(id);
+  if (!c) return json({ error: 'not_found', message: 'no such chat' }, 404);
+  if (parts.length === 3 && req.method === 'GET') return json({ chat: chatView(c), draft: !!c.draft });
+  if (parts.length === 3 && req.method === 'PATCH') {
+    if (c.deletedAt) return json({ error: 'conflict', message: 'restore it first' }, 409);
+    for (const k of Object.keys(b)) if (!['title', 'pinned', 'lastRead'].includes(k)) return json({ error: 'bad_request', message: 'unknown field ' + k }, 400);
+    if (typeof b.title === 'string') { const t = b.title.trim().slice(0, 80); if (t) { c.title = t; c.titleSource = 'user'; } }
+    if (b.title === null) { c.title = (entries[id] && entries[id][0] ? 'New chat' : 'New chat'); c.titleSource = 'first-words'; }
+    if (typeof b.pinned === 'boolean') c.pinned = b.pinned;
+    if (b.lastRead) { c.unread = false; c.lastReadAt = Date.now(); }
+    pushChat(b.lastRead ? 'read' : (b.title !== undefined ? 'title' : 'updated'), c);
+    return json({ chat: chatView(c) });
+  }
+  if (parts.length === 3 && req.method === 'DELETE') {
+    if (u.searchParams.get('purge') === '1') { chatsById.delete(id); pushChat('purged', c); return json({ ok: true }); }
+    c.deletedAt = Date.now(); pushChat('deleted', c); return json({ chat: chatView(c) });
+  }
+  if (parts[3] === 'restore' && req.method === 'POST') { c.deletedAt = null; pushChat('restored', c); return json({ chat: chatView(c) }); }
+  return json({ error: 'not_found', message: 'no such route' }, 404);
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); const json = (o, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (u.pathname === '/_log') return json(log);
@@ -212,6 +323,8 @@ const server = http.createServer((req, res) => {
   { const m = /^\/api\/sessions\/([\w-]+)\/model$/.exec(u.pathname); if (m && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); const mm = MODELS.find(x => x.provider === o.provider && x.id === o.modelId); if (!mm) return json({ error: 'not_found', message: 'no such model' }, 404); curModel = mm; usage.maxTokens = mm.contextWindow; json({ provider: mm.provider, modelId: mm.id }); }); return; } }
   if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
   if (u.pathname.startsWith('/api/profiles')) { let b = ''; req.on('data', d => b += d); req.on('end', () => profilesApi(req, res, u, b, json)); return; }
+  if (u.pathname.startsWith('/api/chats')) { let b = ''; req.on('data', d => b += d); req.on('end', () => chatsApi(req, res, u, b, json)); return; }
+  if (u.pathname === '/api/approvals/log') return json({ entries: approvalsLog, nextBefore: null });
   if (u.pathname === '/api/sessions') return json({ sessions });
   if (u.pathname === '/api/artifacts') return json({ items: artifacts, next: null });
   if (u.pathname === '/api/files') return json({ items: files, next: null });

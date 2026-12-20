@@ -19,11 +19,12 @@ import java.io.File
 
 class VoiceTest {
     @Test fun `slash commands parse only when exact, and suggest while typing`() {
-        assertEquals(SlashCommand.New, SlashCommands.parse("/new")); assertEquals(SlashCommand.New, SlashCommands.parse(" /CLEAR "))
+        assertEquals(SlashCommand.New, SlashCommands.parse("/new")); assertEquals(SlashCommand.New, SlashCommands.parse(" /NEW "))
+        assertEquals("1.13 drops the /clear alias", null, SlashCommands.parse("/clear"))
         assertEquals(SlashCommand.Compact, SlashCommands.parse("/compact"))
         assertEquals(null, SlashCommands.parse("/new thing")); assertEquals(null, SlashCommands.parse("hello /new"))
         assertEquals(listOf(SlashCommand.New, SlashCommand.Compact), SlashCommands.suggest("/"))
-        assertEquals(listOf(SlashCommand.New), SlashCommands.suggest("/cl")); assertEquals(listOf(SlashCommand.Compact), SlashCommands.suggest("/co"))
+        assertEquals(listOf(SlashCommand.New), SlashCommands.suggest("/ne")); assertEquals(listOf(SlashCommand.Compact), SlashCommands.suggest("/co"))
         assertTrue(SlashCommands.suggest("hello").isEmpty()); assertTrue(SlashCommands.suggest("/new x").isEmpty()); assertTrue(SlashCommands.suggest("/zzz").isEmpty())
     }
 

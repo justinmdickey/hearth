@@ -20,7 +20,7 @@ sealed interface ChatItem { val key: String }
 data class CompactItem(override val key: String, val summary: String, val tokensBefore: Long?, val at: Long? = null) : ChatItem
 
 /** [automation] is the automation's name when this message came from one, not from the person. */
-data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null) : ChatItem
+data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false) : ChatItem
 data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null) : ChatItem
 
 enum class StepKind { Search, Read, Thought, Tool }

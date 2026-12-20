@@ -150,7 +150,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
                 } else {
-                    Row(Modifier.fillMaxWidth()) { T(n.s("label").orEmpty(), HearthType.title, modifier = Modifier.weight(1f)); T(text, HearthType.body, c.textSecondary) }
+                    KvRow(n.s("label").orEmpty(), text, HearthType.title, HearthType.body, c.text, c.textSecondary)
                     Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track)) { Box(Modifier.fillMaxWidth(f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(col)) }
                 }
             }
@@ -163,10 +163,9 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
         }
         "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            @Composable fun row(o: JsonObject, bold: Boolean) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                T((o["label"] as? JsonPrimitive)?.content.orEmpty(), HearthType.rowTitle, if (bold) c.text else c.textSecondary, Modifier.weight(1f))
-                T((o["value"] as? JsonPrimitive)?.content.orEmpty(), HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), align = TextAlign.End)
-            }
+            @Composable fun row(o: JsonObject, bold: Boolean) = KvRow(
+                (o["label"] as? JsonPrimitive)?.content.orEmpty(), (o["value"] as? JsonPrimitive)?.content.orEmpty(),
+                HearthType.rowTitle, HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), if (bold) c.text else c.textSecondary)
             n.arr("items")?.forEach { (it as? JsonObject)?.let { o -> row(o, false) } }
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
         }

@@ -29,20 +29,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.dickey.hearth.data.Appearance
-import dev.dickey.hearth.feature.library.ArtifactsScreen
-import dev.dickey.hearth.feature.library.FilesScreen
 import dev.dickey.hearth.feature.library.ViewerScreen
 import dev.dickey.hearth.model.LibraryRef
-import dev.dickey.hearth.ui.components.HeaderMenuItem
-import dev.dickey.hearth.ui.components.LocalHeaderMenu
-import androidx.compose.runtime.CompositionLocalProvider
-import dev.dickey.hearth.ui.components.TabBar
-import dev.dickey.hearth.ui.theme.TabRoutes
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
 import androidx.navigation.compose.currentBackStackEntryAsState
 import dev.dickey.hearth.feature.settings.HomeAssistantScreen
-import dev.dickey.hearth.feature.brain.AutomationsScreen
+import dev.dickey.hearth.feature.brain.AutomationPage
 import dev.dickey.hearth.feature.brain.BrainScreen
 import dev.dickey.hearth.feature.brain.KnowledgeScreen
 import dev.dickey.hearth.feature.brain.MemoryScreen
@@ -90,13 +84,14 @@ class MainActivity : ComponentActivity() {
         widgetIntent(intent)
     }
 
-    /** A tap on a home-screen widget: open that conversation, or start New chat, Live or Transcribe for the current profile. */
+    /** A tap on a home-screen widget or a notification: open that chat, or start New chat, Live or Transcribe. */
     private fun widgetIntent(i: Intent?) {
         i ?: return
         val c = (application as App).container
-        i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.sessions.adopt(sid) } } }
+        i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.sessions.openChat(sid) } } }
+        // 1.13: New chat from the widget opens the empty new chat; no session is made until the first message.
         when (val a = i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_ACTION)) {
-            dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.sessions.startNew() } } }
+            dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.sessions.blank() } } }
             dev.dickey.hearth.widget.WidgetIntents.LIVE, dev.dickey.hearth.widget.WidgetIntents.TRANSCRIBE -> { pendingSession.value = ""; c.chatCommand.value = a }
         }
         // Handled once: a rotation or a later launch from the home screen must not repeat it.
@@ -104,23 +99,42 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.MutableState<String?>) {
     val nav = rememberNavController()
+    val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val start = androidx.compose.runtime.remember { if (kotlinx.coroutines.runBlocking { container.settings.serverNow() } != null) "chat" else "server/first" }
-    LaunchedEffect(pending.value) { if (pending.value != null) { nav.popBackStack("chat", false); pending.value = null } }
+    LaunchedEffect(pending.value) { if (pending.value != null) { nav.popBackStack("chat", false); drawer.close(); pending.value = null } }
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    val keyboard = WindowInsets.isImeVisible
-    // The ⋯ at the top left of every tab's header: a small menu, Files in it.
-    val menu = androidx.compose.runtime.remember(nav) { listOf(HeaderMenuItem("Files") { nav.navigate("files") { launchSingleTop = true } }, HeaderMenuItem("Earlier conversations") { nav.navigate("earlier") { launchSingleTop = true } }) }
-    val chatMenu = androidx.compose.runtime.remember(nav, menu) { listOf(HeaderMenuItem("New topic") { container.scope.launch { runCatching { container.sessions.startNew() } } }) + menu }
-    // Show in chat: land on the message that made the item (when it is in this conversation).
-    val showInChat: (LibraryRef) -> Unit = { ref -> container.chatFocus.value = ref.message; nav.selectTab("chat") }
-    val onTab = route in TabRoutes
-    Column(Modifier.fillMaxSize()) {
+    val chats by container.chatIndex.chats.collectAsState()
+    val current by container.sessions.current.collectAsState()
+    val sessions by container.sessions.sessions.collectAsState()
+    val link by container.client.state.collectAsState()
+    val waiting = sessions.count { it.status == "needs_input" }
+    var longChat by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
+    var renaming by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
+
+    fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
+    fun openChat(id: String, message: String?) { scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
+    // Show in chat: open the chat that made the item and land on its message.
+    val showInChat: (LibraryRef) -> Unit = { ref -> ref.session?.let { openChat(it, ref.message) } }
+    val drawerActions = dev.dickey.hearth.feature.shell.DrawerActions(
+        onOpenChat = { id, m -> openChat(id, m) }, onLongChat = { longChat = it },
+        onFiles = { page("files") }, onBrain = { page("brain") }, onControls = { page("controls") }, onSettings = { page("settings") },
+    )
+    androidx.compose.material3.ModalNavigationDrawer(
+        drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
+        drawerContent = {
+            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
+                dev.dickey.hearth.feature.shell.DrawerPanel(chats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) })
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
         NavHost(
-            nav, startDestination = start, modifier = Modifier.weight(1f),
+            nav, startDestination = start, modifier = Modifier.fillMaxSize(),
             enterTransition = { pageEnter() },
             exitTransition = { pageExit() },
             popEnterTransition = { pagePopEnter() },
@@ -130,43 +144,43 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { TabPage(chatMenu) { ChatScreen(container, onManageProfiles = { nav.navigate("profiles") }, onOpenSettings = { nav.selectTab("settings") }, onOpenStt = { nav.navigate("stt") }) } }
-            composable("artifacts") { TabPage(menu) { ArtifactsScreen(container, onOpen = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onShowInChat = showInChat) } }
-            composable("brain") { TabPage(menu) { BrainScreen(container) { nav.navigate(it) } } }
-            composable("files") { Page { FilesScreen(container, onBack = { nav.popBackStack() }, onOpen = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
+            composable("chat") { Page { ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") })) } }
+            composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
-            composable("settings") { TabPage(menu) { SettingsScreen(container, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("ha") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("profiles") }, { nav.navigate("serverdetails") }, { nav.navigate("providers") }) } }
-            composable("earlier") { Page { dev.dickey.hearth.feature.sessions.EarlierScreen(container, { nav.popBackStack() }, { nav.selectTab("chat") }) } }
+            composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }
+            composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
+            composable("knowledge") { Page { KnowledgeScreen(container) { nav.popBackStack() } } }
+            composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
+            composable("controls") { Page { dev.dickey.hearth.feature.shell.ControlsPage(container, { nav.popBackStack() }) { nav.navigate(it) } } }
+            composable("connector/{id}") { e -> Page { dev.dickey.hearth.feature.shell.ConnectorPage(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate("ha") } } }
+            composable("approvals") { Page { dev.dickey.hearth.feature.shell.ApprovalsPage(container, { nav.popBackStack() }) { id -> openChat(id, null) } } }
+            composable("automation/{id}") { e -> Page { AutomationPage(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { id -> openChat(id, null) } } }
             composable("profiles") { Page { dev.dickey.hearth.feature.profiles.ProfilesScreen(container, { nav.popBackStack() }) { nav.navigate("profile/$it") } } }
             composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
+            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("providers") }) } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
             composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("serverdetails") { Page { dev.dickey.hearth.feature.profiles.ServerDetailsScreen(container) { nav.popBackStack() } } }
-            composable("memory") { Page { MemoryScreen(container) { nav.popBackStack() } } }
-            composable("skills") { Page { SkillsScreen(container) { nav.popBackStack() } } }
-            composable("automations") { Page { AutomationsScreen(container) { nav.popBackStack() } } }
-            composable("knowledge") { Page { KnowledgeScreen(container) { nav.popBackStack() } } }
             composable("stt") { Page { SttScreen(container) { nav.popBackStack() } } }
             composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
             composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
             composable("updates") { Page { UpdatesScreen(container) { nav.popBackStack() } } }
             composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }
         }
-        // Back from a tab's root goes to Chat (the stack is [chat, tab]); back on Chat leaves the app.
-        if (onTab && !keyboard) TabBar(route, onSelect = { nav.selectTab(it.route) })
+        dev.dickey.hearth.feature.shell.SnackLayer(container.snacks, Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+        }
     }
-}
-
-/** A tab's page: the usual slide-in page, with the header menu switched on. */
-@Composable
-private fun androidx.compose.animation.AnimatedContentScope.TabPage(menu: List<HeaderMenuItem>, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalHeaderMenu provides menu) { Page { content() } }
-}
-
-/** Switch tab: Chat is the root of the stack, every other tab sits on top of it, one at a time. */
-fun NavHostController.selectTab(route: String) {
-    if (currentDestination?.route == route) return
-    if (route == "chat") { popBackStack("chat", false); return }
-    navigate(route) { popUpTo("chat") { inclusive = false }; launchSingleTop = true }
+    // Long press on a drawer row: Pin / Rename / Delete (with Undo).
+    longChat?.let { c ->
+        dev.dickey.hearth.feature.shell.ChatActionsSheet(c, null,
+            onPin = { longChat = null; scope.launch { container.chatIndex.setPinned(c.id, !c.pinned) } },
+            onRename = { longChat = null; renaming = c },
+            onDelete = { longChat = null; scope.launch {
+                container.chatIndex.delete(c.id); if (current == c.id) container.sessions.blank()
+                container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted ${c.title}", undo = { container.scope.launch { container.chatIndex.restore(c.id) } }))
+            } },
+            onDismiss = { longChat = null })
+    }
+    renaming?.let { c -> dev.dickey.hearth.ui.components.EditDialog("Rename", c.title, onSave = { t -> renaming = null; scope.launch { container.chatIndex.rename(c.id, t) } }, onDismiss = { renaming = null }) }
 }

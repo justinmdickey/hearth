@@ -16,6 +16,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import dev.dickey.hearth.ui.components.HDialog
+import dev.dickey.hearth.ui.components.ToggleRow
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -63,15 +68,14 @@ import kotlinx.coroutines.launch
 // ---------------- Brain hub ----------------
 
 @Composable
-fun BrainContent(memory: Int, skills: Int, automations: Int, notes: Int, onOpen: (String) -> Unit) {
+fun BrainContent(memory: Int, knowledge: Int, skills: Int, onBack: () -> Unit, onOpen: (String) -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Brain")
+        AppHeader("Brain", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsSection(null) {
                 OpenRow("Memory", memory.toString()) { onOpen("memory") }
+                OpenRow("Knowledge", knowledge.toString()) { onOpen("knowledge") }
                 OpenRow("Skills", skills.toString()) { onOpen("skills") }
-                OpenRow("Automations", automations.toString()) { onOpen("automations") }
-                OpenRow("Knowledge", notes.toString()) { onOpen("knowledge") }
             }
         }
     }
@@ -95,11 +99,10 @@ fun ErrorLine(message: String?, onDismiss: () -> Unit, modifier: Modifier = Modi
 }
 
 @Composable
-fun BrainScreen(c: AppContainer, onOpen: (String) -> Unit) {
-    val m by c.memory.items.collectAsState(); val s by c.skills.items.collectAsState()
-    val a by c.automations.items.collectAsState(); val k by c.knowledge.items.collectAsState()
+fun BrainScreen(c: AppContainer, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val m by c.memory.items.collectAsState(); val s by c.skills.items.collectAsState(); val k by c.knowledge.items.collectAsState()
     LaunchedEffect(Unit) { c.refreshBrain() }
-    BrainContent(m.size, s.size, a.size, k.size, onOpen)
+    BrainContent(m.size, k.size, s.size, onBack, onOpen)
 }
 
 // ---------------- Memory ----------------
@@ -254,7 +257,7 @@ fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (Stri
 }
 
 @Composable
-private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit) {
+private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit, onRun: (() -> Unit)? = null, onOpenChat: ((String) -> Unit)? = null, note: String? = null) {
     var dlg by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
@@ -262,21 +265,73 @@ private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automat
         AppHeader(a.name, onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SettingsSection(null) {
+                ToggleRow("On", a.enabled, { onSave(a.copy(enabled = it)) })
                 TextRow("Name", a.name) { dlg = "name" }
-                TextRow("When", a.whenText.ifBlank { "Not set" }) { dlg = "when" }
-                TextRow("What", if (a.prompt.isBlank()) "Not set" else "Set") { dlg = "what" }
+                TextRow("When", Schedule.parse(a.schedule)?.describe() ?: a.whenText.ifBlank { "Not set" }) { dlg = "when" }
                 ChoiceRow("Tell me", a.tell.label) { dlg = "tell" }
+            }
+            SettingsSection(null) { TextRow("What", a.prompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Not set") { dlg = "what" } }
+            if (onRun != null || onOpenChat != null) SettingsSection(null) {
+                if (onRun != null) ActionRow("Run now", onRun, second = note)
+                if (onOpenChat != null) ActionRow("Open chat", { a.chatId?.let(onOpenChat) }, second = if (a.chatId == null) "It has no chat until its first run" else null)
             }
             SettingsSection(null) { ActionRow("Remove", { confirm = true }, destructive = true) }
         }
     }
     when (dlg) {
         "name" -> EditDialog("Name", a.name, { if (it.isNotBlank()) onSave(a.copy(name = it)) }, { dlg = "" })
-        "when" -> EditDialog("When (cron)", a.schedule, { onSave(a.copy(schedule = it.trim())) }, { dlg = "" }, placeholder = "0 8 * * 1-5")
+        "when" -> SchedulePicker(Schedule.parse(a.schedule) ?: Schedule.DEFAULT, { onSave(a.copy(schedule = it.toCron())) }) { dlg = "" }
         "what" -> EditDialog("What", a.prompt, { onSave(a.copy(prompt = it)) }, { dlg = "" }, singleLine = false)
         "tell" -> PickerDialog("Tell me", Tell.entries.map { it to it.label }, a.tell, { onSave(a.copy(tell = it)) }) { dlg = "" }
     }
     if (confirm) ConfirmDialog("Remove ${a.name}?", "The automation is deleted.", "Remove", { onRemove(a); onBack() }, { confirm = false })
+}
+
+/** Day and time, no cron: day chips (several allowed) and a time dial. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SchedulePicker(initial: Schedule, onSave: (Schedule) -> Unit, onDismiss: () -> Unit) {
+    val c = Hearth.colors
+    var days by remember { mutableStateOf(initial.days) }
+    val time = androidx.compose.material3.rememberTimePickerState(initial.hour, initial.minute, is24Hour = false)
+    HDialog("When", onDismiss, confirm = { TextAction("Save", { if (days.isNotEmpty()) { onSave(Schedule(days, time.hour, time.minute)); onDismiss() } }, enabled = days.isNotEmpty()) }, body = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Every day" to (1..7).toSet(), "Weekdays" to Schedule.WEEKDAYS).forEach { (l, d) -> DayChip(l, days == d) { days = d } }
+            }
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Schedule.NAMES.forEachIndexed { i, n -> DayChip(n.take(3), (i + 1) in days) { days = if ((i + 1) in days) days - (i + 1) else days + (i + 1) } }
+            }
+            androidx.compose.material3.TimePicker(time, colors = androidx.compose.material3.TimePickerDefaults.colors(
+                clockDialColor = c.surface, selectorColor = c.accent,
+                timeSelectorSelectedContainerColor = c.accentMuted, timeSelectorSelectedContentColor = c.accentText,
+                periodSelectorSelectedContainerColor = c.accentMuted, periodSelectorSelectedContentColor = c.accentText))
+        }
+    })
+}
+
+@Composable
+private fun DayChip(label: String, on: Boolean, onClick: () -> Unit) {
+    val c = Hearth.colors
+    Box(Modifier.heightIn(min = 40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(if (on) c.accentMuted else c.surface).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+    }
+}
+
+/** One automation's page: On, Name, When, Tell me, What, Run now, Open chat, Remove. */
+@Composable
+fun AutomationPage(c: AppContainer, id: String, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
+    val list by c.automations.items.collectAsState(); val err by c.automations.error.collectAsState(); val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { c.automations.refresh() }
+    val a = list.firstOrNull { it.id == id }
+    Box(Modifier.fillMaxSize()) {
+        if (a == null) { Column(Modifier.fillMaxSize()) { AppHeader("Automation", onBack = onBack); StateBlock("Not found") } }
+        else AutomationEditor(a, onBack, { scope.launch { c.automations.upsert(it) } }, { scope.launch { c.automations.remove(it.id) } },
+            onRun = { scope.launch { note = "Running"; note = try { c.brainApi.runAutomation(a.id); c.automations.refresh(); "Started" } catch (e: dev.dickey.hearth.net.BrainException) { e.message } } },
+            onOpenChat = onOpenChat, note = note)
+        ErrorLine(err, c.automations::dismissError, Modifier.align(Alignment.BottomCenter))
+    }
 }
 
 @Composable

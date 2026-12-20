@@ -142,12 +142,16 @@ class ChatControllerTest {
         c.stop()
     }
 
-    @Test fun `the one conversation is created once, remembered, and replaced by new with the old one hidden`() = runBlocking {
+    // 1.13: no session exists until the first message; nothing is created on connect (the old "one conversation, created once" is gone).
+    @Test fun `nothing is created on connect and a new conversation is remembered, the old one hidden`() = runBlocking {
         eventually(what = "connected") { client.isConnected }
-        val first = sessions.ensureCurrent()!!
+        assertEquals(null, sessions.ensureCurrent())
+        assertEquals(0, host.requestsOfType("sessions.create").size)
+        val first = sessions.startNew()
+        assertEquals(1, host.requestsOfType("sessions.create").size)
         val req = host.requestsOfType("sessions.create").single()
         assertEquals("/workspace/assistant", req.str("cwd")); assertEquals("durable", req.str("engine"))
-        assertEquals(first, sessions.ensureCurrent())                       // no second create
+        assertEquals(first, sessions.ensureCurrent())                       // remembered, no second create
         assertEquals(1, host.requestsOfType("sessions.create").size)
         val next = sessions.startNew()
         assertTrue(next != first); assertEquals(next, settings.currentSession.first()); assertTrue(first in settings.hidden.first())

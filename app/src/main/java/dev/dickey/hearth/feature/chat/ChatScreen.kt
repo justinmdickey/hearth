@@ -47,7 +47,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class ChatViewModel(val container: AppContainer, val id: String) : androidx.lifecycle.ViewModel() {
+    /** True for the empty new chat: no session exists yet; the first message creates it. */
+    val draft = id.isEmpty()
     val controller = container.chat(id)
+    /** New chat: the profile chosen on its chips and a model picked before the first message. */
+    val draftProfile = MutableStateFlow<String?>(null)
+    val draftModel = MutableStateFlow<dev.dickey.hearth.model.ModelRef?>(null)
     private val _composer = MutableStateFlow(ComposerState())
     val composer: StateFlow<ComposerState> = _composer.asStateFlow()
     val voice = VoiceModeController(controller, container.scope, container.recorder, container.stt, container.speech)
@@ -60,9 +65,13 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     private val jobs = mutableListOf<Job>()
 
     init {
-        controller.start()
-        jobs += container.scope.launch { checks.load() }
-        jobs += container.scope.launch { container.client.connected.collect { checks.load(); flushOutbox() } }
+        if (!draft) {
+            controller.start()
+            jobs += container.scope.launch { checks.load() }
+            // The first message of a new chat was typed before this session existed.
+            container.pendingFirst.remove(id)?.let { p -> jobs += container.scope.launch { controller.send(p.text, p.images) } }
+        }
+        jobs += container.scope.launch { container.client.connected.collect { if (!draft) checks.load(); flushOutbox() } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
     }
 
@@ -93,6 +102,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         val cmd = if (s.attachments.isEmpty()) SlashCommands.parse(text) else null
         if (cmd != null) { _composer.update { it.copy(text = "", notice = null) }; run(cmd); return }
         // Offline: the message waits and goes when the connection is back (photos can't wait: they stay in the field).
+        if (draft && container.client.isConnected) { startChat(text, s.attachments); return }
         if (!container.client.isConnected) {
             if (s.attachments.isNotEmpty()) { _composer.update { it.copy(notice = "Can't send photos while offline") }; return }
             _composer.update { it.copy(text = "", outbox = it.outbox + text, notice = null) }
@@ -104,10 +114,26 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         }
     }
 
+    /** The first message of a new chat. Text only: the server creates the chat and sends it in one call. With photos: a draft, and the message goes over the socket once the chat is open. */
+    fun startChat(text: String, images: List<dev.dickey.hearth.model.ImageData> = emptyList(), live: Boolean = false) {
+        _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
+        container.scope.launch {
+            try {
+                val r = container.chatIndex.create(text.takeIf { images.isEmpty() && it.isNotEmpty() }, draftProfile.value, draftModel.value, if (live) "live" else null)
+                if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
+                if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
+                container.sessions.openChat(r.chat.id)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _composer.update { it.copy(text = text, attachments = images, notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
+            }
+        }
+    }
+
     private suspend fun flushOutbox() {
         while (true) {
             val next = _composer.value.outbox.firstOrNull() ?: return
-            if (!container.client.isConnected || !controller.send(next)) return
+            if (draft || !container.client.isConnected || !controller.send(next)) { if (draft && container.client.isConnected) { _composer.update { it.copy(outbox = it.outbox.drop(1)) }; startChat(next) }; return }
             _composer.update { it.copy(outbox = it.outbox.drop(1)) }
         }
     }
@@ -115,10 +141,8 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     private fun run(cmd: SlashCommand) {
         container.scope.launch {
             when (cmd) {
-                SlashCommand.New -> try {
-                    controller.persist(); container.sessions.startNew()          // the screen swaps to the new id; this view model is dropped with the old one
-                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _composer.update { it.copy(notice = if (e is dev.dickey.hearth.net.LinkClosedException) "Can't start a new chat while offline" else (e.message ?: "Couldn't start a new chat")) } }
-                SlashCommand.Compact -> controller.compact()?.let { line -> _composer.update { it.copy(notice = line) } }
+                SlashCommand.New -> if (!draft) { controller.persist(); container.sessions.blank() }   // the screen swaps to the empty new chat
+                SlashCommand.Compact -> if (draft) _composer.update { it.copy(notice = "Nothing to compact") } else controller.compact()?.let { line -> _composer.update { it.copy(notice = line) } }
             }
         }
     }
@@ -126,6 +150,14 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     fun compactNow() = run(SlashCommand.Compact)
 
     fun stopRun() { container.scope.launch { controller.stopRun() } }
+
+    /** An outbox message (typed offline) that the person taps Retry on. */
+    fun resendOutbox(i: Int) {
+        val t = _composer.value.outbox.getOrNull(i) ?: return
+        if (!container.client.isConnected) { notice("Offline"); return }
+        _composer.update { it.copy(outbox = it.outbox.filterIndexed { n, _ -> n != i }) }
+        if (draft) startChat(t) else container.scope.launch { controller.send(t) }
+    }
 
     fun retry() {
         val last = controller.state.value.transcript.items.lastOrNull { it is UserItem } as? UserItem ?: return
@@ -180,26 +212,26 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     }
 }
 
-/** Home. There is one conversation; this finds it and shows it. */
+/** What the chat screen asks of the shell around it. */
+val NEW_CHAT_SUGGESTIONS = listOf("Is the backup drive mounted?", "Weather this afternoon", "Show guest memory", "Is the garage closed?")
+
+class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {})
+
+/** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
-fun ChatScreen(container: AppContainer, onOpenSettings: () -> Unit, onOpenStt: () -> Unit = onOpenSettings, onManageProfiles: () -> Unit = onOpenSettings) {
+fun ChatScreen(container: AppContainer, shell: ShellActions) {
     val id by container.sessions.current.collectAsState()
-    val resolve by container.sessions.resolve.collectAsState()
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { container.sessions.ensureCurrent() }
-    val current = id
-    if (current == null) {
-        Column(Modifier.fillMaxSize()) {
-            AppHeader("Hearth")
-            if (resolve == Resolve.Failed) StateBlock("Couldn't reach Hearth", action = "Try again", onAction = { scope.launch { container.sessions.retry() } })
-        }
-    } else key(current) { ChatBody(container, current, onOpenSettings, onOpenStt, onManageProfiles) }
+    val loaded by container.sessions.currentLoaded.collectAsState()
+    if (!loaded) { androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()); return }
+    val current = id.orEmpty()
+    key(current) { ChatBody(container, current, shell) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> Unit, onOpenStt: () -> Unit, onManageProfiles: () -> Unit) {
-    val vm: ChatViewModel = viewModel(key = id, factory = ChatViewModel.Factory(container, id))
+private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
+    val onOpenSettings = shell.openSettings; val onOpenStt = shell.openStt
+    val vm: ChatViewModel = viewModel(key = id.ifEmpty { "draft" }, factory = ChatViewModel.Factory(container, id))
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val chat by vm.controller.state.collectAsState()
@@ -234,7 +266,7 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun hasMic() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { if (hasMic()) vm.setMicDenied(false) }
-    val reduce = look.reduceMotion || android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    val reduce = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     val env = remember(vm, reduce, gone, focus) {
         dev.dickey.hearth.reply.ReplyEnv(
             files = container.files, checks = vm.checks, diagrams = container.diagrams, state = vm.replyState, reduceMotion = reduce,
@@ -247,37 +279,67 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
 
     val ps by container.profiles.state.collectAsState()
     val accents by container.profiles.accents.collectAsState()
-    val profileUi = remember(ps, accents, look.accent) {
-        fun item(p: dev.dickey.hearth.model.Profile) = dev.dickey.hearth.feature.profiles.ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((accents[p.id] ?: look.accent).value), p.topicCount)
-        ps.current?.takeIf { ps.available == true }?.let { cur ->
-            dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), ps.profiles.filter { !it.archived }.map(::item),
-                onSwitch = { pid -> container.scope.launch { container.profiles.activate(pid)?.let { container.sessions.adopt(it) } } }, onManage = onManageProfiles)
-        }
-    }
-
     // The model picker: the short name sits in the composer row; a pick switches this conversation, then offers the profile default.
     val recentKeys by container.settings.recentModels.collectAsState(emptyList())
     var modelSheet by remember { mutableStateOf(false) }
     var pickedModel by remember { mutableStateOf<dev.dickey.hearth.model.ModelInfo?>(null) }
     var madeDefault by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
-    val modelLabel = dev.dickey.hearth.feature.profiles.ModelFormat.short(chat.modelName, chat.model?.modelId)
+    val dm by vm.draftModel.collectAsState()
+    val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(chat.modelName, chat.model?.modelId)
         ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) }
     if (modelSheet) {
         LaunchedEffect(Unit) { if (ps.models.isEmpty()) container.profiles.loadServer(); container.profiles.loadProviders() }
         dev.dickey.hearth.feature.profiles.ModelSheet(
-            models = ps.models, providerNames = ps.providers.associate { it.id to it.name }, current = chat.model ?: ps.current?.model,
+            models = ps.models, providerNames = ps.providers.associate { it.id to it.name }, current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
-            onPick = { m -> container.scope.launch { if (container.profiles.chooseModel(id, m.ref)) { vm.controller.modelChanged(m.ref, m.name); pickedModel = m; madeDefault = false } } },
+            onPick = { m -> if (vm.draft) { vm.draftModel.value = m.ref; pickedModel = m; madeDefault = false } else container.scope.launch { if (container.profiles.chooseModel(id, m.ref)) { vm.controller.modelChanged(m.ref, m.name); pickedModel = m; madeDefault = false } } },
             onMakeDefault = { val m = pickedModel; val pid = ps.current?.id; if (m != null && pid != null) container.scope.launch { madeDefault = container.profiles.makeDefault(pid, m.ref) } },
             onDismiss = { modelSheet = false; pickedModel = null; madeDefault = false; container.profiles.clearError() }, error = ps.error, refreshing = refreshingModels, onRefresh = { container.scope.launch { refreshingModels = true; container.profiles.refreshModels(); refreshingModels = false } },
         )
     }
 
+    // ---- 1.13 header: menu, title (tap: Pin / Rename / Delete), New chat ----
+    val chats by container.chatIndex.chats.collectAsState()
+    val me = chats.firstOrNull { it.id == id }
+    var titleSheet by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    val header = dev.dickey.hearth.feature.shell.ChatHeaderUi(
+        id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
+        unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true },
+        onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
+    )
+    // Opening a chat reads it.
+    LaunchedEffect(id, me?.unread) { if (id.isNotEmpty() && me?.unread == true) container.chatIndex.markRead(id) }
+    if (titleSheet && me != null) dev.dickey.hearth.feature.shell.ChatActionsSheet(
+        me, listOfNotNull(ps.profiles.firstOrNull { it.activeTopic == id }?.name ?: ps.current?.name, modelLabel).joinToString(" · ").ifEmpty { null },
+        onPin = { titleSheet = false; scope.launch { container.chatIndex.setPinned(id, !me.pinned); container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(if (me.pinned) "Unpinned" else "Pinned")) } },
+        onRename = { titleSheet = false; renaming = true },
+        onDelete = { titleSheet = false; scope.launch { container.chatIndex.delete(id); container.sessions.blank(); container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted ${me.title}", undo = { container.scope.launch { container.chatIndex.restore(id); container.sessions.openChat(id) } })) } },
+        onDismiss = { titleSheet = false },
+    )
+    if (renaming && me != null) dev.dickey.hearth.ui.components.EditDialog("Rename", me.title, onSave = { t -> renaming = false; scope.launch { if (!container.chatIndex.rename(id, t)) vm.notice("Couldn't rename") } }, onDismiss = { renaming = false })
+    // Read aloud: one message at a time; tap again to stop.
+    var speaking by remember { mutableStateOf<String?>(null) }
+    var speakJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // New chat: the profile chips and four things to ask.
+    val draftProfile by vm.draftProfile.collectAsState()
+    val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
+        val items = ps.profiles.filter { !it.archived }.map { it.id to it.name }
+        dev.dickey.hearth.feature.shell.NewChatEmpty(items, draftProfile ?: ps.active, { vm.draftProfile.value = it }, NEW_CHAT_SUGGESTIONS, { vm.text(it); vm.send() }, Modifier.fillMaxSize())
+    })
+
     val actions = ChatActions(
+        header = header, empty = empty, onReconnect = { container.client.reconnectNow() }, onResendOutbox = vm::resendOutbox,
+        speaking = speaking, onSpeak = { key, text ->
+            if (speaking == key) { speakJob?.cancel(); speaking = null } else {
+                speakJob?.cancel(); speaking = key
+                speakJob = scope.launch { try { container.speech.speak(text) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; vm.notice(e.message ?: "Couldn't speak") } finally { if (speaking == key) speaking = null } }
+            }
+        },
         modelName = modelLabel, onModel = { modelSheet = true },
-        profile = profileUi, onMoreEarlier = vm.controller::loadMoreEarlier,
+        onMoreEarlier = vm.controller::loadMoreEarlier,
         onText = vm::text,
         onSend = {
             if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -287,8 +349,10 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = {
+            if (vm.draft) { vm.startChat("", live = true) } else {
             if (composer.dict != null) vm.stopDictation()       // stops listening, keeps what was heard in the draft
             voiceOpen = true; if (voiceCfg.enabled) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            }
         },
         onDictate = { cursor ->
             when {
@@ -310,6 +374,8 @@ private fun ChatBody(container: AppContainer, id: String, onOpenSettings: () -> 
     val widgetCmd by container.chatCommand.collectAsState()
     LaunchedEffect(widgetCmd, chat.attached) {
         val cmd = widgetCmd
+        if (cmd != null && vm.draft && cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) { vm.startChat("", live = true); return@LaunchedEffect }
+        if (cmd != null && vm.draft) { container.chatCommand.value = null; actions.onDictate(0); return@LaunchedEffect }
         if (cmd != null && chat.attached) { container.chatCommand.value = null; if (cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) actions.onVoiceMode() else actions.onDictate(0) }
     }
     // The chat stays underneath; live chat is a mode, so it slides up from the bottom over it (opaque, no fade) and back down.

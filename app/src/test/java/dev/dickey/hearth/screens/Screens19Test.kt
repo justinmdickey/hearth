@@ -76,13 +76,13 @@ class Screens19Test {
         assertEquals("work", picked)
     }
 
-    @Test fun `the chat shows the profile on the bar and earlier topics folded`() {
+    // 1.13 (brief, "Earlier conversations" and "Show older topics" are gone: each chat is its own named chat, found in the drawer).
+    @Test fun `the chat has no earlier-topics rows and no profile on the bar`() {
         val now = Transcript(items = listOf(UserItem("u:9", "Where were we?"), AssistantItem("a:9:0", "On the **tax** list.")))
         val chat = ChatState(attached = true, transcript = now, history = listOf(topic("Plan the trip"), topic("Taxes")), historyTitles = listOf("Trip planning", "Taxes 2026"), moreEarlier = "s-1")
         shot("chat-profile") { Box(Modifier.size(360.dp, 700.dp)) { ChatContent(null, chat, 0L, ComposerState(), ChatActions(profile = ui(work))) } }
-        rule.onNodeWithText("Work").assertExists(); rule.onNodeWithText("Earlier: Trip planning").assertExists(); rule.onNodeWithText("Show older topics").assertExists()
-        rule.onNodeWithText("Earlier: Taxes 2026").performClick()
-        rule.waitForIdle(); rule.onNodeWithText("Taxes").assertExists()
+        rule.onNodeWithText("Where were we?").assertExists()
+        rule.onNodeWithText("Earlier: Trip planning").assertDoesNotExist(); rule.onNodeWithText("Show older topics").assertDoesNotExist()
     }
 
     @Test fun `the context card marks the profile's threshold`() {

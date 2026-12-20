@@ -56,30 +56,27 @@ class Release11Test {
 
     @After fun tearDown() { client.disconnect(); scope.cancel(); host.stop() }
 
-    @Test fun `the target is set after connect and again after new`() = runBlocking {
+    // 1.13: automations post into their own chats; the app no longer points them anywhere, and makes no session on connect.
+    @Test fun `connecting sets no target and creates no conversation`() = runBlocking {
         val sessions = SessionsRepository(client, settings, scope) { targets.add(it) }
-        eventually(what = "first target") { targets.isNotEmpty() }
-        val first = targets.first()
-        assertEquals(first, sessions.current.value.let { settings.currentSession.let { _ -> first } })
-        val fresh = sessions.startNew()
-        assertTrue(fresh != first)
-        eventually(what = "second target") { targets.size >= 2 }
-        assertEquals(fresh, targets.last())
+        eventually(what = "connected") { client.isConnected }
+        assertEquals(null, sessions.ensureCurrent())
+        assertTrue(targets.isEmpty()); assertEquals(0, host.requestsOfType("sessions.create").size)
     }
 
-    @Test fun `racing first-run calls make one conversation and the target ends on it`() = runBlocking {
+    @Test fun `racing calls with nothing open make no conversation`() = runBlocking {
         val sessions = SessionsRepository(client, settings, scope) { targets.add(it) }
         eventually(what = "connected") { client.isConnected }
         val ids = kotlinx.coroutines.coroutineScope { (1..4).map { async(Dispatchers.Default) { sessions.ensureCurrent() } }.map { it.await() } }
-        assertEquals(1, ids.toSet().size)
-        assertEquals(1, host.requestsOfType("sessions.create").size)
-        assertEquals(ids.first(), targets.last())
+        assertEquals(setOf<String?>(null), ids.toSet())
+        assertEquals(0, host.requestsOfType("sessions.create").size)
     }
 
     @Test fun `sessions are created with thinking level high`() = runBlocking {
         val sessions = SessionsRepository(client, settings, scope)
-        eventually(what = "create") { host.requestsOfType("sessions.create").isNotEmpty() }
-        assertEquals("high", host.requestsOfType("sessions.create").first().str("thinkingLevel"))
+        eventually(what = "connected") { client.isConnected }
+        sessions.startNew()
+        assertEquals("high", host.requestsOfType("sessions.create").last().str("thinkingLevel"))
         sessions.startNew()
         assertEquals("high", host.requestsOfType("sessions.create").last().str("thinkingLevel"))
     }

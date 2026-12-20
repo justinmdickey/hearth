@@ -55,6 +55,8 @@ class BrainApi(private val http: OkHttpClient, private val server: suspend () ->
     suspend fun create(kind: String, body: JsonObject): JsonObject = call("POST", "/$kind", body)
     suspend fun put(kind: String, id: String, body: JsonObject): JsonObject = call("PUT", "/$kind/$id", body)
     suspend fun delete(kind: String, id: String) { call("DELETE", "/$kind/$id") }
+    /** Run an automation now. Answers the id of its own chat. */
+    suspend fun runAutomation(id: String): String? = call("POST", "/automations/$id/run").let { it.str("chatId") ?: it.str("sessionId") }
     suspend fun log(limit: Int = 30): List<JsonObject> = call("GET", "/log", query = mapOf("limit" to limit.toString())).arr("commits")?.mapNotNull { it.asObj() } ?: emptyList()
     suspend fun revert(commit: String) { call("POST", "/revert", buildJsonObject { put("commit", commit) }) }
     /** Which conversation automations post into. */
