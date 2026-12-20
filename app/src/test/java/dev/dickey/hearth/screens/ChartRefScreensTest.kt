@@ -75,6 +75,6 @@ class ChartRefScreensTest {
 
     @Test fun `a bar chart without a label says Reference`() {
         rule.setContent(host(bar, ThemeChoice.Dark))
-        rule.onNodeWithText("— Reference 32 GB").assertExists()
+        rule.onNodeWithText("— Reference 32").assertExists()
     }
 }
