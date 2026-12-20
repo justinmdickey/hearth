@@ -358,6 +358,9 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
 @Composable
 fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}) {
     val c = Hearth.colors
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { focusManager.clearFocus(); keyboard?.hide() }   // 1.13.1: no keyboard over the sheet
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
         ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel)
     }
@@ -393,12 +396,17 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
         }
         val parts = usage?.breakdown?.filter { it.second > 0 }.orEmpty()
         if (parts.isNotEmpty()) {
-            val total = parts.sumOf { it.second }.toFloat()
+            val bar = ChatLogic.barSegments(parts, usage?.maxTokens)
             val tones = listOf(c.accentText, c.textSecondary, c.info, c.textMuted, c.accentText.copy(alpha = 0.5f), c.info.copy(alpha = 0.5f))
             fun toneOf(kind: String) = tones[(listOf("system", "tools", "summary", "messages", "toolResults", "images").indexOf(kind)).coerceAtLeast(0)]
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    parts.forEach { (k, n) -> Box(Modifier.weight(n / total).fillMaxHeight().background(toneOf(k))) }
+                Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track)) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        bar.parts.forEach { (k, f) -> Box(Modifier.weight(f.coerceAtLeast(0.0001f)).fillMaxHeight().background(toneOf(k))) }
+                        if (bar.free > 0f) Box(Modifier.weight(bar.free).fillMaxHeight())
+                    }
+                    // Where it compacts by itself, on a bar that is the whole window.
+                    if (bar.freeTokens != null) Box(Modifier.fillMaxWidth(tick / 100f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) { Box(Modifier.size(width = 2.dp, height = 10.dp).background(c.text)) }
                 }
                 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -407,6 +415,10 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
                             Box(Modifier.size(8.dp).clip(CircleShape).background(toneOf(k)))
                             Text(ChatLogic.kindLabel(k) + " " + ChatLogic.shortTokens(n), style = HearthType.caption, color = c.textSecondary)
                         }
+                    }
+                    if (bar.freeTokens != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(c.track))
+                        Text("Free " + ChatLogic.shortTokens(bar.freeTokens), style = HearthType.caption, color = c.textSecondary)
                     }
                 }
             }

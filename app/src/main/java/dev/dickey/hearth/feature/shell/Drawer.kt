@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,17 +70,21 @@ fun DrawerPanel(
     chats: List<ChatSummary>, currentId: String?, waiting: Int, connected: Boolean, a: DrawerActions,
     search: suspend (String) -> List<SearchHit> = { emptyList() },
     today: LocalDate = LocalDate.now(), initialQuery: String = "",
+    profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
 ) {
     val c = Hearth.colors
     var query by remember { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
+    var profiles by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(c.background)) {
+        // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
+        if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { profiles = true } }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
             Box(Modifier.weight(1f).heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) Text("Search", style = HearthType.rowTitle, color = c.textMuted)
-                BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth())
+                BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search chats" })
             }
         }
         if (query.isBlank()) {
@@ -118,6 +124,7 @@ fun DrawerPanel(
             HIcon(HIcons.Gear, "Settings", c.textSecondary, size = 22.dp)
         }
     }
+    if (profile != null && profiles) dev.dickey.hearth.feature.profiles.ProfileSheet(profile) { profiles = false }
 }
 
 @Composable private fun State(t: String) = Text(t, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))

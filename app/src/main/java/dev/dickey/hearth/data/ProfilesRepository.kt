@@ -74,6 +74,12 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         true
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
 
+    /** Hearth's own engine, or Claude Code (the server answers 409 engine_unavailable when it is not set up; that message lands in [ProfilesState.error]). The model follows the engine: its list is different. */
+    suspend fun setEngine(id: String, engine: String, claudeModel: String = ProfileEngines.CLAUDE_MODELS.first().id): Boolean = patch(id, kotlinx.serialization.json.buildJsonObject {
+        if (engine == ProfileEngines.CLAUDE) { put("engine", engine); put("model", kotlinx.serialization.json.buildJsonObject { put("provider", ProfileEngines.CLAUDE); put("modelId", claudeModel) }) }
+        else { put("engine", engine); put("model", kotlinx.serialization.json.JsonNull) }
+    })
+
     suspend fun create(name: String, template: String?): Profile? = try { api.create(name, template).also { refresh() } } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
     suspend fun archive(id: String): Boolean = try { api.archive(id); refresh(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
     fun clearError() = _state.update { it.copy(error = null) }
@@ -120,4 +126,11 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
     } catch (e: ProfileException) { null }
 
     suspend fun setAccent(profile: String, a: AccentChoice?) = settings.setProfileAccent(profile, a)
+}
+
+/** The two engines a profile can run on, and the models the server offers for Claude Code. */
+object ProfileEngines {
+    const val HEARTH = "durable"
+    const val CLAUDE = "claude-code"
+    val CLAUDE_MODELS = listOf("opus", "sonnet", "haiku", "fable").map { ModelInfo(it, it.replaceFirstChar { c -> c.uppercase() }, CLAUDE, null) }
 }

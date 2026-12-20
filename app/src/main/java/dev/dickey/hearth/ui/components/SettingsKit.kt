@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,14 +204,16 @@ fun HDialog(title: String, onDismiss: () -> Unit, confirm: @Composable () -> Uni
 fun <T> PickerDialog(title: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, onDismiss: () -> Unit) {
     val c = Hearth.colors
     HDialog(title, onDismiss, confirm = {}, body = {
-        Column {
-            options.forEach { (v, label) ->
+        // Bounded and lazy: a long list (hundreds of models) scrolls inside the dialog instead of being clipped.
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).semantics { contentDescription = "Options" }) {
+            items(options.size) { i ->
+                val (v, label) = options[i]
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(v == selected, role = Role.RadioButton) { onPick(v); onDismiss() },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(v == selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.accentText, unselectedColor = c.textSecondary))
-                    Spacer(Modifier.width(12.dp)); Text(label, style = HearthType.rowTitle, color = c.text)
+                    Spacer(Modifier.width(12.dp)); Text(label, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
                 }
             }
         }

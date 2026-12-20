@@ -118,6 +118,24 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
 
     fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
     fun openChat(id: String, message: String?) { scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
+    // 1.13.1: the keyboard never follows you out of the chat or into the drawer. Focus is cleared on every page change and when the drawer opens.
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(route) { focusManager.clearFocus(); keyboard?.hide() }
+    LaunchedEffect(drawer.targetValue, drawer.currentValue) { if (drawer.targetValue == androidx.compose.material3.DrawerValue.Open || drawer.currentValue == androidx.compose.material3.DrawerValue.Open) { focusManager.clearFocus(); keyboard?.hide() } }
+    val profileState by container.profiles.state.collectAsState()
+    val profileAccents by container.profiles.accents.collectAsState()
+    LaunchedEffect(link) { if (link == dev.dickey.hearth.net.LinkState.Connected) container.profiles.refresh() }
+    val profileUi = if (profileState.available == true && profileState.profiles.any { !it.archived }) {
+        fun item(p: dev.dickey.hearth.model.Profile) = dev.dickey.hearth.feature.profiles.ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((profileAccents[p.id] ?: dev.dickey.hearth.ui.theme.AccentChoice.Gold).value), p.topicCount)
+        val items = profileState.profiles.filter { !it.archived }.map(::item)
+        profileState.current?.let { cur ->
+            dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), items,
+                onSwitch = { id -> scope.launch { container.profiles.activate(id)?.let { openChat(it, null) } } },
+                onManage = { page("profiles") })
+        }
+    } else null
+
     // Show in chat: open the chat that made the item and land on its message.
     val showInChat: (LibraryRef) -> Unit = { ref -> ref.session?.let { openChat(it, ref.message) } }
     val drawerActions = dev.dickey.hearth.feature.shell.DrawerActions(
@@ -128,7 +146,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
-                dev.dickey.hearth.feature.shell.DrawerPanel(chats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) })
+                dev.dickey.hearth.feature.shell.DrawerPanel(chats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi)
             }
         },
     ) {

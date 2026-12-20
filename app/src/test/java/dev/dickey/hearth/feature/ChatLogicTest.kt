@@ -94,4 +94,41 @@ class ChatLogicTest {
         assertEquals("a * b", Markdown.inline("a * b").joinToString("") { it.text })
         assertEquals("x", Markdown.parse("```\nx").filterIsInstance<MdBlock.Code>().single().text)
     }
+
+    @Test fun `the context bar is the whole window with a free rest`() {
+        val b = ChatLogic.barSegments(listOf("system" to 5_000L, "tools" to 2_000L, "messages" to 1_300L, "images" to 0L), 262_144L)
+        assertEquals(listOf("system", "tools", "messages"), b.parts.map { it.first })
+        assertEquals(5_000f / 262_144f, b.parts[0].second, 1e-6f)
+        assertEquals(1f, b.parts.sumOf { it.second.toDouble() }.toFloat() + b.free, 1e-5f)
+        assertEquals(262_144L - 8_300L, b.freeTokens)
+    }
+
+    @Test fun `without a known window the bar fills with the parts as before`() {
+        val b = ChatLogic.barSegments(listOf("system" to 1_000L, "messages" to 3_000L), null)
+        assertEquals(0f, b.free, 0f); assertNull(b.freeTokens)
+        assertEquals(0.25f, b.parts[0].second, 1e-6f); assertEquals(0.75f, b.parts[1].second, 1e-6f)
+    }
+
+    @Test fun `parts above the window do not make a negative free`() {
+        val b = ChatLogic.barSegments(listOf("messages" to 300L), 200L)
+        assertEquals(0f, b.free, 0f); assertEquals(0L, b.freeTokens)
+        assertEquals(1f, b.parts.single().second, 1e-6f)
+    }
+
+    @Test fun `model names lose their vendor prefix`() {
+        fun n(id: String?, name: String?) = dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(id, name)
+        assertEquals("Opus 5.5", n("anthropic/claude-opus-5.5", "Anthropic: Claude Opus 5.5"))
+        assertEquals("Opus 5.5", n("anthropic/claude-opus-5.5", null))
+        assertEquals("Qwen4-35B-A3B", n("qwen/qwen4-35b-a3b", "Qwen: Qwen4-35B-A3B"))
+        assertEquals("Qwen4-35B-A3B", n(null, "Qwen: Qwen4-35B-A3B"))
+        assertEquals("Auto", n("justin-dickey/auto", null))
+        listOf("opus", "sonnet", "haiku", "fable").forEach { assertEquals(it.replaceFirstChar { c -> c.uppercase() }, n(it, it)) }
+        assertEquals("GPT-5", n("openai/gpt-5", "OpenAI: GPT-5"))
+        assertEquals("Gemini 3 Pro", n("google/gemini-3-pro", "Google: Gemini 3 Pro"))
+        assertEquals("Llama 4 Maverick", n("meta-llama/llama-4-maverick", "Meta: Llama 4 Maverick"))
+        assertEquals("DeepSeek V4", n("deepseek/deepseek-v4", "DeepSeek: DeepSeek V4"))
+        assertEquals("Grok 5", n("x-ai/grok-5", "xAI: Grok 5"))
+        assertEquals("Kimi K3", n("moonshotai/kimi-k3", "MoonshotAI: Kimi K3"))
+        assertNull(n(null, null))
+    }
 }

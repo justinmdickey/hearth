@@ -63,9 +63,28 @@ object ModelFormat {
         val m = ((now - t) / 60_000).coerceAtLeast(0)
         return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 1440 -> "${m / 60} h ago"; else -> "${m / 1440} d ago" }
     }
-    /** The name for the chat bar: no vendor prefix ("anthropic/…"), 18 letters at most. */
+    /**
+     * The name to show: no vendor prefix ("Anthropic: Claude Opus 5.5" and "anthropic/claude-opus-5.5" both become "Opus 5.5"),
+     * claude-code ids opus/sonnet/haiku/fable capitalised, "auto" aliases as "Auto". Pure; the full name stays in the picker's second line.
+     */
+    fun shortModelName(id: String?, name: String?): String? {
+        var n = (name?.takeIf { it.isNotBlank() } ?: id?.takeIf { it.isNotBlank() } ?: return null).trim()
+        // "Vendor: Model" (OpenRouter display names) and "vendor/model" (ids).
+        if (": " in n) n = n.substringAfter(": ").trim()
+        n = n.substringAfterLast('/').trim()
+        val lower = n.lowercase()
+        if (lower.startsWith("claude")) {
+            val rest = n.drop(6).trimStart('-', ' ', '_')
+            // Ids come as claude-opus-5.5 / claude-3.5-sonnet / claude-opus-4-1; names as "Claude Opus 5.5".
+            n = rest.split('-', ' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.replace(Regex("(\\d) (\\d)"), "$1.$2")
+        } else if (n.all { it.isLowerCase() || it.isDigit() || it == '-' || it == '.' || it == '_' } && n.isNotEmpty() && n.length <= 8 && !n.any { it.isDigit() }) {
+            n = n.replaceFirstChar { it.uppercase() }    // opus, sonnet, haiku, fable, auto
+        }
+        return n.ifBlank { null }
+    }
+    /** The name for the chat bar: no vendor prefix, 18 letters at most. */
     fun short(name: String?, id: String?): String? {
-        val n = (name?.takeIf { it.isNotBlank() } ?: id?.takeIf { it.isNotBlank() } ?: return null).substringAfterLast('/').trim()
+        val n = shortModelName(id, name) ?: return null
         return if (n.length > 18) n.take(17).trimEnd() + "…" else n
     }
     /** Models matching [q] (name, id or provider), in order. */
@@ -77,17 +96,17 @@ object ModelFormat {
 @Composable
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
-    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {},
+    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
-        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh)
+        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear)
     }
 }
 
 @Composable
 fun ModelPickerContent(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
-    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {},
+    picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
 ) {
     val c = Hearth.colors
     var q by remember { mutableStateOf("") }
@@ -111,6 +130,7 @@ fun ModelPickerContent(
                 }
             },
         )
+        if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Use the server default", onClear) }
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
         LazyColumn(Modifier.fillMaxWidth()) {
@@ -141,7 +161,8 @@ private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ModelFormat.shortModelName(m.id, m.name) != m.name) Text(m.name, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ModelFormat.line(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (m.images) HIcon(HIcons.Image, "Takes images", c.textSecondary, size = 18.dp)

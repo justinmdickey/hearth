@@ -99,8 +99,8 @@ class Release110Test {
     }
 
     @Test(timeout = 20000) fun `names are short for the bar and search finds by name id or provider`() {
-        assertEquals("Claude Sonnet 5.5", ModelFormat.short("Claude Sonnet 5.5", "x"))
-        assertEquals("claude-sonnet-5-5", ModelFormat.short(null, "anthropic/claude-sonnet-5-5"))
+        assertEquals("Sonnet 5.5", ModelFormat.short("Claude Sonnet 5.5", "x"))
+        assertEquals("Sonnet 5.5", ModelFormat.short(null, "anthropic/claude-sonnet-5-5"))
         assertEquals("A very long model…", ModelFormat.short("A very long model name indeed", null)); assertNull(ModelFormat.short(null, null))
         val ms = listOf(ModelInfo("a/qwen", "Qwen", "llm-collective", 1), ModelInfo("b", "Llama", "openrouter", 1))
         assertEquals(listOf("Qwen"), ModelFormat.search(ms, " QWEN ").map { it.name }); assertEquals(listOf("Llama"), ModelFormat.search(ms, "router").map { it.name }); assertEquals(2, ModelFormat.search(ms, "").size)

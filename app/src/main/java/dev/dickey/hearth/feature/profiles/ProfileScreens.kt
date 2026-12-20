@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.data.ProfileEngines
 import dev.dickey.hearth.model.*
 import dev.dickey.hearth.ui.components.*
 import dev.dickey.hearth.ui.theme.AccentChoice
@@ -102,9 +103,10 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
                 TextRow("Name", p.name) { dlg = "name" }
             }
             SettingsSection("Engine") {
-                InfoRow("Engine", "Hearth")
-                if (claude != null) InfoRow("Claude Code", if (claude.available) "Available" else "Not set up on the server")
-                val models = st.models
+                val onClaude = p.engine == ProfileEngines.CLAUDE
+                ChoiceRow("Engine", if (onClaude) "Claude Code" else "Hearth") { dlg = "engine" }
+                if (claude != null && !claude.available && !onClaude) InfoRow("Claude Code", claude.reason?.takeIf { it.isNotBlank() } ?: "Not set up on the server")
+                val models = if (onClaude) ProfileEngines.CLAUDE_MODELS else st.models
                 ChoiceRow("Model", p.model?.let { m -> models.firstOrNull { it.id == m.modelId }?.name ?: m.modelId } ?: "Server default") { dlg = "model" }
                 // Only the levels the chosen model supports. A model that does not think has no row.
                 val info = models.firstOrNull { it.id == p.model?.modelId }
@@ -133,8 +135,18 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
     }
     when (val d = dlg) {
         "name" -> EditDialog("Name", p.name, { if (it.isNotBlank()) patch { put("name", it.trim()) } }, { dlg = null })
-        "model" -> PickerDialog("Model", listOf<Pair<String?, String>>(null to "Server default") + st.models.map { it.id to it.name }, p.model?.modelId,
-            { id2 -> patch { if (id2 == null) put("model", JsonNull) else put("model", buildJsonObject { put("provider", st.models.first { it.id == id2 }.provider); put("modelId", id2) }) } }) { dlg = null }
+        "engine" -> PickerDialog("Engine", buildList { add(ProfileEngines.HEARTH to "Hearth"); if (claude?.available == true || p.engine == ProfileEngines.CLAUDE) add(ProfileEngines.CLAUDE to "Claude Code") }, p.engine.takeIf { it == ProfileEngines.CLAUDE } ?: ProfileEngines.HEARTH,
+            { e -> if (e != p.engine) scope.launch { container.profiles.setEngine(id, e) } }) { dlg = null }
+        "model" -> {
+            val claudeEngine = p.engine == ProfileEngines.CLAUDE
+            val recent by container.settings.recentModels.collectAsState(emptyList())
+            val models = if (claudeEngine) ProfileEngines.CLAUDE_MODELS else st.models
+            // The profile's own model first, then the ones used lately.
+            val recents = (listOfNotNull(p.model) + recent.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { ModelRef(it[0], it[1]) } }).distinct()
+            ModelSheet(models = models, providerNames = st.providers.associate { it.id to it.name } + (ProfileEngines.CLAUDE to "Claude Code"), current = p.model, recent = recents, profileName = null, picked = null, defaulted = false,
+                onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }) } },
+                onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } })
+        }
         "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId }).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
         "shell" -> PickerDialog("Shell", ShellMode.entries.map { it to it.label }, p.permissions.shell, { m -> patch { put("permissions", buildJsonObject { put("shell", m.wire) }) } }) { dlg = null }
         "dir+" -> EditDialog("Folder path", "", { v -> if (v.isNotBlank()) patch { put("knowledgeDirs", JsonArray((p.knowledgeDirs + v.trim()).map(::JsonPrimitive))) } }, { dlg = null }, placeholder = "/path/on/the/server")

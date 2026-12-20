@@ -97,6 +97,18 @@ object ChatLogic {
         u?.tokens != null -> shortTokens(u.tokens) + " tokens"
         else -> "Not known yet"
     }
+    /** The context bar: each part as a share of the bar, plus the free rest. */
+    data class Bar(val parts: List<Pair<String, Float>>, val free: Float, val freeTokens: Long?)
+
+    /** With a known window the bar is the whole window (parts / maxTokens, the remainder free); without one the parts fill it, as before. */
+    fun barSegments(breakdown: List<Pair<String, Long>>, maxTokens: Long?): Bar {
+        val parts = breakdown.filter { it.second > 0 }
+        val used = parts.sumOf { it.second }
+        if (parts.isEmpty()) return Bar(emptyList(), 0f, null)
+        if (maxTokens == null || maxTokens <= 0) return Bar(parts.map { it.first to it.second.toFloat() / used }, 0f, null)
+        val whole = maxOf(maxTokens, used).toFloat()
+        return Bar(parts.map { it.first to it.second / whole }, ((whole - used) / whole).coerceAtLeast(0f), (maxTokens - used).coerceAtLeast(0))
+    }
     fun kindLabel(k: String) = when (k) { "system" -> "System"; "tools" -> "Tools"; "summary" -> "Summary"; "messages" -> "Messages"; "toolResults" -> "Tool results"; "images" -> "Images"; else -> k.replaceFirstChar { it.uppercase() } }
     fun agoLine(ms: Long): String { val m = (ms / 60000).coerceAtLeast(0); return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 1440 -> "${m / 60} h ago"; else -> "${m / 1440} d ago" } }
 

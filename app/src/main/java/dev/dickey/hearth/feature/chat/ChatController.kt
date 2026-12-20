@@ -137,7 +137,8 @@ class ChatController(
         jobs.forEach { it.cancel() }; jobs.clear()
         if (sessions.open.value == sessionId) sessions.open.value = null
         cache.save(sessionId, entries.takeLast(600))
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.request("sessions.detach", sessionId) } }
+        // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { if (sessions.open.value != sessionId) runCatching { client.request("sessions.detach", sessionId) } }
     }
 
     suspend fun attach() {
@@ -226,7 +227,7 @@ class ChatController(
         chosen[id] = allow
         try {
             try {
-                client.request("pi.ui_response", sessionId) { put("response", buildJsonObject { put("type", "extension_ui_response"); put("id", id); put("confirmed", allow) }) }
+                withAttach { client.request("pi.ui_response", sessionId) { put("response", buildJsonObject { put("type", "extension_ui_response"); put("id", id); put("confirmed", allow) }) } }
             } catch (e: LinkClosedException) { restAnswer(id, allow) }
             settle(id, if (allow) ApprovalStatus.Allowed else ApprovalStatus.Denied)
         } catch (e: Exception) {
@@ -247,7 +248,7 @@ class ChatController(
 
     suspend fun refreshUsage() {
         try {
-            val data = client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) }
+            val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) } }
             data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
             val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
@@ -263,16 +264,12 @@ class ChatController(
         val busy = _state.value.transcript.running
         val n = ++local
         if (!thinkingSet) runCatching {
-            client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "think-${System.nanoTime()}"); put("type", "set_thinking_level"); put("level", THINKING) }) }
+            withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "think-${System.nanoTime()}"); put("type", "set_thinking_level"); put("level", THINKING) }) } }
             thinkingSet = true
         }
         _state.update { it.copy(transcript = it.transcript.withLocalUser(n, text, images), error = null) }
         return try {
-            try { sendPrompt(n, text, images, busy) } catch (e: ProtocolException) {
-                // Safety net: if the server says this connection is not attached, attach and send once more.
-                if (!e.message.orEmpty().contains("attach first", ignoreCase = true)) throw e
-                attach(); sendPrompt(n, text, images, busy)
-            }
+            withAttach { sendPrompt(n, text, images, busy) }
             _state.update { it.copy(transcript = it.transcript.copy(running = true)) }
             true
         } catch (e: Exception) {
@@ -298,11 +295,21 @@ class ChatController(
         }
     }
 
-    suspend fun stopRun() { runCatching { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } }
+    suspend fun stopRun() { runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } } }
+
+    /**
+     * Safety net for every request on this session: if the server says this connection is not attached
+     * (code not_attached, "sessions.attach first": after a reconnect, or the daemon dropped the subscription),
+     * attach and run it once more.
+     */
+    private suspend fun <T> withAttach(block: suspend () -> T): T = try { block() } catch (e: ProtocolException) {
+        if (e.code != "not_attached" && !e.message.orEmpty().contains("attach first", ignoreCase = true)) throw e
+        attach(); block()
+    }
 
     /** /compact: ask the server to compact. Returns null on success, else one line for the composer. */
     suspend fun compact(): String? = try {
-        val data = client.request("pi.command", sessionId, timeoutMs = 120_000) { put("command", buildJsonObject { put("id", "compact-${System.nanoTime()}"); put("type", "compact") }) }
+        val data = withAttach { client.request("pi.command", sessionId, timeoutMs = 120_000) { put("command", buildJsonObject { put("id", "compact-${System.nanoTime()}"); put("type", "compact") }) } }
         val resp = data.obj("response")
         if (resp?.bool("success") == false) (resp.str("error") ?: "Couldn't compact")
         else if (resp?.obj("data")?.str("summary").isNullOrEmpty()) "Nothing to compact yet" else null

@@ -12,6 +12,8 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.SessionInfo
 import dev.dickey.hearth.net.Backoff
 import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +127,23 @@ class Release162Test {
         val before = host.requestsOfType("sessions.attach").size
         assertTrue(c.send("again")); assertEquals(null, c.state.value.error)
         assertTrue(host.requestsOfType("sessions.attach").size > before)
+        c.stop()
+    }
+
+    @Test fun `compact retries after a not-attached error`() = runBlocking {
+        host.strictAttach = true
+        host.session("mine", "Mine")
+        settings.setCurrentSession("mine")
+        open()
+        val sessions = SessionsRepository(client, settings, scope)
+        val c = dev.dickey.hearth.feature.chat.ChatController("mine", client, sessions, dev.dickey.hearth.data.TranscriptCache(tmp.newFolder("tc3")), scope)
+        c.start(); eventually(what = "attached") { c.state.value.attached }
+        host.attached.clear()                                    // the connection lost its attachment
+        val before = host.requestsOfType("sessions.attach").size
+        val msg = c.compact()
+        assertTrue("compact should not report the attach error, got $msg", msg?.contains("attach", ignoreCase = true) != true)
+        assertTrue(host.requestsOfType("sessions.attach").size > before)
+        assertTrue(host.requestsOfType("pi.command").any { it.obj("command")?.str("type") == "compact" })
         c.stop()
     }
 
