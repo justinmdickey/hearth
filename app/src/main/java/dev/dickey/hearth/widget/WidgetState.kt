@@ -1,17 +1,34 @@
 package dev.dickey.hearth.widget
 
 import android.content.Context
+import dev.dickey.hearth.net.long
 import dev.dickey.hearth.net.str
 import kotlinx.serialization.json.JsonObject
 
 /** One live subagent, as reported by a `subagent_status` frame. The widget shows all of them, not just the latest. */
-data class WidgetSubagent(val callId: String, val description: String, val state: String, val step: String? = null) {
+data class WidgetSubagent(val callId: String, val description: String, val state: String, val step: String? = null, val elapsedMs: Long = 0) {
     val displayText: String get() = when (state) {
         "running" -> step?.takeIf { it.isNotBlank() }?.let { "$description — $it" } ?: description
         "done" -> "$description — done"
         "failed" -> "$description — failed"
         "queued" -> "$description — waiting"
         else -> description
+    }
+
+    /** The right-aligned meta, mirroring SubagentCardLogic.meta: state word plus duration. */
+    val meta: String get() = when (state) {
+        "running" -> mmss(elapsedMs) ?: "Running"
+        "queued" -> "Queued"
+        "done" -> mmss(elapsedMs)?.let { "Done · $it" } ?: "Done"
+        "failed" -> mmss(elapsedMs)?.let { "Failed · $it" } ?: "Failed"
+        else -> state.replaceFirstChar { it.uppercase() }
+    }
+
+    /** m:ss, zero-padded seconds; null when there is no elapsed time to show. */
+    private fun mmss(ms: Long): String? {
+        if (ms <= 0) return null
+        val total = (ms / 1000).coerceAtLeast(0)
+        return "${total / 60}:${"%02d".format(total % 60)}"
     }
 }
 
@@ -67,6 +84,7 @@ class WidgetStore(ctx: Context) {
                 description = description,
                 state = o.optString("state").trim().takeIf { it.isNotEmpty() } ?: "running",
                 step = if (o.isNull("step")) null else o.optString("step").trim().takeIf { it.isNotEmpty() },
+                elapsedMs = o.optLong("elapsedMs", 0).coerceAtLeast(0),
             )
         }
         out
@@ -79,7 +97,8 @@ class WidgetStore(ctx: Context) {
                 .put("callId", sub.callId)
                 .put("description", sub.description)
                 .put("state", sub.state)
-                .put("step", sub.step ?: org.json.JSONObject.NULL))
+                .put("step", sub.step ?: org.json.JSONObject.NULL)
+                .put("elapsedMs", sub.elapsedMs))
         }
         arr.toString()
     }.getOrDefault("[]")
@@ -128,7 +147,7 @@ object WidgetReduce {
         val callId = event.str("callId")?.trim()?.takeIf { it.isNotEmpty() } ?: return s
         val description = event.str("description")?.trim()?.takeIf { it.isNotEmpty() } ?: return s
         val state = event.str("state")?.trim()?.takeIf { it.isNotEmpty() } ?: "running"
-        val updated = WidgetSubagent(callId, description, state, event.str("step")?.trim()?.takeIf { it.isNotEmpty() })
+        val updated = WidgetSubagent(callId, description, state, event.str("step")?.trim()?.takeIf { it.isNotEmpty() }, event.long("elapsedMs")?.coerceAtLeast(0) ?: 0)
         val updatedList = if (s.subagents.any { it.callId == callId }) s.subagents.map { if (it.callId == callId) updated else it } else s.subagents + updated
         return s.copy(
             phase = if (s.phase == WidgetState.Phase.NeedsInput && s.sessionId == session) s.phase else WidgetState.Phase.Running,
