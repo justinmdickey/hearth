@@ -17,6 +17,7 @@ import dev.dickey.hearth.eventually
 import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.net.Backoff
 import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.str
 import dev.dickey.hearth.notify.RunWatcher
 import dev.dickey.hearth.widget.ActionsContent
 import dev.dickey.hearth.widget.LiveContent
@@ -31,6 +32,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -54,6 +56,7 @@ private class Sink : WidgetSink {
     override fun running(sessionId: String, startedAt: Long, needsInput: Boolean) { log += "run:$sessionId:$needsInput" }
     override fun step(sessionId: String, title: String, kind: String, tool: String) { log += "step:$title:$kind:$tool" }
     override fun idle(sessionId: String, line: String?, at: Long) { log += "idle:$sessionId:${line.orEmpty()}" }
+    override fun subagent(sessionId: String, event: JsonObject) { log += "subagent:$sessionId:${event.str("callId")}:${event.str("state")}:${event.str("description")}:${event.str("step").orEmpty()}" }
     override fun profile(name: String?, accent: Long) { log += "profile:$name" }
 }
 
@@ -148,12 +151,12 @@ class Release112FeedTest {
         put("event", buildJsonObject { put("type", "subagent_status"); put("callId", "c1"); put("description", "Checking the bin day"); put("state", state); if (step != null) put("step", step) })
     })
 
-    @Test(timeout = 30000) fun `a subagent shows its own step on the widget, and done never idles the parent run`() = runBlocking {
+    @Test(timeout = 30000) fun `a subagent reaches the widget as a subagent entry, and done never idles the parent run`() = runBlocking {
         status("streaming"); eventually(what = "running") { sink.log.any { it.startsWith("run:s1:false") } }
-        subagent("queued"); delay(500); assertFalse(sink.log.any { it.startsWith("step:") })
-        subagent("running", "Looking up the schedule"); eventually(what = "running step") { sink.log.any { it == "step:Checking the bin day — Looking up the schedule:tool:subagent" } }
-        subagent("done"); eventually(what = "done step") { sink.log.any { it == "step:Checking the bin day — done:tool:subagent" } }
-        subagent("failed"); eventually(what = "failed step") { sink.log.any { it == "step:Checking the bin day — failed:tool:subagent" } }
+        subagent("queued"); eventually(what = "queued subagent") { sink.log.any { it == "subagent:s1:c1:queued:Checking the bin day:" } }
+        subagent("running", "Looking up the schedule"); eventually(what = "running subagent") { sink.log.any { it == "subagent:s1:c1:running:Checking the bin day:Looking up the schedule" } }
+        subagent("done"); eventually(what = "done subagent") { sink.log.any { it == "subagent:s1:c1:done:Checking the bin day:" } }
+        subagent("failed"); eventually(what = "failed subagent") { sink.log.any { it == "subagent:s1:c1:failed:Checking the bin day:" } }
         delay(300); assertFalse(sink.log.any { it.startsWith("idle:") })
     }
 

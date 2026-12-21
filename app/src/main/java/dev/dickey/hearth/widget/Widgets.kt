@@ -157,11 +157,22 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
         Spacer(GlanceModifier.height(8.dp))
         when {
             running -> {
-                Row(GlanceModifier.fillMaxWidth().background(WColors.surface).cornerRadius(14.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(ImageProvider(if (st.phase == WidgetState.Phase.NeedsInput) R.drawable.ic_w_ask else stepIcon(st.stepKind)), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(accent))
-                    Spacer(GlanceModifier.width(8.dp))
-                    Column(GlanceModifier.defaultWeight()) {
-                        Text(if (st.phase == WidgetState.Phase.NeedsInput) "Waiting for your OK" else st.step ?: "Working", style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = if (big || wide) 3 else 2)
+                if (st.subagents.isNotEmpty()) {
+                    Column(GlanceModifier.fillMaxWidth().background(WColors.surface).cornerRadius(14.dp).padding(10.dp)) {
+                        st.subagents.forEachIndexed { index, subagent ->
+                            if (index > 0) Spacer(GlanceModifier.height(6.dp))
+                            Row(GlanceModifier.fillMaxWidth()) {
+                                Text(subagent.displayText, style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                            }
+                        }
+                    }
+                } else {
+                    Row(GlanceModifier.fillMaxWidth().background(WColors.surface).cornerRadius(14.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(ImageProvider(if (st.phase == WidgetState.Phase.NeedsInput) R.drawable.ic_w_ask else stepIcon(st.stepKind)), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(accent))
+                        Spacer(GlanceModifier.width(8.dp))
+                        Column(GlanceModifier.defaultWeight()) {
+                            Text(if (st.phase == WidgetState.Phase.NeedsInput) "Waiting for your OK" else st.step ?: "Working", style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = if (big || wide) 3 else 2)
+                        }
                     }
                 }
                 Spacer(GlanceModifier.defaultWeight())

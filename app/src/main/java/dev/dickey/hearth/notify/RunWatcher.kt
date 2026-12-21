@@ -13,7 +13,6 @@ import dev.dickey.hearth.net.PiHostClient
 import dev.dickey.hearth.net.arr
 import dev.dickey.hearth.net.obj
 import dev.dickey.hearth.net.str
-import dev.dickey.hearth.widget.WidgetReduce
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,10 +83,9 @@ class RunWatcher(
                 liveStep.value = liveStep.value + (id to StepText.title(step))
                 if (widgetOk(id)) widgets?.step(id, StepText.plain(step), step.kind.name.lowercase(), name)
             } else if (ev.str("type") == "subagent_status") {
-                // Show the subagent's own work, not the parent's last step. Queued and unknown states map to null;
-                // done/failed stay steps (no idle(): the parent run is still going).
-                val text = WidgetReduce.subagentStepText(ev)
-                if (text != null && widgetOk(id)) widgets?.step(id, text, "tool", "subagent")
+                // Keep every subagent, not just the latest. Done/failed keep the entry and never idle:
+                // the parent run is still going, so only the run-end path calls idle().
+                if (widgetOk(id)) widgets?.subagent(id, ev)
             }
         }.launchIn(scope)
         combine(visible, sessions.sessions) { v, list -> !v && list.any { it.status == "streaming" || it.status == "needs_input" } }
