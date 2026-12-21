@@ -26,6 +26,19 @@ data class AssistantItem(override val key: String, val text: String, val streami
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
 
+/** Live status for a subagent tool call, from the server's additive `subagent_status` pi.event frame. */
+data class SubagentStatus(
+    val callId: String,
+    val description: String,
+    val state: SubagentState,
+    val elapsedMs: Long? = null,
+    val step: String? = null,
+    val result: String? = null,
+    val error: String? = null,
+)
+
+enum class SubagentState { Queued, Running, Done, Failed }
+
 data class StepItem(
     override val key: String,
     val kind: StepKind,
@@ -50,6 +63,8 @@ data class Transcript(
     /** Texts the server holds in its queue (sent while a run was live). */
     val queued: List<String> = emptyList(),
     val activity: List<ActivityEvent> = emptyList(),
+    /** Subagent cards keyed by tool call id. An absent entry means the plain step row renders instead. */
+    val subagentStatuses: Map<String, SubagentStatus> = emptyMap(),
 ) {
     fun withItem(item: ChatItem): Transcript {
         val i = items.indexOfFirst { it.key == item.key }
@@ -186,8 +201,29 @@ object TranscriptReducer {
                 val old = t.step("t:$id") ?: StepItem("t:$id", kindOf(name), name)
                 t.withItem(old.copy(output = event["result"]?.let { resultText(it) } ?: old.output, status = if (event.bool("isError") == true) StepStatus.Failed else StepStatus.Done, endedAt = now))
             }
+            "subagent_status" -> applySubagentStatus(t, event)
             else -> t
         }
+    }
+
+    /**
+     * Additive live frame `{sessionId, callId, description, state, elapsedMs, step?, result?, error?}`.
+     * Unknown state or a missing callId/description drops any stored status, so the plain step row renders.
+     */
+    private fun applySubagentStatus(t: Transcript, event: JsonObject): Transcript {
+        val callId = event.str("callId")?.trim().orEmpty()
+        if (callId.isEmpty()) return t
+        val state = when (event.str("state")) {
+            "queued" -> SubagentState.Queued
+            "running" -> SubagentState.Running
+            "done" -> SubagentState.Done
+            "failed" -> SubagentState.Failed
+            else -> null
+        } ?: return t.copy(subagentStatuses = t.subagentStatuses - callId)
+        val description = event.str("description")?.trim().orEmpty()
+        if (description.isEmpty()) return t.copy(subagentStatuses = t.subagentStatuses - callId)
+        fun opt(k: String): String? = event.str(k)?.trim()?.takeIf { it.isNotEmpty() }
+        return t.copy(subagentStatuses = t.subagentStatuses + (callId to SubagentStatus(callId, description, state, event.long("elapsedMs"), opt("step"), opt("result"), opt("error"))))
     }
 
     private fun applyDelta(t: Transcript, e: JsonObject, now: Long): Transcript {
