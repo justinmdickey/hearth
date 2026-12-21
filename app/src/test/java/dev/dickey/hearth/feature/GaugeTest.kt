@@ -30,7 +30,7 @@ class GaugeTest {
         assertEquals("GB", b.unit)
         assertEquals(0.0, b.min, 0.0)
         assertEquals(32.0, b.max, 0.0)
-        assertEquals(28.0, b.threshold, 0.0)
+        assertEquals(28.0, requireNotNull(b.threshold), 0.0)
         assertEquals("cleanup ran last week; it helps for a few days", b.note)
     }
 
