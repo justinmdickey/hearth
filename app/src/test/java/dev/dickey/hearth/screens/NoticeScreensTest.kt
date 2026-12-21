@@ -56,7 +56,7 @@ class NoticeScreensTest {
 
     @Test fun `notices in both themes`() {
         var light by mutableStateOf(false)
-        rule.setContent { HearthTheme(if (light) ThemeChoice.Light else ThemeChoice.Dark, AccentChoice.Gold) { host() } }
+        rule.setContent { HearthTheme(if (light) ThemeChoice.Light else ThemeChoice.Dark, AccentChoice.Gold) { host()() } }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("../docs/screenshots/1.18.0/notice-dark.png", RoborazziOptions())
         light = true; rule.waitForIdle()
@@ -64,7 +64,7 @@ class NoticeScreensTest {
     }
 
     @Test fun `a notice without a title carries its level word`() {
-        rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { host() } }
+        rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { host()() } }
         rule.onNodeWithText("Info").assertExists()                       // the title-less info notice shows its level as the head
         rule.onNodeWithText("A new version is ready to install.").assertExists()
         rule.onNodeWithText("Certificate expires soon").assertExists()
