@@ -299,8 +299,8 @@ class ChatController(
 
     /** Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can take it back; the queue_update that follows empties the list. */
     suspend fun clearQueue(): String = runCatching {
-        withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } }
-            .obj("data")?.let { d -> (d.arr("steering").orEmpty() + d.arr("followUp").orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n") }
+        val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } }.obj("data")
+        (data?.arr("steering").orEmpty() + data?.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }.filter { it.isNotBlank() }.joinToString("\n\n")
     }.getOrDefault("")
 
     /**
