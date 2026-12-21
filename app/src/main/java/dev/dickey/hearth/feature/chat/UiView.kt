@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -156,9 +157,21 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 }
             }
         }
-        "notice" -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(n.tone(c)))
-            Column { n.s("title")?.let { T(it, HearthType.body.copy(fontWeight = FontWeight.SemiBold)) }; T(n.s("text").orEmpty(), HearthType.body, c.textSecondary) }
+        "notice" -> {
+            val level = n.s("level")
+            val tone = n.tone(c)
+            // Treatment D (issue #5): tinted block with a 3px state-coloured left edge; head in `text`
+            // at weight 500, body in `textSecondary`. Without a title the level word is the head, so
+            // every state still carries a word and never colour alone.
+            val tint = when (level) { "success" -> c.successTint; "warning" -> c.warningTint; "error" -> c.errorTint; else -> c.infoTint }
+            val head = n.s("title") ?: when (level) { "success" -> "Success"; "warning" -> "Warning"; "error" -> "Error"; else -> "Info" }
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(tint)) {
+                Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T(head, HearthType.label, c.text)
+                    T(n.s("text").orEmpty(), HearthType.body, c.textSecondary)
+                }
+            }
         }
         "tags" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }

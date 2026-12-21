@@ -44,6 +44,11 @@ class HearthColors(
     val success: Color,
     val warning: Color,
     val info: Color,
+    /** Low-saturation state tints for block-level callouts and notices (treatment D, issue #5): the state colour at ~13-14% alpha. */
+    val errorTint: Color,
+    val successTint: Color,
+    val warningTint: Color,
+    val infoTint: Color,
 )
 
 enum class ThemeChoice(val label: String) {
@@ -81,6 +86,8 @@ fun hearthColors(dark: Boolean, accent: AccentChoice): HearthColors {
         scrim = Color.Black.copy(alpha = 0.6f),
         error = Color(0xFFCF6679), destructive = Color(0xFFB3261E),
         success = Color(0xFF22C55E), warning = Color(0xFFF59E0B), info = Color(0xFF3B82F6),
+        errorTint = Color(0xFFCF6679).copy(alpha = 0.14f), successTint = Color(0xFF22C55E).copy(alpha = 0.14f),
+        warningTint = Color(0xFFF59E0B).copy(alpha = 0.13f), infoTint = Color(0xFF3B82F6).copy(alpha = 0.14f),
     ) else HearthColors(
         isDark = false,
         background = Color(0xFFF1F1EE), surface = Color(0xFFF9F9F7), raised = Color(0xFFFFFFFF),
@@ -90,6 +97,9 @@ fun hearthColors(dark: Boolean, accent: AccentChoice): HearthColors {
         scrim = Color.Black.copy(alpha = 0.4f),
         error = Color(0xFFB3261E), destructive = Color(0xFFB3261E),
         success = Color(0xFF157A3C), warning = Color(0xFFA3530A), info = Color(0xFF1F5FCC),
+        // Same state colours and alphas as dark; the light-theme state colours are darker for contrast.
+        errorTint = Color(0xFFB3261E).copy(alpha = 0.14f), successTint = Color(0xFF157A3C).copy(alpha = 0.14f),
+        warningTint = Color(0xFFA3530A).copy(alpha = 0.13f), infoTint = Color(0xFF1F5FCC).copy(alpha = 0.14f),
     )
 }
 
