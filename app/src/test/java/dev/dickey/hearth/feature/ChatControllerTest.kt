@@ -232,4 +232,11 @@ class ChatControllerTest {
         assertTrue(host.requestsOfType("pi.command").none { it.obj("command")?.str("type") == "prompt" })
         v.end(); c.stop()
     }
+
+    @Test fun `clearQueue puts clear_queue on the wire for the attached session`() = runBlocking {
+        val c = controller(); c.start(); eventually(what = "attached") { c.state.value.attached }
+        c.clearQueue()
+        eventually(what = "clear_queue") { host.requestsOfType("pi.command").any { it.obj("command")?.str("type") == "clear_queue" } }
+        c.stop()
+    }
 }
