@@ -297,6 +297,12 @@ class ChatController(
 
     suspend fun stopRun() { runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } } }
 
+    /** Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can take it back; the queue_update that follows empties the list. */
+    suspend fun clearQueue(): String = runCatching {
+        withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } }
+            .obj("data")?.let { d -> (d.arr("steering").orEmpty() + d.arr("followUp").orEmpty()).filter { it.isNotBlank() }.joinToString("\n\n") }
+    }.getOrDefault("")
+
     /**
      * Safety net for every request on this session: if the server says this connection is not attached
      * (code not_attached, "sessions.attach first": after a reconnect, or the daemon dropped the subscription),

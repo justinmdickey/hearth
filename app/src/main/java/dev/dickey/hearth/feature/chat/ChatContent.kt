@@ -114,6 +114,8 @@ class ChatActions(
     val modelName: String? = null, val modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, val onModel: () -> Unit = {},
     /** 1.13: the header (menu, title, New chat) and the Try again on the offline bar. */
     val header: dev.dickey.hearth.feature.shell.ChatHeaderUi = dev.dickey.hearth.feature.shell.ChatHeaderUi(),
+    /** Issue #6: drop the messages queued behind the running run. */
+    val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onResendOutbox: (Int) -> Unit = {},
     /** Drawn in place of the list while there is nothing yet (the new chat: profile chips and suggestions). */
@@ -236,12 +238,12 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var runStart by remember { mutableLongStateOf(now) }
         LaunchedEffect(running) { if (running) runStart = now }
         val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
-        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null)
+        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size)
     }
 }
 
 @Composable
-fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions, usage: ContextUsage? = null, running: Boolean = false, compacting: Boolean = false) {
+fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions, usage: ContextUsage? = null, running: Boolean = false, compacting: Boolean = false, queued: Int = 0) {
     val c = Hearth.colors
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -285,6 +287,11 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                     }
                 }
             }
+        }
+        // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
+        if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (queued == 1) "1 message waits for the run" else "$queued messages wait for the run", style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
+            Text("Clear", style = HearthType.label, color = c.accentText, modifier = Modifier.heightIn(min = 40.dp).clickable { a.onClearQueue() }.padding(horizontal = 8.dp))
         }
         // Two rows in one rounded box. Row 1: the field, full width. Row 2: Plus and the context ring at the left, mic, wave and Send at the right.
         // Nothing here ever appears, leaves, moves or changes meaning.

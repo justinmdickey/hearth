@@ -370,6 +370,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onCompact = vm::compactNow,
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
+        onClearQueue = { container.scope.launch {
+            // The engine hands the cleared text back: it lands in the composer so nothing the person typed is lost.
+            val t = vm.controller.clearQueue()
+            if (t.isNotBlank()) vm.text(if (composer.text.isEmpty()) t else composer.text + "\n\n" + t)
+        } },
     )
     // From a home-screen widget: Live or Transcribe, once the chat is attached.
     val widgetCmd by container.chatCommand.collectAsState()
