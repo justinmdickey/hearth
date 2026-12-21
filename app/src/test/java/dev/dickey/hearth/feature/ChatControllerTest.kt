@@ -187,7 +187,9 @@ class ChatControllerTest {
     @Test fun `compact sends the compact command`() = runBlocking {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         c.compact()
-        assertEquals("compact", host.requestsOfType("pi.command").last().obj("command")?.str("type"))
+        // The attach that just finished also fires a stats request in the background; wait for our own command
+        // on the wire instead of racing it for "last".
+        eventually(what = "compact command") { host.requestsOfType("pi.command").any { it.obj("command")?.str("type") == "compact" } }
         c.stop()
     }
 

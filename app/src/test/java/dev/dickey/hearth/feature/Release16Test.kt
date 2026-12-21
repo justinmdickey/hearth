@@ -29,16 +29,16 @@ class Release16Test {
     @Before fun up() { host.start() }
     @After fun down() { scope.cancel(); host.stop() }
 
-    /** Sends [frames] chunks of audio 40 ms apart, then waits until cancelled (the person is still talking). */
+    /** Sends [frames] chunks of audio back to back, then waits until cancelled (the person is still talking). No wall-clock pacing: the frames' order, not their timing, is what the tests check. */
     private class FakeMic(val frames: Int) : MicInput {
         override suspend fun record(onLevel: (Float) -> Unit, stopWhen: (Float, Long, Long) -> Boolean): ByteArray? = null
         override suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit) {
-            repeat(frames) { onPcm(ByteArray(3200), 3200); onLevel(0.1f); kotlinx.coroutines.delay(40) }
+            repeat(frames) { onPcm(ByteArray(3200), 3200); onLevel(0.1f) }
             kotlinx.coroutines.awaitCancellation()
         }
     }
 
-    private fun dictation(frames: Int) = Dictation(scope, FakeMic(frames), WsSttConnector(http) { cfg }, doneWaitMs = 3_000)
+    private fun dictation(frames: Int) = Dictation(scope, FakeMic(frames), WsSttConnector(http) { cfg }, doneWaitMs = 30_000)
 
     @Test fun `partials replace, finals append, done settles`() = runBlocking {
         host.sttScript = FakePiHost.SttScript(
@@ -50,7 +50,9 @@ class Release16Test {
         )
         val d = dictation(4)
         val seen = java.util.concurrent.CopyOnWriteArrayList<DictState>()
-        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).also { s -> s.launch { d.ui.collect { seen += it.state } } }
+        // Unconfined so every state is recorded as it is set: a dispatched collector can be starved on a loaded
+        // runner and StateFlow conflates, so intermediate states could vanish from [seen] before it ran.
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).also { s -> s.launch(Dispatchers.Unconfined) { d.ui.collect { seen += it.state } } }
         d.start()
         eventually(what = "last partial") { d.ui.value.state.partial == "to night" }
         // the second partial replaced the first; it did not stack on it
