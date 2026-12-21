@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performClick
 import dev.dickey.hearth.feature.chat.ChatActions
 import dev.dickey.hearth.feature.chat.Composer
 import dev.dickey.hearth.feature.chat.ComposerState
@@ -68,7 +68,7 @@ class MultiImagePickerComposerTest {
         show(); rule.waitForIdle()
         val removes = rule.onAllNodesWithContentDescription("Remove photo")
         assertEquals(3, removes.fetchSemanticsNodes().size)
-        removes[1].performTouchInput { down(); up() }; rule.waitForIdle() // the close glyph sits inside the clickable chip box
+        removes[1].performClick(); rule.waitForIdle() // the close glyph merges into the clickable chip box
         assertEquals(listOf(1), removed)                                   // the composer was told to drop exactly chip index 1
         state = state.copy(attachments = state.attachments.filterIndexed { n, _ -> n != 1 })
         rule.waitForIdle()
