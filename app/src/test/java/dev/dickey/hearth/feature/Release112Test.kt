@@ -143,6 +143,20 @@ class Release112FeedTest {
         status("idle"); eventually(what = "idle") { sink.log.any { it.startsWith("idle:s1:") && it.length > "idle:s1:".length } }
     }
 
+    private fun subagent(state: String, step: String? = null) = host.push(buildJsonObject {
+        put("v", 1); put("type", "pi.event"); put("sessionId", "s1")
+        put("event", buildJsonObject { put("type", "subagent_status"); put("callId", "c1"); put("description", "Checking the bin day"); put("state", state); if (step != null) put("step", step) })
+    })
+
+    @Test(timeout = 30000) fun `a subagent shows its own step on the widget, and done never idles the parent run`() = runBlocking {
+        status("streaming"); eventually(what = "running") { sink.log.any { it.startsWith("run:s1:false") } }
+        subagent("queued"); delay(500); assertFalse(sink.log.any { it.startsWith("step:") })
+        subagent("running", "Looking up the schedule"); eventually(what = "running step") { sink.log.any { it == "step:Checking the bin day — Looking up the schedule:tool:subagent" } }
+        subagent("done"); eventually(what = "done step") { sink.log.any { it == "step:Checking the bin day — done:tool:subagent" } }
+        subagent("failed"); eventually(what = "failed step") { sink.log.any { it == "step:Checking the bin day — failed:tool:subagent" } }
+        delay(300); assertFalse(sink.log.any { it.startsWith("idle:") })
+    }
+
     @Test(timeout = 30000) fun `a test conversation never reaches the widgets`() = runBlocking {
         host.session("e2e-x", "e2e-check")
         host.push(buildJsonObject { put("v", 1); put("type", "sessions.status"); put("sessionId", "e2e-x"); put("status", "streaming"); put("running", true) }); delay(500)

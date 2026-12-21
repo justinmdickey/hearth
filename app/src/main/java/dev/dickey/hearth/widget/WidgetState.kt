@@ -1,6 +1,8 @@
 package dev.dickey.hearth.widget
 
 import android.content.Context
+import dev.dickey.hearth.net.str
+import kotlinx.serialization.json.JsonObject
 
 /** What the live widget shows. Kept on disk so a widget drawn after the process died still has something true to say. */
 data class WidgetState(
@@ -57,6 +59,20 @@ object WidgetReduce {
     fun step(s: WidgetState, session: String, title: String, kind: String, tool: String): WidgetState =
         s.copy(phase = if (s.phase == WidgetState.Phase.NeedsInput && s.sessionId == session) s.phase else WidgetState.Phase.Running, sessionId = session, step = title, stepKind = kind, tool = tool,
             startedAt = if (s.sessionId == session && s.startedAt > 0) s.startedAt else System.currentTimeMillis())
+    /**
+     * The one-line widget text for a `subagent_status` pi.event frame, or null when the widget should not change
+     * (queued, unknown state, or a missing description). Done and failed stay steps, not idle: the parent run is
+     * still going, and only RunWatcher's run-end path calls [idle].
+     */
+    fun subagentStepText(event: JsonObject): String? {
+        val description = event.str("description")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (event.str("state")) {
+            "running" -> event.str("step")?.trim()?.takeIf { it.isNotEmpty() }?.let { "$description — $it" } ?: description
+            "done" -> "$description — done"
+            "failed" -> "$description — failed"
+            else -> null
+        }
+    }
     fun idle(s: WidgetState, session: String, line: String?, at: Long): WidgetState =
         s.copy(phase = WidgetState.Phase.Idle, sessionId = session, step = null, tool = null, startedAt = 0, replyLine = line?.takeIf { it.isNotBlank() } ?: s.replyLine, replyAt = at)
 }
