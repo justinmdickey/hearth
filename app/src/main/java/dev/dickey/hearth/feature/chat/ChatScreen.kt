@@ -80,6 +80,14 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     fun addImage(r: Prepared) = _composer.update {
         when (r) { is Prepared.Ok -> it.copy(attachments = it.attachments + r.image, notice = null); is Prepared.Failed -> it.copy(notice = r.line) }
     }
+    /** Issue #8: one picker pass with several photos. Selection order is kept; the soft cap drops the rest with a quiet notice. */
+    fun addImages(batch: List<Prepared>) {
+        if (batch.isEmpty()) return
+        _composer.update { it ->
+            val (images, notice) = ImageLogic.mergeBatch(it.attachments, batch)
+            it.copy(attachments = images, notice = notice)
+        }
+    }
     fun removeImage(i: Int) = _composer.update { it.copy(attachments = it.attachments.filterIndexed { n, _ -> n != i }) }
     fun setDictationAvailable(v: Boolean) = _composer.update { if (it.dictationAvailable == v) it else it.copy(dictationAvailable = v) }
     fun setMicDenied(v: Boolean) = _composer.update { if (it.micDenied == v) it else it.copy(micDenied = v, notice = if (!v && it.notice == ChatLogic.MIC_OFF) null else it.notice) }
@@ -255,8 +263,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         else -> "Offline"
     }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch { vm.addImage(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ImagePrep.prepare(ctx, uri) }) }
+    // Issue #8: the photo picker allows several images in one pass.
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLogic.MAX_PICKS)) { uris ->
+        if (uris.isNotEmpty()) scope.launch { vm.addImages(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.map { uri -> ImagePrep.prepare(ctx, uri) } }) }
     }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
