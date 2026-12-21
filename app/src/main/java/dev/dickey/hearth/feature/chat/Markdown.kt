@@ -166,6 +166,7 @@ object Markdown {
             "timeline" -> Blocks18.timeline(rest, body)
             "compare" -> Blocks18.compare(rest, body)
             "steps" -> Blocks18.steps(rest, body)
+            "gauge" -> Blocks18.gauge(rest, body)
             "board" -> Blocks18.board(rest, body)
             "sources" -> Blocks18.sources(body)
             "ui" -> Ui18.block(rest, body)

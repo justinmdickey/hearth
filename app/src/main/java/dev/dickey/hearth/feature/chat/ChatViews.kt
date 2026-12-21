@@ -240,6 +240,7 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
         is BoardBlock -> BoardView(b)
         is CompareBlock -> CompareView(b)
         is StepsBlock -> StepsView(b)
+        is GaugeBlock -> GaugeView(b)
         is SourcesBlock -> SourcesView(b)
         is UiBlock -> UiView(b)
         is UiFailed -> UiFailedView(b)
