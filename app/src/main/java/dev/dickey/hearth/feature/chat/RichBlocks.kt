@@ -54,8 +54,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -450,7 +452,9 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
         if (b.series.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             b.series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); Text(s.name, style = HearthType.caption, color = c.textSecondary) } }
         }
-        if (b.kind == ChartKind.Bar) {
+        if (b.kind == ChartKind.Bar && !b.stacked && b.series.size > 1) {
+            groupedBars(b, colors, pick, setPicked)
+        } else if (b.kind == ChartKind.Bar) {
             val raw = maxOf(b.series.maxOf { s -> s.values.maxOf { abs(it) } }, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
             val top = if (raw > 0) raw else 1.0
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -534,6 +538,69 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
             Text("— " + (if (rf.label.isEmpty()) "Reference" else rf.label) + " " + chartValue(rf.value, b.unit), style = HearthType.caption, color = c.textMuted)
         }
     }
+}
+
+/** A grouped (side-by-side) bar chart: several value columns on one `chart bar` without `stacked`. One group of columns per label. */
+@Composable
+private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
+    val c = Hearth.colors
+    val n = b.labels.size
+    val flat = b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)
+    val lo = minOf(0.0, flat.min()); val hi = flat.max().let { if (it == lo) lo + 1 else it }
+    // The axis says what the top and bottom of the scale mean, in the chart's unit ("40 GB", "40%").
+    val topLabel = chartValue(hi, b.unit); val botLabel = chartValue(lo, b.unit)
+    val tm = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    fun wDp(t: String) = with(density) { tm.measure(t, HearthType.caption, maxLines = 1, softWrap = false).size.width.toDp() }
+    val axisW = maxOf(wDp(topLabel), wDp(botLabel)) + 10.dp
+    Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.width(axisW).height(160.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
+            Text(topLabel, style = HearthType.caption, color = c.textMuted, maxLines = 1, softWrap = false)
+            Text(botLabel, style = HearthType.caption, color = c.textMuted, maxLines = 1, softWrap = false)
+        }
+        Column(Modifier.weight(1f)) {
+            Canvas(
+                Modifier.fillMaxWidth().height(160.dp).pointerInput(b) {
+                    detectTapGestures { p ->
+                        val pad = 4.dp.toPx(); val w = size.width - 2 * pad
+                        val i = (((p.x - pad) / w) * n).toInt().coerceIn(0, n - 1)
+                        setPicked(if (pick == i) "" else i.toString())
+                    }
+                },
+            ) {
+                val padX = 4.dp.toPx(); val w = size.width - 2 * padX; val h = size.height
+                fun y(v: Double) = h - (h * ((v - lo) / (hi - lo))).toFloat()
+                drawLine(c.hairline, Offset(padX, y(0.0)), Offset(padX + w, y(0.0)), 1.dp.toPx())
+                b.ref?.let { rf ->
+                    val yr = y(rf.value)   // the same dashed reference line as the other charts
+                    var dx = padX
+                    while (dx < padX + w) {
+                        drawLine(c.textMuted, Offset(dx, yr), Offset(minOf(dx + 6.dp.toPx(), padX + w), yr), 1.dp.toPx())
+                        dx += 11.dp.toPx()
+                    }
+                }
+                val groupW = w / n
+                val gap = 3.dp.toPx()
+                val barW = minOf((groupW * 0.7f / b.series.size).toFloat(), 20.dp.toPx())
+                b.series.forEachIndexed { si, s ->
+                    val col = colors[si % colors.size]
+                    b.labels.forEachIndexed { r, _ ->
+                        val v = s.values[r]
+                        if (v.isNaN()) return@forEachIndexed            // a gap: no bar, like the horizontal bars
+                        val x0 = padX + r * groupW + (groupW - barW * b.series.size - gap * (b.series.size - 1)) / 2 + si * (barW + gap)
+                        val y0 = minOf(y(0.0), y(v)); val barH = abs(y(v) - y(0.0)).coerceAtLeast(1.dp.toPx())
+                        drawRoundRect(SolidColor((if (v < 0) c.error else col).copy(alpha = if (pick != null && pick != r) 0.35f else 1f)), Offset(x0, y0), Size(barW, barH), CornerRadius(2.dp.toPx()))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth()) {
+                b.labels.forEachIndexed { i, l ->
+                    Text(l, style = HearthType.caption, color = if (pick != null && pick != i) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+    if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
 }
 
 // ---------- card ----------
