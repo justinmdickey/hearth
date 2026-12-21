@@ -20,6 +20,9 @@ data class CompareBlock(val title: String?, val left: String, val right: String,
 data class SourceItem(val title: String, val target: String, val note: String?) { val isFile get() = !target.startsWith("http") }
 data class SourcesBlock(val items: List<SourceItem>) : MdBlock
 data class StepsBlock(val title: String?, val steps: List<Pair<String, String?>>, val index: Int = 0) : MdBlock
+enum class BoardStatus { Deployed, Ready, Next }
+data class BoardRow(val title: String, val detail: String?, val status: BoardStatus, val version: String?, val send: String?)
+data class BoardBlock(val title: String?, val rows: List<BoardRow>, val footer: String?) : MdBlock
 
 enum class MapKind { Place, Route }
 enum class FormType { Text, Number, Date, Time, Choice, Multi, Toggle }
@@ -367,6 +370,29 @@ object Blocks18 {
             SourceItem(c[0], t, c.getOrNull(2)?.ifEmpty { null })
         }
         return if (items.size in 1..12) SourcesBlock(items) else null
+    }
+
+    // ---- work board ----
+
+    /** One line per item: `title | detail | status [| extra]`. Deployed extra is the version, ready extra is the Ship it send text, next has none. */
+    fun board(info: String, src: String): BoardBlock? {
+        val title = info.trim().ifEmpty { null }; if (title != null && title.length > 80) return null
+        val rows = ArrayList<BoardRow>(); var footer: String? = null
+        for (l in body(src)) {
+            if (l.startsWith("footer:", true)) {
+                if (footer != null) return null
+                val f = l.substringAfter(':').trim(); if (f.isEmpty() || f.length > 160) return null
+                footer = f; continue
+            }
+            val c = l.split('|').map { it.trim() }
+            if (c.size !in 3..4 || c[0].isEmpty() || c[0].length > 80 || c[1].length > 200 || (c.size == 4 && c[3].length > 120)) return null
+            val status = when (c[2].lowercase()) { "deployed" -> BoardStatus.Deployed; "ready" -> BoardStatus.Ready; "next" -> BoardStatus.Next; else -> return null }
+            if (status == BoardStatus.Next && c.size > 3) return null
+            val extra = c.getOrNull(3)?.ifEmpty { null }
+            rows += BoardRow(c[0], c[1].ifEmpty { null }, status, if (status == BoardStatus.Deployed) extra else null, if (status == BoardStatus.Ready) extra else null)
+        }
+        if (rows.isEmpty() || rows.size > 12) return null
+        return BoardBlock(title, rows, footer)
     }
 
     fun steps(info: String, src: String): StepsBlock? {
