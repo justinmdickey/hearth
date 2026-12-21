@@ -31,7 +31,7 @@ object Ui18 {
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -103,6 +103,7 @@ object Ui18 {
                     "chart" -> { if (chartOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "table" -> { if (tableOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "timeline" -> { val a = o["events"] as? JsonArray ?: bad(); if (a.size !in 2..20) bad(); if (timelineOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
+                    "board" -> { val a = o["rows"] as? JsonArray ?: bad(); if (a.size !in 1..12) bad(); if (boardOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "map" -> { if (mapOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "weather" -> { if (weatherOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "audio" -> { if (audioOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
@@ -148,6 +149,25 @@ object Ui18 {
             listOfNotNull(o["when"]?.let { (it as? JsonPrimitive)?.content }, o["title"]?.let { (it as? JsonPrimitive)?.content }, o["detail"]?.let { (it as? JsonPrimitive)?.content }).joinToString(" | ")
         }.joinToString("\n")
         return Blocks18.timeline(n.s("title").orEmpty(), text)
+    }
+
+    /** The work board node: rows carry title, detail, status; `send` is only honoured on ready rows, `version` only on deployed. */
+    fun boardOf(n: UiNode): BoardBlock? {
+        val rows = n.arr("rows") ?: return null
+        if (rows.size !in 1..12) return null
+        val out = rows.map { e ->
+            val o = e as? JsonObject ?: return null
+            val title = (o["title"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() && it.length <= 80 } ?: return null
+            val status = when ((o["status"] as? JsonPrimitive)?.content?.lowercase()) {
+                "deployed" -> BoardStatus.Deployed; "ready" -> BoardStatus.Ready; "next" -> BoardStatus.Next; else -> return null
+            }
+            fun str(k: String, max: Int) = (o[k] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() && it.length <= max }
+            val detail = str("detail", 200)
+            BoardRow(title, detail, status,
+                if (status == BoardStatus.Deployed) str("version", 40) else null,
+                if (status == BoardStatus.Ready) str("send", 120) else null)
+        }
+        return BoardBlock(n.s("title")?.takeIf { it.length <= 80 }, out, n.s("footer")?.takeIf { it.length <= 160 })
     }
 
     fun chartOf(n: UiNode): MdBlock.Chart? {

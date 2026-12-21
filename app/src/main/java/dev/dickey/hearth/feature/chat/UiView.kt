@@ -2,6 +2,7 @@ package dev.dickey.hearth.feature.chat
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -180,6 +181,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "chart" -> Ui18.chartOf(n)?.let { ChartView(it, 3000 + x.index) }
         "table" -> Ui18.tableOf(n)?.let { TableView(it, 3100 + x.index) }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
+        "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
         "weather" -> Ui18.weatherOf(n)?.let { WeatherView(it) }
         "audio" -> Ui18.audioOf(n)?.let { AudioView(it) }
@@ -190,6 +192,58 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
         }
         "choices" -> UiChoices(n, x.choiceId(n))
+    }
+}
+
+/**
+ * The work board: three lanes side by side (wrapping on a narrow screen), a count in each lane header, and a Ship it
+ * button on every ready item that sends that item's own message, never a bare "ship it".
+ */
+@Composable
+fun BoardView(b: BoardBlock) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        b.title?.let { T(it, HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold)) }
+        UiWrap(columns = 3) {
+            BoardLane("Deployed", b.rows.filter { it.status == BoardStatus.Deployed }) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(c.success))
+            }
+            BoardLane("Ready — not deployed", b.rows.filter { it.status == BoardStatus.Ready }) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(c.accentText))
+            }
+            BoardLane("Next", b.rows.filter { it.status == BoardStatus.Next }) {
+                Box(Modifier.size(8.dp).clip(CircleShape).border(1.5.dp, c.textMuted, CircleShape))
+            }
+        }
+        b.footer?.let { T(it, HearthType.caption, c.textMuted) }
+    }
+}
+
+@Composable
+private fun BoardLane(name: String, rows: List<BoardRow>, dot: @Composable () -> Unit) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            dot()
+            T(name, HearthType.label, c.textSecondary)
+            T(rows.size.toString(), HearthType.label, c.textMuted)
+        }
+        rows.forEach { BoardItem(it) }
+    }
+}
+
+@Composable
+private fun BoardItem(r: BoardRow) {
+    val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
+    val send = r.send
+    val live = send != null && env.userAfter(msg.key).isEmpty() && !msg.streaming
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            T(r.title, HearthType.rowTitle)
+            r.detail?.let { T(it, HearthType.body, c.textSecondary) }
+            r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
+        }
+        if (send != null) PillButton("Ship it", { env.send(send) }, enabled = live)
     }
 }
 

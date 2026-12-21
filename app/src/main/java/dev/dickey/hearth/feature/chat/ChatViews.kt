@@ -237,6 +237,7 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
         is DetailsBlock -> DetailsView(b, idx)
         is DiffBlock -> DiffView(b)
         is TimelineBlock -> TimelineView(b)
+        is BoardBlock -> BoardView(b)
         is CompareBlock -> CompareView(b)
         is StepsBlock -> StepsView(b)
         is SourcesBlock -> SourcesView(b)
