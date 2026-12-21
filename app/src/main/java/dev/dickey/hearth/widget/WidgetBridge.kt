@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Pushes run events into the widgets. Event driven only: each event writes the state and wakes one collector, which redraws and then
@@ -35,5 +36,6 @@ class WidgetBridge(private val ctx: Context, scope: CoroutineScope, private val 
     override fun running(sessionId: String, startedAt: Long, needsInput: Boolean) = change { WidgetReduce.running(it, sessionId, startedAt, needsInput) }
     override fun step(sessionId: String, title: String, kind: String, tool: String) = change { WidgetReduce.step(it, sessionId, title, kind, tool) }
     override fun idle(sessionId: String, line: String?, at: Long) = change { WidgetReduce.idle(it, sessionId, line, at) }
+    override fun subagent(sessionId: String, event: JsonObject) = change { WidgetReduce.subagent(it, sessionId, event) }
     override fun profile(name: String?, accent: Long) { val s = store.read(); if (s.profile != name || s.accent != accent) change { it.copy(profile = name, accent = accent) } }
 }
