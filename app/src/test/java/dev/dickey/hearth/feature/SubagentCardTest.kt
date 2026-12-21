@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
+import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.StepRowView
 import dev.dickey.hearth.feature.chat.StepText
 import dev.dickey.hearth.feature.chat.SubagentCardLogic
@@ -85,7 +86,7 @@ class SubagentCardTest {
         assertTrue(noDesc.subagentStatuses.isEmpty())
         assertFalse(SubagentCardLogic.renderable(noDesc.subagentStatuses["c9"]))
         // And the legacy row still reads exactly as before.
-        val step = StepItem("t:call_9", StepKind.Tool, "subagent")
+        val step = StepItem("t:call_9", StepKind.Tool, "subagent", status = StepStatus.Done)
         assertEquals("Used subagent", StepText.title(step))
         show { StepRowView(step, 0L) }
         rule.onNodeWithText("Used subagent").assertExists()
