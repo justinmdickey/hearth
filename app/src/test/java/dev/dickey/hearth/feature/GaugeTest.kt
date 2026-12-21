@@ -36,7 +36,8 @@ class GaugeTest {
 
     @Test fun `min max label and unit fall back to sensible defaults`() {
         val b = one("```gauge Disk\nvalue: 61\n```") as GaugeBlock
-        assertNull(b.title); assertNull(b.note); assertNull(b.threshold)
+        assertEquals("Disk", b.title)                                           // the title comes from the info string
+        assertNull(b.note); assertNull(b.threshold)
         assertEquals(0.0, b.min, 0.0); assertEquals(100.0, b.max, 0.0); assertEquals("", b.unit)
         assertEquals("Disk", b.label)                                    // the title doubles as the label
         assertEquals(0.61f, Blocks18.gaugeFill(b), 0.0001f)
@@ -70,7 +71,7 @@ class GaugeTest {
     @Test fun `negative ranges work`() {
         val b = Blocks18.gauge("Temp", "value: -3.5\nmin: -10\nmax: 40\nthreshold: 30")!!
         assertEquals("Temp", b.label)
-        assertEquals(0.5f, Blocks18.gaugeFill(b), 0.0001f)
+        assertEquals(0.13f, Blocks18.gaugeFill(b), 0.0001f)                       // (-3.5 - -10) / (40 - -10) = 6.5/50
         assertEquals(0.8f, Blocks18.gaugeMark(b)!!, 0.0001f)
         assertFalse(Blocks18.gaugeOver(b))
         assertTrue(Blocks18.gaugeOver(Blocks18.gauge("x", "value: 31\nmin: -10\nmax: 40\nthreshold: 30")!!))

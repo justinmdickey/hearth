@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
@@ -92,8 +94,9 @@ class GaugeScreensTest {
         rule.onNodeWithText("Memory use").assertExists()
         rule.onNodeWithText("Memory used").assertExists()
         rule.onNodeWithText("22.4GB").assertExists()
-        rule.onNodeWithText("0").assertExists()
+        rule.onAllNodesWithText("0").assertCountEquals(2)                        // both gauges default their min to 0
         rule.onNodeWithText("32").assertExists()
+        rule.onNodeWithText("100").assertExists()                                // the second gauge defaults its max to 100
         rule.onNodeWithText("Limit 28GB").assertExists()
         rule.onNodeWithText("cleanup ran last week; it helps for a few days").assertExists()
     }
