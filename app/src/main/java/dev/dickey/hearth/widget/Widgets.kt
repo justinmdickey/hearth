@@ -57,6 +57,8 @@ object WColors {
     val text = ColorProvider(day = Color(0xFF161616), night = Color(0xFFF2F2F2))
     val secondary = ColorProvider(day = Color(0xFF575757), night = Color(0xFFA6A6A6))
     val muted = ColorProvider(day = Color(0xFF696969), night = Color(0xFF8C8C8C))
+    val success = ColorProvider(day = Color(0xFF22C55E), night = Color(0xFF157A3C))
+    val error = ColorProvider(day = Color(0xFFCF6679), night = Color(0xFFB3261E))
     fun accent(argb: Long): androidx.glance.unit.ColorProvider = androidx.glance.unit.ColorProvider(Color(argb))
     fun accentMuted(argb: Long) = ColorProvider(day = Color(argb).copy(alpha = 0.18f), night = Color(argb).copy(alpha = 0.16f))
 }
@@ -159,10 +161,20 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
             running -> {
                 if (st.subagents.isNotEmpty()) {
                     Column(GlanceModifier.fillMaxWidth().background(WColors.surface).cornerRadius(14.dp).padding(10.dp)) {
+                        Text("Subagents", style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1)
+                        Spacer(GlanceModifier.height(8.dp))
                         st.subagents.forEachIndexed { index, subagent ->
-                            if (index > 0) Spacer(GlanceModifier.height(6.dp))
-                            Row(GlanceModifier.fillMaxWidth()) {
-                                Text(subagent.displayText, style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                            if (index > 0) Spacer(GlanceModifier.height(8.dp))
+                            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(GlanceModifier.size(8.dp).background(when (subagent.state) { "running" -> accent; "done" -> WColors.success; "failed" -> WColors.error; "queued" -> WColors.track; else -> WColors.muted }).cornerRadius(4.dp)) {}
+                                Spacer(GlanceModifier.width(8.dp))
+                                Column(GlanceModifier.defaultWeight()) {
+                                    Text(subagent.description, style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                                    if (subagent.state == "running") {
+                                        subagent.step?.takeIf { it.isNotBlank() }?.let { Text(it, style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1) }
+                                    }
+                                }
+                                Text(subagent.meta, style = TextStyle(color = WColors.muted, fontSize = 11.sp), maxLines = 1)
                             }
                         }
                     }

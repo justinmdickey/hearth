@@ -15,9 +15,9 @@ import org.junit.Test
  * English, while the parent run is still going. Pure mapping only, like the other WidgetReduce tests.
  */
 class WidgetSubagentTest {
-    private fun frame(state: String, description: String = "Checking the bin day", step: String? = null) = buildJsonObject {
+    private fun frame(state: String, description: String = "Checking the bin day", step: String? = null, elapsedMs: Long = 1200) = buildJsonObject {
         put("type", "subagent_status"); put("sessionId", "s1"); put("callId", "c1")
-        put("description", description); put("state", state); put("elapsedMs", 1200)
+        put("description", description); put("state", state); put("elapsedMs", elapsedMs)
         if (step != null) put("step", step)
     }
 
@@ -52,9 +52,9 @@ class WidgetSubagentTest {
         assertNull(s.replyLine)
     }
 
-    private fun subagent(callId: String, description: String, state: String = "running", step: String? = null) = buildJsonObject {
+    private fun subagent(callId: String, description: String, state: String = "running", step: String? = null, elapsedMs: Long = 1200) = buildJsonObject {
         put("type", "subagent_status"); put("sessionId", "s1"); put("callId", callId)
-        put("description", description); put("state", state)
+        put("description", description); put("state", state); put("elapsedMs", elapsedMs)
         if (step != null) put("step", step)
     }
 
@@ -136,6 +136,40 @@ class WidgetSubagentTest {
         assertSame(s, WidgetReduce.subagent(s, "s1", noDescription))
         val blankCallId = buildJsonObject { put("callId", "  "); put("description", "Checking the bin day"); put("state", "running") }
         assertSame(s, WidgetReduce.subagent(s, "s1", blankCallId))
+    }
+
+    @Test fun `meta shows elapsed for running and plain Running with none`() {
+        assertEquals("2:14", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", elapsedMs = 134000)).subagents.single().meta)
+        assertEquals("2:14", WidgetReduce.subagent(WidgetState(), "s1", frame("running", elapsedMs = 134000)).subagents.single().meta)
+        assertEquals("Running", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", elapsedMs = 0)).subagents.single().meta)
+    }
+
+    @Test fun `meta shows Done and Failed with elapsed, plain words with none`() {
+        assertEquals("Done · 2:14", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "done", elapsedMs = 134000)).subagents.single().meta)
+        assertEquals("Done", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "done", elapsedMs = 0)).subagents.single().meta)
+        assertEquals("Failed · 2:14", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "failed", elapsedMs = 134000)).subagents.single().meta)
+        assertEquals("Failed", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "failed", elapsedMs = 0)).subagents.single().meta)
+    }
+
+    @Test fun `meta for queued ignores elapsed and unknown states are capitalised`() {
+        assertEquals("Queued", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "queued", elapsedMs = 134000)).subagents.single().meta)
+        assertEquals("Paused", WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", state = "paused", elapsedMs = 134000)).subagents.single().meta)
+    }
+
+    @Test fun `subagent() stores elapsedMs and updates it on a later frame for the same callId`() {
+        var s = WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", elapsedMs = 1200))
+        assertEquals(1200, s.subagents.single().elapsedMs)
+        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarising the notes", elapsedMs = 5000))
+        s = WidgetReduce.subagent(s, "s1", subagent("c1", "Checking the bin day", elapsedMs = 134000))
+        assertEquals(listOf("c1", "c2"), s.subagents.map { it.callId })
+        assertEquals(134000, s.subagents[0].elapsedMs)
+        assertEquals(5000, s.subagents[1].elapsedMs)
+    }
+
+    @Test fun `subagent() without elapsedMs defaults to 0 and negative values are clamped`() {
+        val noElapsed = buildJsonObject { put("callId", "c1"); put("description", "Checking the bin day"); put("state", "running") }
+        assertEquals(0, WidgetReduce.subagent(WidgetState(), "s1", noElapsed).subagents.single().elapsedMs)
+        assertEquals(0, WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", elapsedMs = -500)).subagents.single().elapsedMs)
     }
 
     @Test fun `the list is capped at four, dropping the oldest`() {
