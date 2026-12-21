@@ -38,7 +38,7 @@ class BoardTest {
     @Test fun `a malformed board shows as code`() {
         assertTrue(one("```board\nNope | detail | waiting\n```") is MdBlock.Code)          // unknown status
         assertTrue(one("```board\n| detail | ready\n```") is MdBlock.Code)                 // empty title
-        assertTrue(one("```board\nReady thing | d | ready | extra\nMore | d | next\n```") is MdBlock.Code) // next takes no extra
+        assertTrue(one("```board\nReady thing | d | next | extra\nMore | d | ready\n```") is MdBlock.Code) // next takes no extra
         assertTrue(one("```board\nOne | a | next\nTwo | b | deployed\nThree | c | ready\nFour | d | next\nFive | e | ready\nSix | f | next\nSeven | g | ready\nEight | h | next\nNine | i | ready\nTen | j | next\nEleven | k | ready\nTwelve | l | next\nThirteen | m | ready\n```") is MdBlock.Code) // over 12 rows
     }
 
