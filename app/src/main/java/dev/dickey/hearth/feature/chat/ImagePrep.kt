@@ -10,9 +10,36 @@ import java.io.ByteArrayOutputStream
 
 sealed interface Prepared { data class Ok(val image: ImageData) : Prepared; data class Failed(val line: String) : Prepared }
 
+
 object ImageLogic {
     const val MAX_SIDE = 1568
     const val MAX_BASE64 = 6_000_000
+    /** Soft cap: more photos can be picked, but only this many go into the composer at once. */
+    const val MAX_PICKS = 10
+
+    /** How many photos of a pick fit under the soft cap when [existing] are already pending. */
+    fun picksFitting(existing: Int): Int = (MAX_PICKS - existing.coerceAtLeast(0)).coerceAtLeast(0)
+
+    /** The quiet notice shown after a pick of [picked] when [existing] are already pending; null when all fit. */
+    fun pickNotice(existing: Int, picked: Int): String? {
+        val room = picksFitting(existing)
+        return when {
+            picked <= room -> null
+            room <= 0 -> "Up to $MAX_PICKS photos at a time"
+            else -> "Only $room photo${if (room == 1) "" else "s"} can be attached at a time"
+        }
+    }
+
+    /** Merge one pick's results into the pending list: order kept, soft cap applies, first failure or cap notice wins. */
+    fun mergeBatch(existing: List<dev.dickey.hearth.model.ImageData>, batch: List<Prepared>): Pair<List<dev.dickey.hearth.model.ImageData>, String?> {
+        if (batch.isEmpty()) return existing to null
+        val room = picksFitting(existing.size)
+        val fit = batch.take(room)
+        val failed = fit.firstOrNull { it is Prepared.Failed } as? Prepared.Failed
+        val ok = fit.mapNotNull { (it as? Prepared.Ok)?.image }
+        val notice = failed?.line ?: if (batch.size - fit.size > 0) pickNotice(existing.size, batch.size) else null
+        return existing + ok to notice
+    }
 
     /** Scale so the longest side is at most [max]; never upscale. */
     fun target(w: Int, h: Int, max: Int = MAX_SIDE): Pair<Int, Int> {
