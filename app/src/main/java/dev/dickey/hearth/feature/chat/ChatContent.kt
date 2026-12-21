@@ -107,6 +107,8 @@ class ChatActions(
     val onOpenMicSettings: () -> Unit = {},
     val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
+    /** Send a piece of text as a user message (choices, forms, the subagent card's Retry). */
+    val onSendText: (String) -> Unit = {},
     val onMoreEarlier: () -> Unit = {},
     /** The profile on the Chat bar; null on a server without profiles. */
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null,
@@ -222,7 +224,12 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
                         is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) })
-                        is StepItem -> StepRowView(it, now)
+                        is StepItem -> {
+                            // A live subagent_status frame for this call swaps the plain row for the card; anything
+                            // missing keeps the legacy row (SubagentCardLogic.renderable + the reducer's own checks).
+                            val sub = chat.transcript.subagentStatuses[it.key.removePrefix("t:")]
+                            if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { a.onSendText(sub.description) }) else StepRowView(it, now)
+                        }
                         is CompactItem -> CompactMarker(it)
                     }
                 }

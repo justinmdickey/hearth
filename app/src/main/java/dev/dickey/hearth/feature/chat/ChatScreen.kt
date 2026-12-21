@@ -356,6 +356,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             vm.send()
         },
         onStop = vm::stopRun,
+        onSendText = vm::sendBlock,
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = {
