@@ -306,11 +306,15 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
 fun CalloutView(b: MdBlock.Callout) {
     val c = Hearth.colors
     val tone = when (b.kind) { CalloutKind.Note -> c.info; CalloutKind.Tip -> c.success; CalloutKind.Important -> c.accentText; CalloutKind.Warning -> c.warning; CalloutKind.Caution -> c.error }
-    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).background(c.surface)) {
-        Box(Modifier.width(3.dp).fillMaxHeight().background(tone))
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(b.kind.label.uppercase(), style = HearthType.captionHeading, color = tone)
-            Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.text)
+    // Treatment D (issue #5): colour only at block level — a low-saturation tint, a 3px state-coloured
+    // left edge, the head line in `text` at weight 500 and the body in `textSecondary`. The kind label
+    // is the word, so no state is carried by colour alone.
+    val tint = when (b.kind) { CalloutKind.Note -> c.infoTint; CalloutKind.Tip -> c.successTint; CalloutKind.Important -> c.accentMuted; CalloutKind.Warning -> c.warningTint; CalloutKind.Caution -> c.errorTint }
+    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(tint)) {
+        Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(b.kind.label, style = HearthType.label, color = c.text)
+            Text(spansToAnnotated(b.spans, c), style = HearthType.body, color = c.textSecondary)
         }
     }
 }
