@@ -20,6 +20,7 @@ data class CompareBlock(val title: String?, val left: String, val right: String,
 data class SourceItem(val title: String, val target: String, val note: String?) { val isFile get() = !target.startsWith("http") }
 data class SourcesBlock(val items: List<SourceItem>) : MdBlock
 data class StepsBlock(val title: String?, val steps: List<Pair<String, String?>>, val index: Int = 0) : MdBlock
+data class GaugeBlock(val title: String?, val label: String, val value: Double, val unit: String, val min: Double, val max: Double, val threshold: Double?, val note: String?) : MdBlock
 enum class BoardStatus { Deployed, Ready, Next }
 data class BoardRow(val title: String, val detail: String?, val status: BoardStatus, val version: String?, val send: String?)
 data class BoardBlock(val title: String?, val rows: List<BoardRow>, val footer: String?) : MdBlock
@@ -394,6 +395,39 @@ object Blocks18 {
         if (rows.isEmpty() || rows.size > 12) return null
         return BoardBlock(title, rows, footer)
     }
+
+    // ---- gauge ----
+
+    private val gaugeKeys = setOf("label", "value", "unit", "min", "max", "threshold", "note")
+
+    /** A value against a limit, with an optional threshold tick. Anything off-shape returns null and shows as code. */
+    fun gauge(info: String, src: String): GaugeBlock? {
+        val title = info.trim().ifEmpty { null }; if (title != null && title.length > 80) return null
+        val kv = LinkedHashMap<String, String>()
+        for (l in body(src)) {
+            val k = l.substringBefore(':', "").trim().lowercase()
+            if (':' !in l || k.isEmpty() || k !in gaugeKeys || k in kv) return null
+            kv[k] = l.substringAfter(':').trim()
+        }
+        val value = num(kv["value"] ?: return null) ?: return null
+        val min = kv["min"]?.let { num(it) ?: return null } ?: 0.0
+        val max = kv["max"]?.let { num(it) ?: return null } ?: 100.0
+        if (max <= min) return null
+        val threshold = kv["threshold"]?.let { num(it) ?: return null }
+        val label = kv["label"]?.also { if (it.isEmpty() || it.length > 60) return null } ?: (title ?: "Value")
+        val unit = kv["unit"]?.also { if (it.length > 12) return null } ?: ""
+        val note = kv["note"]?.also { if (it.isEmpty() || it.length > 200) return null }
+        return GaugeBlock(title, label, value, unit, min, max, threshold, note)
+    }
+
+    /** How full the bar is, 0 to 1, clamped. */
+    fun gaugeFill(b: GaugeBlock): Float = (((b.value - b.min) / (b.max - b.min)).coerceIn(0.0, 1.0)).toFloat()
+
+    /** Where the threshold tick sits on the bar, 0 to 1, clamped. null when no threshold is set. */
+    fun gaugeMark(b: GaugeBlock): Float? = b.threshold?.let { (((it - b.min) / (b.max - b.min)).coerceIn(0.0, 1.0)).toFloat() }
+
+    /** True when a threshold is set and the value passed it. */
+    fun gaugeOver(b: GaugeBlock) = b.threshold != null && b.value > b.threshold
 
     fun steps(info: String, src: String): StepsBlock? {
         val title = info.trim().ifEmpty { null }; if (title != null && title.length > 80) return null

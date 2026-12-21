@@ -518,6 +518,32 @@ fun StepsView(b: StepsBlock) {
     }
 }
 
+// ---------- gauge ----------
+
+/** A value against a limit: the bar is gold under its threshold and red past it; the tick marks where the threshold sits. */
+@Composable
+fun GaugeView(b: GaugeBlock) {
+    val c = Hearth.colors
+    val fill = Blocks18.gaugeFill(b); val mark = Blocks18.gaugeMark(b); val over = Blocks18.gaugeOver(b)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        b.title?.let { T(it, HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) }
+        KvRow(b.label, Blocks18.plain(b.value) + b.unit, HearthType.title, HearthType.body, c.text, c.textSecondary)
+        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth(fill).height(10.dp).clip(RoundedCornerShape(5.dp)).background(if (over) c.error else c.accent))
+            mark?.let { Box(Modifier.fillMaxWidth(it).height(10.dp), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(c.textMuted))
+            } }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            T(Blocks18.plain(b.min), HearthType.caption, c.textMuted)
+            Spacer(Modifier.weight(1f))
+            T(Blocks18.plain(b.max), HearthType.caption, c.textMuted)
+        }
+        b.threshold?.let { T(if (over) "Over the limit of ${Blocks18.plain(it)}${b.unit}" else "Limit ${Blocks18.plain(it)}${b.unit}", HearthType.caption, if (over) c.error else c.textMuted) }
+        b.note?.let { T(it, HearthType.caption, c.textSecondary) }
+    }
+}
+
 // ---------- sources ----------
 
 @Composable
