@@ -74,11 +74,11 @@ class Release112Test {
     @Test fun `a run shows the step, the tool, the chip and the elapsed time at 2x2 and larger`() {
         val st = WidgetState(WidgetState.Phase.Running, "s1", "Searching · lentil stew", "search", "web_search", startedAt = 1000, profile = "Personal")
         live(st) { onNode(hasText("Searching · lentil stew")).assertExists(); onNode(hasText("Working")).assertExists(); onNode(hasText("Personal")).assertExists(); onNode(hasText("elapsed")).assertExists() }
-        live(st, DpSize(300.dp, 300.dp)) { onNode(hasText("web search")).assertExists() }          // the tool, when there is room
+        live(st, DpSize(300.dp, 300.dp)) { onNode(hasText("Searching · lentil stew")).assertExists() }   // the plain step, not the raw tool name (issue #4)
     }
 
     @Test fun `waiting for approval says so in the chip`() {
-        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Needs OK")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
+        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Waiting on you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
     }
 
     @Test fun `idle shows the first line of the last reply and its time`() {
@@ -139,7 +139,7 @@ class Release112FeedTest {
     @Test(timeout = 30000) fun `a run goes in as running, then a tool step, then idle with the reply's first line`() = runBlocking {
         status("streaming"); eventually(what = "running") { sink.log.any { it.startsWith("run:s1:false") } }
         host.push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", "s1"); put("event", buildJsonObject { put("type", "tool_execution_start"); put("toolName", "web_search"); put("args", buildJsonObject { put("query", "bin day") }) }) })
-        eventually(what = "step") { sink.log.any { it.startsWith("step:Searching · bin day:search:web_search") } }
+        eventually(what = "step") { sink.log.any { it.startsWith("step:Looking up bin day:search:web_search") } }
         status("idle"); eventually(what = "idle") { sink.log.any { it.startsWith("idle:s1:") && it.length > "idle:s1:".length } }
     }
 

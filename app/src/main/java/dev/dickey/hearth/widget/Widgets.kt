@@ -142,12 +142,17 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
     val wide = size.width >= 200.dp
     val accent = WColors.accent(st.accent)
     val running = st.phase == WidgetState.Phase.Running || st.phase == WidgetState.Phase.NeedsInput
+    val done = st.phase == WidgetState.Phase.Idle && !st.replyLine.isNullOrBlank()
     Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(WColors.bg).cornerRadius(22.dp).padding(12.dp).clickable(actionStartActivity(open))) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(GlanceModifier.size(8.dp).background(if (running) accent else WColors.track).cornerRadius(4.dp)) {}
+            Box(GlanceModifier.size(8.dp).background(if (running) accent else if (done) WColors.muted else WColors.track).cornerRadius(4.dp)) {}
             Spacer(GlanceModifier.width(6.dp))
             Text(st.profile?.takeIf { it.isNotBlank() } ?: "Hearth", style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1, modifier = GlanceModifier.defaultWeight())
-            if (running) Chip(if (st.phase == WidgetState.Phase.NeedsInput) "Needs OK" else "Working", st.phase == WidgetState.Phase.NeedsInput, st.accent)
+            when {
+                st.phase == WidgetState.Phase.NeedsInput -> Chip("Waiting on you", true, st.accent)
+                st.phase == WidgetState.Phase.Running -> Chip("Working", false, st.accent)
+                done -> Chip("Done", false, st.accent, muted = true)
+            }
         }
         Spacer(GlanceModifier.height(8.dp))
         when {
@@ -157,7 +162,6 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
                     Spacer(GlanceModifier.width(8.dp))
                     Column(GlanceModifier.defaultWeight()) {
                         Text(if (st.phase == WidgetState.Phase.NeedsInput) "Waiting for your OK" else st.step ?: "Working", style = TextStyle(color = WColors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = if (big || wide) 3 else 2)
-                        if ((big || wide) && !st.tool.isNullOrBlank()) Text(st.tool.replace('_', ' '), style = TextStyle(color = WColors.muted, fontSize = 11.sp), maxLines = 1)
                     }
                 }
                 Spacer(GlanceModifier.defaultWeight())
@@ -181,8 +185,8 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
 }
 
 @Composable
-private fun Chip(label: String, attention: Boolean, accent: Long) {
-    Box(GlanceModifier.background(WColors.accentMuted(accent)).cornerRadius(10.dp).padding(horizontal = 8.dp, vertical = 2.dp)) {
-        Text(label, style = TextStyle(color = WColors.accent(accent), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+private fun Chip(label: String, attention: Boolean, accent: Long, muted: Boolean = false) {
+    Box(GlanceModifier.background(if (muted) WColors.track else WColors.accentMuted(accent)).cornerRadius(10.dp).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text(label, style = TextStyle(color = if (muted) WColors.secondary else WColors.accent(accent), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
     }
 }
