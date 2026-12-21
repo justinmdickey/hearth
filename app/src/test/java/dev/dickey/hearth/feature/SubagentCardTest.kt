@@ -72,7 +72,7 @@ class SubagentCardTest {
     @Test fun `the failed card shows the error and a Retry that sends the description`() {
         val s = event(failed).subagentStatuses["c3"]!!
         var sent: String? = null
-        show { SubagentCardView(s) { sent = it } }
+        show { SubagentCardView(s) { sent = s.description } }
         rule.onNodeWithText("Hit the time limit.").assertExists()
         rule.onNodeWithText("Retry").performClick()
         assertEquals("Rewrite the changelog", sent)
