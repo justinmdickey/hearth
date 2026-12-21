@@ -41,7 +41,7 @@ class MultiImagePickTest {
         assertEquals("Only 2 photos can be attached at a time", notice)
     }
 
-    @Test fun `composer already full: nothing attaches and the cap notice shows`() {
+    @Test fun `composer already full attaches nothing and the cap notice shows`() {
         val existing = (1..10).map(::img)
         val (images, notice) = ImageLogic.mergeBatch(existing, batch)
         assertEquals(existing, images)
