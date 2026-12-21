@@ -40,7 +40,7 @@ class GroupedChartTest {
         val single = one(fence("chart bar", "| Week | GB |\n|---|---|\n| W1 | 12 |\n| W2 | 28 |")) as MdBlock.Chart
         assertEquals(1, single.series.size); assertTrue(!single.stacked)
         val line = one(fence("chart line", "| a | b |\n|---|---|\n| x | 1 |\n| y | 2 |")) as MdBlock.Chart
-        assertEquals(ChartKind.Line, line.kind); assertTrue(!line.stacked); assertEquals(2, line.series.size)
+        assertEquals(ChartKind.Line, line.kind); assertTrue(!line.stacked); assertEquals(1, line.series.size)
     }
 
     @Test fun `gaps are kept in grouped charts`() {
