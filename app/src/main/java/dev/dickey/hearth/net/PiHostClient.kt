@@ -191,8 +191,10 @@ class PiHostClient(
     }
 
     private fun failPending(e: Throwable) {
-        val all = pending.keys.toList().mapNotNull { pending.remove(it) }
-        all.forEach { it.completeExceptionally(e) }
+        // The socket thread may remove and complete the same entry while we drain (a result landing at the
+        // same moment as a disconnect). Iterate and remove conditionally: both are safe against that race,
+        // and whoever gets the entry first completes it exactly once.
+        pending.forEach { (id, d) -> if (pending.remove(id, d)) d.completeExceptionally(e) }
     }
 
     private fun send(ws: WebSocket, id: String, type: String, sessionId: String? = null, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): Boolean {

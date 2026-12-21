@@ -20,6 +20,7 @@ import dev.dickey.hearth.net.Backoff
 import dev.dickey.hearth.net.BrainApi
 import dev.dickey.hearth.net.PiHostClient
 import dev.dickey.hearth.net.BrainException
+import dev.dickey.hearth.net.parseObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -161,7 +162,11 @@ class Release12Test {
             put("v", kotlinx.serialization.json.JsonPrimitive(1)); put("type", kotlinx.serialization.json.JsonPrimitive("pi.ui_request")); put("sessionId", kotlinx.serialization.json.JsonPrimitive("s1"))
             put("request", kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("extension_ui_request")); put("id", kotlinx.serialization.json.JsonPrimitive("x")); put("method", kotlinx.serialization.json.JsonPrimitive("notify")); put("message", kotlinx.serialization.json.JsonPrimitive("hi")) })
         })
-        delay(300)
+        // Drain the socket deterministically instead of sleeping: agent_start is pushed after the notify frame
+        // on the same ordered socket and the controller processes frames in order, so once it shows up in the
+        // state, the notify frame has already been handled. No wall-clock window to race.
+        host.pushEvent("s1", parseObject("""{"type":"agent_start"}""")!!)
+        eventually(what = "notify handled") { c.state.value.transcript.running }
         assertTrue(c.state.value.approvals.isEmpty())
         c.stop()
     }
