@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -67,7 +70,7 @@ class GaugeScreensTest {
     }
 
     @Test fun `gauge in both themes`() {
-        var light by androidx.compose.runtime.mutableStateOf(false)
+        var light by mutableStateOf(false)
         rule.setContent {
             HearthTheme(if (light) ThemeChoice.Light else ThemeChoice.Dark, AccentChoice.Gold) {
                 CompositionLocalProvider(
