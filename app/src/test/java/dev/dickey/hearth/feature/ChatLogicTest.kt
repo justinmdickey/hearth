@@ -20,23 +20,45 @@ import org.junit.Test
 class ChatLogicTest {
     private fun step(n: Int, status: StepStatus = StepStatus.Done) = StepItem("t:$n", StepKind.Tool, "x", status = status)
 
-    @Test fun `done steps beyond the last three fold into one row`() {
-        var t = Transcript(items = listOf(UserItem("u", "go")) + (1..9).map { step(it) })
+    @Test fun `a run of steps collapses into one Working row`() {
+        val t = Transcript(items = listOf(UserItem("u", "go")) + (1..9).map { step(it) })
         val rows = ChatLogic.rows(t, null)
-        val folded = rows.filterIsInstance<Row.Folded>().single()
-        assertEquals(6, folded.steps.size); assertEquals("6 earlier steps", ChatLogic.foldedLabel(folded.steps.size))
-        assertEquals(3, rows.count { it is Row.Message && it.item is StepItem })
-        assertEquals(0, ChatLogic.rows(t, null, setOf(folded.key)).count { it is Row.Folded })
+        val group = rows.filterIsInstance<Row.Working>().single()
+        assertEquals(9, group.steps.size)
+        assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
+        assertEquals("Worked", ChatLogic.workingLabel(group.steps))
     }
 
-    @Test fun `the live step is never folded`() {
+    @Test fun `opening the Working row shows every step and no group`() {
+        val t = Transcript(items = (1..4).map { step(it) })
+        val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
+        val opened = ChatLogic.rows(t, null, setOf(group.key))
+        assertEquals(0, opened.count { it is Row.Working })
+        assertEquals(4, opened.count { it is Row.Message && it.item is StepItem })
+    }
+
+    @Test fun `a live step stays inside the Working row, labelled Working`() {
         val t = Transcript(items = (1..5).map { step(it) } + step(6, StepStatus.Running))
         val rows = ChatLogic.rows(t, null)
-        val last = (rows.last() as Row.Message).item as StepItem
-        assertEquals(StepStatus.Running, last.status)
+        val group = rows.filterIsInstance<Row.Working>().single()
+        assertEquals(6, group.steps.size)
+        assertEquals("Working", ChatLogic.workingLabel(group.steps))
+        assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
     }
 
-    @Test fun `few steps do not fold`() = assertTrue(ChatLogic.rows(Transcript(items = (1..3).map { step(it) }), null).none { it is Row.Folded })
+    @Test fun `a failed step is named in the Worked label`() {
+        assertEquals("Worked · 1 failed", ChatLogic.workingLabel(listOf(step(1), step(2, StepStatus.Failed))))
+    }
+
+    @Test fun `a single step also collapses`() {
+        val rows = ChatLogic.rows(Transcript(items = listOf(step(1))), null)
+        assertEquals(1, rows.filterIsInstance<Row.Working>().size)
+    }
+
+    @Test fun `steps split by assistant text form separate Working rows`() {
+        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
+        assertEquals(2, ChatLogic.rows(t, null).filterIsInstance<Row.Working>().size)
+    }
 
     @Test fun `the away divider sits above the first unseen item and the list opens there`() {
         val t = Transcript(items = listOf(UserItem("u", "q"), AssistantItem("a1", "old"), AssistantItem("a2", "new")))

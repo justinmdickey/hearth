@@ -111,10 +111,10 @@ class Release14Test {
     private fun card(id: String, after: String?) = ApprovalCard(id, "run it", "rm -r x", after = after)
     private fun keys(rows: List<Row>) = rows.map { it.key }
 
-    @Test fun `a card sits right after the step that raised it, not at the bottom`() {
+    @Test fun `a card sits right after the Working row for the step that raised it, not at the bottom`() {
         val t = Transcript(items = listOf(UserItem("u:1", "go"), step(1), AssistantItem("a:1", "ok"), UserItem("u:2", "next"), AssistantItem("a:2", "done")))
         val rows = ChatLogic.rows(t, null, approvals = listOf(card("c1", "t:1")))
-        assertEquals(listOf("fresh", "u:1", "t:1", "apr:c1", "a:1", "u:2", "a:2"), keys(rows))
+        assertEquals(listOf("fresh", "u:1", "working:t:1", "apr:c1", "a:1", "u:2", "a:2"), keys(rows))
     }
 
     @Test fun `a card with no anchor or a vanished anchor goes last`() {
@@ -123,15 +123,15 @@ class Release14Test {
         assertEquals("apr:c2", keys(ChatLogic.rows(t, null, approvals = listOf(card("c2", "gone")))).last())
     }
 
-    @Test fun `a card anchored inside folded steps shows after the folded row`() {
+    @Test fun `a card anchored inside a Working group shows after the group`() {
         val t = Transcript(items = listOf(UserItem("u:1", "go")) + (1..8).map { step(it) })
         val k = keys(ChatLogic.rows(t, null, approvals = listOf(card("c1", "t:2"))))
-        assertEquals("apr:c1", k[k.indexOf("fold:t:1") + 1])
+        assertEquals("apr:c1", k[k.indexOf("working:t:1") + 1])
     }
 
     @Test fun `two cards on one step keep their order`() {
         val t = Transcript(items = listOf(UserItem("u:1", "go"), step(1)))
         val k = keys(ChatLogic.rows(t, null, approvals = listOf(card("c1", "t:1"), card("c2", "t:1"))))
-        assertEquals(listOf("t:1", "apr:c1", "apr:c2"), k.takeLast(3))
+        assertEquals(listOf("working:t:1", "apr:c1", "apr:c2"), k.takeLast(3))
     }
 }
