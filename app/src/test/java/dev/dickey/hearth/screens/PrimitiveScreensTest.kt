@@ -49,7 +49,7 @@ class PrimitiveScreensTest {
 
     private fun block() = checkNotNull(Ui18.parse("x", json))
 
-    private fun host() = {
+    @Composable private fun host() {
         HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) {
             CompositionLocalProvider(
                 LocalReplyEnv provides ReplyEnv(send = { sent += it }),
@@ -62,7 +62,7 @@ class PrimitiveScreensTest {
 
     @Test fun `poll shows the question and options and tapping does not send`() {
         sent.clear()
-        rule.setContent(host())
+        rule.setContent { host() }
         rule.onNodeWithText("Which colour should the next release use?").assertExists()
         rule.onNodeWithText("Gold").assertExists()
         rule.onNodeWithText("Teal").assertExists()
