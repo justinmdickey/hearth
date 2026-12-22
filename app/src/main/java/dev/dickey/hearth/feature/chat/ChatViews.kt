@@ -286,7 +286,7 @@ private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = false, canRetry: Boolean = true, speaking: Boolean = false, onSpeak: () -> Unit = {}) {
+fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = false, canRetry: Boolean = true, speaking: Boolean = false, onSpeak: () -> Unit = {}, lastRun: LastRun? = null) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -302,6 +302,7 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
                 DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
         }
+        if (last && !item.streaming && lastRun != null) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
         // Under the last reply only: Copy, Retry, Read aloud.
         if (last && !item.streaming && item.text.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             IconTap(HIcons.Copy, "Copy", c.textSecondary, { clip.setText(AnnotatedString(item.text)) })

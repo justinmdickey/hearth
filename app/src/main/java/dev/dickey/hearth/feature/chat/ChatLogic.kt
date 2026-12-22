@@ -102,6 +102,9 @@ object ChatLogic {
         return "${steps.size} steps · $dur"
     }
 
+    /** "42 tok/s · 1,240 tokens · 29s" for the line under the last reply. */
+    fun lastRunLine(run: LastRun): String = "${run.tokPerSec} tok/s · ${"%,d".format(run.tokens)} tokens · ${run.seconds}s"
+
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
     fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)
 

@@ -59,6 +59,8 @@ data class ChatState(
     val model: dev.dickey.hearth.model.ModelRef? = null, val modelName: String? = null,
     /** A compaction is running (epoch ms it started), else null. */
     val compactingSince: Long? = null,
+    /** Speed of the last finished run, shown under its final reply. Null until a run finishes. */
+    val lastRun: LastRun? = null,
 ) {
     val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
 }
@@ -77,6 +79,9 @@ data class ContextUsage(
 }
 
 data class LiveMark(val index: Int, val minutes: Int)
+
+/** Output speed of one finished run: tokens per second, output tokens, and how long it took. */
+data class LastRun(val tokPerSec: Int, val tokens: Long, val seconds: Int)
 
 /** One open conversation: cached transcript first, then attach{since}, then live events. */
 class ChatController(
@@ -100,6 +105,8 @@ class ChatController(
     private var local = 0
     private var thinkingSet = false
     private var lastCompacted: Long? = null
+    private var runStartedAt: Long? = null
+    private var lastOutputTokens: Long? = null
     private var jobs = mutableListOf<Job>()
 
     fun start() {
@@ -250,7 +257,20 @@ class ChatController(
         try {
             val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) } }
             data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
-            val u = data.obj("response")?.obj("data")?.obj("contextUsage") ?: return
+            val stats = data.obj("response")?.obj("data")
+            val output = stats?.obj("tokens")?.long("output")
+            val started = runStartedAt
+            if (output != null && started != null) {
+                val prev = lastOutputTokens
+                val elapsed = (System.currentTimeMillis() - started) / 1000.0
+                if (prev != null && output > prev && elapsed >= 1.0) {
+                    val made = output - prev
+                    _state.update { it.copy(lastRun = LastRun((made / elapsed).toInt().coerceAtLeast(1), made, elapsed.toInt().coerceAtLeast(1))) }
+                }
+                lastOutputTokens = output
+                runStartedAt = null
+            }
+            val u = stats?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
             val at = _state.value.transcript.items.filterIsInstance<CompactItem>().lastOrNull()?.at ?: lastCompacted
             _state.update { it.copy(usage = ContextUsage(u.long("tokens"), u.long("maxTokens") ?: u.long("contextWindow"), u.dbl("percent"), bd, autoCompactPct = autocompact(), compactedAt = at)) }
@@ -261,6 +281,7 @@ class ChatController(
 
     /** Send a prompt. While a run is live it is steered into it (the server queues it). */
     suspend fun send(text: String, images: List<ImageData> = emptyList()): Boolean {
+        runStartedAt = System.currentTimeMillis()
         val busy = _state.value.transcript.running
         val n = ++local
         if (!thinkingSet) runCatching {
