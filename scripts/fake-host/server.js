@@ -37,6 +37,41 @@ const MODELS0 = [
 ];
 const MODELS = MODELS0.map(m => ({ ...m, reasoning: (LEVELS[m.id] || ['off']).length > 1, thinkingLevels: LEVELS[m.id] || ['off', 'minimal', 'low', 'medium', 'high'] }));
 let curModel = MODELS[0];
+
+// ---- 1.15 Claude Code integration: per-profile models, slash commands, panels (invented data) ----
+const CLAUDE_LEVELS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+const CLAUDE = [
+  { id: 'opus', name: 'Opus', description: 'Most capable', available: true, resolvedModel: 'claude-opus-5-5', contextWindow: 200000 },
+  { id: 'sonnet', name: 'Sonnet', description: 'Fast and capable', available: true, resolvedModel: 'claude-sonnet-5-1', contextWindow: 200000 },
+  { id: 'haiku', name: 'Haiku', description: 'Quickest', available: null, contextWindow: 200000 },
+  { id: 'fable', name: 'Fable', description: 'Newest', available: null, contextWindow: 200000 },
+  { id: 'opus[1m]', name: 'Opus 1M', description: 'Long context', available: false, reason: 'Not on this plan', contextWindow: 1000000 },
+].map(m => ({ ...m, provider: 'claude-code', input: ['text', 'image'], reasoning: true, thinkingLevels: CLAUDE_LEVELS }));
+let thinking = 'auto';
+const HEARTH_CMDS = [
+  { name: 'new', aliases: [], description: 'Start a new chat', argumentHint: '', source: 'hearth', run: 'client', target: 'new' },
+  { name: 'compact', aliases: [], description: 'Shrink this chat', argumentHint: '[instructions]', source: 'hearth', run: 'client', target: 'compact' },
+  { name: 'model', aliases: [], description: 'Switch model', argumentHint: '[name]', source: 'hearth', run: 'picker', target: 'model' },
+  { name: 'context', aliases: [], description: 'What fills the context', argumentHint: '', source: 'hearth', run: 'panel', target: 'context' },
+  { name: 'usage', aliases: [], description: 'Tokens and cost', argumentHint: '', source: 'hearth', run: 'panel', target: 'usage' },
+];
+const CLAUDE_CMDS = [...HEARTH_CMDS,
+  { name: 'effort', aliases: [], description: 'How hard it thinks', argumentHint: '[level]', source: 'hearth', run: 'picker', target: 'effort' },
+  { name: 'status', aliases: [], description: 'Engine, model and tools', argumentHint: '', source: 'hearth', run: 'panel', target: 'status' },
+  { name: 'review', aliases: [], description: 'Review a pull request', argumentHint: '', source: 'claude', run: 'prompt' },
+  { name: 'garden-plan', aliases: [], description: "Plan the week's garden jobs", argumentHint: '[month]', source: 'skill', run: 'prompt' },
+  { name: 'tidy-notes', aliases: [], description: 'Claude Code command', argumentHint: '', source: 'command', run: 'prompt' },
+];
+const RATE = () => ({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 2 * 86400, fiveHour: { utilization: 0.37, resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600 }, sevenDay: { utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 2 * 86400 }, overageStatus: 'rejected', isUsingOverage: false });
+function panelFor(name, claude) {
+  if (name === 'usage' && claude) return { title: 'Usage', text: 'Session 37%\nWeek 92%\nThis chat: $0.42 est. · 42K tokens', ui: { type: 'stack', children: [
+    { type: 'meter', label: '5-hour limit', value: 37, max: 100, unit: '%' }, { type: 'meter', label: 'Weekly limit', value: 92, max: 100, unit: '%', level: 'warning' },
+    { type: 'pairs', items: [{ label: 'This chat (est.)', value: '$0.42' }, { label: 'Tokens', value: '42K' }] } ] } };
+  if (name === 'usage') return { title: 'Usage', text: 'This chat: 42K tokens · $0.00', ui: { type: 'pairs', items: [{ label: 'Tokens', value: '42K' }, { label: 'Cost', value: '$0.00' }] } };
+  if (name === 'status' && claude) return { title: 'Status', text: 'Claude Code 2.1 · ' + curModel.name + ' · effort ' + thinking + '\nFolder: work', ui: { type: 'pairs', items: [{ label: 'Engine', value: 'Claude Code 2.1' }, { label: 'Model', value: curModel.resolvedModel || curModel.id }, { label: 'Effort', value: thinking }, { label: 'MCP servers', value: 'notes (connected)' }, { label: 'Skills', value: '3' }, { label: 'Folder', value: 'work' }] } };
+  if (name === 'status') return { title: 'Status', text: 'Hearth engine · ' + curModel.name };
+  return null;
+}
 const pv = p => ({ id: p.id, name: p.name, kind: 'openai', baseUrl: p.baseUrl, builtin: !!p.builtin, fetchedAt: p.fetchedAt, configured: !!p.key, enabled: p.enabled, modelCount: (p.key || !p.builtin) && p.enabled ? MODELS.filter(m => m.provider === p.id).length : 0, status: (p.key || !p.builtin) ? 'ok' : 'no_key', error: null, keyHint: p.key ? '…' + p.key.slice(-4) : null });
 const hidden = new Set();   // ids left out of sessions.list (they still attach): the "saved session missing from the list" case
 
@@ -150,9 +185,10 @@ async function onFrame(ws, m) {
         ev(ws, sid, { type: 'entry_appended', entry: user });
         reply(ws, sid, textFor(c.message)).then(() => onReplyDone(sid)); return;
       }
-      if (c.type === 'get_session_stats') return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage, model: { provider: curModel.provider, modelId: curModel.id, name: curModel.name } } } });
+      if (c.type === 'get_session_stats') { const cc = curModel.provider === 'claude-code'; return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { contextUsage: usage, model: { provider: curModel.provider, modelId: curModel.id, name: curModel.name, ...(cc ? { resolvedModel: curModel.resolvedModel } : {}) }, ...(cc ? { rateLimit: RATE(), thinkingLevel: thinking, cost: 0.42 } : {}) } } }); }
+      if (c.type === 'set_thinking_level') { thinking = c.level; return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true } }); }
       if (c.type === 'compact') {
-        ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { summary: 'Earlier turns summarized.' } } }); return;
+        ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true, data: { summary: 'Earlier turns summarized.' + (c.customInstructions ? ' Kept: ' + c.customInstructions : '') } } }); return;
       }
       return ok(ws, id, { response: { id: c.id, type: 'response', command: c.type, success: true } });
     }
@@ -166,7 +202,7 @@ const mkEntries = (t, a) => [{ type: 'message', id: 'u' + t, timestamp: '2026-12
 entries['sess-old1'] = mkEntries(1, 'Here is a trip outline.'); entries['sess-old2'] = mkEntries(2, 'Your taxes are due in April.'); entries['sess-work1'] = mkEntries(3, 'Work notes.');
 for (const [sid, t] of [['sess-old1', 'Trip planning'], ['sess-old2', 'Taxes 2026'], ['sess-work1', 'Quarterly plan']]) { addSession(sid, t, 'x', 2); hidden.add(sid); }
 const prof = (id, name, icon, template, extra = {}) => ({ id, name, icon, template, archived: false, active: false, engine: 'durable', model: null, thinking: null, autocompactPercent: null, permissions: { shell: 'full', files: true, devices: true, weather: true, web: true }, knowledgeDirs: [], notifications: { enabled: true }, customInstructions: false, topicCount: 0, createdAt: now(), ...extra });
-const profiles = [prof('personal', 'Personal', 'home', 'personal'), prof('homelab', 'Homelab', 'server', 'homelab'), prof('work', 'Work', 'briefcase', 'work', { autocompactPercent: 75, permissions: { shell: 'workspace', files: true, devices: false, weather: false, web: true } })];
+const profiles = [prof('personal', 'Personal', 'home', 'personal'), prof('homelab', 'Homelab', 'server', 'homelab'), prof('work', 'Work', 'briefcase', 'work', { engine: 'claude-code', model: { provider: 'claude-code', modelId: 'opus' }, autocompactPercent: 75, permissions: { shell: 'workspace', files: true, devices: false, weather: false, web: true } })];
 const topicsOf = { personal: [['sess-old1', 'Trip planning', '2026-12-10T10:00:00.000Z'], ['sess-old2', 'Taxes 2026', '2026-12-12T10:00:00.000Z'], ['sess-current', null, '2026-12-18T10:00:00.000Z']], homelab: [], work: [['sess-work1', 'Quarterly plan', '2026-12-15T10:00:00.000Z']] };
 let activeProfile = 'personal';
 const levelsOf = p => { const o = {}; for (const cap of ['shell', 'files', 'devices', 'weather', 'web']) { const v = (p.permissions || {})[cap]; o[cap] = (cap === 'shell' ? v === 'off' : v === false) ? 'off' : ((p.permissionLevels || {})[cap] === 'ask' ? 'ask' : 'allow'); } return o; };
@@ -178,7 +214,7 @@ function profilesApi(req, res, u, body, json) {
   const act = () => { const t = topicsOf[activeProfile].slice(-1)[0]; return t ? t[0] : null; };
   if (u.pathname === '/api/profiles' && req.method === 'GET') return json({ profiles: profiles.map(profView), active: activeProfile, activeTopic: act() });
   if (u.pathname === '/api/profiles/active' && req.method === 'PUT') { if (!profiles.some(p => p.id === b.id)) return json({ error: 'not_found', message: 'no such profile' }, 404); activeProfile = b.id; return json({ profile: profView(profiles.find(p => p.id === b.id)), activeTopic: act() }); }
-  if (u.pathname === '/api/profiles/engines') return json({ engines: [{ id: 'durable', name: 'Hearth', available: true }, { id: 'claude-code', name: 'Claude Code', available: false, installed: false, loggedIn: false, reason: 'the Claude Code engine is disabled in the server config' }] });
+  if (u.pathname === '/api/profiles/engines') return json({ engines: [{ id: 'durable', name: 'Hearth', available: true }, { id: 'claude-code', name: 'Claude Code', available: true, installed: true, loggedIn: true }] });
   const p = profiles.find(x => x.id === parts[2]); if (!p) return json({ error: 'not_found', message: 'no such profile' }, 404);
   if (parts.length === 3 && req.method === 'GET') return json(profView(p));
   if (parts.length === 3 && req.method === 'PATCH') {
@@ -315,12 +351,16 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/_log') return json(log);
   if (u.pathname === '/_hide') { hidden.add(u.searchParams.get('id')); return json({ hidden: [...hidden] }); }
   if (u.pathname === '/_unhide') { hidden.clear(); return json({}); }
+  const profileOf = () => { const id = u.searchParams.get('profile'); return id ? profiles.find(p => p.id === id) : profiles.find(p => p.id === activeProfile); };
+  if (u.pathname === '/api/models' && u.searchParams.get('profile')) { const p = profileOf(); if (!p) return json({ error: 'not_found', message: 'no such profile' }, 404); return json({ models: p.engine === 'claude-code' ? CLAUDE : MODELS.filter(m => PROVIDERS.find(q => q.id === m.provider && q.enabled && (q.key || !q.builtin))), cachedAt: now() }); }
   if (u.pathname === '/api/models') return json({ models: MODELS.filter(m => PROVIDERS.find(p => p.id === m.provider && p.enabled && (p.key || !p.builtin))), cachedAt: now() });
+  if (u.pathname === '/api/commands') { const p = profileOf(); if (!p) return json({ error: 'not_found', message: 'no such profile' }, 404); return json({ engine: p.engine, commands: p.engine === 'claude-code' ? CLAUDE_CMDS : HEARTH_CMDS }); }
+  { const m = /^\/api\/panels\/([\w-]+)$/.exec(u.pathname); if (m) { const p = profileOf(); const panel = p && panelFor(m[1], p.engine === 'claude-code'); if (!panel) return json({ error: 'not_found', message: 'no such panel' }, 404); return json(panel); } }
   if (u.pathname === '/api/providers' && req.method === 'GET') return json({ providers: PROVIDERS.map(pv) });
   if (u.pathname === '/api/models/refresh') { PROVIDERS.forEach(p => { if (p.key || !p.builtin) p.fetchedAt = new Date().toISOString(); }); return json({ models: MODELS.filter(m => PROVIDERS.find(p => p.id === m.provider && p.enabled && (p.key || !p.builtin))), cachedAt: now() }); }
   if (u.pathname === '/api/providers' && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); if (!o.name || !/^https?:\/\//.test(o.baseUrl || '')) return json({ error: 'bad_request', message: 'name and an http(s) baseUrl are required' }, 400); let id = String(o.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); const base = id; let n = 2; while (PROVIDERS.some(p => p.id === id)) id = base + '-' + n++; const p = { id, name: o.name, enabled: o.enabled !== false, key: o.apiKey || '', builtin: false, baseUrl: o.baseUrl, fetchedAt: new Date().toISOString() }; PROVIDERS.push(p); res.writeHead(201, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(pv(p))); }); return; }
   { const m = /^\/api\/providers\/([\w-]+)$/.exec(u.pathname); if (m && req.method === 'DELETE') { const p = PROVIDERS.find(x => x.id === m[1]); if (!p) return json({ error: 'not_found', message: 'no such provider' }, 404); if (p.builtin) return json({ error: 'builtin', message: 'built-in providers cannot be deleted' }, 409); PROVIDERS.splice(PROVIDERS.indexOf(p), 1); res.writeHead(204); return res.end(); } if (m && req.method === 'PUT') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const p = PROVIDERS.find(x => x.id === m[1]); if (!p) return json({ error: 'not_found', message: 'no such provider' }, 404); const o = JSON.parse(b || '{}'); if (o.apiKey !== undefined) p.key = o.apiKey; if (!p.builtin) { if (o.name) p.name = o.name; if (o.baseUrl) p.baseUrl = o.baseUrl; } if (o.enabled !== undefined) p.enabled = o.enabled; json(pv(p)); }); return; } }
-  { const m = /^\/api\/sessions\/([\w-]+)\/model$/.exec(u.pathname); if (m && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); const mm = MODELS.find(x => x.provider === o.provider && x.id === o.modelId); if (!mm) return json({ error: 'not_found', message: 'no such model' }, 404); curModel = mm; usage.maxTokens = mm.contextWindow; json({ provider: mm.provider, modelId: mm.id }); }); return; } }
+  { const m = /^\/api\/sessions\/([\w-]+)\/model$/.exec(u.pathname); if (m && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); const mm = [...MODELS, ...CLAUDE].find(x => x.provider === o.provider && x.id === o.modelId); if (!mm) return json({ error: 'not_found', message: 'no such model' }, 404); curModel = mm; usage.maxTokens = mm.contextWindow; json({ provider: mm.provider, modelId: mm.id }); }); return; } }
   if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
   if (u.pathname.startsWith('/api/profiles')) { let b = ''; req.on('data', d => b += d); req.on('end', () => profilesApi(req, res, u, b, json)); return; }
   if (u.pathname.startsWith('/api/chats')) { let b = ''; req.on('data', d => b += d); req.on('end', () => chatsApi(req, res, u, b, json)); return; }

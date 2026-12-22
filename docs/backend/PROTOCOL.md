@@ -716,3 +716,89 @@ Fenced blocks in assistant messages (three or more backticks or tildes; closed; 
 - `sources`: one line each, `Title | https://link or files/path | optional note`, 1 to 12 lines. Tap opens the link or saves the file.
 - `audio` fetches `GET /api/files/<path>`. `device` uses `GET /api/devices/<entity>` and `POST /api/devices/<entity>/action` with `{"action","data","session"}`.
 - No block scrolls sideways. Narrow tables become stacked rows; code, diffs and chips wrap.
+
+## Claude Code integration (1.15)
+
+Additive: an older app ignores all of this, and this app keeps working on an older server (fallbacks below). Shapes are those of the shared Phase 1 contract; fixtures: `docs/fixtures/commands-claude.json`, `models-claude.json`, `panel-usage.json`.
+
+### `GET /api/commands?profile=<id>[&chat=<chatId>]`
+
+```json
+{ "engine": "claude-code",
+  "commands": [
+    { "name": "model", "aliases": [], "description": "Switch model", "argumentHint": "[name]",
+      "source": "hearth", "run": "picker", "target": "model" } ] }
+```
+
+- `name` has no slash, lowercase, `[a-z0-9][a-z0-9:_-]{0,63}`; `description` at most 120 characters, `argumentHint` at most 40, plain text (the app also strips control characters and caps the lengths).
+- `source`: `hearth` | `claude` | `skill` | `command` | `plugin`. The popup shows `Skill`, `Command` or `Plugin` as a muted caption on pass-through rows.
+- `run` + `target` (closed set; the app hides any entry whose `run` or `target` it does not know):
+  - `client`, `new` | `compact`: run by the app. `/compact <instructions>` sends pi `compact` with `customInstructions`.
+  - `picker`, `model` | `effort`: no argument opens the sheet; with one it switches directly (`model` via `POST /api/sessions/:id/model`, `effort` via pi `set_thinking_level`). In a new chat the choice is kept for chat creation (`POST /api/chats` `model` / `thinking`).
+  - `panel`, `context` (the app's own Context sheet) | `usage` | `status` (`GET /api/panels/:name`).
+  - `prompt`: sent as the prompt `/<name> <args>`; Claude Code expands skills and custom commands itself.
+- Unknown `profile`: 404 `not_found`. Missing `profile`: the default profile.
+- Durable profile: `new`, `compact`, `model`, `context`, `usage`. Claude Code profile: those plus `effort`, `status` and pass-through entries for the skills and commands seen in that profile's Claude Code `system/init`, minus the ones Hearth handles itself or that make no sense on a phone.
+- App: 404 or a network error gives the built-in `new` and `compact` (pre-1.15 behaviour); a network error keeps the last good list for the profile.
+
+Popup rules: shown while the field starts with `/` and has no space; exact name first, then name prefixes, then alias prefixes; at most five 48 dp rows, then it scrolls; the top match on `accentMuted`. A tap runs a command that takes nothing to type (pickers open their sheet); a command with an `argumentHint` (other than a picker) fills `/name ` instead. Send runs an exact command with its arguments, or the top match when the field is a bare prefix such as `/mo`. A command with no hint, not a picker and not a prompt, followed by text (`/new thing`) is an ordinary message.
+
+### `GET /api/models?profile=<id>`
+
+Without `profile` the answer is unchanged. With it, only the models valid for that profile's engine. Claude Code entries are the usual model shape plus:
+
+| Field | Meaning |
+|---|---|
+| `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is one line), `null` or missing (not tried yet / older server) |
+| `resolvedModel` | the full id the alias ran as, e.g. `claude-opus-5-5`; shown as the row's caption |
+| `description` | a few words, e.g. `Most capable` |
+| `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
+| `contextWindow` | observed window when known, else 200000 |
+
+Catalogue: `opus`, `sonnet`, `haiku`, `fable`, `best`, `opusplan`, `opus[1m]`, `sonnet[1m]`, `fable[1m]`; `set_model` also takes any `^claude-[a-z0-9.-]{3,60}(\[1m\])?$`. The plain `/api/models` reports the Claude thinking levels for `claude-code` models.
+
+App: rows with `available:false` are muted with their `reason` and still tappable. An older server ignores `profile` and answers every model; for a Claude Code profile the app then keeps only `provider: "claude-code"` entries, and falls back to its built-in four (`opus`, `sonnet`, `haiku`, `fable`) when there are none. A durable profile shows what the server sent, as before.
+
+### `GET /api/panels/:name?profile=<id>[&chat=<chatId>]`, name `usage` | `status`
+
+```json
+{ "title": "Usage", "text": "Session 37% · resets Thu 9:00\n...", "ui": { "type": "stack", "children": [ ... ] } }
+```
+
+- `text` is always present (plain fallback, at most 2000 characters). `ui` is a `ui` block tree built only from primitives the server's validator accepts (`section`, `stat`, `meter`, `pairs`, `notice`, ...); omitted when it does not validate.
+- `usage`, Claude Code: plan limits from the latest rate-limit event (5-hour and 7-day utilization as 0..100 meters, reset times, status, overage), this chat's cost (`total_cost_usd`, labelled "est.") and tokens; with no data yet a notice "No usage data yet; it appears after the next reply". Durable: this chat's tokens and cost, no plan limits.
+- `status`: engine, Claude Code version, resolved model, effort, auth method when cheap, MCP servers with status, skill count, working folder name (never the full host path).
+- Unknown name, profile or chat: 404 `not_found`.
+- App: a bottom sheet drawing `ui` with the same renderer as reply `ui` blocks, else `text`.
+
+### New pi events (bridge to daemon)
+
+Older apps ignore unknown event types. The daemon keeps a per-profile cache of them.
+
+- `{"type":"claude_init","model":"claude-opus-5-5","version":"2.1.353","slashCommands":[...],"skills":[...],"mcpServers":[{"name":"x","status":"connected"}],"permissionMode":"..."}`
+- `{"type":"claude_rate_limit","info":{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.37,"resetsAt":1793512800,"fiveHour":{"utilization":0.02,"resetsAt":1793007600},"sevenDay":{"utilization":0.37,"resetsAt":1793512800},"overageStatus":"rejected","isUsingOverage":false},"at":<ms>}`
+- `{"type":"claude_run_end","modelAlias":"opus","resolvedModel":"claude-opus-5-5","ok":true,"errorKind":"model_not_found"?,"error":"..."?,"contextWindow":1000000?,"maxOutputTokens":64000?,"costUsd":0.12?,"at":<ms>}`
+
+### `get_session_stats` on Claude Code
+
+Existing fields kept; filled or added:
+
+- `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`.
+- `contextUsage: {tokens, contextWindow, maxTokens, percent}` (`maxTokens` equals `contextWindow`; percent 0..100).
+- `cost`: the last result's `total_cost_usd` (already cumulative across resumes).
+- `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`. `utilization` is 0..1, `resetsAt` epoch seconds.
+- `thinkingLevel`: the current effort.
+
+App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption line with the warning dot sits above the composer, e.g. "Weekly limit 92% · resets Thu 9:00" or "5-hour limit reached · resets Mon 6:00"; nothing otherwise.
+
+### Bridge commands (Claude Code)
+
+- `compact`: runs `/compact[ <customInstructions>]` on the resumed Claude session and emits pi-compatible `compaction_start` / `compaction_end`; refuses with "Nothing to compact yet" before any Claude session exists. The app does not require a `summary` in a Claude Code compact answer.
+- `get_commands`: the pass-through entries as pi `RpcSlashCommand` (`{name, description, source}`).
+- `abort`: SIGINT, then SIGTERM after about 3 s.
+- `set_model`: the extended catalogue above.
+- `get_state.autoCompactionEnabled`: `true`.
+
+### Thinking level
+
+The app sets `set_thinking_level "high"` once before the first prompt of a **durable** chat (unchanged). It no longer does so for a Claude Code chat (the stats name the `claude-code` provider, or before any stats the chat's profile runs Claude Code); those keep the profile's effort or `auto` until `/effort` changes it. A level picked with `/effort` in any chat replaces that one-time default.
