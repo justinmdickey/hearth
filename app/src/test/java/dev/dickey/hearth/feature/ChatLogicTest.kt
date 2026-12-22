@@ -29,12 +29,15 @@ class ChatLogicTest {
         assertEquals("Worked", ChatLogic.workingLabel(group.steps))
     }
 
-    @Test fun `opening the Working row shows every step and no group`() {
+    @Test fun `opening the Working row keeps its header above the steps`() {
         val t = Transcript(items = (1..4).map { step(it) })
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
+        assertTrue(!group.expanded)
         val opened = ChatLogic.rows(t, null, setOf(group.key))
-        assertEquals(0, opened.count { it is Row.Working })
+        val header = opened.filterIsInstance<Row.Working>().single()
+        assertTrue(header.expanded)
         assertEquals(4, opened.count { it is Row.Message && it.item is StepItem })
+        assertEquals("working:t:1", opened.first { it is Row.Working }.key)
     }
 
     @Test fun `a live step stays inside the Working row, labelled Working`() {
@@ -66,7 +69,10 @@ class ChatLogicTest {
         val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
         assertEquals(3, ChatLogic.rows(t, null, setOf(group.key)).count { it is Row.Message })
-        assertEquals(1, ChatLogic.rows(t, null, emptySet()).filterIsInstance<Row.Working>().size)
+        val closed = ChatLogic.rows(t, null, emptySet())
+        assertEquals(1, closed.filterIsInstance<Row.Working>().size)
+        assertTrue(!closed.filterIsInstance<Row.Working>().single().expanded)
+        assertEquals(0, closed.count { it is Row.Message })
     }
 
     @Test fun `the opening ack and the final reply stay outside the Working group`() {
