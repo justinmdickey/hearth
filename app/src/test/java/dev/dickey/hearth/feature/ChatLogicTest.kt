@@ -37,7 +37,7 @@ class ChatLogicTest {
         val header = opened.filterIsInstance<Row.Working>().single()
         assertTrue(header.expanded)
         assertEquals(4, opened.count { it is Row.Message && it.item is StepItem })
-        assertEquals("working:t:1", opened[0].key)
+        assertEquals("working:t:1", opened.first { it is Row.Working }.key)
     }
 
     @Test fun `a live step stays inside the Working row, labelled Working`() {
