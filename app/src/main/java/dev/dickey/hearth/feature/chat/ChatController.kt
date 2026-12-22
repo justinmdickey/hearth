@@ -98,10 +98,10 @@ class ChatController(
     private val earlier: (suspend (before: String) -> dev.dickey.hearth.model.TimelinePage?)? = null,
     /** The percent the profile compacts at (read each time the numbers are fetched). */
     private val autocompact: () -> Int = { 80 },
+    /** The engine of the profile this chat is in (durable or claude-code), read when it matters; null = unknown. Before [restAnswer], which callers pass as a trailing lambda. */
+    private val engine: () -> String? = { null },
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
-    /** The engine of the profile this chat is in (durable or claude-code), read when it matters; null = unknown. */
-    private val engine: () -> String? = { null },
 ) {
     /** What the user chose, by approval id, so a `pending_ui` that drops the card reads as Allowed/Denied and not Expired. */
     private val chosen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
