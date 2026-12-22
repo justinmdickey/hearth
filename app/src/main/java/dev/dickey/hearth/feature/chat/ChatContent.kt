@@ -218,7 +218,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Earlier -> EarlierRow(r.title, r.open) { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }
                     is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
-                    is Row.Working -> WorkingRow(ChatLogic.workingLabel(r.steps), running = r.steps.any { it.status == StepStatus.Running }, expanded = r.expanded) { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }
+                    is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
                     is Row.Queued -> if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {

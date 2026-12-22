@@ -51,7 +51,7 @@ class Screens161Test {
 
     @Test fun stepRowsAlign() = shot("step-rows") {
         Column(verticalArrangementSpace()) {
-            WorkingRow("Worked") {}
+            WorkingCard(Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done))))
             StepRowView(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done), 0L)
             StepRowView(StepItem("k:1", StepKind.Thought, "thinking", status = StepStatus.Done), 0L)
             StepRowView(StepItem("t:2", StepKind.Search, "web_search", input = "{\"query\":\"x\"}", status = StepStatus.Running, startedAt = 0L), 14_000L)

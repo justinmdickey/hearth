@@ -19,8 +19,8 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
-import dev.dickey.hearth.feature.chat.StepRowView
-import dev.dickey.hearth.feature.chat.WorkingRow
+import dev.dickey.hearth.feature.chat.Row
+import dev.dickey.hearth.feature.chat.WorkingCard
 import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthTheme
@@ -48,18 +48,20 @@ class WorkingGroupScreensTest {
         rule.onRoot().captureRoboImage("../docs/screenshots/1.24.0/$name-light.png", RoborazziOptions())
     }
 
+    private fun steps() = listOf<dev.dickey.hearth.feature.chat.ChatItem>(
+        StepItem("k:1", StepKind.Thought, "thinking", output = "Checking the plan.", status = StepStatus.Done, startedAt = 0L),
+        StepItem("t:1", StepKind.Search, "web_search", input = "{\"query\":\"example\"}", status = StepStatus.Done),
+        StepItem("t:2", StepKind.Tool, "bash", input = "ls", status = StepStatus.Running, startedAt = 0L),
+    )
+
     @Test fun collapsed() = shot("working-collapsed") {
         Column {
-            WorkingRow("Working", running = true) {}
-            WorkingRow("Worked") {}
+            WorkingCard(Row.Working("working:k:1", steps(), expanded = false), now = 14_000L)
+            WorkingCard(Row.Working("working:k:1", steps().map { if (it is StepItem) it.copy(status = StepStatus.Done, endedAt = 42_000L) else it }, expanded = false), now = 42_000L)
         }
     }
 
     @Test fun opened() = shot("working-opened") {
-        Column {
-            StepRowView(StepItem("k:1", StepKind.Thought, "thinking", output = "Checking the plan.", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("t:1", StepKind.Search, "web_search", input = "{\"query\":\"example\"}", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("t:2", StepKind.Tool, "bash", input = "ls", status = StepStatus.Running, startedAt = 0L), 14_000L)
-        }
+        WorkingCard(Row.Working("working:k:1", steps(), expanded = true), now = 14_000L)
     }
 }

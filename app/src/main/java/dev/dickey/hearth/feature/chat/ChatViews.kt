@@ -342,14 +342,53 @@ fun StepRowView(step: StepItem, now: Long) {
     }
 }
 
+/**
+ * The work card (mockup B): a surface card with a kicker header. Collapsed it is just the header;
+ * expanded it holds the steps inside the card, so the header stays tappable to collapse again.
+ */
 @Composable
-fun WorkingRow(label: String, running: Boolean = false, expanded: Boolean = false, onClick: () -> Unit) {
+fun WorkingCard(
+    group: Row.Working,
+    now: Long = System.currentTimeMillis(),
+    subagentStatuses: Map<String, SubagentStatus> = emptyMap(),
+    approvals: List<dev.dickey.hearth.model.ApprovalCard> = emptyList(),
+    onToggle: () -> Unit = {},
+    onApprove: (String, Boolean) -> Unit = { _, _ -> },
+    onSendText: (String) -> Unit = {},
+    onRetry: () -> Unit = {},
+    canRetry: Boolean = false,
+    speaking: String? = null,
+    onSpeak: (String, String) -> Unit = { _, _ -> },
+) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (running) Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { RunDot() }
-        else HIcon(HIcons.Tool, null, c.textMuted, size = 16.dp)
-        Text(label, style = HearthType.body, color = if (running) c.text else c.textMuted)
-        Spacer(Modifier.weight(1f)); HIcon(if (expanded) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
+    val running = group.steps.any { it.status == StepStatus.Running }
+    val failed = group.steps.any { it.status == StepStatus.Failed }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(12.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                running -> RunDot()
+                failed -> Dot(c.error)
+                else -> Dot(c.success)
+            }
+            Text(ChatLogic.workingLabel(group.steps).uppercase(), style = HearthType.captionHeading, color = c.textSecondary)
+            Text(ChatLogic.workingMeta(group.steps, now), style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HIcon(if (group.expanded) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
+        }
+        if (group.expanded) {
+            HorizontalDivider(color = c.hairline)
+            group.items.forEachIndexed { idx, item ->
+                if (idx > 0) HorizontalDivider(color = c.hairline)
+                when (item) {
+                    is StepItem -> {
+                        val sub = subagentStatuses[item.key.removePrefix("t:")]
+                        if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { onSendText(sub.description) }) else StepRowView(item, now)
+                    }
+                    is AssistantItem -> AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) })
+                    else -> {}
+                }
+                approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }) }
+            }
+        }
     }
 }
 

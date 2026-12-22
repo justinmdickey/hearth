@@ -69,11 +69,9 @@ object ChatLogic {
                 }
                 val run = items.subList(i, j)
                 val groupKey = "working:${run.first().key}"
-                // The header stays in both states: expanded shows it above the steps, so it can be tapped to collapse again.
-                if (groupKey in expanded) {
-                    out += Row.Working(groupKey, run, expanded = true)
-                    run.forEach { out += Row.Message(it); cards(it.key) }
-                } else {
+                // Expanded is one card row: the card renders the header and the steps inside it, so it can be tapped to collapse again.
+                if (groupKey in expanded) out += Row.Working(groupKey, run, expanded = true)
+                else {
                     out += Row.Working(groupKey, run)
                     cards(*run.map { it.key }.toTypedArray())
                 }
@@ -88,11 +86,20 @@ object ChatLogic {
         return out
     }
 
-    /** The collapsed group's label: ambiguous on purpose, no tool names. "Working" while live, "Worked" after. */
+    /** The card's kicker: ambiguous on purpose, no tool names. "Work" while live, "Work done" after. */
     fun workingLabel(steps: List<StepItem>): String = when {
-        steps.any { it.status == StepStatus.Running } -> "Working"
-        steps.any { it.status == StepStatus.Failed } -> "Worked · ${steps.count { it.status == StepStatus.Failed }} failed"
-        else -> "Worked"
+        steps.any { it.status == StepStatus.Running } -> "Work"
+        steps.any { it.status == StepStatus.Failed } -> "Work done · ${steps.count { it.status == StepStatus.Failed }} failed"
+        else -> "Work done"
+    }
+
+    /** "4 steps · 42s" when a duration is known, else just the step count. */
+    fun workingMeta(steps: List<StepItem>, now: Long = System.currentTimeMillis()): String {
+        val start = steps.firstNotNullOfOrNull { it.startedAt } ?: return "${steps.size} steps"
+        val end = steps.lastNotNullOfOrNull { it.endedAt } ?: now
+        val sec = ((end - start) / 1000).coerceAtLeast(0)
+        val dur = if (sec < 60) "${sec}s" else "${sec / 60}:${"%02d".format(sec % 60)}"
+        return "${steps.size} steps · $dur"
     }
 
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
