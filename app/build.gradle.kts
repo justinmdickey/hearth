@@ -20,8 +20,8 @@ android {
         minSdk = 31            // GrapheneOS Pixel; 31 avoids compat branches for notifications and foreground services
         targetSdk = 37
         // The release workflow passes these from the git tag: -PversionName=1.2.3 -PversionCode=10203
-        versionName = (findProperty("versionName") as String?) ?: "1.24.1"
-        versionCode = ((findProperty("versionCode") as String?) ?: "37").toInt()
+        versionName = (findProperty("versionName") as String?) ?: "1.24.2"
+        versionCode = ((findProperty("versionCode") as String?) ?: "38").toInt()
     }
 
     signingConfigs {
