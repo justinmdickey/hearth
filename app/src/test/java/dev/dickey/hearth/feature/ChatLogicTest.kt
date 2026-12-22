@@ -45,7 +45,7 @@ class ChatLogicTest {
         val rows = ChatLogic.rows(t, null)
         val group = rows.filterIsInstance<Row.Working>().single()
         assertEquals(6, group.steps.size)
-        assertEquals("Working", ChatLogic.workingLabel(group.steps))
+        assertEquals("Work", ChatLogic.workingLabel(group.steps))
         assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
     }
 
