@@ -260,15 +260,19 @@ class ChatController(
             val stats = data.obj("response")?.obj("data")
             val output = stats?.obj("tokens")?.long("output")
             val started = runStartedAt
-            if (output != null && started != null) {
+            if (output != null) {
                 val prev = lastOutputTokens
-                val elapsed = (System.currentTimeMillis() - started) / 1000.0
-                if (prev != null && output > prev && elapsed >= 1.0) {
-                    val made = output - prev
-                    _state.update { it.copy(lastRun = LastRun((made / elapsed).toInt().coerceAtLeast(1), made, elapsed.toInt().coerceAtLeast(1))) }
+                if (started != null && prev != null && output > prev) {
+                    val elapsed = (System.currentTimeMillis() - started) / 1000.0
+                    if (elapsed >= 1.0) {
+                        val made = output - prev
+                        _state.update { it.copy(lastRun = LastRun((made / elapsed).toInt().coerceAtLeast(1), made, elapsed.toInt().coerceAtLeast(1))) }
+                    }
                 }
+                // Always keep the baseline, even with no run in progress (attach, model switch):
+                // without it the first run after opening a chat has nothing to compare against.
                 lastOutputTokens = output
-                runStartedAt = null
+                if (started != null) runStartedAt = null
             }
             val u = stats?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
