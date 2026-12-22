@@ -223,7 +223,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Queued -> if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text), lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
                         is StepItem -> {
                             // A live subagent_status frame for this call swaps the plain row for the card; anything
                             // missing keeps the legacy row (SubagentCardLogic.renderable + the reducer's own checks).
