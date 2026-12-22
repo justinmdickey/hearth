@@ -112,7 +112,13 @@ class ServerChatIndex(
 
     init {
         connected.onEach { scope.launch { refresh() } }.launchIn(scope)
-        frames.onEach { f -> if (f.type == "chats.changed") onChanged(f.raw) }.launchIn(scope)
+        frames.onEach { f ->
+            when (f.type) {
+                "chats.changed" -> onChanged(f.raw)
+                // A run starting or settling does not change the chat record, only its running flag: re-list so the drawer mark appears and clears.
+                "sessions.status" -> scope.launch { refresh() }
+            }
+        }.launchIn(scope)
     }
 
     private fun onChanged(raw: kotlinx.serialization.json.JsonObject) {

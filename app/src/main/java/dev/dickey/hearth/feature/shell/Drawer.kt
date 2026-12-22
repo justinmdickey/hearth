@@ -43,6 +43,7 @@ import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.SearchHit
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
@@ -161,7 +162,9 @@ fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalD
     ) {
         if (chat.kind == ChatKind.Auto) HIcon(HIcons.Clock, "Automation", c.textMuted, size = 16.dp)
         if (chat.kind == ChatKind.Live) HIcon(HIcons.Wave, "Live", c.textMuted, size = 16.dp)
+        if (chat.running) RunDot()
         Text(chat.title, style = HearthType.rowTitle.copy(fontWeight = if (chat.unread) FontWeight.Bold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (chat.running) Text("Working", style = HearthType.caption, color = c.textSecondary, maxLines = 1)
         if (chat.unread) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
         Text(whenLabel(chat.lastAt, today), style = HearthType.caption, color = c.textMuted, maxLines = 1)
     }
