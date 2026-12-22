@@ -343,13 +343,13 @@ fun StepRowView(step: StepItem, now: Long) {
 }
 
 @Composable
-fun WorkingRow(label: String, running: Boolean = false, onClick: () -> Unit) {
+fun WorkingRow(label: String, running: Boolean = false, expanded: Boolean = false, onClick: () -> Unit) {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (running) Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { RunDot() }
         else HIcon(HIcons.Tool, null, c.textMuted, size = 16.dp)
         Text(label, style = HearthType.body, color = if (running) c.text else c.textMuted)
-        Spacer(Modifier.weight(1f)); HIcon(HIcons.Chevron, null, c.textMuted, size = 16.dp)
+        Spacer(Modifier.weight(1f)); HIcon(if (expanded) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
     }
 }
 

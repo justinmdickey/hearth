@@ -11,7 +11,7 @@ sealed interface Row {
      * collapsed to one "Working" row until opened. The opening ack (text before the first step) and the final
      * reply (text after the last step) stay as plain messages outside the group.
      */
-    data class Working(override val key: String, val items: List<ChatItem>) : Row {
+    data class Working(override val key: String, val items: List<ChatItem>, val expanded: Boolean = false) : Row {
         val steps: List<StepItem> get() = items.filterIsInstance<StepItem>()
     }
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
@@ -69,8 +69,11 @@ object ChatLogic {
                 }
                 val run = items.subList(i, j)
                 val groupKey = "working:${run.first().key}"
-                if (groupKey in expanded) run.forEach { out += Row.Message(it); cards(it.key) }
-                else {
+                // The header stays in both states: expanded shows it above the steps, so it can be tapped to collapse again.
+                if (groupKey in expanded) {
+                    out += Row.Working(groupKey, run, expanded = true)
+                    run.forEach { out += Row.Message(it); cards(it.key) }
+                } else {
                     out += Row.Working(groupKey, run)
                     cards(*run.map { it.key }.toTypedArray())
                 }
