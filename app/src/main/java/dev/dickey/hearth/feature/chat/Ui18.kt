@@ -31,7 +31,7 @@ object Ui18 {
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "overlap")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -104,6 +104,7 @@ object Ui18 {
                     "table" -> { if (tableOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "timeline" -> { val a = o["events"] as? JsonArray ?: bad(); if (a.size !in 2..20) bad(); if (timelineOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "board" -> { val a = o["rows"] as? JsonArray ?: bad(); if (a.size !in 1..12) bad(); if (boardOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
+                    "overlap" -> { if (overlapOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "map" -> { if (mapOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "weather" -> { if (weatherOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "audio" -> { if (audioOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
@@ -168,6 +169,45 @@ object Ui18 {
                 if (status == BoardStatus.Ready) str("send", 120) else null)
         }
         return BoardBlock(n.s("title")?.takeIf { it.length <= 80 }, out, n.s("footer")?.takeIf { it.length <= 160 })
+    }
+
+    data class OverlapPerson(val name: String, val free: List<Pair<Int, Int>>)
+    data class OverlapData(val title: String?, val start: Int, val end: Int, val people: List<OverlapPerson>)
+
+    private val hhmmRx = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$")
+    private fun hhmmMinutes(v: JsonElement?): Int? {
+        val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val m = hhmmRx.matchEntire(s) ?: return null
+        return m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
+    }
+
+    /** The overlap node: a window and 1..6 people, each with 0..6 free [start, end] HH:MM pairs inside the window. Times are minutes from midnight. */
+    fun overlapOf(n: UiNode): OverlapData? {
+        val rawTitle = n.s("title")
+        if (rawTitle != null && (rawTitle.isBlank() || rawTitle.length > 80)) return null
+        val title = rawTitle
+        val win = n.p["window"] as? JsonObject ?: return null
+        val start = hhmmMinutes(win["start"]) ?: return null
+        val end = hhmmMinutes(win["end"]) ?: return null
+        if (start >= end) return null
+        val arr = n.arr("people") ?: return null
+        if (arr.size !in 1..6) return null
+        val people = arr.map { e ->
+            val o = e as? JsonObject ?: return null
+            val name = (o["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it.length <= 60 } ?: return null
+            val freeArr = o["free"] as? JsonArray ?: return null
+            if (freeArr.size > 6) return null
+            val free = freeArr.map { pair ->
+                val p = pair as? JsonArray ?: return null
+                if (p.size != 2) return null
+                val s = hhmmMinutes(p[0]) ?: return null
+                val en = hhmmMinutes(p[1]) ?: return null
+                if (s >= en || s < start || en > end) return null
+                s to en
+            }
+            OverlapPerson(name, free)
+        }
+        return OverlapData(title, start, end, people)
     }
 
     fun chartOf(n: UiNode): MdBlock.Chart? {

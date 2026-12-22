@@ -196,6 +196,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "table" -> Ui18.tableOf(n)?.let { TableView(it, 3100 + x.index) }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
         "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
+        "overlap" -> Ui18.overlapOf(n)?.let { OverlapView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
         "weather" -> Ui18.weatherOf(n)?.let { WeatherView(it) }
         "audio" -> Ui18.audioOf(n)?.let { AudioView(it) }
@@ -258,6 +259,47 @@ private fun BoardItem(r: BoardRow) {
             r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
         }
         if (send != null) PillButton("Ship it", { env.send(send) }, enabled = live)
+    }
+}
+
+private fun fmtMin(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+
+/** Consecutive (minutes, isFree) pieces of [start, end] cut at every free-interval edge. */
+private fun overlapSegments(start: Int, end: Int, free: List<Pair<Int, Int>>): List<Pair<Int, Boolean>> {
+    val cuts = sortedSetOf(start, end)
+    free.forEach { cuts += it.first; cuts += it.second }
+    val pts = cuts.toList()
+    return pts.zipWithNext().mapNotNull { (a, b) -> if (b > a) (b - a) to free.any { a >= it.first && b <= it.second } else null }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.OverlapBar(segments: List<Pair<Int, Boolean>>, allFree: Boolean) {
+    val c = Hearth.colors
+    Row(Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(7.dp))) {
+        segments.forEach { (mins, on) -> Box(Modifier.weight(mins.toFloat()).fillMaxHeight().background(if (on) if (allFree) c.accentMuted else c.accentText else c.track)) }
+    }
+}
+
+/** One person's free time on a track, and below it the span where everyone is free. */
+@Composable
+fun OverlapView(b: Ui18.OverlapData) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        b.title?.let { androidx.compose.material3.Text(it, style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
+        androidx.compose.material3.Text(fmtMin(b.start) + "\u2013" + fmtMin(b.end), style = HearthType.caption, color = c.textMuted)
+        b.people.forEach { p ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.Text(p.name, style = HearthType.rowTitle, color = c.text, maxLines = 1, modifier = Modifier.width(76.dp))
+                OverlapBar(overlapSegments(b.start, b.end, p.free), allFree = false)
+            }
+        }
+        val cuts = sortedSetOf(b.start, b.end)
+        b.people.forEach { p -> p.free.forEach { cuts += it.first; cuts += it.second } }
+        val allFree = cuts.toList().zipWithNext().mapNotNull { (a, bb) -> if (bb > a) (bb - a) to b.people.all { p -> p.free.any { a >= it.first && bb <= it.second } } else null }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            androidx.compose.material3.Text("All free", style = HearthType.rowTitle, color = c.textSecondary, maxLines = 1, modifier = Modifier.width(76.dp))
+            OverlapBar(allFree, allFree = true)
+        }
     }
 }
 
