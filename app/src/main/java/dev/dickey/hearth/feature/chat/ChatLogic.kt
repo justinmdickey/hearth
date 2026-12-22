@@ -6,8 +6,14 @@ import dev.dickey.hearth.model.ApprovalCard
 sealed interface Row {
     val key: String
     data class Message(val item: ChatItem) : Row { override val key get() = item.key }
-    /** A run of consecutive steps (thinking and tool calls), collapsed to one "Working" row until opened. */
-    data class Working(override val key: String, val steps: List<StepItem>) : Row
+    /**
+     * A run of work: steps (thinking and tool calls) plus any intermediate assistant messages between them,
+     * collapsed to one "Working" row until opened. The opening ack (text before the first step) and the final
+     * reply (text after the last step) stay as plain messages outside the group.
+     */
+    data class Working(override val key: String, val items: List<ChatItem>) : Row {
+        val steps: List<StepItem> get() = items.filterIsInstance<StepItem>()
+    }
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
     data class Fresh(val time: Long?, override val key: String = "fresh") : Row
     /** A topic before the current one, folded to one line: "Earlier: <title>". Tap opens it. */
@@ -44,10 +50,24 @@ object ChatLogic {
             marks.firstOrNull { m -> m.index == i }?.let { m -> out += Row.Live(m.minutes, "live:${m.index}") }
             if (it.key == awayKey) out += Row.Away()
             if (it is StepItem) {
-                // a run of consecutive steps
+                // A run of work: steps, plus intermediate assistant messages that are followed by more steps.
+                // An assistant message with no step after it (before the next user message) is the final reply: it stays outside.
+                fun hasStepAfter(idx: Int): Boolean {
+                    var k = idx + 1
+                    while (k < items.size && items[k] !is UserItem && items[k] !is CompactItem) {
+                        if (items[k] is StepItem) return true
+                        k++
+                    }
+                    return false
+                }
                 var j = i
-                while (j < items.size && items[j] is StepItem && (j == i || items[j].key != awayKey)) j++
-                val run = items.subList(i, j).map { it as StepItem }
+                while (j < items.size) {
+                    val next = items[j]
+                    if (next is StepItem && (j == i || next.key != awayKey)) j++
+                    else if (next is AssistantItem && j > i && next.error == null && next.key != awayKey && hasStepAfter(j)) j++
+                    else break
+                }
+                val run = items.subList(i, j)
                 val groupKey = "working:${run.first().key}"
                 if (groupKey in expanded) run.forEach { out += Row.Message(it); cards(it.key) }
                 else {

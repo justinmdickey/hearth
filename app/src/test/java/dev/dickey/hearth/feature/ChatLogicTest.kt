@@ -55,9 +55,36 @@ class ChatLogicTest {
         assertEquals(1, rows.filterIsInstance<Row.Working>().size)
     }
 
-    @Test fun `steps split by assistant text form separate Working rows`() {
+    @Test fun `intermediate assistant text between steps joins the Working group`() {
         val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
-        assertEquals(2, ChatLogic.rows(t, null).filterIsInstance<Row.Working>().size)
+        val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
+        assertEquals(listOf("t:1", "a:1", "t:2"), group.items.map { it.key })
+        assertEquals(0, ChatLogic.rows(t, null).count { it is Row.Message && it.item is AssistantItem })
+    }
+
+    @Test fun `opening then closing the Working row re-collapses it`() {
+        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
+        val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
+        assertEquals(3, ChatLogic.rows(t, null, setOf(group.key)).count { it is Row.Message })
+        assertEquals(1, ChatLogic.rows(t, null, emptySet()).filterIsInstance<Row.Working>().size)
+    }
+
+    @Test fun `the opening ack and the final reply stay outside the Working group`() {
+        val t = Transcript(items = listOf(
+            UserItem("u", "go"),
+            AssistantItem("a:ack", "Sounds good — I'll start that now."),
+            step(1), AssistantItem("a:mid", "Checking things."), step(2),
+            AssistantItem("a:final", "Done."),
+        ))
+        val rows = ChatLogic.rows(t, null)
+        assertEquals(listOf("fresh", "u", "a:ack", "working:t:1", "a:final"), rows.map { it.key })
+        val group = rows.filterIsInstance<Row.Working>().single()
+        assertEquals(listOf("t:1", "a:mid", "t:2"), group.items.map { it.key })
+    }
+
+    @Test fun `assistant text with no step after it is the final reply, not grouped`() {
+        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "Done.")))
+        assertEquals(listOf("fresh", "working:t:1", "a:1"), ChatLogic.rows(t, null).map { it.key })
     }
 
     @Test fun `the away divider sits above the first unseen item and the list opens there`() {
