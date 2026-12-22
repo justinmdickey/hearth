@@ -1,0 +1,8 @@
+{
+  "models": [
+    { "id": "opus", "name": "Opus", "provider": "claude-code", "contextWindow": 200000, "reasoning": true, "thinkingLevels": ["auto", "low", "medium", "high", "xhigh", "max"], "available": true, "resolvedModel": "claude-opus-5-5", "description": "Most capable" },
+    { "id": "sonnet", "name": "Sonnet", "provider": "claude-code", "contextWindow": 200000, "reasoning": true, "thinkingLevels": ["auto", "low", "medium", "high", "xhigh", "max"], "available": null, "description": "Fast and capable" },
+    { "id": "fable[1m]", "name": "Fable 1M", "provider": "claude-code", "contextWindow": 1000000, "reasoning": true, "thinkingLevels": ["auto", "low", "medium", "high", "xhigh", "max"], "available": false, "reason": "Not on this plan", "description": "Long context" },
+    { "id": "haiku", "name": "Haiku", "provider": "claude-code", "contextWindow": 200000, "reasoning": true, "thinkingLevels": ["auto", "low", "medium", "high"], "description": "Quickest" }
+  ]
+}

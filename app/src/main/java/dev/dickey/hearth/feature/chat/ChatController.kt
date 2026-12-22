@@ -61,6 +61,10 @@ data class ChatState(
     val compactingSince: Long? = null,
     /** Speed of the last finished run, shown under its final reply. Null until a run finishes. */
     val lastRun: LastRun? = null,
+    /** 1.15: the chat's thinking level as the stats last said (or as just set), null when unknown. */
+    val thinkingLevel: String? = null,
+    /** 1.15: the latest Claude plan-limit state from the stats; null on Hearth's own engine or before any was seen. */
+    val rateLimit: dev.dickey.hearth.model.RateLimitInfo? = null,
 ) {
     val waiting get() = approvals.any { it.status == ApprovalStatus.Pending }
 }
@@ -96,6 +100,8 @@ class ChatController(
     private val autocompact: () -> Int = { 80 },
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
+    /** The engine of the profile this chat is in (durable or claude-code), read when it matters; null = unknown. */
+    private val engine: () -> String? = { null },
 ) {
     /** What the user chose, by approval id, so a `pending_ui` that drops the card reads as Allowed/Denied and not Expired. */
     private val chosen = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -258,6 +264,7 @@ class ChatController(
             val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) } }
             data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
             val stats = data.obj("response")?.obj("data")
+            if (stats != null) _state.update { it.copy(rateLimit = dev.dickey.hearth.model.ClaudeParse.rateLimit(stats.obj("rateLimit")), thinkingLevel = stats.str("thinkingLevel") ?: it.thinkingLevel) }
             val output = stats?.obj("tokens")?.long("output")
             val started = runStartedAt
             if (output != null && started != null) {
@@ -284,6 +291,8 @@ class ChatController(
         runStartedAt = System.currentTimeMillis()
         val busy = _state.value.transcript.running
         val n = ++local
+        // Hearth's own engine always runs at THINKING; a Claude Code chat keeps the effort it has (auto unless /effort or the profile says).
+        if (!thinkingSet && claude()) thinkingSet = true
         if (!thinkingSet) runCatching {
             withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "think-${System.nanoTime()}"); put("type", "set_thinking_level"); put("level", THINKING) }) } }
             thinkingSet = true
@@ -334,12 +343,29 @@ class ChatController(
         attach(); block()
     }
 
-    /** /compact: ask the server to compact. Returns null on success, else one line for the composer. */
-    suspend fun compact(): String? = try {
-        val data = withAttach { client.request("pi.command", sessionId, timeoutMs = 120_000) { put("command", buildJsonObject { put("id", "compact-${System.nanoTime()}"); put("type", "compact") }) } }
+    /** True when this chat runs on Claude Code: its stats name the claude-code provider, or (before any stats) its profile's engine is Claude Code. */
+    fun claude(): Boolean = _state.value.model?.provider?.let { it == dev.dickey.hearth.data.ProfileEngines.CLAUDE } ?: (engine() == dev.dickey.hearth.data.ProfileEngines.CLAUDE)
+
+    /** /effort: set the thinking level (pi set_thinking_level). Null on success, else one line. Hearth's own default is then left alone. */
+    suspend fun setThinking(level: String): String? = try {
+        val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "think-${System.nanoTime()}"); put("type", "set_thinking_level"); put("level", level) }) } }
+        val resp = data.obj("response")
+        if (resp?.bool("success") == false) (resp.str("error") ?: "Couldn't change the effort")
+        else { thinkingSet = true; _state.update { it.copy(thinkingLevel = level) }; null }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        if (e is LinkClosedException) "Offline" else (e.message ?: "Couldn't change the effort")
+    }
+
+    /** /compact [instructions]: ask the server to compact, with what to keep when given. Returns null on success, else one line for the composer. */
+    suspend fun compact(instructions: String? = null): String? = try {
+        val data = withAttach { client.request("pi.command", sessionId, timeoutMs = 120_000) { put("command", buildJsonObject {
+            put("id", "compact-${System.nanoTime()}"); put("type", "compact"); instructions?.trim()?.takeIf { it.isNotEmpty() }?.let { put("customInstructions", it) }
+        }) } }
         val resp = data.obj("response")
         if (resp?.bool("success") == false) (resp.str("error") ?: "Couldn't compact")
-        else if (resp?.obj("data")?.str("summary").isNullOrEmpty()) "Nothing to compact yet" else null
+        // Claude Code compacts by running its own /compact and refuses when there is nothing yet; its answer need not carry the summary.
+        else if (resp?.obj("data")?.str("summary").isNullOrEmpty() && !claude()) "Nothing to compact yet" else null
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         if (e is LinkClosedException) "Offline" else (e.message ?: "Couldn't compact")

@@ -20,6 +20,8 @@ import kotlinx.serialization.json.put
 data class ProfilesState(
     val profiles: List<Profile> = emptyList(), val active: String? = null, val activeTopic: String? = null, val available: Boolean? = null,
     val engines: List<EngineInfo> = emptyList(), val models: List<ModelInfo> = emptyList(), val info: ServerInfo? = null, val error: String? = null, val providers: List<ProviderInfo> = emptyList(),
+    /** 1.15: `/api/models?profile=` by profile id, as the server answered it (an older server sends every model). */
+    val profileModels: Map<String, List<ModelInfo>> = emptyMap(),
 ) {
     val current: Profile? get() = profiles.firstOrNull { it.id == active } ?: profiles.firstOrNull()
 }
@@ -81,7 +83,10 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
     suspend fun setEngine(id: String, engine: String, claudeModel: String = ProfileEngines.CLAUDE_MODELS.first().id): Boolean = patch(id, kotlinx.serialization.json.buildJsonObject {
         if (engine == ProfileEngines.CLAUDE) { put("engine", engine); put("model", kotlinx.serialization.json.buildJsonObject { put("provider", ProfileEngines.CLAUDE); put("modelId", claudeModel) }) }
         else { put("engine", engine); put("model", kotlinx.serialization.json.JsonNull) }
-    })
+    }).also { ok ->
+        // The engine's model list is a different one: forget the old answer (1.15).
+        if (ok) _state.update { it.copy(profileModels = it.profileModels - id) }
+    }
 
     suspend fun create(name: String, template: String?): Profile? = try { api.create(name, template).also { refresh() } } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
     suspend fun archive(id: String): Boolean = try { api.archive(id); refresh(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
@@ -92,6 +97,15 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { _state.update { it.copy(models = api.models()) } }
         runCatching { _state.update { it.copy(info = api.serverInfo()) } }
     }
+    /** 1.15: the models valid for [profile]'s engine (`/api/models?profile=`). Quiet on failure: the picker falls back to the full list. */
+    suspend fun loadModelsFor(profile: String) {
+        runCatching { api.models(profile = profile) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + (profile to m)) } }
+    }
+
+    /** The picker's list for [profile]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */
+    fun modelsFor(state: ProfilesState, profile: Profile?): List<ModelInfo> =
+        dev.dickey.hearth.feature.chat.ModelLogic.forProfile(profile?.engine, profile?.let { state.profileModels[it.id] }, state.models)
+
     /** Ask the server to fetch every provider's list now (the picker's pull to refresh). False when it could not. */
     suspend fun refreshModels(): Boolean = try { val m = api.refreshModels(); _state.update { it.copy(models = m) }; loadProviders(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }
 

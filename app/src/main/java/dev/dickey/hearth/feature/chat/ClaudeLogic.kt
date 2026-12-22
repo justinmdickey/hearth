@@ -1,0 +1,97 @@
+package dev.dickey.hearth.feature.chat
+
+import dev.dickey.hearth.data.ProfileEngines
+import dev.dickey.hearth.feature.profiles.ModelFormat
+import dev.dickey.hearth.feature.profiles.ThinkingLevels
+import dev.dickey.hearth.model.ModelInfo
+import dev.dickey.hearth.model.ModelRef
+import dev.dickey.hearth.model.RateLimitInfo
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** 1.15: which models a profile's picker shows, and `/model <name>`. Pure. */
+object ModelLogic {
+    /**
+     * The picker's list for a profile on [engine]. [forProfile] is the answer of `/api/models?profile=` (null until loaded);
+     * an older server ignores the parameter and answers every model, so a Claude Code profile keeps only claude-code entries,
+     * and falls back to the built-in four when there are none. A Hearth profile shows what the server gave, as before.
+     */
+    fun forProfile(engine: String?, forProfile: List<ModelInfo>?, all: List<ModelInfo>): List<ModelInfo> {
+        if (engine == ProfileEngines.CLAUDE) return (forProfile ?: all).filter { it.provider == ProfileEngines.CLAUDE }.ifEmpty { ProfileEngines.CLAUDE_MODELS }
+        return forProfile?.takeIf { it.isNotEmpty() } ?: all
+    }
+
+    /** The entry for [ref]: same provider and id, else the same id. */
+    fun find(ref: ModelRef?, models: List<ModelInfo>): ModelInfo? = ref?.let { r -> models.firstOrNull { it.ref == r } ?: models.firstOrNull { it.id == r.modelId } }
+
+    private val CLAUDE_ID = Regex("^claude-[a-z0-9.-]{3,60}(\\[1m])?$")
+
+    /**
+     * `/model <arg>`: an id or a name (any case), else the one model whose id or short name contains it. On Claude Code a full
+     * `claude-…` id is passed on as typed (the server checks it). Null when nothing fits.
+     */
+    fun resolve(arg: String, models: List<ModelInfo>, engine: String?): ModelInfo? {
+        val a = arg.trim().lowercase()
+        if (a.isEmpty()) return null
+        models.firstOrNull { it.id.lowercase() == a }?.let { return it }
+        models.firstOrNull { it.name.lowercase() == a || ModelFormat.shortModelName(it.id, it.name)?.lowercase() == a }?.let { return it }
+        val some = models.filter { a in it.id.lowercase() || ModelFormat.shortModelName(it.id, it.name)?.lowercase()?.contains(a) == true }
+        if (some.size == 1) return some.first()
+        if (engine == ProfileEngines.CLAUDE && CLAUDE_ID.matches(a)) return ModelInfo(a, a, ProfileEngines.CLAUDE, null)
+        return null
+    }
+}
+
+/** 1.15: `/effort`, the thinking level of the chat's model. Pure. */
+object EffortLogic {
+    /** The Claude Code bridge's levels; never pi's off or minimal. */
+    val CLAUDE_LEVELS = listOf("auto", "low", "medium", "high", "xhigh", "max")
+
+    fun levels(model: ModelInfo?, engine: String?): List<String> = when {
+        engine == ProfileEngines.CLAUDE || model?.provider == ProfileEngines.CLAUDE ->
+            model?.thinkingLevels.orEmpty().filter { it != "off" && it != "minimal" }.ifEmpty { CLAUDE_LEVELS }
+        else -> ThinkingLevels.of(model)
+    }
+
+    /** `/effort <arg>`: one of [levels], any case; null when it is none of them. */
+    fun resolve(arg: String, levels: List<String>): String? = arg.trim().let { a -> levels.firstOrNull { it.equals(a, ignoreCase = true) } }
+
+    fun label(level: String): String = when (level) { "xhigh" -> "Extra high"; else -> level.replaceFirstChar { it.uppercase() } }
+
+    /** The one quiet line after a change. */
+    fun doneLine(level: String): String = "Effort: " + label(level).lowercase()
+
+    fun unknownLine(arg: String, levels: List<String>): String = "No effort called ${arg.trim().take(24)}; try " + levels.joinToString(", ")
+}
+
+/** 1.15: the plan-limit line above the composer. Pure. */
+object RateLimitLogic {
+    /** Shown only while Claude warns or refuses; nothing at all otherwise. "Weekly limit 92% · resets Thu 9:00". */
+    fun line(r: RateLimitInfo?, zone: ZoneId = ZoneId.systemDefault()): String? {
+        if (r == null || (r.status != "allowed_warning" && r.status != "rejected")) return null
+        val (label, window) = when (r.rateLimitType) {
+            "five_hour" -> "5-hour limit" to r.fiveHour
+            "seven_day" -> "Weekly limit" to r.sevenDay
+            "seven_day_opus" -> "Weekly Opus limit" to r.sevenDay
+            "seven_day_sonnet" -> "Weekly Sonnet limit" to r.sevenDay
+            else -> {
+                // Unknown type: the fuller of the two windows.
+                val five = r.fiveHour?.utilization ?: -1.0; val seven = r.sevenDay?.utilization ?: -1.0
+                if (five < 0 && seven < 0) "Usage limit" to null else if (seven >= five) "Weekly limit" to r.sevenDay else "5-hour limit" to r.fiveHour
+            }
+        }
+        val pct = (r.utilization ?: window?.utilization)?.let(::percent)
+        val resets = r.resetsAt ?: window?.resetsAt
+        val head = when { r.status == "rejected" -> "$label reached"; pct != null -> "$label $pct%"; else -> "$label almost reached" }
+        return head + (resets?.let { " · resets " + resetTime(it, zone) } ?: "")
+    }
+
+    /** 0..1 as a whole percent (a server that already sends 0..100 is read as is). */
+    fun percent(u: Double): Int = (if (u <= 1.0) u * 100 else u).roundToInt().coerceIn(0, 100)
+
+    private val FMT = DateTimeFormatter.ofPattern("EEE H:mm", Locale.US)
+    fun resetTime(epochSeconds: Long, zone: ZoneId): String = FMT.format(Instant.ofEpochSecond(epochSeconds).atZone(zone))
+}

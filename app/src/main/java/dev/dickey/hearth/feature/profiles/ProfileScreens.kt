@@ -90,7 +90,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
     val st by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
     val p = st.profiles.firstOrNull { it.id == id }
-    LaunchedEffect(Unit) { container.profiles.loadServer() }
+    LaunchedEffect(Unit) { container.profiles.loadServer(); container.profiles.loadModelsFor(id) }
     if (p == null) { Column(Modifier.fillMaxSize()) { AppHeader("Profile", onBack = onBack); StateBlock("Not found") }; return }
     fun patch(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) { scope.launch { container.profiles.patch(id, buildJsonObject(build)) } }
     var dlg by remember { mutableStateOf<String?>(null) }
@@ -106,11 +106,12 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
                 val onClaude = p.engine == ProfileEngines.CLAUDE
                 ChoiceRow("Engine", if (onClaude) "Claude Code" else "Hearth") { dlg = "engine" }
                 if (claude != null && !claude.available && !onClaude) InfoRow("Claude Code", claude.reason?.takeIf { it.isNotBlank() } ?: "Not set up on the server")
-                val models = if (onClaude) ProfileEngines.CLAUDE_MODELS else st.models
+                // 1.15: the server's list for this profile's engine; the built-in Claude four only on an older server.
+                val models = container.profiles.modelsFor(st, p)
                 ChoiceRow("Model", p.model?.let { m -> ModelFormat.shortModelName(m.modelId, models.firstOrNull { it.id == m.modelId }?.name) } ?: "Server default") { dlg = "model" }
                 // Only the levels the chosen model supports. A model that does not think has no row.
                 val info = models.firstOrNull { it.id == p.model?.modelId }
-                val levels = ThinkingLevels.of(info)
+                val levels = if (onClaude) dev.dickey.hearth.feature.chat.EffortLogic.levels(info, ProfileEngines.CLAUDE) else ThinkingLevels.of(info)
                 if (levels.size > 1) ChoiceRow("Thinking", p.thinking?.let { ThinkingLevels.nearest(levels, it) } ?: "Server default") { dlg = "thinking" }
             }
             SettingsSection("Permissions") {
@@ -138,16 +139,15 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
         "engine" -> PickerDialog("Engine", buildList { add(ProfileEngines.HEARTH to "Hearth"); if (claude?.available == true || p.engine == ProfileEngines.CLAUDE) add(ProfileEngines.CLAUDE to "Claude Code") }, p.engine.takeIf { it == ProfileEngines.CLAUDE } ?: ProfileEngines.HEARTH,
             { e -> if (e != p.engine) scope.launch { container.profiles.setEngine(id, e) } }) { dlg = null }
         "model" -> {
-            val claudeEngine = p.engine == ProfileEngines.CLAUDE
             val recent by container.settings.recentModelsFor(st.active).collectAsState(emptyList())
-            val models = if (claudeEngine) ProfileEngines.CLAUDE_MODELS else st.models
+            val models = container.profiles.modelsFor(st, p)
             // The profile's own model first, then the ones used lately.
             val recents = (listOfNotNull(p.model) + recent.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { ModelRef(it[0], it[1]) } }).distinct()
             ModelSheet(models = models, providerNames = st.providers.associate { it.id to it.name } + (ProfileEngines.CLAUDE to "Claude Code"), current = p.model, recent = recents, profileName = null, picked = null, defaulted = false,
                 onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }) } },
                 onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } })
         }
-        "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId }).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
+        "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + (if (p.engine == ProfileEngines.CLAUDE) dev.dickey.hearth.feature.chat.EffortLogic.levels(container.profiles.modelsFor(st, p).firstOrNull { it.id == p.model?.modelId }, ProfileEngines.CLAUDE) else ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId })).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
         "shell" -> PickerDialog("Shell", ShellMode.entries.map { it to it.label }, p.permissions.shell, { m -> patch { put("permissions", buildJsonObject { put("shell", m.wire) }) } }) { dlg = null }
         "dir+" -> EditDialog("Folder path", "", { v -> if (v.isNotBlank()) patch { put("knowledgeDirs", JsonArray((p.knowledgeDirs + v.trim()).map(::JsonPrimitive))) } }, { dlg = null }, placeholder = "/path/on/the/server")
         "quiet" -> EditDialog("Quiet hours (HH:MM-HH:MM, empty = off)", p.notifications.quiet?.let { "${it.from}-${it.to}" }.orEmpty(), { v ->

@@ -1,0 +1,16 @@
+{
+  "engine": "claude-code",
+  "commands": [
+    { "name": "new", "aliases": [], "description": "Start a new chat", "argumentHint": "", "source": "hearth", "run": "client", "target": "new" },
+    { "name": "compact", "aliases": [], "description": "Shrink this chat", "argumentHint": "[instructions]", "source": "hearth", "run": "client", "target": "compact" },
+    { "name": "model", "aliases": [], "description": "Switch model", "argumentHint": "[name]", "source": "hearth", "run": "picker", "target": "model" },
+    { "name": "effort", "aliases": ["think"], "description": "How hard it thinks", "argumentHint": "[level]", "source": "hearth", "run": "picker", "target": "effort" },
+    { "name": "context", "aliases": [], "description": "What fills the context", "argumentHint": "", "source": "hearth", "run": "panel", "target": "context" },
+    { "name": "usage", "aliases": [], "description": "Plan limits and cost", "argumentHint": "", "source": "hearth", "run": "panel", "target": "usage" },
+    { "name": "status", "aliases": [], "description": "Engine, model and tools", "argumentHint": "", "source": "hearth", "run": "panel", "target": "status" },
+    { "name": "review", "aliases": [], "description": "Review a pull request", "argumentHint": "", "source": "claude", "run": "prompt" },
+    { "name": "garden-plan", "aliases": [], "description": "Plan the week's garden jobs", "argumentHint": "[month]", "source": "skill", "run": "prompt" },
+    { "name": "tidy-notes", "aliases": [], "description": "Claude Code command", "argumentHint": "", "source": "command", "run": "prompt" },
+    { "name": "teleport", "aliases": [], "description": "A command this app does not know how to run", "argumentHint": "", "source": "hearth", "run": "warp", "target": "elsewhere" }
+  ]
+}

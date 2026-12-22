@@ -57,6 +57,10 @@ object ModelFormat {
         else -> usd(m.costIn ?: 0.0) + " / " + usd(m.costOut ?: 0.0) + " per M"
     }
     fun line(m: ModelInfo): String = listOfNotNull(window(m.contextWindow) ?: "—", price(m)).joinToString(" · ")
+    /** 1.15: the small line under the name: the full id the alias ran as when known, else the full name when it differs from the short one. */
+    fun caption(m: ModelInfo): String? = m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id } ?: m.name.takeIf { shortModelName(m.id, m.name) != it }
+    /** The second line: "Most capable · 200K" for a described model, else the window and price. */
+    fun detail(m: ModelInfo): String = if (m.description != null) listOfNotNull(m.description, window(m.contextWindow)).joinToString(" · ") else line(m)
     /** "just now", "12 min ago", "3 h ago", "2 d ago"; "never" when unknown. */
     fun ago(iso: String?, now: Long = System.currentTimeMillis()): String {
         val t = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return "never"
@@ -155,16 +159,19 @@ private fun Header(t: String) {
 private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
     val c = Hearth.colors
     val on = current == m.ref
+    // 1.15: a model that failed with a model error stays tappable (it may work again), muted, with the reason.
+    val off = m.available == false
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
             .clickable(role = Role.Button, onClickLabel = "Use ${m.name}") { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, c.textSecondary, 20.dp)
+        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp)
         Column(Modifier.weight(1f)) {
-            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (ModelFormat.shortModelName(m.id, m.name) != m.name) Text(m.name, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ModelFormat.line(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ModelFormat.caption(m)?.let { Text(it, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (off) Text(m.reason ?: "Didn't work last time", style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else ModelFormat.detail(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (m.images) HIcon(HIcons.Image, "Takes images", c.textSecondary, size = 18.dp)
         if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)

@@ -53,7 +53,8 @@ interface ChatIndex {
     /** 1.14: the profile changed. Forget the old list first (nothing of the other profile may show), then ask again. */
     suspend fun reload(): Boolean = refresh()
     /** Create a chat. With [text] it is the first message and the server sends it; without, a draft (photos go over the socket). */
-    suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null): CreatedChat
+    /** [thinking] (1.15): the effort picked with /effort before the first message; null = the profile's. */
+    suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null, thinking: String? = null): CreatedChat
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
     suspend fun rename(id: String, title: String?): Boolean
     suspend fun setPinned(id: String, pinned: Boolean)
@@ -143,8 +144,8 @@ class ServerChatIndex(
         _chats.value = p.chats; _unread.value = p.unread; _problem.value = null; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 
-    override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?): CreatedChat {
-        val r = api.create(text, profile, kind, model)
+    override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?, thinking: String?): CreatedChat {
+        val r = api.create(text, profile, kind, model, thinking)
         if (!r.draft) upsert(r.chat)
         return r
     }

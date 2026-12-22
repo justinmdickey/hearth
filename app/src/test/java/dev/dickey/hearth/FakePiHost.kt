@@ -52,6 +52,10 @@ class FakePiHost(val token: String = "test-token") {
     })
 /** What get_session_stats answers (percent is 0–100; any field may be null). */
     @Volatile var contextUsage: JsonObject = buildJsonObject { put("tokens", 42000); put("maxTokens", 200000); put("percent", 21.0) }
+    /** 1.15: more get_session_stats fields (model, rateLimit, thinkingLevel, cost), merged into the answer as given. */
+    @Volatile var statsExtra: JsonObject = JsonObject(emptyMap())
+    /** 1.15: what `compact` answers as its data (null = no data, like before). */
+    @Volatile var compactData: JsonObject? = null
 
     /** Sessions the server answers not_found for (deleted), even if listed. */
     val goneSessions: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -201,7 +205,8 @@ class FakePiHost(val token: String = "test-token") {
                 "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")
                     reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
-                        if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage) })
+                        if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
+                        if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }
                     }) })
                 }
                 "pi.ui_response" -> {

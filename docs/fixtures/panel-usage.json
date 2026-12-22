@@ -1,0 +1,13 @@
+{
+  "title": "Usage",
+  "text": "Session 37% · resets Thu 9:00\nWeek 92% · resets Mon 6:00\nThis chat: $0.42 est. · 18K tokens",
+  "ui": {
+    "type": "stack",
+    "children": [
+      { "type": "meter", "label": "5-hour limit", "value": 37, "max": 100, "unit": "%" },
+      { "type": "meter", "label": "Weekly limit", "value": 92, "max": 100, "unit": "%", "level": "warning" },
+      { "type": "pairs", "items": [ { "label": "Session resets", "value": "Thu 9:00" }, { "label": "Week resets", "value": "Mon 6:00" }, { "label": "This chat (est.)", "value": "$0.42" }, { "label": "Tokens", "value": "18K" } ] },
+      { "type": "notice", "level": "warning", "text": "Close to the weekly limit" }
+    ]
+  }
+}
