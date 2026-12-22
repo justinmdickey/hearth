@@ -129,7 +129,7 @@ class Release115RestTest {
         assertNull("null = not tried yet", m.first { it.id == "haiku" }.available)
         assertEquals(200_000L, m.first { it.id == "haiku" }.contextWindow)
         val fable = m.first { it.id == "fable" }
-        assertEquals(false, fable.available); assertEquals("This model is not available on your plan", fable.reason); assertEquals(1_000_000L, fable.contextWindow)
+        assertEquals(false, fable.available); assertEquals("Not available on this plan", fable.reason); assertEquals(1_000_000L, fable.contextWindow)
         assertEquals("Opus plans, Sonnet does the work", m.first { it.id == "opusplan" }.description)
         server.enqueue(json("""{"models":[{"id":"opus","name":"Claude Opus","provider":"claude-code"}]}"""))
         assertNull("no field = unknown", api.models(profile = "work").single().available)

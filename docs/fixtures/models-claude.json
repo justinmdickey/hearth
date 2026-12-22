@@ -116,7 +116,7 @@
         "max"
       ],
       "available": false,
-      "reason": "This model is not available on your plan",
+      "reason": "Not available on this plan",
       "description": "Claude Fable"
     },
     {

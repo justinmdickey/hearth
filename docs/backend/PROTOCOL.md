@@ -756,7 +756,7 @@ Without `profile` or `chat` the answer is unchanged. With it, only the models va
 
 | Field | Meaning |
 |---|---|
-| `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is one line), `null` or missing (not tried yet / older server) |
+| `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is "Not available on this plan"), `null` or missing (not tried yet / older server) |
 | `resolvedModel` | the full id the alias ran as, e.g. `claude-opus-5-5`; shown as the row's caption |
 | `description` | a few words, e.g. `Most capable` |
 | `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
@@ -776,7 +776,7 @@ App: after a profile's engine changes, the list is read again. Rows with `availa
 
 - `text` is always present (plain fallback, at most 2000 characters). `ui` is a `ui` block tree built only from primitives the server's validator accepts (`section`, `stat`, `meter`, `pairs`, `notice`, ...); omitted when it does not validate.
 - `usage`, Claude Code: plan limits from the latest rate-limit event (5-hour and 7-day utilization as 0..100 meters, reset times, status, overage), this chat's cost (`total_cost_usd`, labelled "est.") and tokens; with no data yet a notice "No usage data yet; it appears after the next reply". Durable: this chat's tokens and cost, no plan limits.
-- `usage` ui, Claude Code: a `stack` of `section` "Plan limits" (a `notice` when close to or at a limit, a `meter` per window labelled "Session (5 h) · resets Thu 9:00" / "Weekly (7 d) · resets ...", `pairs` Status and Extra usage) and `section` "This chat" (`pairs` Cost (est.), Context, Tokens). See `panel-usage.json`.
+- `usage` ui, Claude Code: a `stack` of `section` "Plan limits" (a `notice` when close to or at a limit, a `meter` per window labelled "Session (5 h) · resets Thu 9:00" / "Weekly (7 d) · resets ...", `pairs` Status and Extra usage) and a `text` "As of 12 min ago" (how old the figures are: "just now", minutes, else the clock time), then `section` "This chat" (`pairs` Cost (est.), Context, Tokens). A window whose reset time has passed shows as `pairs` "Reset since the last reply" instead of a meter, and its warning is dropped. See `panel-usage.json`.
 - `status`: engine, Claude Code version, model with the resolved id, effort, skill count, working folder name (never the full host path), MCP servers with status. ui: a `stack` of `pairs` and a `section` "MCP servers" with `pairs`, plus an info `notice` before the first reply. Durable: `pairs` Engine, Model, Thinking, Folder. See `panel-status.json`.
 - Unknown name, profile or chat: 404 `not_found`.
 - App: a bottom sheet drawing `ui` with the same renderer as reply `ui` blocks, else `text`. A 404 without an error code (an older server without the route) reads "This server has no usage panel"; a 404 `not_found` reads "Usage isn't available for this chat". An answer that arrives after its sheet was closed or replaced by another panel is dropped.

@@ -47,7 +47,7 @@ const CLAUDE = [
   claudeModel('opus', 'Claude Opus', 'Most capable', 1000000, true, { resolvedModel: 'claude-opus-5-5' }),
   claudeModel('sonnet', 'Claude Sonnet', 'Fast and capable', 1000000, true, { resolvedModel: 'claude-sonnet-5-5' }),
   claudeModel('haiku', 'Claude Haiku', 'Fastest', 200000, null),
-  claudeModel('fable', 'Claude Fable', 'Claude Fable', 1000000, false, { reason: 'This model is not available on your plan' }),
+  claudeModel('fable', 'Claude Fable', 'Claude Fable', 1000000, false, { reason: 'Not available on this plan' }),
   claudeModel('opusplan', 'Claude Opus Plan', 'Opus plans, Sonnet does the work', 1000000, null),
 ];
 let thinking = 'auto';
@@ -80,18 +80,21 @@ function resetLabel(epochSeconds, tz) {
     const g = t => (f.find(x => x.type === t) || {}).value; return `${g('weekday')} ${Number(g('hour'))}:${g('minute')}`;
   } catch { const d = new Date(epochSeconds * 1000); return `${WEEKDAYS[d.getDay()]} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; }
 }
+// "just now", "12 min ago", else the clock time: how old the plan-limit figures are.
+const asOf = (at, tz) => { const age = Date.now() - at; return age < 60000 ? 'just now' : age < 3600000 ? `${Math.floor(age / 60000)} min ago` : resetLabel(Math.floor(at / 1000), tz); };
 const pairs = rows => ({ type: 'pairs', items: rows.map(([label, value]) => ({ label, value })) });
 function panelFor(name, claude, tz) {
   const ctx = `${(usage.tokens / 1000).toFixed(1)}k of ${usage.maxTokens >= 1000000 ? usage.maxTokens / 1000000 + 'M' : Math.round(usage.maxTokens / 1000) + 'k'} (${Math.round(usage.percent)}%)`;
   if (name === 'usage' && claude) {
     const r = RATE(); const fiveR = resetLabel(r.fiveHour.resetsAt, tz); const weekR = resetLabel(r.sevenDay.resetsAt, tz);
     const chat = [['Cost (est.)', '$0.42'], ['Context', ctx], ['Tokens', '52.3k in · 3.1k out']];
-    return { title: 'Usage', text: [`Session (5 h): 37% · resets ${fiveR}`, `Weekly (7 d): 82% · resets ${weekR}`, 'Status: Close to the limit', 'Extra usage: Not available', ...chat.map(([k, v]) => `This chat · ${k}: ${v}`)].join('\n'), ui: { type: 'stack', children: [
+    return { title: 'Usage', text: [`Session (5 h): 37% · resets ${fiveR}`, `Weekly (7 d): 82% · resets ${weekR}`, 'Status: Close to the limit', 'Extra usage: Not available', `As of ${asOf(rateSeenAt, tz)}`, ...chat.map(([k, v]) => `This chat · ${k}: ${v}`)].join('\n'), ui: { type: 'stack', children: [
       { type: 'section', title: 'Plan limits', children: [
         { type: 'notice', level: 'warning', text: `Weekly limit nearly reached; resets ${resetLabel(r.resetsAt, tz)}` },
         { type: 'meter', label: `Session (5 h) · resets ${fiveR}`, value: 37, min: 0, max: 100, unit: '%' },
         { type: 'meter', label: `Weekly (7 d) · resets ${weekR}`, value: 82, min: 0, max: 100, unit: '%', level: 'warning' },
-        pairs([['Status', 'Close to the limit'], ['Extra usage', 'Not available']]) ] },
+        pairs([['Status', 'Close to the limit'], ['Extra usage', 'Not available']]),
+        { type: 'text', text: `As of ${asOf(rateSeenAt, tz)}` } ] },
       { type: 'section', title: 'This chat', children: [pairs(chat)] } ] } };
   }
   if (name === 'usage') { const rows = [['Context', ctx], ['Tokens', '42.0k in · 1.2k out']]; return { title: 'Usage', text: rows.map(([k, v]) => `This chat · ${k}: ${v}`).join('\n'), ui: { type: 'section', title: 'This chat', children: [pairs(rows)] } }; }

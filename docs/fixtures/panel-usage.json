@@ -1,6 +1,6 @@
 {
   "title": "Usage",
-  "text": "Session (5 h): 37% · resets Thu 9:00\nWeekly (7 d): 82% · resets Mon 6:00\nStatus: Close to the limit\nExtra usage: Not available\nThis chat · Cost (est.): $0.42\nThis chat · Context: 18.1k of 1M (2%)\nThis chat · Tokens: 52.3k in · 3.1k out",
+  "text": "Session (5 h): 37% · resets Thu 9:00\nWeekly (7 d): 82% · resets Mon 6:00\nStatus: Close to the limit\nExtra usage: Not available\nAs of 12 min ago\nThis chat · Cost (est.): $0.42\nThis chat · Context: 18.1k of 1M (2%)\nThis chat · Tokens: 52.3k in · 3.1k out",
   "ui": {
     "type": "stack",
     "children": [
@@ -42,6 +42,10 @@
                 "value": "Not available"
               }
             ]
+          },
+          {
+            "type": "text",
+            "text": "As of 12 min ago"
           }
         ]
       },

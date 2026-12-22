@@ -118,19 +118,19 @@ class Screens115Test {
             ModelInfo("opus", "Claude Opus", "claude-code", 1_000_000, available = true, resolvedModel = "claude-opus-5-5", description = "Most capable"),
             ModelInfo("sonnet", "Claude Sonnet", "claude-code", 1_000_000, available = true, resolvedModel = "claude-sonnet-5-5", description = "Fast and capable"),
             ModelInfo("haiku", "Claude Haiku", "claude-code", 200_000, description = "Fastest"),
-            ModelInfo("fable", "Claude Fable", "claude-code", 1_000_000, available = false, reason = "This model is not available on your plan", description = "Claude Fable"),
+            ModelInfo("fable", "Claude Fable", "claude-code", 1_000_000, available = false, reason = "Not available on this plan", description = "Claude Fable"),
             ModelInfo("opusplan", "Claude Opus Plan", "claude-code", 1_000_000, description = "Opus plans, Sonnet does the work"),
         )
         var picked: ModelInfo? = null
         shot("claude-models", 700) {
             ModelPickerContent(models, mapOf("claude-code" to "Claude Code"), models[0].ref, emptyList(), "Work", null, false, { picked = it }, {})
         }
-        rule.onNodeWithText("This model is not available on your plan").assertIsDisplayed()
+        rule.onNodeWithText("Not available on this plan").assertIsDisplayed()
         rule.onNodeWithText("claude-opus-5-5").assertIsDisplayed()
         rule.onNodeWithText("Most capable · 1M").assertIsDisplayed()
         rule.onNodeWithText("Opus Plan").assertIsDisplayed()
         // Muted, still tappable.
-        rule.onNodeWithText("This model is not available on your plan").performClick()
+        rule.onNodeWithText("Not available on this plan").performClick()
         assertEquals("fable", picked?.id)
     }
 
@@ -151,6 +151,7 @@ class Screens115Test {
         rule.onNodeWithText("Weekly (7 d) · resets Mon 6:00").assertIsDisplayed()
         rule.onNodeWithText("Close to the limit").assertIsDisplayed()
         rule.onNodeWithText("This chat").assertIsDisplayed()
+        rule.onNodeWithText("As of 12 min ago").assertIsDisplayed()
         rule.onNodeWithText("$0.42").assertIsDisplayed()
     }
 
