@@ -107,7 +107,7 @@ class Release115ControllerTest {
         c.stop()
     }
 
-    @Test fun `a Claude Code compact without a summary is not "nothing to compact"`() = runBlocking {
+    @Test fun `a Claude Code compact without a summary is not reported as nothing to compact`() = runBlocking {
         val durable = controller("durable"); durable.start(); eventually { durable.state.value.attached }
         assertEquals("Nothing to compact yet", durable.compact())
         durable.stop()
