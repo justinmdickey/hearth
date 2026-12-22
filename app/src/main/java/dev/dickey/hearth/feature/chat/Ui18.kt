@@ -31,7 +31,7 @@ object Ui18 {
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "countdown")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -113,6 +113,16 @@ object Ui18 {
                         val a = o["options"] as? JsonArray ?: bad(); val multi = UiNode(t, o).b("multi")
                         if (a.size !in 2..(if (multi) 8 else 4) || a.any { (it as? JsonPrimitive)?.content.isNullOrEmpty() || (it as JsonPrimitive).content.length > 60 }) bad()
                         if (a.map { (it as JsonPrimitive).content.lowercase() }.toSet().size != a.size) bad()
+                        UiNode(t, o)
+                    }
+                    "countdown" -> {
+                        val nd = UiNode(t, o)
+                        val ends = if (o["endsAt"] != null) nd.n("endsAt")?.takeIf { it.isFinite() } ?: bad() else null
+                        val secs = if (o["seconds"] != null) nd.n("seconds")?.takeIf { it.isFinite() } ?: bad() else null
+                        if ((ends == null) == (secs == null)) bad()          // exactly one of endsAt / seconds
+                        if (secs != null && secs <= 0) bad()
+                        if (o["label"] != null && (o["label"] !is JsonPrimitive || !(o["label"] as JsonPrimitive).isString)) bad()
+                        if (o["unit"] != null && (o["unit"] !is JsonPrimitive || !(o["unit"] as JsonPrimitive).isString)) bad()
                         UiNode(t, o)
                     }
                     "button" -> { req("label"); UiNode(t, o) }

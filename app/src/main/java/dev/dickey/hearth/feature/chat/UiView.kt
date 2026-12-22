@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -206,6 +208,42 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
         }
         "choices" -> UiChoices(n, x.choiceId(n))
+        "countdown" -> CountdownView(n, x.blockId)
+    }
+}
+
+/** Remaining time: `42s` under a minute, `m:ss` under an hour, `h:mm:ss` otherwise. Ceil, so it only reaches Done at zero. */
+private fun formatCountdown(remainingMs: Long, unit: String?): String {
+    if (remainingMs <= 0) return "Done"
+    val totalSec = (remainingMs + 999) / 1000
+    if (totalSec < 60) {
+        val u = unit?.takeIf { it.isNotBlank() && it.lowercase() !in setOf("s", "sec", "secs", "second", "seconds") }
+        return if (u == null) "${totalSec}s" else "$totalSec $u"
+    }
+    val h = totalSec / 3600; val m = (totalSec % 3600) / 60; val s = totalSec % 60
+    val mm = m.toString().padStart(2, '0'); val ss = s.toString().padStart(2, '0')
+    return if (h > 0) "$h:$mm:$ss" else "$m:$ss"
+}
+
+/**
+ * A local-clock countdown, no server call. `endsAt` is an epoch-ms deadline; `seconds` runs from first draw,
+ * with the start saved so a process restart resumes instead of restarting the timer. Ticks every second and stops at zero.
+ */
+@Composable
+private fun CountdownView(n: UiNode, blockId: String) {
+    val c = Hearth.colors
+    val endsAt = n.n("endsAt")?.toLong()
+    val seconds = n.n("seconds")
+    var start by rememberSaveable(blockId, n.s("label"), n.p["endsAt"]?.toString(), n.p["seconds"]?.toString()) { mutableLongStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val deadline = endsAt ?: (start + (seconds?.times(1000.0)?.toLong() ?: 0L))
+    LaunchedEffect(deadline) {
+        while (System.currentTimeMillis() < deadline) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() }
+    }
+    val remaining = deadline - now
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        n.s("label")?.takeIf { it.isNotBlank() }?.let { T(it, HearthType.body, c.textSecondary) }
+        if (remaining <= 0) T("Done", HearthType.title, c.success) else T(formatCountdown(remaining, n.s("unit")), HearthType.title, c.text)
     }
 }
 
