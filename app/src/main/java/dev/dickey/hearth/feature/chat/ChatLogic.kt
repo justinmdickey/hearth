@@ -96,7 +96,7 @@ object ChatLogic {
     /** "4 steps · 42s" when a duration is known, else just the step count. */
     fun workingMeta(steps: List<StepItem>, now: Long = System.currentTimeMillis()): String {
         val start = steps.firstNotNullOfOrNull { it.startedAt } ?: return "${steps.size} steps"
-        val end = steps.lastNotNullOfOrNull { it.endedAt } ?: now
+        val end = steps.lastOrNull { it.endedAt != null }?.endedAt ?: now
         val sec = ((end - start) / 1000).coerceAtLeast(0)
         val dur = if (sec < 60) "${sec}s" else "${sec / 60}:${"%02d".format(sec % 60)}"
         return "${steps.size} steps · $dur"
