@@ -243,7 +243,9 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         }
         val running = chat.transcript.running
         var runStart by remember { mutableLongStateOf(now) }
-        LaunchedEffect(running) { if (running) runStart = now }
+        // Use the real clock, not `now`: it only ticks while a run is live, so it is frozen at the
+        // previous run's end when a new run starts, and the timer would start from the last message.
+        LaunchedEffect(running) { if (running) runStart = System.currentTimeMillis() }
         val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
         Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size)
     }
