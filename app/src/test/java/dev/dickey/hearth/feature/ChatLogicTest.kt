@@ -26,18 +26,18 @@ class ChatLogicTest {
         val group = rows.filterIsInstance<Row.Working>().single()
         assertEquals(9, group.steps.size)
         assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
-        assertEquals("Worked", ChatLogic.workingLabel(group.steps))
+        assertEquals("Work done", ChatLogic.workingLabel(group.steps))
     }
 
-    @Test fun `opening the Working row keeps its header above the steps`() {
+    @Test fun `opening the Working row expands the one card, steps inside it`() {
         val t = Transcript(items = (1..4).map { step(it) })
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
         assertTrue(!group.expanded)
         val opened = ChatLogic.rows(t, null, setOf(group.key))
-        val header = opened.filterIsInstance<Row.Working>().single()
-        assertTrue(header.expanded)
-        assertEquals(4, opened.count { it is Row.Message && it.item is StepItem })
-        assertEquals("working:t:1", opened.first { it is Row.Working }.key)
+        val card = opened.filterIsInstance<Row.Working>().single()
+        assertTrue(card.expanded)
+        assertEquals(4, card.steps.size)
+        assertEquals(0, opened.count { it is Row.Message })
     }
 
     @Test fun `a live step stays inside the Working row, labelled Working`() {
@@ -45,12 +45,15 @@ class ChatLogicTest {
         val rows = ChatLogic.rows(t, null)
         val group = rows.filterIsInstance<Row.Working>().single()
         assertEquals(6, group.steps.size)
-        assertEquals("Working", ChatLogic.workingLabel(group.steps))
+        assertEquals("Work", ChatLogic.workingLabel(group.steps))
         assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
     }
 
     @Test fun `a failed step is named in the Worked label`() {
-        assertEquals("Worked · 1 failed", ChatLogic.workingLabel(listOf(step(1), step(2, StepStatus.Failed))))
+        assertEquals("Work done · 1 failed", ChatLogic.workingLabel(listOf(step(1), step(2, StepStatus.Failed))))
+        assertEquals("Work", ChatLogic.workingLabel(listOf(step(1, StepStatus.Running))))
+        assertEquals("2 steps · 42s", ChatLogic.workingMeta(listOf(step(1).copy(startedAt = 0L), step(2).copy(endedAt = 42_000L)), now = 42_000L))
+        assertEquals("2 steps", ChatLogic.workingMeta(listOf(step(1), step(2))))
     }
 
     @Test fun `a single step also collapses`() {
@@ -68,7 +71,7 @@ class ChatLogicTest {
     @Test fun `opening then closing the Working row re-collapses it`() {
         val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
-        assertEquals(3, ChatLogic.rows(t, null, setOf(group.key)).count { it is Row.Message })
+        assertTrue(ChatLogic.rows(t, null, setOf(group.key)).filterIsInstance<Row.Working>().single().expanded)
         val closed = ChatLogic.rows(t, null, emptySet())
         assertEquals(1, closed.filterIsInstance<Row.Working>().size)
         assertTrue(!closed.filterIsInstance<Row.Working>().single().expanded)
