@@ -719,7 +719,9 @@ Fenced blocks in assistant messages (three or more backticks or tildes; closed; 
 
 ## Claude Code integration (1.15)
 
-Additive: an older app ignores all of this, and this app keeps working on an older server (fallbacks below). Shapes are those of the shared Phase 1 contract; fixtures: `docs/fixtures/commands-claude.json`, `models-claude.json`, `panel-usage.json`.
+Additive: an older app ignores all of this, and this app keeps working on an older server (fallbacks below). Shapes are those of the shared Phase 1 contract; fixtures (the server's shapes, invented values): `docs/fixtures/commands-claude.json`, `models-claude.json`, `panel-usage.json`, `panel-status.json`.
+
+Profile resolution for `/api/commands`, `/api/panels/*` and `/api/models` from a chat: the app sends `profile` only when its chat list knows the chat's profile; otherwise it sends just `chat`, and the server finds the profile from the chat. When both are sent and disagree, the chat wins. The app never substitutes the active profile for an unknown chat.
 
 ### `GET /api/commands?profile=<id>[&chat=<chatId>]`
 
@@ -727,9 +729,14 @@ Additive: an older app ignores all of this, and this app keeps working on an old
 { "engine": "claude-code",
   "commands": [
     { "name": "model", "aliases": [], "description": "Switch model", "argumentHint": "[name]",
-      "source": "hearth", "run": "picker", "target": "model" } ] }
+      "source": "hearth", "run": "picker", "target": "model" },
+    { "name": "usage", "aliases": [], "description": "Plan limits and this chat's cost",
+      "source": "hearth", "run": "panel", "target": "usage" },
+    { "name": "garden-plan", "aliases": [], "description": "Plan the week's garden jobs", "argumentHint": "[month]",
+      "source": "skill", "run": "prompt" } ] }
 ```
 
+- `argumentHint` is omitted when there is none; `target` is absent on `prompt` entries.
 - `name` has no slash, lowercase, `[a-z0-9][a-z0-9:_-]{0,63}`; `description` at most 120 characters, `argumentHint` at most 40, plain text (the app also strips control characters and caps the lengths).
 - `source`: `hearth` | `claude` | `skill` | `command` | `plugin`. The popup shows `Skill`, `Command` or `Plugin` as a muted caption on pass-through rows.
 - `run` + `target` (closed set; the app hides any entry whose `run` or `target` it does not know):
@@ -738,14 +745,14 @@ Additive: an older app ignores all of this, and this app keeps working on an old
   - `panel`, `context` (the app's own Context sheet) | `usage` | `status` (`GET /api/panels/:name`).
   - `prompt`: sent as the prompt `/<name> <args>`; Claude Code expands skills and custom commands itself.
 - Unknown `profile`: 404 `not_found`. Missing `profile`: the default profile.
-- Durable profile: `new`, `compact`, `model`, `context`, `usage`. Claude Code profile: those plus `effort`, `status` and pass-through entries for the skills and commands seen in that profile's Claude Code `system/init`, minus the ones Hearth handles itself or that make no sense on a phone.
+- Order: `model`, `usage`, `context`, (`effort`, `status` on Claude Code), `compact`, `new`, then the pass-through entries. Durable profile: `model`, `usage`, `context`, `compact`, `new`. Claude Code profile: those plus `effort`, `status` and pass-through entries for the skills and commands seen in that profile's Claude Code `system/init`, minus the ones Hearth handles itself or that make no sense on a phone.
 - App: 404 or a network error gives the built-in `new` and `compact` (pre-1.15 behaviour); a network error keeps the last good list for the profile.
 
-Popup rules: shown while the field starts with `/` and has no space; exact name first, then name prefixes, then alias prefixes; at most five 48 dp rows, then it scrolls; the top match on `accentMuted`. A tap runs a command that takes nothing to type (pickers open their sheet); a command with an `argumentHint` (other than a picker) fills `/name ` instead. Send runs an exact command with its arguments, or the top match when the field is a bare prefix such as `/mo`. A command with no hint, not a picker and not a prompt, followed by text (`/new thing`) is an ordinary message.
+Popup rules: shown while the field starts with `/` and has no space; exact name first, then name prefixes, then alias prefixes; at most five 48 dp rows, then it scrolls; the top match on `accentMuted`. A tap runs a command that takes nothing to type (pickers open their sheet); a command with an `argumentHint` (other than a picker) fills `/name ` instead. Send runs an exact command (name or alias) with its arguments. On a bare prefix such as `/mo` it runs the command only when exactly one command (by name or alias) starts with it; when several do (`/co`: `context` and `compact`) Send does nothing and the popup stays, so `/co` never compacts. A command with no hint, not a picker and not a prompt, followed by text (`/new thing`) is an ordinary message.
 
-### `GET /api/models?profile=<id>`
+### `GET /api/models?profile=<id>` (or `?chat=<chatId>`)
 
-Without `profile` the answer is unchanged. With it, only the models valid for that profile's engine. Claude Code entries are the usual model shape plus:
+Without `profile` or `chat` the answer is unchanged. With it, only the models valid for that profile's engine. Claude Code entries are the usual model shape plus:
 
 | Field | Meaning |
 |---|---|
@@ -753,23 +760,26 @@ Without `profile` the answer is unchanged. With it, only the models valid for th
 | `resolvedModel` | the full id the alias ran as, e.g. `claude-opus-5-5`; shown as the row's caption |
 | `description` | a few words, e.g. `Most capable` |
 | `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
-| `contextWindow` | observed window when known, else 200000 |
+| `contextWindow` | observed window when known, else the default (1000000 for opus, sonnet, fable, opusplan; 200000 for haiku) |
 
-Catalogue: `opus`, `sonnet`, `haiku`, `fable`, `best`, `opusplan`, `opus[1m]`, `sonnet[1m]`, `fable[1m]`; `set_model` also takes any `^claude-[a-z0-9.-]{3,60}(\[1m\])?$`. The plain `/api/models` reports the Claude thinking levels for `claude-code` models.
+Listed: `opus`, `sonnet`, `haiku`, `fable`, `opusplan` (plus the profile's current model when it is another alias). `best`, `opus[1m]`, `sonnet[1m]`, `fable[1m]` are accepted but not listed; the app shows them as "Best available", "Opus 1M" and so on. `set_model` also takes any `^claude-[a-z0-9.-]{3,60}(\[1m\])?$`. The plain `/api/models` reports the Claude thinking levels for `claude-code` models.
 
-App: rows with `available:false` are muted with their `reason` and still tappable. An older server ignores `profile` and answers every model; for a Claude Code profile the app then keeps only `provider: "claude-code"` entries, and falls back to its built-in four (`opus`, `sonnet`, `haiku`, `fable`) when there are none. A durable profile shows what the server sent, as before.
+App: after a profile's engine changes, the list is read again. Rows with `available:false` are muted with their `reason` and still tappable. An older server ignores `profile` and answers every model; for a Claude Code profile the app then keeps only `provider: "claude-code"` entries, and falls back to its built-in four (`opus`, `sonnet`, `haiku`, `fable`) when there are none. A durable profile shows what the server sent, as before.
 
-### `GET /api/panels/:name?profile=<id>[&chat=<chatId>]`, name `usage` | `status`
+### `GET /api/panels/:name?profile=<id>[&chat=<chatId>]&tz=<zone>`, name `usage` | `status`
 
 ```json
-{ "title": "Usage", "text": "Session 37% · resets Thu 9:00\n...", "ui": { "type": "stack", "children": [ ... ] } }
+{ "title": "Usage", "text": "Session (5 h): 37% · resets Thu 9:00\n...", "ui": { "type": "stack", "children": [ ... ] } }
 ```
+
+- `tz` is the phone's time zone id (`TimeZone.getDefault().id`, e.g. `Europe/Lisbon`) so reset times read in local time; an older server ignores it.
 
 - `text` is always present (plain fallback, at most 2000 characters). `ui` is a `ui` block tree built only from primitives the server's validator accepts (`section`, `stat`, `meter`, `pairs`, `notice`, ...); omitted when it does not validate.
 - `usage`, Claude Code: plan limits from the latest rate-limit event (5-hour and 7-day utilization as 0..100 meters, reset times, status, overage), this chat's cost (`total_cost_usd`, labelled "est.") and tokens; with no data yet a notice "No usage data yet; it appears after the next reply". Durable: this chat's tokens and cost, no plan limits.
-- `status`: engine, Claude Code version, resolved model, effort, auth method when cheap, MCP servers with status, skill count, working folder name (never the full host path).
+- `usage` ui, Claude Code: a `stack` of `section` "Plan limits" (a `notice` when close to or at a limit, a `meter` per window labelled "Session (5 h) · resets Thu 9:00" / "Weekly (7 d) · resets ...", `pairs` Status and Extra usage) and `section` "This chat" (`pairs` Cost (est.), Context, Tokens). See `panel-usage.json`.
+- `status`: engine, Claude Code version, model with the resolved id, effort, skill count, working folder name (never the full host path), MCP servers with status. ui: a `stack` of `pairs` and a `section` "MCP servers" with `pairs`, plus an info `notice` before the first reply. Durable: `pairs` Engine, Model, Thinking, Folder. See `panel-status.json`.
 - Unknown name, profile or chat: 404 `not_found`.
-- App: a bottom sheet drawing `ui` with the same renderer as reply `ui` blocks, else `text`.
+- App: a bottom sheet drawing `ui` with the same renderer as reply `ui` blocks, else `text`. A 404 without an error code (an older server without the route) reads "This server has no usage panel"; a 404 `not_found` reads "Usage isn't available for this chat". An answer that arrives after its sheet was closed or replaced by another panel is dropped.
 
 ### New pi events (bridge to daemon)
 
@@ -786,14 +796,14 @@ Existing fields kept; filled or added:
 - `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`.
 - `contextUsage: {tokens, contextWindow, maxTokens, percent}` (`maxTokens` equals `contextWindow`; percent 0..100).
 - `cost`: the last result's `total_cost_usd` (already cumulative across resumes).
-- `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`. `utilization` is 0..1, `resetsAt` epoch seconds.
+- `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`, plus `at` (ms, when it was seen). `utilization` is 0..1, `resetsAt` epoch seconds.
 - `thinkingLevel`: the current effort.
 
-App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption line with the warning dot sits above the composer, e.g. "Weekly limit 92% · resets Thu 9:00" or "5-hour limit reached · resets Mon 6:00"; nothing otherwise.
+App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption line with the warning dot sits above the composer, e.g. "Weekly limit 92% · resets Thu 9:00" or "5-hour limit reached · resets Mon 6:00"; nothing otherwise. The line goes once its reset time has passed (checked each minute); with no reset time, once `at` is older than the window. A missing `at` (older server) is fine.
 
 ### Bridge commands (Claude Code)
 
-- `compact`: runs `/compact[ <customInstructions>]` on the resumed Claude session and emits pi-compatible `compaction_start` / `compaction_end`; refuses with "Nothing to compact yet" before any Claude session exists. The app does not require a `summary` in a Claude Code compact answer.
+- `compact`: the app waits up to 300 s on a Claude Code chat (120 s on a durable one). Runs `/compact[ <customInstructions>]` on the resumed Claude session and emits pi-compatible `compaction_start` / `compaction_end`; refuses with "Nothing to compact yet" before any Claude session exists. The app does not require a `summary` in a Claude Code compact answer.
 - `get_commands`: the pass-through entries as pi `RpcSlashCommand` (`{name, description, source}`).
 - `abort`: SIGINT, then SIGTERM after about 3 s.
 - `set_model`: the extended catalogue above.
@@ -801,4 +811,6 @@ App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption li
 
 ### Thinking level
 
-The app sets `set_thinking_level "high"` once before the first prompt of a **durable** chat (unchanged). It no longer does so for a Claude Code chat (the stats name the `claude-code` provider, or before any stats the chat's profile runs Claude Code); those keep the profile's effort or `auto` until `/effort` changes it. A level picked with `/effort` in any chat replaces that one-time default.
+The app sets `set_thinking_level "high"` once before the first prompt of a **confirmed durable** chat (unchanged for those). Before deciding it reads `get_session_stats` if it has not yet: the stats' `model.provider` says which engine runs the chat, else the chat's profile engine when the chat list knows it. A Claude Code chat is never forced; when the engine is still unknown nothing is forced (and the check runs again on the next prompt). Claude Code chats keep the profile's effort or `auto` until `/effort` changes it. A level picked with `/effort` in any chat replaces that one-time default, and a stats answer to a request sent before that change does not overwrite it.
+
+Profile settings: a Claude Code profile's Thinking choices are `low` .. `max` and "Server default" (no level, which is `auto`); the app never sends `thinking: "auto"` in a profile PATCH.
