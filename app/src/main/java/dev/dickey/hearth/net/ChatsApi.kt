@@ -96,7 +96,7 @@ object ChatParse {
         return ChatSummary(
             id = id, title = o.str("title")?.takeIf { it.isNotBlank() } ?: "New chat", kind = kind(o.str("kind")), profileId = o.str("profile"),
             pinned = o.bool("pinned") == true, unread = o.bool("unread") == true, lastAt = o.long("updatedAt") ?: o.long("createdAt") ?: 0L,
-            automationId = o.str("automationId"), running = false, preview = o.str("preview").orEmpty(),
+            automationId = o.str("automationId"), running = o.bool("running") == true, preview = o.str("preview").orEmpty(),
             model = m?.str("modelId")?.let { ModelRef(m.str("provider").orEmpty(), it) }, deletedAt = o.long("deletedAt"), messageCount = o.long("messageCount")?.toInt() ?: 0,
             titleSource = o.str("titleSource").orEmpty(),
         )

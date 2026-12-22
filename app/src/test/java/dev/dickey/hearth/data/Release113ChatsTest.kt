@@ -47,6 +47,11 @@ class Release113ChatsTest {
         assertEquals("personal", c.profileId); assertEquals(ChatKind.Chat, c.kind); assertEquals("m", c.model?.modelId); assertNull(c.deletedAt)
     }
 
+    @Test fun `running is read from the server, absent means idle`() {
+        assertTrue(ChatParse.chat(parseObject("""{"id":"r","title":"t","running":true}"""))!!.running)
+        assertTrue(!ChatParse.chat(parseObject("""{"id":"r","title":"t"}"""))!!.running)
+    }
+
     @Test fun `kinds and tombstones`() {
         val a = ChatParse.chat(parseObject("""{"id":"a","title":"Morning","kind":"auto","automationId":"x","updatedAt":5}"""))!!
         assertEquals(ChatKind.Auto, a.kind); assertEquals("x", a.automationId)
