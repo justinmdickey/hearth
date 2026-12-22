@@ -2,7 +2,6 @@ package dev.dickey.hearth.feature
 
 import dev.dickey.hearth.data.SttConfig
 import dev.dickey.hearth.data.TtsConfig
-import dev.dickey.hearth.feature.chat.SlashCommand
 import dev.dickey.hearth.feature.chat.SlashCommands
 import dev.dickey.hearth.voice.EndpointCheck
 import dev.dickey.hearth.voice.RemoteSpeech
@@ -19,13 +18,16 @@ import java.io.File
 
 class VoiceTest {
     @Test fun `slash commands parse only when exact, and suggest while typing`() {
-        assertEquals(SlashCommand.New, SlashCommands.parse("/new")); assertEquals(SlashCommand.New, SlashCommands.parse(" /NEW "))
-        assertEquals("1.13 drops the /clear alias", null, SlashCommands.parse("/clear"))
-        assertEquals(SlashCommand.Compact, SlashCommands.parse("/compact"))
-        assertEquals(null, SlashCommands.parse("/new thing")); assertEquals(null, SlashCommands.parse("hello /new"))
-        assertEquals(listOf(SlashCommand.New, SlashCommand.Compact), SlashCommands.suggest("/"))
-        assertEquals(listOf(SlashCommand.New), SlashCommands.suggest("/ne")); assertEquals(listOf(SlashCommand.Compact), SlashCommands.suggest("/co"))
-        assertTrue(SlashCommands.suggest("hello").isEmpty()); assertTrue(SlashCommands.suggest("/new x").isEmpty()); assertTrue(SlashCommands.suggest("/zzz").isEmpty())
+        val b = SlashCommands.BUILTIN
+        fun m(t: String) = SlashCommands.match(t, b)?.command?.name
+        fun s(t: String) = SlashCommands.suggest(t, b).map { it.name }
+        assertEquals("new", m("/new")); assertEquals("new", m(" /NEW "))
+        assertEquals("1.13 drops the /clear alias", null, m("/clear"))
+        assertEquals("compact", m("/compact"))
+        assertEquals(null, m("/new thing")); assertEquals(null, m("hello /new"))
+        assertEquals(listOf("new", "compact"), s("/"))
+        assertEquals(listOf("new"), s("/ne")); assertEquals(listOf("compact"), s("/co"))
+        assertTrue(s("hello").isEmpty()); assertTrue(s("/new x").isEmpty()); assertTrue(s("/zzz").isEmpty())
     }
 
     @Test fun `endpoint builder handles speech leaf too`() {

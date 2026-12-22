@@ -76,16 +76,41 @@ class Release115LogicTest {
     // Thu 2026-11-26 09:00 UTC and Mon 2026-11-30 06:00 UTC.
     private val thu9 = 1795683600L
     private val mon6 = 1796018400L
+    /** Wed 2026-11-25 12:00 UTC: before both resets. */
+    private val wedNoon = 1795608000_000L
 
     @Test fun `the limit line shows only while Claude warns or refuses`() {
         val utc = ZoneOffset.UTC
         assertEquals("Thu 9:00", RateLimitLogic.resetTime(thu9, utc))
         val warn = RateLimitInfo("allowed_warning", "seven_day", 0.92, thu9, sevenDay = RateWindow(0.92, thu9))
-        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(warn, utc))
-        assertEquals("5-hour limit reached · resets Mon 6:00", RateLimitLogic.line(RateLimitInfo("rejected", "five_hour", fiveHour = RateWindow(1.0, mon6)), utc))
-        assertEquals("the fuller window when the type is unknown", "Weekly limit 81%", RateLimitLogic.line(RateLimitInfo("allowed_warning", fiveHour = RateWindow(0.2), sevenDay = RateWindow(0.81)), utc))
-        assertNull(RateLimitLogic.line(warn.copy(status = "allowed"), utc))
-        assertNull(RateLimitLogic.line(null, utc))
+        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(warn, utc, wedNoon))
+        assertEquals("5-hour limit reached · resets Mon 6:00", RateLimitLogic.line(RateLimitInfo("rejected", "five_hour", fiveHour = RateWindow(1.0, mon6)), utc, wedNoon))
+        assertEquals("the fuller window when the type is unknown", "Weekly limit 81%", RateLimitLogic.line(RateLimitInfo("allowed_warning", fiveHour = RateWindow(0.2), sevenDay = RateWindow(0.81)), utc, wedNoon))
+        assertNull(RateLimitLogic.line(warn.copy(status = "allowed"), utc, wedNoon))
+        assertNull(RateLimitLogic.line(null, utc, wedNoon))
+    }
+
+    @Test fun `the limit line goes once its reset time has passed`() {
+        val utc = ZoneOffset.UTC
+        val warn = RateLimitInfo("allowed_warning", "seven_day", 0.92, thu9, sevenDay = RateWindow(0.92, thu9))
+        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(warn, utc, thu9 * 1000 - 60_000))
+        assertNull("at the reset", RateLimitLogic.line(warn, utc, thu9 * 1000))
+        assertNull("after it", RateLimitLogic.line(warn, utc, thu9 * 1000 + 3_600_000))
+        // The window's own reset counts when the top-level one is missing.
+        assertNull(RateLimitLogic.line(RateLimitInfo("rejected", "five_hour", fiveHour = RateWindow(1.0, thu9)), utc, thu9 * 1000 + 1))
+        // No reset time at all: a warning seen (at) longer ago than its window is old news; without `at` it stays.
+        val bare = RateLimitInfo("allowed_warning", "five_hour", 0.9)
+        assertEquals("5-hour limit 90%", RateLimitLogic.line(bare, utc, wedNoon))
+        assertEquals("5-hour limit 90%", RateLimitLogic.line(bare.copy(at = wedNoon - 3_600_000), utc, wedNoon))
+        assertNull(RateLimitLogic.line(bare.copy(at = wedNoon - 6 * 3_600_000), utc, wedNoon))
+        assertEquals("a weekly window lasts a week", "Weekly limit 90%", RateLimitLogic.line(bare.copy(rateLimitType = "seven_day", at = wedNoon - 6 * 3_600_000), utc, wedNoon))
+    }
+
+    @Test fun `the stats' rate limit carries when it was seen, and may not`() {
+        val r = ClaudeParse.rateLimit(parseObject("""{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.8,"resetsAt":1795683600,"at":1795608000123}"""))!!
+        assertEquals(1795608000123L, r.at)
+        assertNull(ClaudeParse.rateLimit(parseObject("""{"status":"allowed"}"""))!!.at)
+        assertEquals("a float is read too", 1795608000000L, ClaudeParse.rateLimit(parseObject("""{"status":"allowed","at":1.795608E12}"""))!!.at)
     }
 
     @Test fun `rate limit info parses leniently`() {

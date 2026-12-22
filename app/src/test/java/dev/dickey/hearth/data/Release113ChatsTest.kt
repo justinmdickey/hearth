@@ -1,6 +1,5 @@
 package dev.dickey.hearth.data
 
-import dev.dickey.hearth.feature.chat.SlashCommand
 import dev.dickey.hearth.feature.chat.SlashCommands
 import dev.dickey.hearth.feature.library.FilesMerge
 import dev.dickey.hearth.feature.profiles.ThinkingLevels
@@ -191,9 +190,10 @@ class Release113ChatsTest {
     }
 
     @Test fun `slash commands are new and compact only`() {
-        assertEquals(SlashCommand.New, SlashCommands.parse("/new")); assertEquals(SlashCommand.Compact, SlashCommands.parse("/compact"))
-        assertNull("/clear is gone", SlashCommands.parse("/clear"))
-        assertEquals(listOf(SlashCommand.New), SlashCommands.suggest("/n"))
+        val b = SlashCommands.BUILTIN
+        assertEquals("new", SlashCommands.match("/new", b)?.command?.name); assertEquals("compact", SlashCommands.match("/compact", b)?.command?.name)
+        assertNull("/clear is gone", SlashCommands.match("/clear", b))
+        assertEquals(listOf("new"), SlashCommands.suggest("/n", b).map { it.name })
     }
 
     @Test fun `files page merges pages and files, pinned first, with sort`() {

@@ -111,8 +111,8 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
                 ChoiceRow("Model", p.model?.let { m -> ModelFormat.shortModelName(m.modelId, models.firstOrNull { it.id == m.modelId }?.name) } ?: "Server default") { dlg = "model" }
                 // Only the levels the chosen model supports. A model that does not think has no row.
                 val info = models.firstOrNull { it.id == p.model?.modelId }
-                val levels = if (onClaude) dev.dickey.hearth.feature.chat.EffortLogic.levels(info, ProfileEngines.CLAUDE) else ThinkingLevels.of(info)
-                if (levels.size > 1) ChoiceRow("Thinking", p.thinking?.let { ThinkingLevels.nearest(levels, it) } ?: "Server default") { dlg = "thinking" }
+                val levels = if (onClaude) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(info) else ThinkingLevels.of(info)
+                if (levels.size > 1) ChoiceRow("Thinking", p.thinking?.takeIf { !(onClaude && it == "auto") }?.let { ThinkingLevels.nearest(levels, it) } ?: "Server default") { dlg = "thinking" }
             }
             SettingsSection("Permissions") {
                 PERMISSION_ROWS.forEach { (key, label) ->
@@ -147,7 +147,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
                 onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }) } },
                 onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } })
         }
-        "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + (if (p.engine == ProfileEngines.CLAUDE) dev.dickey.hearth.feature.chat.EffortLogic.levels(container.profiles.modelsFor(st, p).firstOrNull { it.id == p.model?.modelId }, ProfileEngines.CLAUDE) else ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId })).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
+        "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + (if (p.engine == ProfileEngines.CLAUDE) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(container.profiles.modelsFor(st, p).firstOrNull { it.id == p.model?.modelId }) else ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId })).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
         "shell" -> PickerDialog("Shell", ShellMode.entries.map { it to it.label }, p.permissions.shell, { m -> patch { put("permissions", buildJsonObject { put("shell", m.wire) }) } }) { dlg = null }
         "dir+" -> EditDialog("Folder path", "", { v -> if (v.isNotBlank()) patch { put("knowledgeDirs", JsonArray((p.knowledgeDirs + v.trim()).map(::JsonPrimitive))) } }, { dlg = null }, placeholder = "/path/on/the/server")
         "quiet" -> EditDialog("Quiet hours (HH:MM-HH:MM, empty = off)", p.notifications.quiet?.let { "${it.from}-${it.to}" }.orEmpty(), { v ->

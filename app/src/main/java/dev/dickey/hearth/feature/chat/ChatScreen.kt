@@ -54,9 +54,10 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     val controller = container.chat(id)
     /** New chat: the profile chosen on its chips and a model picked before the first message. */
     val draftProfile = MutableStateFlow<String?>(null)
-    val draftModel = MutableStateFlow<dev.dickey.hearth.model.ModelRef?>(null)
-    /** 1.15: an effort picked with /effort before the first message; the chat is created with it. */
-    val draftEffort = MutableStateFlow<String?>(null)
+    private val picks = DraftPicks()
+    val draftModel = picks.model
+    /** 1.15: an effort picked with /effort before the first message; the chat is created with it, then it is forgotten. */
+    val draftEffort = picks.effort
     /** 1.15: the sheet open over the chat (model, effort, context, a panel), or null. */
     val sheet = MutableStateFlow<ChatSheet?>(null)
     /** 1.15: the usage or status panel being shown. */
@@ -81,8 +82,12 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         }
         jobs += container.scope.launch { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
-        _composer.update { it.copy(commands = container.commands.commandsFor(container.profileOf(id)?.id)) }
-        jobs += container.scope.launch { container.profiles.state.map { it.current?.id to it.profiles.firstOrNull { p -> p.id == it.current?.id }?.engine }.distinctUntilChanged().collect { loadCommands() } }
+        _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
+        // Again when the chat's profile (or its engine) changes or becomes known: a chat the list didn't know yet, a profile switch.
+        jobs += container.scope.launch {
+            kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
+        }
+        if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it) } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
     }
 
@@ -92,7 +97,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     fun quiet(line: String) = _composer.update { it.copy(quiet = line, notice = null) }
 
     private suspend fun loadCommands() {
-        val list = runCatching { container.commands.load(container.profileOf(id)?.id, id.ifEmpty { null }) }.getOrNull() ?: return
+        val list = runCatching { container.commands.load(profile()?.id, chatId) }.getOrNull() ?: return
         _composer.update { it.copy(commands = list) }
     }
     fun addImage(r: Prepared) = _composer.update {
@@ -125,7 +130,10 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         val s = _composer.value
         val typed = s.text.trim()
         if (typed.isEmpty() && s.attachments.isEmpty()) return
-        val inv = if (s.attachments.isEmpty()) SlashCommands.forSend(typed, s.commands) else null
+        val slash = if (s.attachments.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
+        // A prefix several commands share: nothing happens, the text and the popup stay so the person can pick.
+        if (slash == SlashSend.Hold) return
+        val inv = (slash as? SlashSend.Run)?.invocation
         if (inv != null && inv.command.run != "prompt") { _composer.update { it.copy(text = "", notice = null, quiet = null) }; dispatch(inv); return }
         // A Claude Code skill or command goes out as a prompt, under its own name (a typed prefix or alias becomes the full name).
         val text = if (inv != null) (inv.command.slash + if (inv.args.isNotEmpty()) " " + inv.args else "") else typed
@@ -148,6 +156,7 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         container.scope.launch {
             try {
                 val r = container.chatIndex.create(text.takeIf { images.isEmpty() && it.isNotEmpty() }, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
+                picks.created()
                 if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
                 container.sessions.openChat(r.chat.id)
@@ -195,15 +204,17 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
     // ---- 1.15: model, effort and panels ----
 
-    /** The profile this chat is in, and the models its picker offers. */
+    /** The profile this chat is in (null when the chat list doesn't know the chat: requests then name only the chat), and the models its picker offers. */
     fun profile() = container.profileOf(id)
-    fun pickerModels(): List<dev.dickey.hearth.model.ModelInfo> = container.profiles.modelsFor(container.profiles.state.value, profile())
+    private val chatId: String? get() = id.ifEmpty { null }
+    fun pickerModels(): List<dev.dickey.hearth.model.ModelInfo> = container.profiles.modelsFor(container.profiles.state.value, profile(), chatId, engine())
+    suspend fun loadPickerModels() = container.profiles.loadModelsFor(profile()?.id, chatId)
     /** The model the chat runs (or, for the new chat, will run). */
     fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
     private fun engine(): String? = if (!draft && controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else profile()?.engine
 
     private suspend fun modelByName(arg: String) {
-        profile()?.let { p -> if (container.profiles.state.value.profileModels[p.id] == null) container.profiles.loadModelsFor(p.id) }
+        dev.dickey.hearth.data.ProfilesRepository.modelKey(profile()?.id, chatId)?.let { k -> if (container.profiles.state.value.profileModels[k] == null) loadPickerModels() }
         if (container.profiles.state.value.models.isEmpty()) container.profiles.loadServer()
         val m = ModelLogic.resolve(arg, pickerModels(), engine()) ?: return notice("No model called ${arg.trim().take(32)}")
         if (pickModel(m)) quiet("Model: " + (dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id))
@@ -232,8 +243,9 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         val title = name.replaceFirstChar { it.uppercase() }
         panel.value = PanelUi(name, title); sheet.value = ChatSheet.Panel(name)
         container.scope.launch {
-            val r = container.commands.panel(name, profile()?.id, id.ifEmpty { null })
-            panel.value = r.fold({ PanelUi(name, it.title, it) }, { PanelUi(name, title, error = it.message ?: "Couldn't load $name") })
+            val r = container.commands.panel(name, profile()?.id, chatId)
+            // Only into its own sheet: closed meanwhile, or another panel opened, and the answer is dropped.
+            if (PanelLogic.accepts(sheet.value, name)) panel.value = r.fold({ PanelUi(name, it.title, it) }, { PanelUi(name, title, error = it.message ?: "Couldn't load $name") })
         }
     }
 
@@ -376,21 +388,23 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var madeDefault by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
     val dm by vm.draftModel.collectAsState()
-    val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(chat.modelName, chat.model?.modelId)
-        ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(ps.models.firstOrNull { it.ref == m }?.name, m.modelId) }
+    // The listed name first (the server names Claude Code aliases such as opus[1m] or best), then the stats' name, then the id.
+    val listed = vm.pickerModels()
+    fun listedName(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed)?.name ?: ps.models.firstOrNull { it.ref == m }?.name
+    val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(chat.model) ?: chat.modelName, chat.model?.modelId)
+        ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) }
     val modelFam = (if (vm.draft) dm else chat.model ?: ps.current?.model).let { m -> dev.dickey.hearth.ui.components.ModelFamilies.of(m?.modelId, m?.let { r -> ps.models.firstOrNull { it.ref == r }?.name } ?: chat.modelName, m?.provider) }
     if (modelSheet) {
         // 1.15: only the models of this profile's engine (the server filters with ?profile=; an older one is filtered here).
-        val chatProfile = vm.profile()
-        LaunchedEffect(Unit) { if (ps.models.isEmpty()) container.profiles.loadServer(); chatProfile?.let { container.profiles.loadModelsFor(it.id) }; container.profiles.loadProviders() }
+        LaunchedEffect(Unit) { if (ps.models.isEmpty()) container.profiles.loadServer(); vm.loadPickerModels(); container.profiles.loadProviders() }
         dev.dickey.hearth.feature.profiles.ModelSheet(
-            models = container.profiles.modelsFor(ps, chatProfile), providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
+            models = listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
             onPick = { m -> container.scope.launch { if (vm.pickModel(m)) { pickedModel = m; madeDefault = false } } },
             onMakeDefault = { val m = pickedModel; val pid = ps.current?.id; if (m != null && pid != null) container.scope.launch { madeDefault = container.profiles.makeDefault(pid, m.ref) } },
             onDismiss = { vm.sheet.value = null; pickedModel = null; madeDefault = false; container.profiles.clearError() }, error = ps.error, refreshing = refreshingModels,
-            onRefresh = { container.scope.launch { refreshingModels = true; container.profiles.refreshModels(); chatProfile?.let { container.profiles.loadModelsFor(it.id) }; refreshingModels = false } },
+            onRefresh = { container.scope.launch { refreshingModels = true; container.profiles.refreshModels(); vm.loadPickerModels(); refreshingModels = false } },
         )
     }
     // 1.15: /effort, /context, /usage and /status.

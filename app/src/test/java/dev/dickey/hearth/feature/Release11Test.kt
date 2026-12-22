@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature
 
+import kotlinx.serialization.json.put
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.dickey.hearth.FakePiHost
 import dev.dickey.hearth.data.PlainSecretBox
@@ -83,6 +84,8 @@ class Release11Test {
 
     @Test fun `the first prompt sets thinking high before it is sent, once`() = runBlocking {
         host.session("s1", "Chat")
+        // 1.15: high is set only on a confirmed Hearth chat; the stats say which model (and so which engine) runs it.
+        host.statsExtra = kotlinx.serialization.json.buildJsonObject { put("model", kotlinx.serialization.json.buildJsonObject { put("provider", "llm-collective"); put("modelId", "qwen4-35b-a3b"); put("name", "Qwen4") }) }
         val sessions = SessionsRepository(client, settings, scope)
         val c = ChatController("s1", client, sessions, TranscriptCache(tmp.newFolder("tc")), scope)
         c.start(); eventually { c.state.value.attached }

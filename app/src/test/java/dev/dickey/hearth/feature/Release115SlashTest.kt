@@ -1,6 +1,7 @@
 package dev.dickey.hearth.feature
 
 import dev.dickey.hearth.feature.chat.SlashCommands
+import dev.dickey.hearth.feature.chat.SlashSend
 import dev.dickey.hearth.feature.chat.SlashTap
 import dev.dickey.hearth.model.ClaudeParse
 import dev.dickey.hearth.model.CommandEntry
@@ -21,13 +22,25 @@ class Release115SlashTest {
 
     private fun names(l: List<CommandEntry>) = l.map { it.name }
 
-    @Test fun `the catalogue parses and hides what the app can't run`() {
+    @Test fun `the catalogue parses in the server's order`() {
         assertEquals("claude-code", catalogue.engine)
-        assertTrue("teleport" in names(catalogue.commands))
-        assertEquals(listOf("new", "compact", "model", "effort", "context", "usage", "status", "review", "garden-plan", "tidy-notes"), names(usable))
+        assertEquals(listOf("model", "usage", "context", "effort", "status", "compact", "new", "review", "simplify", "garden-plan", "tidy-notes", "notes:sync"), names(usable))
         val skill = usable.first { it.name == "garden-plan" }
         assertEquals("skill", skill.source); assertEquals("prompt", skill.run); assertEquals("[month]", skill.argumentHint)
-        assertEquals(listOf("think"), usable.first { it.name == "effort" }.aliases)
+        assertEquals("a missing argumentHint is empty", "", usable.first { it.name == "usage" }.argumentHint)
+        assertNull("prompt rows have no target", usable.first { it.name == "review" }.target)
+    }
+
+    @Test fun `what the app can't run is hidden, and aliases match`() {
+        val c = ClaudeParse.catalogue(parseObject("""{"engine":"claude-code","commands":[
+            {"name":"effort","aliases":["think"],"description":"Set the thinking effort","argumentHint":"[level]","source":"hearth","run":"picker","target":"effort"},
+            {"name":"teleport","aliases":[],"description":"Not for this app","source":"hearth","run":"warp","target":"elsewhere"},
+            {"name":"rewind","aliases":[],"description":"Not for this app","source":"hearth","run":"panel","target":"rewind"}]}""")!!)
+        assertEquals(listOf("effort", "teleport", "rewind"), names(c.commands))
+        val u = SlashCommands.usable(c.commands)
+        assertEquals(listOf("effort"), names(u))
+        assertEquals("effort", SlashCommands.match("/THINK high", u)!!.command.name)
+        assertEquals(listOf("effort"), names(SlashCommands.suggest("/th", u)))
     }
 
     @Test fun `bad names are dropped and text is cleaned and capped`() {
@@ -38,6 +51,12 @@ class Release115SlashTest {
         assertEquals("line one line two", c.commands[0].description)
         assertEquals(40, c.commands[0].argumentHint.length)
         assertEquals(120, c.commands[1].description.length)
+    }
+
+    @Test fun `bidi controls are stripped from catalogue text`() {
+        val marks = listOf(0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, 0x200E, 0x200F).joinToString("") { it.toChar().toString() }
+        assertEquals("tidy the notes", ClaudeParse.clean("tidy ${marks}the notes", 120))
+        assertEquals("abc", ClaudeParse.clean("a\u202Eb\u2066c\u200F", 120))
     }
 
     @Test fun `an empty or unusable list falls back to new and compact`() {
@@ -52,7 +71,6 @@ class Release115SlashTest {
         val c = SlashCommands.match("  /compact keep the garden notes  ", usable)!!
         assertEquals("compact", c.command.name); assertEquals("keep the garden notes", c.args)
         assertEquals("", SlashCommands.match("/compact", usable)!!.args)
-        assertEquals("effort", SlashCommands.match("/THINK high", usable)!!.command.name)
         assertEquals("garden-plan", SlashCommands.match("/garden-plan march", usable)!!.command.name)
         assertEquals("anything after a prompt command goes along", "x y", SlashCommands.match("/review x y", usable)!!.args)
     }
@@ -66,19 +84,39 @@ class Release115SlashTest {
 
     @Test fun `the popup lists exact, then name prefixes, then aliases`() {
         assertEquals(names(usable), names(SlashCommands.suggest("/", usable)))
-        assertEquals(listOf("compact", "context"), names(SlashCommands.suggest("/co", usable)))
-        assertEquals(listOf("tidy-notes", "effort"), names(SlashCommands.suggest("/t", usable)))
+        assertEquals("server order among prefixes", listOf("context", "compact"), names(SlashCommands.suggest("/co", usable)))
+        assertEquals(listOf("new", "notes:sync"), names(SlashCommands.suggest("/n", usable)))
+        assertEquals(listOf("new"), names(SlashCommands.suggest("/new", usable)))
         assertTrue(SlashCommands.suggest("/model x", usable).isEmpty())
         assertTrue(SlashCommands.suggest("model", usable).isEmpty())
     }
 
-    @Test fun `Send runs an exact command or the top match of a bare prefix`() {
-        assertEquals("model", SlashCommands.forSend("/model sonnet", usable)!!.command.name)
-        assertEquals("compact", SlashCommands.forSend("/co", usable)!!.command.name)
-        assertEquals("usage", SlashCommands.forSend("/us", usable)!!.command.name)
-        assertNull("a slash alone is a message", SlashCommands.forSend("/", usable))
-        assertNull(SlashCommands.forSend("/zz", usable))
-        assertNull(SlashCommands.forSend("/co and more", usable))
+    private fun sent(text: String): String? = (SlashCommands.forSend(text, usable) as? SlashSend.Run)?.invocation?.let { it.command.name + "|" + it.args }
+
+    @Test fun `Send runs an exact command, or a prefix only one command starts with`() {
+        assertEquals("model|sonnet", sent("/model sonnet"))
+        assertEquals("compact|", sent("/compact"))
+        assertEquals("compact|keep the garden notes", sent("/compact keep the garden notes"))
+        assertEquals("usage|", sent("/us"))
+        assertEquals("model|", sent("/mo"))
+        assertEquals("garden-plan|", sent("/gar"))
+        assertEquals("an exact name runs even when longer names share it", "new|", sent("/new"))
+    }
+
+    @Test fun `Send does nothing on a prefix several commands share, so co never compacts`() {
+        assertEquals(SlashSend.Hold, SlashCommands.forSend("/co", usable))
+        assertEquals(SlashSend.Hold, SlashCommands.forSend("/c", usable))
+        assertEquals(SlashSend.Hold, SlashCommands.forSend("/n", usable))
+        assertEquals(SlashSend.Hold, SlashCommands.forSend("/s", usable))
+        assertEquals("one built-in starts with co", "compact|", (SlashCommands.forSend("/co", SlashCommands.BUILTIN) as SlashSend.Run).invocation.let { it.command.name + "|" + it.args })
+    }
+
+    @Test fun `Send treats anything else as a message`() {
+        assertEquals("a slash alone", SlashSend.Message, SlashCommands.forSend("/", usable))
+        assertEquals(SlashSend.Message, SlashCommands.forSend("/zz", usable))
+        assertEquals(SlashSend.Message, SlashCommands.forSend("/co and more", usable))
+        assertEquals(SlashSend.Message, SlashCommands.forSend("/new thing", usable))
+        assertEquals(SlashSend.Message, SlashCommands.forSend("hello /new", usable))
     }
 
     @Test fun `a tap runs a command without arguments and fills one that takes them`() {
@@ -99,8 +137,9 @@ class Release115SlashTest {
         assertNull(tag("review")); assertNull(tag("model"))
     }
 
-    @Test fun `the old built-in API keeps working`() {
-        assertEquals(dev.dickey.hearth.feature.chat.SlashCommand.New, SlashCommands.parse("/new"))
-        assertEquals(listOf(dev.dickey.hearth.feature.chat.SlashCommand.Compact), SlashCommands.suggest("/co"))
+    @Test fun `the built-ins alone still parse and suggest`() {
+        val b = SlashCommands.BUILTIN
+        assertEquals("new", SlashCommands.match("/new", b)!!.command.name)
+        assertEquals(listOf("compact"), names(SlashCommands.suggest("/co", b)))
     }
 }

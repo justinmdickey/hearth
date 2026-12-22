@@ -1,13 +1,73 @@
 {
   "title": "Usage",
-  "text": "Session 37% · resets Thu 9:00\nWeek 92% · resets Mon 6:00\nThis chat: $0.42 est. · 18K tokens",
+  "text": "Session (5 h): 37% · resets Thu 9:00\nWeekly (7 d): 82% · resets Mon 6:00\nStatus: Close to the limit\nExtra usage: Not available\nThis chat · Cost (est.): $0.42\nThis chat · Context: 18.1k of 1M (2%)\nThis chat · Tokens: 52.3k in · 3.1k out",
   "ui": {
     "type": "stack",
     "children": [
-      { "type": "meter", "label": "5-hour limit", "value": 37, "max": 100, "unit": "%" },
-      { "type": "meter", "label": "Weekly limit", "value": 92, "max": 100, "unit": "%", "level": "warning" },
-      { "type": "pairs", "items": [ { "label": "Session resets", "value": "Thu 9:00" }, { "label": "Week resets", "value": "Mon 6:00" }, { "label": "This chat (est.)", "value": "$0.42" }, { "label": "Tokens", "value": "18K" } ] },
-      { "type": "notice", "level": "warning", "text": "Close to the weekly limit" }
+      {
+        "type": "section",
+        "title": "Plan limits",
+        "children": [
+          {
+            "type": "notice",
+            "level": "warning",
+            "text": "Weekly limit nearly reached; resets Mon 6:00"
+          },
+          {
+            "type": "meter",
+            "label": "Session (5 h) · resets Thu 9:00",
+            "value": 37,
+            "min": 0,
+            "max": 100,
+            "unit": "%"
+          },
+          {
+            "type": "meter",
+            "label": "Weekly (7 d) · resets Mon 6:00",
+            "value": 82,
+            "min": 0,
+            "max": 100,
+            "unit": "%",
+            "level": "warning"
+          },
+          {
+            "type": "pairs",
+            "items": [
+              {
+                "label": "Status",
+                "value": "Close to the limit"
+              },
+              {
+                "label": "Extra usage",
+                "value": "Not available"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "This chat",
+        "children": [
+          {
+            "type": "pairs",
+            "items": [
+              {
+                "label": "Cost (est.)",
+                "value": "$0.42"
+              },
+              {
+                "label": "Context",
+                "value": "18.1k of 1M (2%)"
+              },
+              {
+                "label": "Tokens",
+                "value": "52.3k in · 3.1k out"
+              }
+            ]
+          }
+        ]
+      }
     ]
   }
 }

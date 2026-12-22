@@ -84,8 +84,8 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         if (engine == ProfileEngines.CLAUDE) { put("engine", engine); put("model", kotlinx.serialization.json.buildJsonObject { put("provider", ProfileEngines.CLAUDE); put("modelId", claudeModel) }) }
         else { put("engine", engine); put("model", kotlinx.serialization.json.JsonNull) }
     }).also { ok ->
-        // The engine's model list is a different one: forget the old answer (1.15).
-        if (ok) _state.update { it.copy(profileModels = it.profileModels - id) }
+        // The engine's model list is a different one: forget the old answer and ask again (1.15).
+        if (ok) { _state.update { it.copy(profileModels = it.profileModels - id) }; loadModelsFor(id) }
     }
 
     suspend fun create(name: String, template: String?): Profile? = try { api.create(name, template).also { refresh() } } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
@@ -97,14 +97,23 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { _state.update { it.copy(models = api.models()) } }
         runCatching { _state.update { it.copy(info = api.serverInfo()) } }
     }
-    /** 1.15: the models valid for [profile]'s engine (`/api/models?profile=`). Quiet on failure: the picker falls back to the full list. */
-    suspend fun loadModelsFor(profile: String) {
-        runCatching { api.models(profile = profile) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + (profile to m)) } }
+    /**
+     * 1.15: the models valid for [profile]'s engine (`/api/models?profile=`), or for [chat] alone when the chat's profile is not
+     * known here (the server then resolves it from the chat). Quiet on failure: the picker falls back to the full list.
+     */
+    suspend fun loadModelsFor(profile: String?, chat: String? = null) {
+        val key = modelKey(profile, chat) ?: return
+        runCatching { api.models(profile = profile, chat = chat?.takeIf { it.isNotEmpty() }) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + (key to m)) } }
     }
 
-    /** The picker's list for [profile]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */
-    fun modelsFor(state: ProfilesState, profile: Profile?): List<ModelInfo> =
-        dev.dickey.hearth.feature.chat.ModelLogic.forProfile(profile?.engine, profile?.let { state.profileModels[it.id] }, state.models)
+    /** The picker's list for [profile] (or [chat] when the profile is unknown) on [engine]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */
+    fun modelsFor(state: ProfilesState, profile: Profile?, chat: String? = null, engine: String? = profile?.engine): List<ModelInfo> =
+        dev.dickey.hearth.feature.chat.ModelLogic.forProfile(engine, modelKey(profile?.id, chat)?.let { state.profileModels[it] }, state.models)
+
+    companion object {
+        /** Where a model list is kept: the profile id, else `chat:<id>` for a chat whose profile is not known here. */
+        fun modelKey(profile: String?, chat: String?): String? = profile?.takeIf { it.isNotEmpty() } ?: chat?.takeIf { it.isNotEmpty() }?.let { "chat:$it" }
+    }
 
     /** Ask the server to fetch every provider's list now (the picker's pull to refresh). False when it could not. */
     suspend fun refreshModels(): Boolean = try { val m = api.refreshModels(); _state.update { it.copy(models = m) }; loadProviders(); true } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }

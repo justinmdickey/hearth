@@ -18,6 +18,7 @@ import dev.dickey.hearth.net.str
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -124,11 +125,58 @@ class Release115ControllerTest {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         c.refreshUsage()
         assertEquals("medium", c.state.value.thinkingLevel)
-        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC))
+        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC, beforeReset))
         // The limit eases: the line goes.
         host.statsExtra = buildJsonObject { put("model", claudeModel); put("rateLimit", parseObject("""{"status":"allowed","utilization":0.2}""")!!) }
         c.refreshUsage()
-        assertNull(RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC))
+        assertNull(RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC, beforeReset))
+        c.stop()
+    }
+
+    private val beforeReset = 1_795_600_000_000L   // a day before the Thu 9:00 reset above
+    private val hearthModel = buildJsonObject { put("provider", "llm-collective"); put("modelId", "qwen4-35b-a3b"); put("name", "Qwen4") }
+
+    @Test fun `an unknown chat asks the stats before the first prompt and forces high only for a Hearth model`() = runBlocking {
+        host.statsExtra = buildJsonObject { put("model", hearthModel) }
+        val c = controller(null); c.start(); eventually { c.state.value.attached }
+        assertTrue(c.send("one"))
+        val all = host.requestsOfType("pi.command").mapNotNull { it.obj("command")?.str("type") }
+        assertEquals(listOf("set_thinking_level", "prompt"), all.filter { it != "get_session_stats" })
+        assertTrue("the stats were read before deciding", all.indexOf("get_session_stats") in 0 until all.indexOf("set_thinking_level"))
+        c.stop()
+    }
+
+    @Test fun `an unknown chat whose stats name Claude Code is not forced`() = runBlocking {
+        host.statsExtra = buildJsonObject { put("model", claudeModel) }
+        val c = controller(null); c.start(); eventually { c.state.value.attached }
+        assertTrue(c.send("one"))
+        assertEquals(listOf("prompt"), commands().map { it.str("type") })
+        c.stop()
+    }
+
+    @Test fun `when the engine is still unknown after the stats nothing is forced`() = runBlocking {
+        val c = controller(null); c.start(); eventually { c.state.value.attached }
+        assertTrue(c.send("one")); assertTrue(c.send("two"))
+        assertEquals(listOf("prompt", "prompt"), commands().map { it.str("type") })
+        c.stop()
+    }
+
+    @Test fun `stats asked before an effort change don't undo it`() = runBlocking {
+        host.statsExtra = buildJsonObject { put("model", claudeModel); put("thinkingLevel", "low") }
+        val c = controller("claude-code"); c.start(); eventually { c.state.value.attached }
+        fun statsAsked() = host.requestsOfType("pi.command").count { it.obj("command")?.str("type") == "get_session_stats" }
+        eventually(what = "the first stats") { c.state.value.thinkingLevel == "low" }
+        host.statsDelayMs = 600
+        val before = statsAsked()
+        val stale = async { c.refreshUsage() }
+        eventually(what = "stats asked") { statsAsked() > before }
+        assertNull(c.setThinking("max"))
+        stale.await()
+        assertEquals("max", c.state.value.thinkingLevel)
+        // A fresh read after the change is believed again.
+        host.statsDelayMs = 0
+        c.refreshUsage()
+        assertEquals("low", c.state.value.thinkingLevel)
         c.stop()
     }
 }

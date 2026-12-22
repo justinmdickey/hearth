@@ -64,14 +64,14 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
     }
     open suspend fun engines(): List<EngineInfo> = ProfileParse.engines(call("GET", "api", "profiles", "engines").arr("engines"))
     /** [profile] (1.15) asks for the models valid for that profile's engine; an older server ignores it and answers every model. */
-    open suspend fun models(refresh: Boolean = false, profile: String? = null): List<ModelInfo> = call("GET", "api", "models", query = mapOf("refresh" to if (refresh) "1" else null, "profile" to profile)).arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
+    open suspend fun models(refresh: Boolean = false, profile: String? = null, chat: String? = null): List<ModelInfo> = call("GET", "api", "models", query = mapOf("refresh" to if (refresh) "1" else null, "profile" to profile, "chat" to chat)).arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
 
     /** 1.15: the slash commands for a profile (and chat). An older server answers 404. */
     open suspend fun commands(profile: String?, chat: String? = null): CommandCatalogue = ClaudeParse.catalogue(call("GET", "api", "commands", query = mapOf("profile" to profile, "chat" to chat)))
 
-    /** 1.15: a server-built sheet, [name] usage or status. */
-    open suspend fun panel(name: String, profile: String?, chat: String? = null): Panel =
-        ClaudeParse.panel(call("GET", "api", "panels", name, query = mapOf("profile" to profile, "chat" to chat)), name.replaceFirstChar { it.uppercase() })
+    /** 1.15: a server-built sheet, [name] usage or status. [tz] is the phone's time zone id, so reset times read in local time. */
+    open suspend fun panel(name: String, profile: String?, chat: String? = null, tz: String? = null): Panel =
+        ClaudeParse.panel(call("GET", "api", "panels", name, query = mapOf("profile" to profile, "chat" to chat, "tz" to tz)), name.replaceFirstChar { it.uppercase() })
 
     private fun modelOf(o: JsonObject): ModelInfo? {
         val id = o.str("id") ?: return null

@@ -11,8 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -67,47 +69,69 @@ class Screens115Test {
         rule.onRoot().captureRoboImage("../docs/screenshots/1.15.0/$name-light.png", RoborazziOptions())
     }
 
-    /** The Claude Code catalogue in an order that puts a skill in the first five rows. */
-    private val commands by lazy {
-        val all = SlashCommands.usable(Release115SlashTest.catalogue.commands).associateBy { it.name }
-        listOf("model", "effort", "garden-plan", "usage", "compact", "review", "tidy-notes", "status", "context", "new").map { all.getValue(it) }
-    }
+    /** The Claude Code catalogue in the server's order (docs/fixtures/commands-claude.json). */
+    private val commands by lazy { SlashCommands.usable(Release115SlashTest.catalogue.commands) }
 
     @Test fun slashPopup() {
         var ran: CommandEntry? = null
-        var typed: String? = null
         shot("slash-popup") {
             Column(Modifier.padding(top = 40.dp), verticalArrangement = Arrangement.Bottom) {
-                Composer(ComposerState(text = "/", commands = commands), null, false, ChatActions(onRunCommand = { ran = it }, onText = { typed = it }), null, false, false)
+                Composer(ComposerState(text = "/", commands = commands), null, false, ChatActions(onRunCommand = { ran = it }), null, false, false)
+            }
+        }
+        rule.onNodeWithText("/model").assertIsDisplayed()
+        rule.onNodeWithText("Plan limits and this chat's cost").assertIsDisplayed()
+        // A picker runs (opens its sheet) at once.
+        rule.onNodeWithText("/model").performClick()
+        assertEquals("model", ran?.name)
+    }
+
+    @Test fun slashPopupPrefix() {
+        // "/co" fits two commands: Send does nothing and the popup stays, so both show.
+        shot("slash-popup-prefix", 420) {
+            Column(Modifier.padding(top = 40.dp), verticalArrangement = Arrangement.Bottom) {
+                Composer(ComposerState(text = "/co", commands = commands), null, false, ChatActions(), null, false, false)
+            }
+        }
+        rule.onNodeWithText("/context").assertIsDisplayed()
+        rule.onNodeWithText("/compact").assertIsDisplayed()
+    }
+
+    @Test fun slashPopupSkill() {
+        var typed: String? = null
+        shot("slash-popup-skill", 420) {
+            Column(Modifier.padding(top = 40.dp), verticalArrangement = Arrangement.Bottom) {
+                Composer(ComposerState(text = "/g", commands = commands), null, false, ChatActions(onText = { typed = it }), null, false, false)
             }
         }
         rule.onNodeWithText("/garden-plan").assertIsDisplayed()
         rule.onNodeWithText("Skill").assertIsDisplayed()
         rule.onNodeWithText("Plan the week's garden jobs").assertIsDisplayed()
-        // A picker runs (opens its sheet) at once; a command with arguments fills the field.
-        rule.onNodeWithText("/model").performClick()
-        assertEquals("model", ran?.name)
+        // A command with arguments fills the field.
         rule.onNodeWithText("/garden-plan").performClick()
         assertEquals("/garden-plan ", typed)
     }
 
     @Test fun claudeModelSheet() {
+        // As docs/fixtures/models-claude.json (the server's names and descriptions).
         val models = listOf(
-            ModelInfo("opus", "Opus", "claude-code", 200_000, available = true, resolvedModel = "claude-opus-5-5", description = "Most capable"),
-            ModelInfo("sonnet", "Sonnet", "claude-code", 200_000, resolvedModel = "claude-sonnet-5-1", description = "Fast and capable"),
-            ModelInfo("haiku", "Haiku", "claude-code", 200_000, description = "Quickest"),
-            ModelInfo("fable[1m]", "Fable 1M", "claude-code", 1_000_000, available = false, reason = "Not on this plan", description = "Long context"),
+            ModelInfo("opus", "Claude Opus", "claude-code", 1_000_000, available = true, resolvedModel = "claude-opus-5-5", description = "Most capable"),
+            ModelInfo("sonnet", "Claude Sonnet", "claude-code", 1_000_000, available = true, resolvedModel = "claude-sonnet-5-5", description = "Fast and capable"),
+            ModelInfo("haiku", "Claude Haiku", "claude-code", 200_000, description = "Fastest"),
+            ModelInfo("fable", "Claude Fable", "claude-code", 1_000_000, available = false, reason = "This model is not available on your plan", description = "Claude Fable"),
+            ModelInfo("opusplan", "Claude Opus Plan", "claude-code", 1_000_000, description = "Opus plans, Sonnet does the work"),
         )
         var picked: ModelInfo? = null
         shot("claude-models", 700) {
             ModelPickerContent(models, mapOf("claude-code" to "Claude Code"), models[0].ref, emptyList(), "Work", null, false, { picked = it }, {})
         }
-        rule.onNodeWithText("Not on this plan").assertIsDisplayed()
+        rule.onNodeWithText("This model is not available on your plan").assertIsDisplayed()
         rule.onNodeWithText("claude-opus-5-5").assertIsDisplayed()
-        rule.onNodeWithText("Most capable · 200K").assertIsDisplayed()
+        rule.onNodeWithText("Most capable · 1M").assertIsDisplayed()
+        rule.onNodeWithText("Opus Plan").assertIsDisplayed()
         // Muted, still tappable.
-        rule.onNodeWithText("Not on this plan").performClick()
-        assertEquals("fable[1m]", picked?.id)
+        rule.onNodeWithText("This model is not available on your plan").performClick()
+        assertEquals("fable", picked?.id)
     }
 
     @Test fun effortSheet() {
@@ -120,14 +144,28 @@ class Screens115Test {
 
     @Test fun usagePanel() {
         val panel = ClaudeParse.panel(parseObject(Release115SlashTest.fixture("panel-usage.json"))!!, "Usage")
-        shot("usage-panel", 720) { PanelContent(PanelUi("usage", panel.title, panel)) }
+        shot("usage-panel", 900) { PanelContent(PanelUi("usage", panel.title, panel)) }
         rule.onNodeWithText("Usage").assertIsDisplayed()
-        rule.onNodeWithText("Weekly limit").assertIsDisplayed()
-        rule.onNodeWithText("Close to the weekly limit").assertIsDisplayed()
+        rule.onNodeWithText("Plan limits").assertIsDisplayed()
+        rule.onNodeWithText("Weekly limit nearly reached; resets Mon 6:00").assertIsDisplayed()
+        rule.onNodeWithText("Weekly (7 d) · resets Mon 6:00").assertIsDisplayed()
+        rule.onNodeWithText("Close to the limit").assertIsDisplayed()
+        rule.onNodeWithText("This chat").assertIsDisplayed()
+        rule.onNodeWithText("$0.42").assertIsDisplayed()
+    }
+
+    @Test fun statusPanel() {
+        val panel = ClaudeParse.panel(parseObject(Release115SlashTest.fixture("panel-status.json"))!!, "Status")
+        shot("status-panel", 620) { PanelContent(PanelUi("status", panel.title, panel)) }
+        // Drawn from its ui block, not the text.
+        rule.onNodeWithText("Claude Opus (claude-opus-5-5)").assertIsDisplayed()
+        rule.onNodeWithText("MCP servers").assertIsDisplayed()
+        rule.onNodeWithText("calendar").assertIsDisplayed()
+        rule.onAllNodesWithText(panel.text).assertCountEquals(0)
     }
 
     @Test fun statusPanelTextOnly() {
-        shot("status-panel", 300) { PanelContent(PanelUi("status", "Status", dev.dickey.hearth.model.Panel("Status", "Claude Code 2.1 · Opus · effort high\nWorking folder: garden"))) }
+        shot("status-panel-text", 300) { PanelContent(PanelUi("status", "Status", dev.dickey.hearth.model.Panel("Status", "Claude Code 2.1 · Opus · effort high\nWorking folder: garden"))) }
         rule.onNodeWithText("Claude Code 2.1 · Opus · effort high\nWorking folder: garden").assertIsDisplayed()
     }
 

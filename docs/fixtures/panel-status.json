@@ -1,0 +1,57 @@
+{
+  "title": "Status",
+  "text": "Engine: Claude Code\nVersion: 3.4.0\nModel: Claude Opus (claude-opus-5-5)\nEffort: high\nSkills: 3\nFolder: garden\nMCP servers: notes (connected), calendar (failed)",
+  "ui": {
+    "type": "stack",
+    "children": [
+      {
+        "type": "pairs",
+        "items": [
+          {
+            "label": "Engine",
+            "value": "Claude Code"
+          },
+          {
+            "label": "Version",
+            "value": "3.4.0"
+          },
+          {
+            "label": "Model",
+            "value": "Claude Opus (claude-opus-5-5)"
+          },
+          {
+            "label": "Effort",
+            "value": "high"
+          },
+          {
+            "label": "Skills",
+            "value": "3"
+          },
+          {
+            "label": "Folder",
+            "value": "garden"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "MCP servers",
+        "children": [
+          {
+            "type": "pairs",
+            "items": [
+              {
+                "label": "notes",
+                "value": "connected"
+              },
+              {
+                "label": "calendar",
+                "value": "failed"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -56,6 +56,12 @@ object EffortLogic {
         else -> ThinkingLevels.of(model)
     }
 
+    /**
+     * A Claude Code profile's Thinking choices. "Server default" (no level) already means auto, so auto itself is not offered:
+     * an older server would refuse `thinking: "auto"` on a profile.
+     */
+    fun profileLevels(model: ModelInfo?): List<String> = levels(model, ProfileEngines.CLAUDE).filter { it != "auto" }
+
     /** `/effort <arg>`: one of [levels], any case; null when it is none of them. */
     fun resolve(arg: String, levels: List<String>): String? = arg.trim().let { a -> levels.firstOrNull { it.equals(a, ignoreCase = true) } }
 
@@ -69,8 +75,12 @@ object EffortLogic {
 
 /** 1.15: the plan-limit line above the composer. Pure. */
 object RateLimitLogic {
-    /** Shown only while Claude warns or refuses; nothing at all otherwise. "Weekly limit 92% · resets Thu 9:00". */
-    fun line(r: RateLimitInfo?, zone: ZoneId = ZoneId.systemDefault()): String? {
+    /**
+     * Shown only while Claude warns or refuses; nothing at all otherwise. "Weekly limit 92% · resets Thu 9:00". A warning whose
+     * reset time has passed at [nowMs] is old news and hidden; without a reset time, one seen ([RateLimitInfo.at]) longer ago than
+     * its window is too. A missing `at` (an older server) is fine.
+     */
+    fun line(r: RateLimitInfo?, zone: ZoneId = ZoneId.systemDefault(), nowMs: Long = System.currentTimeMillis()): String? {
         if (r == null || (r.status != "allowed_warning" && r.status != "rejected")) return null
         val (label, window) = when (r.rateLimitType) {
             "five_hour" -> "5-hour limit" to r.fiveHour
@@ -85,13 +95,22 @@ object RateLimitLogic {
         }
         val pct = (r.utilization ?: window?.utilization)?.let(::percent)
         val resets = r.resetsAt ?: window?.resetsAt
+        if (resets != null && resets * 1000 <= nowMs) return null
+        if (resets == null && r.at != null && nowMs - r.at > windowMs(r.rateLimitType)) return null
         val head = when { r.status == "rejected" -> "$label reached"; pct != null -> "$label $pct%"; else -> "$label almost reached" }
         return head + (resets?.let { " · resets " + resetTime(it, zone) } ?: "")
     }
+
+    private fun windowMs(type: String?): Long = if (type?.startsWith("seven_day") == true) 7 * 24 * 3_600_000L else 5 * 3_600_000L
 
     /** 0..1 as a whole percent (a server that already sends 0..100 is read as is). */
     fun percent(u: Double): Int = (if (u <= 1.0) u * 100 else u).roundToInt().coerceIn(0, 100)
 
     private val FMT = DateTimeFormatter.ofPattern("EEE H:mm", Locale.US)
     fun resetTime(epochSeconds: Long, zone: ZoneId): String = FMT.format(Instant.ofEpochSecond(epochSeconds).atZone(zone))
+}
+
+object PanelLogic {
+    /** A panel answer is shown only while its own sheet is still open: a late answer must not replace another panel or reopen a closed one. */
+    fun accepts(open: ChatSheet?, name: String): Boolean = open == ChatSheet.Panel(name)
 }

@@ -76,16 +76,25 @@ object ModelFormat {
         // "Vendor: Model" (OpenRouter display names) and "vendor/model" (ids).
         if (": " in n) n = n.substringAfter(": ").trim()
         n = n.substringAfterLast('/').trim()
+        // Claude Code's long-context suffix: opus[1m], claude-opus-5-5[1m] read "Opus 1M", "Opus 5.5 1M".
+        val oneM = n.endsWith("[1m]", ignoreCase = true)
+        if (oneM) n = n.dropLast(4).trim()
+        val tail = if (oneM) " 1M" else ""
+        CLAUDE_ALIASES[n.lowercase()]?.let { return it + tail }
         val lower = n.lowercase()
         if (lower.startsWith("claude")) {
             val rest = n.drop(6).trimStart('-', ' ', '_')
+            // "Claude (best available)": what is in the brackets, as a phrase.
+            if (rest.startsWith("(") && rest.endsWith(")")) return rest.trim('(', ')').trim().replaceFirstChar { it.uppercase() }.ifBlank { null }?.plus(tail)
             // Ids come as claude-opus-5.5 / claude-3.5-sonnet / claude-opus-4-1; names as "Claude Opus 5.5".
             n = rest.split('-', ' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.replace(Regex("(\\d) (\\d)"), "$1.$2")
         } else if (n.all { it.isLowerCase() || it.isDigit() || it == '-' || it == '.' || it == '_' } && n.isNotEmpty() && n.length <= 8 && !n.any { it.isDigit() }) {
             n = n.replaceFirstChar { it.uppercase() }    // opus, sonnet, haiku, fable, auto
         }
-        return n.ifBlank { null }
+        return n.ifBlank { null }?.plus(tail)
     }
+    /** Claude Code aliases that are not a plain family name. */
+    private val CLAUDE_ALIASES = mapOf("best" to "Best available", "opusplan" to "Opus Plan")
     /** The name for the chat bar: no vendor prefix, 18 letters at most. */
     fun short(name: String?, id: String?): String? {
         val n = shortModelName(id, name) ?: return null

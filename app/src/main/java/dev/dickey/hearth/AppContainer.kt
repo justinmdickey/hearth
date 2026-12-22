@@ -171,12 +171,8 @@ class AppContainer(val app: Application) {
         engine = { profileOf(id)?.engine },
     )
 
-    /** The profile a chat is in: its own when the list knows it, else the active one (1.14: chats are opened inside the active profile). */
-    fun profileOf(chatId: String): dev.dickey.hearth.model.Profile? {
-        val st = profiles.state.value
-        val own = chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId
-        return st.profiles.firstOrNull { it.id == own } ?: st.current
-    }
+    /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */
+    fun profileOf(chatId: String): dev.dickey.hearth.model.Profile? = profiles.state.value.let { st -> dev.dickey.hearth.data.ChatProfiles.of(chatId, chatIndex.chats.value, st.profiles, st.current) }
 
     fun start() {
         // The socket is up while the app is visible or a run is live; otherwise it is closed to save battery.

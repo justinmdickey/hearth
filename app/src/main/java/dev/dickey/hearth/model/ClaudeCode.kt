@@ -45,14 +45,19 @@ data class RateLimitInfo(
     val sevenDay: RateWindow? = null,
     val overageStatus: String? = null,
     val isUsingOverage: Boolean = false,
+    /** When the server saw it (epoch ms); null from a server that does not say. */
+    val at: Long? = null,
 )
 
 /** Lenient readers for the 1.15 shapes: anything missing takes its default; anything unreadable is dropped, never thrown. */
 object ClaudeParse {
     private val NAME = Regex("^[a-z0-9][a-z0-9:_-]{0,63}$")
 
-    /** Control characters out, whitespace runs to one space, cut to [max] characters. Catalogue text can come from files a model wrote. */
-    fun clean(s: String?, max: Int): String = s.orEmpty().filter { !it.isISOControl() || it == ' ' || it == '\n' || it == '\t' }
+    /** Bidirectional overrides and marks: they can make text read differently from what it is. */
+    private fun bidi(c: Char) = c.code in 0x202A..0x202E || c.code in 0x2066..0x2069 || c.code == 0x200E || c.code == 0x200F
+
+    /** Control and bidi characters out, whitespace runs to one space, cut to [max] characters. Catalogue text can come from files a model wrote. */
+    fun clean(s: String?, max: Int): String = s.orEmpty().filter { (!it.isISOControl() || it == ' ' || it == '\n' || it == '\t') && !bidi(it) }
         .replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 1).trimEnd() + "…" else it }
 
     fun command(o: JsonObject): CommandEntry? {
@@ -81,6 +86,7 @@ object ClaudeParse {
         return RateLimitInfo(
             status, o.str("rateLimitType"), o.dbl("utilization"), o.long("resetsAt") ?: o.dbl("resetsAt")?.toLong(),
             window(o.obj("fiveHour")), window(o.obj("sevenDay")), o.str("overageStatus"), o.bool("isUsingOverage") == true,
+            o.long("at") ?: o.dbl("at")?.toLong(),
         )
     }
 }

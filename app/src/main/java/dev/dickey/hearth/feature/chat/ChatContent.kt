@@ -251,7 +251,10 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var runStart by remember { mutableLongStateOf(now) }
         LaunchedEffect(running) { if (running) runStart = now }
         val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null, composer.quiet)
-        val limit = remember(chat.rateLimit) { RateLimitLogic.line(chat.rateLimit) }
+        // The limit line goes by itself once its reset time passes (checked each minute while it shows).
+        var limitTick by remember { mutableLongStateOf(0L) }
+        val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
+        LaunchedEffect(limit, limitTick) { if (limit != null) { delay(60_000); limitTick++ } }
         Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size, rateLimit = limit)
     }
 }

@@ -2,16 +2,15 @@ package dev.dickey.hearth.feature.chat
 
 import dev.dickey.hearth.model.CommandEntry
 
-/** The two commands every server understands (and what an older server without `/api/commands` gets). */
-enum class SlashCommand(val names: List<String>, val hint: String) {
-    New(listOf("/new"), "Start a new chat"),
-    Compact(listOf("/compact"), "Shrink this chat");
-
-    val primary get() = names.first()
-}
-
 /** A command as typed: which one, and the rest of the line after its name (trimmed, may be empty). */
 data class SlashInvocation(val command: CommandEntry, val args: String = "")
+
+/** What Send does with a line that starts with "/": run a command, wait (a prefix of several: the popup stays), or send it as a message. */
+sealed interface SlashSend {
+    data class Run(val invocation: SlashInvocation) : SlashSend
+    data object Hold : SlashSend
+    data object Message : SlashSend
+}
 
 /** What a tap on a popup row does: run the command now, or put `/name ` in the field for its arguments. */
 sealed interface SlashTap {
@@ -20,7 +19,7 @@ sealed interface SlashTap {
 }
 
 object SlashCommands {
-    /** Built-in fallback: /new and /compact, run by the app as before 1.15. */
+    /** Built-in fallback: /new and /compact, the two every server understands, run by the app as before 1.15. */
     val BUILTIN = listOf(
         CommandEntry("new", "Start a new chat", run = "client", target = "new"),
         CommandEntry("compact", "Shrink this chat", "[instructions]", run = "client", target = "compact"),
@@ -60,14 +59,16 @@ object SlashCommands {
     fun takesArgs(c: CommandEntry): Boolean = c.argumentHint.isNotBlank() || c.run == "picker" || c.run == "prompt"
 
     /**
-     * What Send does with the field. An exact command (with its arguments) runs; a bare prefix such as "/mo" runs the top match,
-     * the row the popup shows highlighted. Anything else (no match, text before the slash) is a message.
+     * What Send does with the field. An exact command (with its arguments) runs. A bare prefix such as "/mo" runs only when exactly
+     * one command (by name or alias) starts with it; a prefix of several does nothing, so "/co" never compacts by surprise.
+     * Anything else (no match, text before the slash, a lone slash) is a message.
      */
-    fun forSend(text: String, commands: List<CommandEntry>): SlashInvocation? {
-        match(text, commands)?.let { return it }
+    fun forSend(text: String, commands: List<CommandEntry>): SlashSend {
+        match(text, commands)?.let { return SlashSend.Run(it) }
         val t = text.trim()
-        if (!t.startsWith("/") || t.length < 2 || t.any { it.isWhitespace() }) return null
-        return suggest(t, commands).firstOrNull()?.let { SlashInvocation(it) }
+        if (!t.startsWith("/") || t.length < 2 || t.any { it.isWhitespace() }) return SlashSend.Message
+        val all = suggest(t, commands)
+        return when (all.size) { 0 -> SlashSend.Message; 1 -> SlashSend.Run(SlashInvocation(all.first())); else -> SlashSend.Hold }
     }
 
     /**
@@ -85,19 +86,4 @@ object SlashCommands {
 
     /** A row tap: a command with arguments to type fills `/name ` (pickers open their sheet instead); the rest run at once. */
     fun tap(c: CommandEntry): SlashTap = if (c.run != "picker" && takesArgs(c) && c.argumentHint.isNotBlank()) SlashTap.Fill(c.slash + " ") else SlashTap.Run(c)
-
-    // ---- the pre-1.15 API, kept for the built-in pair ----
-
-    /** Exactly a built-in command (and nothing else) is a command; anything else is sent to the assistant as typed. */
-    fun parse(text: String): SlashCommand? {
-        val t = text.trim().lowercase()
-        return SlashCommand.entries.firstOrNull { t in it.names }
-    }
-
-    /** The built-in popup: shown while the input starts with "/" and has no space yet. */
-    fun suggest(text: String): List<SlashCommand> {
-        if (!text.startsWith("/") || text.any { it.isWhitespace() }) return emptyList()
-        val t = text.lowercase()
-        return SlashCommand.entries.filter { c -> c.names.any { it.startsWith(t) } }
-    }
 }

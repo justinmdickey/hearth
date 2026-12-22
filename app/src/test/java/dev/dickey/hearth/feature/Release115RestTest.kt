@@ -3,9 +3,11 @@ package dev.dickey.hearth.feature
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.dickey.hearth.data.CommandsRepository
 import dev.dickey.hearth.data.PlainSecretBox
+import dev.dickey.hearth.data.ProfileEngines
 import dev.dickey.hearth.data.ProfilesRepository
 import dev.dickey.hearth.data.ServerChatIndex
 import dev.dickey.hearth.data.SettingsStore
+import dev.dickey.hearth.feature.chat.SlashCommands
 import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.model.Profile
 import dev.dickey.hearth.model.ServerConfig
@@ -44,8 +46,12 @@ class Release115RestTest {
     private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build()
     private fun names(l: List<dev.dickey.hearth.model.CommandEntry>) = l.map { it.name }
 
+    /** The real catalogue plus one entry this app can't run (a newer server may add some). */
+    private fun catalogueWithUnknown() = Release115SlashTest.fixture("commands-claude.json")
+        .replaceFirst("\"commands\": [", "\"commands\": [{\"name\":\"teleport\",\"aliases\":[],\"description\":\"Not for this app\",\"source\":\"hearth\",\"run\":\"warp\",\"target\":\"elsewhere\"},")
+
     @Test fun `the catalogue is asked for the profile and chat, and what the app can't run is hidden`() = runBlocking {
-        server.enqueue(json(Release115SlashTest.fixture("commands-claude.json")))
+        server.enqueue(json(catalogueWithUnknown()))
         val repo = CommandsRepository(api)
         val list = repo.load("work", "c1")
         val r = server.takeRequest()
@@ -54,6 +60,46 @@ class Release115RestTest {
         assertEquals("Bearer tok", r.headers["Authorization"])
         assertTrue("review" in names(list)); assertFalse("teleport" in names(list))
         assertEquals(list, repo.commandsFor("work"))
+    }
+
+    @Test fun `a chat whose profile isn't known asks with the chat alone`() = runBlocking {
+        server.enqueue(json(Release115SlashTest.fixture("commands-claude.json")))
+        val repo = CommandsRepository(api)
+        val list = repo.load(null, "c7")
+        val r = server.takeRequest()
+        assertNull("no guessed profile", r.url.queryParameter("profile")); assertEquals("c7", r.url.queryParameter("chat"))
+        assertEquals(list, repo.commandsFor(null, "c7"))
+        assertEquals("kept apart from the server default", SlashCommands.BUILTIN, repo.commandsFor(null))
+        server.enqueue(json(Release115SlashTest.fixture("panel-status.json")))
+        repo.panel("status", null, "c7")
+        val p = server.takeRequest()
+        assertNull(p.url.queryParameter("profile")); assertEquals("c7", p.url.queryParameter("chat"))
+        server.enqueue(json(Release115SlashTest.fixture("models-claude.json")))
+        val profiles = ProfilesRepository(api, settings, scope)
+        profiles.loadModelsFor(null, "c7")
+        val m = server.takeRequest()
+        assertNull(m.url.queryParameter("profile")); assertEquals("c7", m.url.queryParameter("chat"))
+        assertEquals("opus", profiles.modelsFor(profiles.state.value, null, "c7", ProfileEngines.CLAUDE).first().id)
+    }
+
+    @Test fun `panels are asked with the phone's time zone`() = runBlocking {
+        server.enqueue(json(Release115SlashTest.fixture("panel-usage.json")))
+        CommandsRepository(api) { "Europe/Lisbon" }.panel("usage", "work", "c1").getOrThrow()
+        assertEquals("Europe/Lisbon", server.takeRequest().url.queryParameter("tz"))
+        server.enqueue(json(Release115SlashTest.fixture("panel-usage.json")))
+        CommandsRepository(api).panel("usage", "work", "c1").getOrThrow()
+        assertEquals("by default the system zone", java.util.TimeZone.getDefault().id, server.takeRequest().url.queryParameter("tz"))
+    }
+
+    @Test fun `switching a profile's engine reads its model list again`() = runBlocking {
+        server.enqueue(json("""{"profile":{"id":"work","name":"Work","engine":"claude-code","model":{"provider":"claude-code","modelId":"opus"}}}"""))
+        server.enqueue(json(Release115SlashTest.fixture("models-claude.json")))
+        val repo = ProfilesRepository(api, settings, scope)
+        assertTrue(repo.setEngine("work", ProfileEngines.CLAUDE))
+        assertEquals("PATCH", server.takeRequest().method)
+        val r = server.takeRequest()
+        assertEquals("/api/models", r.url.encodedPath); assertEquals("work", r.url.queryParameter("profile"))
+        assertEquals(listOf("opus", "sonnet", "haiku", "fable", "opusplan"), repo.state.value.profileModels["work"]?.map { it.id })
     }
 
     @Test fun `an older server without commands gives new and compact`() = runBlocking {
@@ -79,10 +125,14 @@ class Release115RestTest {
         val opus = m.first { it.id == "opus" }
         assertEquals(true, opus.available); assertEquals("claude-opus-5-5", opus.resolvedModel); assertEquals("Most capable", opus.description)
         assertEquals(listOf("auto", "low", "medium", "high", "xhigh", "max"), opus.thinkingLevels)
-        assertNull("null = not tried yet", m.first { it.id == "sonnet" }.available)
-        val fable = m.first { it.id == "fable[1m]" }
-        assertEquals(false, fable.available); assertEquals("Not on this plan", fable.reason); assertEquals(1_000_000L, fable.contextWindow)
-        assertNull("no field = unknown", m.first { it.id == "haiku" }.available)
+        assertEquals(listOf("opus", "sonnet", "haiku", "fable", "opusplan"), m.map { it.id })
+        assertNull("null = not tried yet", m.first { it.id == "haiku" }.available)
+        assertEquals(200_000L, m.first { it.id == "haiku" }.contextWindow)
+        val fable = m.first { it.id == "fable" }
+        assertEquals(false, fable.available); assertEquals("This model is not available on your plan", fable.reason); assertEquals(1_000_000L, fable.contextWindow)
+        assertEquals("Opus plans, Sonnet does the work", m.first { it.id == "opusplan" }.description)
+        server.enqueue(json("""{"models":[{"id":"opus","name":"Claude Opus","provider":"claude-code"}]}"""))
+        assertNull("no field = unknown", api.models(profile = "work").single().available)
     }
 
     @Test fun `without a profile the models call is unchanged`() = runBlocking {
@@ -106,18 +156,27 @@ class Release115RestTest {
         val p = CommandsRepository(api).panel("usage", "work", "c1").getOrThrow()
         val r = server.takeRequest()
         assertEquals("/api/panels/usage", r.url.encodedPath); assertEquals("work", r.url.queryParameter("profile")); assertEquals("c1", r.url.queryParameter("chat"))
-        assertEquals("Usage", p.title); assertTrue(p.text.startsWith("Session 37%"))
+        assertEquals("Usage", p.title); assertTrue(p.text.startsWith("Session (5 h): 37% · resets Thu 9:00"))
+        assertNotNull(Ui18.parse("", p.ui.toString()))
+    }
+
+    @Test fun `the status panel's ui parses too`() = runBlocking {
+        server.enqueue(json(Release115SlashTest.fixture("panel-status.json")))
+        val p = CommandsRepository(api).panel("status", "work", "c1").getOrThrow()
+        assertEquals("Status", p.title); assertTrue(p.text.startsWith("Engine: Claude Code"))
         assertNotNull(Ui18.parse("", p.ui.toString()))
     }
 
     @Test fun `a panel without ui still has its text, and a missing panel says so`() = runBlocking {
         server.enqueue(json("""{"text":"Claude Code 2.1 · Opus · effort high"}"""))
-        server.enqueue(json("""{"error":"not_found","message":"no such panel"}""", 404))
+        server.enqueue(MockResponse.Builder().code(404).body("404 Not Found").build())
+        server.enqueue(json("""{"error":"not_found","message":"unknown chat"}""", 404))
         val repo = CommandsRepository(api)
         val p = repo.panel("status", "work", null).getOrThrow()
         assertEquals("Status", p.title); assertNull(p.ui); assertEquals("Claude Code 2.1 · Opus · effort high", p.text)
         assertNull(server.takeRequest().url.queryParameter("chat"))
-        assertEquals("This server has no status panel", repo.panel("status", "work", null).exceptionOrNull()?.message)
+        assertEquals("an older server without the route", "This server has no status panel", repo.panel("status", "work", null).exceptionOrNull()?.message)
+        assertEquals("the server doesn't know the chat", "Status isn't available for this chat", repo.panel("status", "work", "c404").exceptionOrNull()?.message)
     }
 
     @Test fun `a new chat is created with the effort picked before the first message`() = runBlocking {
