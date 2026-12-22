@@ -31,7 +31,7 @@ object Ui18 {
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "sparkline", "quote")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -84,6 +84,8 @@ object Ui18 {
                         })
                     }
                     "text" -> { req("text"); UiNode(t, o) }
+                    "sparkline" -> { if (sparklineOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
+                    "quote" -> { if ((o["text"] as? JsonPrimitive)?.content.isNullOrBlank()) bad(); UiNode(t, o) }
                     "stat" -> { req("label", "value"); UiNode(t, o) }
                     "meter" -> { if (o["value"] == null || UiNode(t, o).n("value") == null) bad(); UiNode(t, o) }
                     "notice" -> { req("level", "text"); if ((o["level"] as JsonPrimitive).content !in levels) bad(); UiNode(t, o) }
@@ -149,6 +151,13 @@ object Ui18 {
             listOfNotNull(o["when"]?.let { (it as? JsonPrimitive)?.content }, o["title"]?.let { (it as? JsonPrimitive)?.content }, o["detail"]?.let { (it as? JsonPrimitive)?.content }).joinToString(" | ")
         }.joinToString("\n")
         return Blocks18.timeline(n.s("title").orEmpty(), text)
+    }
+
+    /** Sparkline values: a JSON array of 2..40 numbers, or null when the shape is wrong. */
+    fun sparklineOf(n: UiNode): List<Double>? {
+        val a = n.arr("values") ?: return null
+        if (a.size !in 2..40) return null
+        return a.map { (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.doubleOrNull ?: return null }
     }
 
     /** The work board node: rows carry title, detail, status; `send` is only honoured on ready rows, `version` only on deployed. */

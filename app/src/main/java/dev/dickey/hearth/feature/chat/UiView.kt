@@ -136,6 +136,29 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             }
         }
         "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i, false) } } }
+        "sparkline" -> {
+            val values = Ui18.sparklineOf(n)
+            if (values != null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                n.s("label")?.let { T(it, HearthType.body, c.textSecondary) }
+                Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+                    val lo = values.minOrNull() ?: 0.0; val hi = values.maxOrNull() ?: 1.0
+                    val span = if (hi > lo) hi - lo else 1.0
+                    val pts = values.mapIndexed { i, v -> Offset(if (values.size > 1) size.width * i / (values.size - 1) else 0f, if (hi > lo) size.height * (1f - ((v - lo) / span).toFloat()) else size.height / 2f) }
+                    for (i in 1 until pts.size) drawLine(c.accentText, pts[i - 1], pts[i], strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    T(Blocks18.plain(values.last()), HearthType.body, c.text)
+                    n.s("unit")?.let { T(it, HearthType.body, c.textSecondary) }
+                }
+            }
+        }
+        "quote" -> Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(c.accentText))
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T(n.s("text").orEmpty(), HearthType.body, c.text)
+                n.s("source")?.let { T(it, HearthType.caption, c.textMuted) }
+            }
+        }
         "stat" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
