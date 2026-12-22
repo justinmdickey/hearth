@@ -206,6 +206,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
         }
         "choices" -> UiChoices(n, x.choiceId(n))
+        "poll" -> UiPoll(n, x.blockId)
     }
 }
 
@@ -309,6 +310,41 @@ private fun UiChoices(n: UiNode, id: String) {
     }
 }
 
+
+/**
+ * A poll: local selection only, nothing is sent. Single-select by default (a tap replaces the pick);
+ * `multi` toggles several options. Selection is saved as a comma-joined index list, keyed by block id
+ * and question, so it survives recomposition and process death.
+ */
+@Composable
+private fun UiPoll(n: UiNode, blockId: String) {
+    val c = Hearth.colors
+    val question = n.s("question").orEmpty()
+    val options = n.arr("options")!!.map { (it as JsonPrimitive).content }
+    val multi = n.b("multi")
+    var selKey by rememberSaveable(blockId, question) { mutableStateOf("") }
+    val selected: Set<Int> = remember(selKey) { selKey.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        T(question, HearthType.rowTitle)
+        options.forEachIndexed { i, o ->
+            val on = i in selected
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (on) c.accentMuted else c.surface)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Select $o") {
+                        selKey = if (multi) {
+                            (if (on) selected - i else selected + i).sorted().joinToString(",")
+                        } else {
+                            i.toString()
+                        }
+                    }.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                T(o, HearthType.rowTitle, if (on) c.accentText else c.textSecondary, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
 
 /**
  * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under 2 x 140 dp);

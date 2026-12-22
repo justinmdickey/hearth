@@ -31,7 +31,7 @@ object Ui18 {
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "poll")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -113,6 +113,14 @@ object Ui18 {
                         val a = o["options"] as? JsonArray ?: bad(); val multi = UiNode(t, o).b("multi")
                         if (a.size !in 2..(if (multi) 8 else 4) || a.any { (it as? JsonPrimitive)?.content.isNullOrEmpty() || (it as JsonPrimitive).content.length > 60 }) bad()
                         if (a.map { (it as JsonPrimitive).content.lowercase() }.toSet().size != a.size) bad()
+                        UiNode(t, o)
+                    }
+                    "poll" -> {
+                        if ((o["question"] as? JsonPrimitive)?.content.isNullOrBlank()) bad()
+                        val a = o["options"] as? JsonArray ?: bad()
+                        if (a.size !in 2..8) bad()
+                        if (a.any { (it as? JsonPrimitive)?.content.isNullOrBlank() }) bad()
+                        val m = o["multi"]; if (m != null && (m !is JsonPrimitive || m.booleanOrNull == null)) bad()
                         UiNode(t, o)
                     }
                     "button" -> { req("label"); UiNode(t, o) }
