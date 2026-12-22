@@ -6,8 +6,8 @@ import dev.dickey.hearth.model.ApprovalCard
 sealed interface Row {
     val key: String
     data class Message(val item: ChatItem) : Row { override val key get() = item.key }
-    /** Done steps older than the last three, folded. */
-    data class Folded(override val key: String, val steps: List<StepItem>) : Row
+    /** A run of consecutive steps (thinking and tool calls), collapsed to one "Working" row until opened. */
+    data class Working(override val key: String, val steps: List<StepItem>) : Row
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
     data class Fresh(val time: Long?, override val key: String = "fresh") : Row
     /** A topic before the current one, folded to one line: "Earlier: <title>". Tap opens it. */
@@ -22,7 +22,6 @@ sealed interface Row {
 }
 
 object ChatLogic {
-    const val KEEP_STEPS = 3
 
     fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false): List<Row> =
         (if (more) listOf(Row.MoreEarlier()) else emptyList()) +
@@ -49,14 +48,12 @@ object ChatLogic {
                 var j = i
                 while (j < items.size && items[j] is StepItem && (j == i || items[j].key != awayKey)) j++
                 val run = items.subList(i, j).map { it as StepItem }
-                val done = run.takeWhile { it.status != StepStatus.Running }
-                val foldCount = (run.size - KEEP_STEPS).coerceAtLeast(0).coerceAtMost(done.size)
-                val foldKey = "fold:${run.first().key}"
-                if (foldCount > 0 && foldKey !in expanded) {
-                    out += Row.Folded(foldKey, run.take(foldCount))
-                    cards(*run.take(foldCount).map { it.key }.toTypedArray())
-                    run.drop(foldCount).forEach { out += Row.Message(it); cards(it.key) }
-                } else run.forEach { out += Row.Message(it); cards(it.key) }
+                val groupKey = "working:${run.first().key}"
+                if (groupKey in expanded) run.forEach { out += Row.Message(it); cards(it.key) }
+                else {
+                    out += Row.Working(groupKey, run)
+                    cards(*run.map { it.key }.toTypedArray())
+                }
                 i = j
                 continue
             }
@@ -68,7 +65,12 @@ object ChatLogic {
         return out
     }
 
-    fun foldedLabel(n: Int) = "$n earlier steps"
+    /** The collapsed group's label: ambiguous on purpose, no tool names. "Working" while live, "Worked" after. */
+    fun workingLabel(steps: List<StepItem>): String = when {
+        steps.any { it.status == StepStatus.Running } -> "Working"
+        steps.any { it.status == StepStatus.Failed } -> "Worked · ${steps.count { it.status == StepStatus.Failed }} failed"
+        else -> "Worked"
+    }
 
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
     fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)
