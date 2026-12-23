@@ -135,6 +135,7 @@ object InboxParse {
             // The same rule as the card in the chat: a server that does not say is taken to have cut long text.
             truncated = a.bool("truncated") ?: (detail.length >= dev.dickey.hearth.feature.chat.ApprovalText.OLD_SERVER_CUT),
             detailLength = a.long("detailLength")?.toInt(), createdAt = iso(a.str("createdAt")), expiresAt = iso(a.str("expiresAt")),
+            connector = dev.dickey.hearth.model.ConnectorParse.ask(a),
         )
     }
     private fun iso(s: String?): Long = try { java.time.Instant.parse(s).toEpochMilli() } catch (_: Exception) { 0L }

@@ -166,7 +166,7 @@ class FakeProjects(private val token: String = "test-token") {
         val p = r.url.encodedPath
         if (p == "/api/projects" || p.startsWith("/api/projects/")) return true
         if (!enabled) return false
-        return p == "/api/server-info" || Regex("/api/profiles/[^/]+/(repos|access|instructions)").matches(p) || Regex("/api/chats/[^/]+/(project-draft|model|sessions)").matches(p)
+        return p == "/api/server-info" || Regex("/api/profiles/[^/]+/(repos|access|instructions)").matches(p) || Regex("/api/profiles/[^/]+/connectors(/.*)?").matches(p) || Regex("/api/chats/[^/]+/(project-draft|model|sessions)").matches(p)
     }
 
     /** A MockWebServer that only serves these routes. */
@@ -192,9 +192,58 @@ class FakeProjects(private val token: String = "test-token") {
         if (!enabled) return MockResponse.Builder().code(404).build()
         return when (parts[0]) {
             "projects" -> projectRoutes(parts.drop(1), r, body)
-            "profiles" -> profiles(parts[1], parts[2], r, body)
+            "profiles" -> if (parts.getOrNull(2) == "connectors") connectorRoutes(parts[1], parts.drop(3), r, body) else profiles(parts[1], parts[2], r, body)
             "chats" -> chatRoutes(parts[1], parts[2], body)
             else -> MockResponse.Builder().code(404).build()
+        }
+    }
+
+    // ---- connectors: profile -> id -> connector with its tools
+    val connectors = ConcurrentHashMap<String, MutableList<JsonObject>>()
+    /** Profile -> why it has none: the reason and the sentence. */
+    val connectorsOff = ConcurrentHashMap<String, Pair<String, String>>()
+    /** What the sign-in call answers with, whatever it is. */
+    @Volatile var signInUrl: String? = "https://claude.ai/settings/connectors"
+    @Volatile var connectorsCheckedAt: Long? = System.currentTimeMillis()
+
+    fun connectorTool(name: String, readOnly: Boolean = false, destructive: Boolean = false, always: Boolean = false, can: Boolean = !readOnly && !destructive): JsonObject = buildJsonObject {
+        put("name", name); put("readOnly", readOnly); put("destructive", destructive); put("asks", !readOnly && !always); put("alwaysAllowed", always); put("canAlwaysAllow", can)
+    }
+    fun connector(name: String, state: String = "ready", on: Boolean = state != "off", message: String? = null, tools: List<JsonObject> = emptyList(), canSignIn: Boolean = state == "needs_sign_in", id: String = name.replace(' ', '_')): JsonObject = buildJsonObject {
+        put("id", id); put("name", name); put("state", state); put("message", message?.let(::JsonPrimitive) ?: JsonNull); put("on", on); put("toolCount", tools.size)
+        put("readOnlyToolCount", tools.count { it.bool("readOnly") == true }); put("lastSeenAt", 1790000000000); put("canSignIn", canSignIn)
+        put("alwaysAllowed", JsonArray(tools.filter { it.bool("alwaysAllowed") == true }.map { it["name"]!! })); put("tools", JsonArray(tools))
+    }
+    fun connectorList(profile: String): JsonObject = buildJsonObject {
+        val off = connectorsOff[profile]
+        put("profile", profile); put("available", off == null); put("reason", off?.first?.let(::JsonPrimitive) ?: JsonNull); put("message", off?.second?.let(::JsonPrimitive) ?: JsonNull)
+        put("newConnectors", "off"); put("checkedAt", connectorsCheckedAt?.let(::JsonPrimitive) ?: JsonNull); put("checking", false)
+        put("connectors", JsonArray(if (off != null) emptyList() else connectors[profile].orEmpty().map { JsonObject(it - "tools") }))
+    }
+    private fun connectorRoutes(profile: String, parts: List<String>, r: RecordedRequest, body: JsonObject?): MockResponse {
+        if ((features["connectors"] ?: 0) == 0) return MockResponse.Builder().code(404).build()
+        if (parts.isEmpty()) return ok(connectorList(profile))
+        val all = connectors[profile] ?: return err(404, "not_found", "No such connector.")
+        val i = all.indexOfFirst { it.str("id") == parts[0] }
+        if (i < 0) return err(404, "not_found", "No such connector.")
+        val cur = all[i]
+        fun save(next: JsonObject) = next.also { all[i] = it }
+        fun with(vararg f: Pair<String, kotlinx.serialization.json.JsonElement>) = JsonObject(cur + f)
+        return when {
+            parts.size == 1 && r.method == "GET" -> ok(buildJsonObject { put("connector", cur) })
+            parts.size == 1 && r.method == "PATCH" -> {
+                val on = body?.bool("on") ?: return err(400, "bad_request", "Send on.")
+                val next = save(with("on" to JsonPrimitive(on), "state" to JsonPrimitive(if (on) "ready" else "off")))
+                ok(buildJsonObject { put("connector", JsonObject(next - "tools")); put("applies", if (on) "next_message" else "now") })
+            }
+            parts[1] == "sign-in" -> ok(buildJsonObject { signInUrl?.let { put("url", it) }; put("message", "Sign in on claude.ai, then check again.") })
+            parts[1] == "check" -> { val next = save(with("state" to JsonPrimitive("ready"), "canSignIn" to JsonPrimitive(false), "message" to JsonNull)); ok(buildJsonObject { put("connector", JsonObject(next - "tools")); put("message", "${cur.str("name")} is ready, with 9 tools.") }) }
+            parts[1] == "always" && r.method == "PUT" -> {
+                val tool = body?.str("tool"); val allow = body?.bool("allow") == true
+                val next = save(with("tools" to JsonArray(cur.arr("tools").orEmpty().map { t -> t as JsonObject; if (t.str("name") == tool) JsonObject(t + mapOf("alwaysAllowed" to JsonPrimitive(allow), "asks" to JsonPrimitive(!allow))) else t })))
+                ok(buildJsonObject { put("connector", next) })
+            }
+            else -> err(400, "bad_request", "No such call.")
         }
     }
 
@@ -305,6 +354,7 @@ class FakeProjects(private val token: String = "test-token") {
         "access" -> {
             val cur = access[profile] ?: return err(404, "not_found", "No such profile.")
             if (r.method == "GET") ok(cur) else {
+                if (body?.bool("accountConnectors") == true) { connectorsOff.remove(profile); return ok(cur) }
                 val want = body?.obj("providers") ?: return err(400, "bad_request", "Send the switches.")
                 if (want.keys.any { k -> cur.arr("providers")!!.none { (it as JsonObject).str("id") == k } }) return err(400, "bad_request", "No such provider.")
                 val next = JsonObject(cur + ("providers" to JsonArray(cur.arr("providers")!!.map { p -> p as JsonObject; (want[p.str("id")] as? JsonPrimitive)?.booleanOrNull?.let { JsonObject(p + ("enabled" to JsonPrimitive(it))) } ?: p })))

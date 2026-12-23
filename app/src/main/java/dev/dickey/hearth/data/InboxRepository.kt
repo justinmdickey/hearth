@@ -30,6 +30,8 @@ import java.io.File
 data class InboxApproval(
     val id: String, val sessionId: String, val tool: String?, val risk: String?, val summary: String, val detail: String,
     val truncated: Boolean, val detailLength: Int?, val createdAt: Long, val expiresAt: Long,
+    /** Set when a connector of the Claude account asks. */
+    val connector: dev.dickey.hearth.model.ConnectorAsk? = null,
 )
 
 /** One row the server lists: a chat, or one pending approval of a chat ([index] of [count], from 1). [id] is unique in the list. */

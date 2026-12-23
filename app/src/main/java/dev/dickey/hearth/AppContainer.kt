@@ -270,6 +270,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
 
     /** 1.29: which providers each profile may use. */
     val providerAccess = dev.dickey.hearth.data.AccessStore(projectsApi)
+    /** The connectors of the Claude account, per profile. */
+    val connectors = dev.dickey.hearth.data.ConnectorsStore(projectsApi, dev.dickey.hearth.data.ConnectorsCache(File(app.filesDir, "connectors"))) { settings.serverNow()?.address }
     /** 1.29: the earlier parts and handoffs of chats that changed engine. */
     val chatParts = dev.dickey.hearth.data.ChatParts(
         sessions = { projectsApi.sessions(it) },
@@ -331,6 +333,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
             }
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
+        always = { ask -> projectsApi.setAlways(profileOf(chatId)?.id ?: throw dev.dickey.hearth.net.ProjectsException("Couldn\u2019t tell which profile this chat is in. Nothing was answered.", 400), ask.id, ask.tool, true) },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },

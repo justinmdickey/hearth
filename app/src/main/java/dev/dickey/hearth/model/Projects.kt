@@ -28,6 +28,8 @@ data class ServerFeatures(
     val projectToChats: Boolean = false,
     /** Shipping is agreed in the chat by words, and a project can ship by itself (PROTOCOL.md "Auto ship"). */
     val shipChat: Boolean = false,
+    /** The connectors of the Claude account can be seen and switched per profile (PROTOCOL.md "Connectors"). */
+    val connectors: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()

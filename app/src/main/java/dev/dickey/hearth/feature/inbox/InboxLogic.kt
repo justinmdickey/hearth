@@ -8,6 +8,7 @@ import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.InboxMark
 import dev.dickey.hearth.data.InboxState
 import dev.dickey.hearth.feature.chat.ApprovalText
+import dev.dickey.hearth.feature.profiles.ConnectorLogic
 import dev.dickey.hearth.feature.shell.whenLabel
 import java.time.DayOfWeek
 import java.time.Instant
