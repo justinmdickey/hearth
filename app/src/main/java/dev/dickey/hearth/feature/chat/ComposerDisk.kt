@@ -80,6 +80,31 @@ class ComposerDisk(private val drafts: DraftStore) {
     fun save(chat: String, text: String, outbox: List<String>, ids: List<String> = emptyList(), failed: Pair<String, String>? = null) {
         if (text.isEmpty() && outbox.isEmpty() && failed == null) drafts.clear(key(chat)) else drafts.save(key(chat), text, ComposerKeep.pack(outbox, ids, failed))
     }
+    /**
+     * 1.29.1 kept each chat's offline queue beside its typed text. They all move to [ledger] in one go (not only when a chat
+     * is opened), so that the queue of a chat nobody opens goes out too. A message keeps its id; when it was typed is taken
+     * from when its file was last written, so an old one does not go by itself. Safe to run at every start: a moved queue is
+     * gone from here. Reads and writes small files: not on the main thread.
+     */
+    fun moveQueues(ledger: SendLedger, server: String, sessionOf: (chat: String) -> String, profileOf: (chat: String) -> String?): Int {
+        var moved = 0
+        for ((key, written) in drafts.keys("composer-")) {
+            val chat = key.removePrefix("composer-").let { if (it == "new") "" else it }
+            val kept = load(chat)
+            // One without an id (older than 1.29) is given its id by the chat's own screen when it opens.
+            val rows = kept.outbox.indices.filter { kept.ids.getOrNull(it).orEmpty().isNotBlank() }
+            if (rows.isEmpty()) continue
+            var ok = true
+            for (i in rows) {
+                val id = kept.ids[i]
+                if (ledger.get(id) != null || ledger.hasLeft(id)) continue
+                if (ledger.put(KeptSend(id, chat, sessionOf(chat), server, profileOf(chat), kept.outbox[i], state = KeptSend.QUEUE, at = written.coerceAtLeast(1))) == null) ok = false else moved++
+            }
+            // Only what is safely in the new place leaves the old one.
+            if (ok) kept.outbox.indices.filter { it !in rows }.let { rest -> save(chat, kept.text, rest.map { kept.outbox[it] }, rest.map { kept.ids.getOrNull(it).orEmpty() }, kept.failed) }
+        }
+        return moved
+    }
 }
 
 /** 1.29: the session a chat's screen listens to, and how often the chat changed engine. */

@@ -256,7 +256,8 @@ class LibraryRepository(private val api: LibraryApi, private val scope: Coroutin
     /** Hook up the socket: a `library.changed` push (any kind, any change, even one this app does not know) or a reconnect refreshes the open lists. */
     fun listen(frames: kotlinx.coroutines.flow.Flow<dev.dickey.hearth.net.Frame>, connected: kotlinx.coroutines.flow.Flow<Int>) {
         frames.onEach { if (it.type == "library.changed") changed() }.launchIn(scope)
-        connected.onEach { changed() }.launchIn(scope)
+        // Listening before this returns: a connection that completes right now is not missed.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { connected.collect { changed() } }
     }
 
     /** Start with the saved sorts. */

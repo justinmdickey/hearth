@@ -232,6 +232,38 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val chatTurns = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** What each chat's message box held (typed text, messages waiting for a connection), on disk: it outlives the app being closed. */
     val composerDisk = dev.dickey.hearth.feature.chat.ComposerDisk(drafts)
+    /** The server a message written now is for: the one the socket is for, else the saved one. */
+    fun serverAddress(): String? = client.address ?: kotlinx.coroutines.runBlocking { settings.serverNow()?.address }
+    /** Every message from Send until the server has answered for it, on disk (see [dev.dickey.hearth.feature.chat.KeptSend]). */
+    val sendLedger = dev.dickey.hearth.feature.chat.SendLedger(File(app.filesDir, "outbox"))
+    /** Sends the kept messages of chats nobody has open, when the connection comes back. */
+    /** The session a chat runs in now (a chat that changed engine runs in another one). */
+    fun sessionOf(chat: String): String = dev.dickey.hearth.feature.chat.ChatSeats.seat(chat, chatIndex.chats.value.firstOrNull { it.id == chat }, null, transcripts.loadMeta(chat)).session
+    private var queuesMoved = false
+    /**
+     * 1.29.1 kept each chat's offline queue beside its typed text: they all move to the kept messages, once per run of the app.
+     * Started off the main thread at start-up; a chat screen calls it too before it reads its messages, and waits here if the
+     * move is still at work, so that a message is never read from neither place. Returns how many moved.
+     */
+    @Synchronized fun moveQueues(): Int {
+        if (queuesMoved) return 0
+        val here = serverAddress() ?: return 0
+        queuesMoved = true
+        return runCatching { composerDisk.moveQueues(sendLedger, here, ::sessionOf) { profileOf(it)?.id } }.getOrDefault(0)
+    }
+    val sendHub: dev.dickey.hearth.feature.chat.SendHub by lazy {
+        dev.dickey.hearth.feature.chat.SendHub(sendLedger, client, sessions, scope, ::serverAddress, sessionOf = ::sessionOf,
+            // The screen's rule (ChatViewModel.blocked) for a chat nobody has open: its own model was switched off for the profile.
+            blocked = { chat, c ->
+                val ref = c.state.value.model
+                val pid = profileOf(chat)?.id ?: profiles.state.value.active
+                ref != null && projects.state.value.features.perChatModel &&
+                    dev.dickey.hearth.feature.profiles.AccessLogic.chatBlocked(profiles.allowedFor(profiles.state.value, pid, chat)?.firstOrNull { it.ref == ref }, "", "") != null
+            },
+            // Only the server can say that a chat is gone for good: "no such chat", not a failed call.
+            gone = { chat -> try { chatsApi.get(chat); false } catch (e: dev.dickey.hearth.net.ChatsException) { e.status == 404 && e.code == "not_found" } },
+            controller = { s, c -> chat(s, c) })
+    }
     /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
     val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
 
@@ -249,6 +281,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
+        sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },
     )
 
     /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */
@@ -263,12 +296,16 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
         projectWatcher.start()
+        // Messages waiting in chats nobody has open go out when the connection is back.
+        sendHub.start()
+        // 1.29.1 kept offline queues beside the typed text: all of them move to the kept messages now, then go like the rest.
+        scope.launch(Dispatchers.IO) { if (moveQueues() > 0 && client.isConnected) runCatching { sendHub.flush() } }
         // The widget names a project that is shipping or ready to ship when no chat is working.
         projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
         scope.launch { projects.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
-        client.connected.onEach { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } }.launchIn(scope)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } } }
         // The widgets show the current profile's name and accent (stored on the phone).
         combine(profiles.state, profiles.accents, settings.appearance) { st, acc, look -> st.current?.takeIf { st.available == true }?.name to profiles.accentFor(st, acc, look.accent).value }
             .onEach { (name, accent) -> widgetBridge.profile(name, accent) }.launchIn(scope)

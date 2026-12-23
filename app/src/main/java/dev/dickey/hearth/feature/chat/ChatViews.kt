@@ -100,7 +100,7 @@ fun ImageThumb(img: ImageData, modifier: Modifier = Modifier, radius: Int = 8) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null) {
+fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -124,6 +124,8 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null) {
         if (item.failed) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Not sent", style = HearthType.caption, color = c.error)
             if (onResend != null) TextAction("Retry", onResend)
+            // Only where nobody can know whether the server took it: the person may also let it go.
+            if (onRemove != null) TextAction("Remove", onRemove)
         }
     }
 }

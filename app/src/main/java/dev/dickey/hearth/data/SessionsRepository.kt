@@ -95,7 +95,8 @@ class SessionsRepository(
     suspend fun openChat(id: String) = lock.withLock { settings.setCurrentSession(id); created += id; Unit }
 
     init {
-        client.connected.onEach { scope.launch { refresh(); ensureCurrent() } }.launchIn(scope)
+        // Listening before this returns: a connection that completes right now is not missed.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { scope.launch { refresh(); ensureCurrent() } } }
         client.frames.onEach { onFrame(it) }.launchIn(scope)
     }
 

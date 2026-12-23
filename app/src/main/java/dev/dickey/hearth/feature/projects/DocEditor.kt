@@ -25,6 +25,8 @@ class DraftStore(private val dir: File) {
         try { dir.mkdirs(); val tmp = File(dir, file(key).name + ".tmp"); tmp.writeText(buildJsonObject { put("text", text); base?.let { put("base", it) } }.toString()); tmp.renameTo(file(key)) } catch (_: Exception) {}
     }
     fun clear(key: String) { runCatching { file(key).delete() } }
+    /** The keys on disk that start with [prefix], each with when its file was last written. */
+    fun keys(prefix: String): List<Pair<String, Long>> = runCatching { dir.listFiles().orEmpty().filter { it.name.startsWith(prefix) && it.name.endsWith(".draft") }.map { it.name.removeSuffix(".draft") to it.lastModified() } }.getOrDefault(emptyList())
 }
 
 /**

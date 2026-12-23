@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the session the chat runs in now: [id] until it changes engine. */ val session: String = id) : androidx.lifecycle.ViewModel() {
     /** True for the empty new chat: no session exists yet; the first message creates it. */
@@ -85,23 +86,61 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             controller.start()
             jobs += container.scope.launch { checks.load() }
             // The first message of a new chat was typed before this session existed.
-            container.pendingFirst.remove(id)?.let { p -> jobs += container.scope.launch { sendKeepingId(p.text, p.images, SendIds.newId()) } }
+            // It was written down for this chat before the screen existed ([startChat]); it goes under that id.
+            container.pendingFirst.remove(id)?.let { p ->
+                val cid = p.id ?: SendIds.newId()
+                jobs += container.scope.launch {
+                    val back = { _composer.update { ComposerLogic.giveBack(it, p.text, p.images) } }
+                    if (controller.keepOff(cid, p.text, p.images)) sendKeepingId(p.text, p.images, cid, back = back) else { back(); notice(SAVE_FAILED) }
+                }
+            }
         }
-        jobs += container.scope.launch { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
+        // Listening before this returns, so a connection that completes right now is not missed.
+        jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
         _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
         // 1.29: the chat changed engine a moment ago; what was typed came along.
         if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
         // What the box held when the app was last alive: the typed text and the messages still waiting to go.
+        // Offline queues an earlier build kept beside the typed text are in the store before this screen reads either place.
+        container.moveQueues()
         container.composerDisk.load(id).let { kept ->
-            _composer.update { ComposerKeep.restore(it, kept) }
-            // A send the server never took before the app closed: the same words sent again go with the same id.
-            kept.failed?.let { (t, cid) -> failed.value = FailedSend(t, emptyList(), cid) }
+            val ledger = container.sendLedger
+            val mine = controller.sends?.mine().orEmpty()
+            // The offline queue is kept with the other sent messages now. One an earlier build wrote beside the typed text still comes back, once.
+            val old = kept.outbox.indices.filter { i -> kept.ids.getOrNull(i).orEmpty().let { it.isBlank() || (!ledger.hasLeft(it) && ledger.get(it) == null) } }
+            val queue = mine.filter { it.state == KeptSend.QUEUE }
+            _composer.update { ComposerKeep.restore(it, kept.copy(outbox = old.map { i -> kept.outbox[i] } + queue.map { it.text }, ids = old.map { i -> kept.ids.getOrNull(i).orEmpty() } + queue.map { it.id })) }
+            // A message that was on its way when the app died is settled by the chat itself; if the box had not been emptied on disk yet, it is not in the box too.
+            val flight = mine.filter { it.state == KeptSend.FLIGHT }
+            // (Its pictures are read from the disk off this thread, and its copy goes only once the box has them.)
+            if (draft) flight.forEach { e ->
+                if (e.pics == 0) { _composer.update { ComposerLogic.keptBack(it, e.text, emptyList()) }; ledger.remove(e.id) }
+                else { jobs += container.scope.launch { val imgs = ledger.images(e.id).orEmpty(); _composer.update { ComposerLogic.keptBack(it, e.text, imgs) }; ledger.remove(e.id) } }
+            }
+            else flight.forEach { e -> _composer.update { ComposerLogic.afterKept(it, e.text) } }
+            // Messages that came back into the box: the newest goes again under the id it had, with its pictures; one the box no longer holds is let go.
+            val boxed = mine.filter { it.state == KeptSend.BOX }
+            // (Pictures without words are in no saved text: the newest such message is the one the box held.)
+            val pictures = boxed.lastOrNull { it.text.isBlank() && it.pics > 0 }
+            val inBox = boxed.filter { e -> if (e.text.isBlank()) e.id == pictures?.id else _composer.value.text.contains(e.text) }
+            val f = kept.failed?.let { (t, cid) -> FailedSend(t, emptyList(), cid) } ?: inBox.lastOrNull()?.let { FailedSend(it.text, emptyList(), it.id) }
+            failed.value = f
+            // Its pictures come back from the disk, off this thread.
+            if (f != null && inBox.any { it.id == f.id && it.pics > 0 }) jobs += container.scope.launch {
+                val imgs = ledger.images(f.id).orEmpty()
+                if (imgs.isNotEmpty() && _composer.value.attachments.isEmpty() && (f.text.isBlank() || _composer.value.text.trim() == f.text.trim())) { failed.update { it?.takeIf { x -> x.id == f.id }?.copy(images = imgs) ?: it }; _composer.update { if (it.attachments.isEmpty()) it.copy(attachments = imgs) else it } }
+            }
+            boxed.filter { e -> inBox.none { it.id == e.id } }.forEach { ledger.remove(it.id) }
         }
         jobs += container.scope.launch {
-            kotlinx.coroutines.flow.combine(_composer.map { Triple(it.text, it.outbox, it.outboxIds) }.distinctUntilChanged(), failed) { c, f -> c to f }
-                .collect { (c, f) -> container.composerDisk.save(id, c.first, c.second, c.third, f?.takeIf { it.images.isEmpty() }?.let { it.text to it.id }) }
+            kotlinx.coroutines.flow.combine(_composer.map { Triple(it.text, it.outbox, it.outboxIds) }.distinctUntilChanged(), failed) { c, f -> c to f }.collect { saveBox() }
         }
+        // Already connected: nothing will announce a connection, so what waits here goes now (after what was on its way is settled).
+        // The hub may have left this chat's queue to this screen a moment ago.
+        if (container.client.isConnected) jobs += container.scope.launch { flushOutbox() }
+        // A waiting message was settled without this screen (found in the conversation, or now shown as not sent): the queue lets go of it.
+        jobs += container.scope.launch { container.sendLedger.changes.collect { _composer.update { pruned(it) } } }
         // Again when the chat's profile (or its engine) changes or becomes known: a chat the list didn't know yet, a profile switch.
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
@@ -110,8 +149,31 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
         // A send that got no answer in time put its text back in the field. If the message arrived after all, the field lets go of it,
         // so it is not sent a second time.
-        jobs += container.scope.launch { controller.lateSent.collect { t -> _composer.update { ComposerLogic.afterLateSend(it, t) } } }
+        jobs += container.scope.launch { controller.lateSent.collect { t ->
+            // It is in the conversation: the same words typed again later are a new message, not this one once more.
+            failed.update { if (it != null && it.text.trim() == t.trim()) null else it }
+            _composer.update { ComposerLogic.afterLateSend(it, t) }
+        } }
     }
+
+    /**
+     * Write what the box holds now: the typed text (and the id of a message that came back into it) beside the chat, the
+     * offline queue with the other kept messages. Always the state of this moment, so a late writer never puts back an older one.
+     */
+    @Synchronized private fun saveBox() {
+        val c = _composer.value
+        val f = failed.value?.takeIf { it.images.isEmpty() }?.let { it.text to it.id }
+        val sends = controller.sends
+        if (sends != null && container.serverAddress() != null) {
+            // The phone could not write a waiting message down: it stays in the list, and the person is told.
+            if (!sends.setQueue(c.outbox, c.outboxIds)) notice(SAVE_FAILED)
+            container.composerDisk.save(id, c.text, emptyList(), emptyList(), f)
+        }
+        else container.composerDisk.save(id, c.text, c.outbox, c.outboxIds, f)
+    }
+
+    /** Without the waiting messages that already left the queue (sent by the hub while no screen was open, or settled after a restart). */
+    private fun pruned(s: ComposerState): ComposerState = SendIds.settled(s).let { st -> st.outboxIds.filter { container.sendLedger.hasLeft(it) }.fold(st) { acc, gone -> SendIds.without(acc, gone) } }
 
     /** Try the chat again: reconnect when the link is down, else attach. */
     fun reconnect() {
@@ -154,10 +216,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         container.scope.launch { if (!sendKeepingId(text, emptyList(), SendIds.forSend(failed.value, text, emptyList()))) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
     }
 
-    /** Send under [cid], and remember it when the server did not take the message. */
-    private suspend fun sendKeepingId(text: String, images: List<dev.dickey.hearth.model.ImageData>, cid: String): Boolean {
-        val ok = controller.send(text, images, cid)
-        if (ok) failed.update { if (it?.id == cid) null else it } else failed.value = FailedSend(text, images, cid)
+    /** Send under [cid], and remember it when the server did not take the message. [back] puts it where the person sees it again; the box is on disk before the kept copy stops counting as on its way. */
+    private suspend fun sendKeepingId(text: String, images: List<dev.dickey.hearth.model.ImageData>, cid: String, back: (() -> Unit)? = null): Boolean {
+        // With no box to come back to, a message that fails stays in the chat as a row instead.
+        val ok = controller.send(text, images, cid, home = if (back != null) KeptSend.BOX else null, onFail = { failed.value = FailedSend(text, images, cid); back?.invoke(); saveBox() })
+        if (ok) failed.update { if (it?.id == cid) null else it }
         return ok
     }
 
@@ -181,15 +244,48 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             _composer.update { SendIds.add(it, text, SendIds.forSend(failed.value, text, emptyList())).copy(text = "", notice = null) }
             return
         }
-        _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
-        container.scope.launch {
-            if (!sendKeepingId(text, s.attachments, SendIds.forSend(failed.value, text, s.attachments))) _composer.update { ComposerLogic.giveBack(it, text, s.attachments).copy(notice = controller.state.value.error ?: "Couldn't send") }
+        // An id that was settled already is not reused: these words now are a new message.
+        val cid = SendIds.forSend(failed.value, text, s.attachments).let { if (container.sendLedger.get(it) == null && container.sendLedger.hasLeft(it)) SendIds.newId() else it }
+        // On disk before the box empties: from here until the server answers, Android closing the app cannot lose it.
+        keptThen(cid, text, s.attachments) {
+            // An older message that had come back into the box went with this text: its own copy is done.
+            controller.sends?.dropBoxed(cid)
+            emptyBox(s)
+            container.scope.launch {
+                sendKeepingId(text, s.attachments, cid) { _composer.update { ComposerLogic.giveBack(it, text, s.attachments).copy(notice = controller.state.value.error ?: "Couldn't send") } }
+            }
         }
     }
 
+    private val keeping = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Write the message down, then [then]. Text is a small file and is written here; pictures are megabytes, so they are
+     * written off the main thread and the box empties only when they are on disk (a second tap on Send meanwhile does nothing).
+     * When the phone cannot write, nothing is sent and everything stays in the box, with one line saying so.
+     */
+    private fun keptThen(cid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, then: () -> Unit) {
+        if (images.isEmpty()) { if (controller.keep(cid, text)) then() else notice(SAVE_FAILED); return }
+        if (!keeping.compareAndSet(false, true)) return
+        container.scope.launch {
+            val ok = try { controller.keepOff(cid, text, images) } finally { keeping.set(false) }
+            if (ok) then() else notice(SAVE_FAILED)
+        }
+    }
+
+    /** The box lets go of what was just sent from it ([sent] is the box as it was then); anything typed since stays. */
+    private fun emptyBox(sent: ComposerState) = _composer.update { it.copy(text = if (it.text == sent.text) "" else it.text, attachments = if (it.attachments == sent.attachments) emptyList() else it.attachments, notice = null) }
+
     /** The first message of a new chat. Text only: the server creates the chat and sends it in one call. With photos: a draft, and the message goes over the socket once the chat is open. */
     fun startChat(text: String, images: List<dev.dickey.hearth.model.ImageData> = emptyList(), live: Boolean = false) {
-        _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
+        // Kept until the server has made the chat: if the app dies in between, the message is back in the new chat's box.
+        val kid = SendIds.newId()
+        val box = _composer.value
+        if (text.isEmpty() && images.isEmpty()) { emptyBox(box); createChat(kid, text, images, live) }
+        else keptThen(kid, text, images) { emptyBox(box); createChat(kid, text, images, live) }
+    }
+
+    private fun createChat(kid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, live: Boolean) {
         container.scope.launch {
             try {
                 // 1.29: "New chat" on a project makes the chat in that project.
@@ -201,24 +297,50 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                     else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
                     else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
-                if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
+                if (images.isNotEmpty()) {
+                    // With pictures the message goes over the socket once the new chat's screen is open. Its copy for the new
+                    // chat is written before the new-chat copy goes, so the hand-over is never in memory only.
+                    val cid = SendIds.newId()
+                    val here = container.serverAddress()
+                    container.sendLedger.fly(cid)
+                    val kept = here != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        container.sendLedger.put(KeptSend(cid, r.chat.id, container.sessionOf(r.chat.id), here, r.chat.profileId ?: container.profiles.state.value.active, text, images, KeptSend.FLIGHT)) != null
+                    }
+                    if (!kept) container.sendLedger.landed(cid)
+                    container.pendingFirst[r.chat.id] = PendingFirst(text, images, if (kept) cid else null)
+                }
+                container.sendLedger.remove(kid)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
                 container.sessions.openChat(r.chat.id)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _composer.update { ComposerLogic.giveBack(it, text, images).copy(notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
+                saveBox(); container.sendLedger.remove(kid)
             }
         }
     }
 
     private suspend fun flushOutbox() {
+        // One sender per chat: the hub may be sending this chat's queue because no screen was open a moment ago.
+        val lock = controller.sends?.ledger?.lock(id)
+        if (lock == null) flushLocked() else lock.withLock { flushLocked() }
+    }
+
+    private suspend fun flushLocked() {
+        // First what was already on its way (it is older than anything that waits): settled, or the queue stays put.
+        if (!draft && container.client.isConnected && !controller.settleFirst()) return
         while (true) {
-            _composer.update { SendIds.settled(it) }
+            _composer.update { pruned(it) }
             val next = _composer.value.outbox.firstOrNull() ?: return
             // The id the message got when it was typed: however often the queue is tried, the server runs it once.
             val cid = _composer.value.outboxIds.first()
             if (blocked() != null) return
-            if (draft || !container.client.isConnected || !controller.send(next, id = cid)) { if (draft && container.client.isConnected) { _composer.update { SendIds.without(it, cid) }; startChat(next) }; return }
+            // Typed too long ago to go by itself: it shows as not sent (in a new chat: back in the box) and the person decides.
+            if (container.client.isConnected) {
+                if (!draft && controller.expire(cid)) { _composer.update { SendIds.without(it, cid) }; continue }
+                if (draft && container.sendLedger.get(cid)?.let { container.sendLedger.tooOld(it) } == true) { _composer.update { ComposerLogic.giveBack(SendIds.without(it, cid), next, emptyList()) }; saveBox(); container.sendLedger.remove(cid); continue }
+            }
+            if (draft || !container.client.isConnected || !controller.send(next, id = cid, home = KeptSend.QUEUE, auto = true)) { if (draft && container.client.isConnected) { _composer.update { SendIds.without(it, cid) }; startChat(next) }; return }
             _composer.update { SendIds.without(it, cid) }
         }
     }
@@ -344,7 +466,10 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     fun stopRun() { container.scope.launch { controller.stopRun() } }
 
     /** A message that a Stop left unsent, and the person taps Retry on. */
-    fun resendUnsent(n: Int) { if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }; container.scope.launch { controller.resendUnsent(n) } }
+    fun resendUnsent(n: Int) { if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }; container.scope.launch { if (controller.resendUnsent(n)) flushOutbox() else if (controller.state.value.error == SAVE_FAILED) notice(SAVE_FAILED) } }
+
+    /** Remove on a message shown as not sent: the person lets it go. */
+    fun removeUnsent(n: Int) = controller.removeUnsent(n)
 
     /** An outbox message (typed offline) that the person taps Retry on. */
     fun resendOutbox(i: Int) {
@@ -353,9 +478,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
         _composer.update { SendIds.settled(it) }
         val cid = _composer.value.outboxIds.getOrNull(i) ?: return
+        // On its way from here on (still on disk), so leaving the queue row does not drop it.
+        if (!draft && !controller.keep(cid, t)) { notice(SAVE_FAILED); return }
         _composer.update { SendIds.without(it, cid) }
         // Never taken by the server yet: it goes again under its own id, and comes back to the queue when it still cannot go.
-        if (draft) startChat(t) else container.scope.launch { if (!controller.send(t, id = cid)) _composer.update { SendIds.addFirst(it, t, cid).copy(notice = controller.state.value.error ?: "Couldn't send") } }
+        if (draft) startChat(t) else container.scope.launch { if (!controller.send(t, id = cid, home = KeptSend.QUEUE)) { if (!container.sendLedger.hasLeft(cid)) _composer.update { SendIds.addFirst(it, t, cid).copy(notice = controller.state.value.error ?: "Couldn't send") } } else flushOutbox() }
     }
 
     /** Retry under a failed answer: the server took that message and ran it, so asking again is a new message with a new id. */
@@ -612,7 +739,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             shipLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
         }),
-        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent,
+        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent, onRemoveUnsent = vm::removeUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
             if (speaking == key) { speakJob?.cancel(); speaking = null } else {
@@ -719,6 +846,17 @@ object ComposerLogic {
     /** A message that did not go out returns to the box, above anything typed or added since. */
     fun giveBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
         s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images + s.attachments)
+
+    /** A kept message is being sent by the chat itself after a restart: the copy the box still showed (it had not been emptied on disk yet) goes. */
+    fun afterKept(s: ComposerState, kept: String): ComposerState =
+        if (kept.isBlank()) s
+        else if (s.text.trim() == kept.trim()) s.copy(text = "")
+        else if (s.text.startsWith(kept + "\n\n")) s.copy(text = s.text.removePrefix(kept + "\n\n"))
+        else s
+
+    /** The first message of a new chat that was on its way when the app died: back in the box, unless the box still holds it. */
+    fun keptBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
+        if (text.isNotBlank() && (s.text.trim() == text.trim() || s.text.startsWith(text + "\n\n"))) (if (s.attachments.isEmpty()) s.copy(attachments = images) else s) else giveBack(s, text, images)
 
     /** A message whose send timed out has arrived: it leaves the field, so it is not sent twice; what was typed under it stays. */
     fun afterLateSend(s: ComposerState, arrived: String): ComposerState =

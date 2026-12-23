@@ -68,6 +68,57 @@ class FakePiHost(val token: String = "test-token") {
     val refusePrompts = java.util.concurrent.atomic.AtomicInteger(0)
     /** How long a refusal takes to arrive: long enough and the screen has drawn the emptied box first, as on a phone. */
     @Volatile var refuseDelayMs = 0L
+    /** True: prompts never arrive (the connection ate them): not taken, not answered. */
+    @Volatile var dropPrompts = false
+    /** A prompt's answer is this much later; the server has taken it at once. */
+    @Volatile var promptDelayMs = 0L
+    /** Like the 1.29 server: while a run is live a prompt must say how it joins (`streamingBehavior`), or it is refused. A run starts with a taken prompt and ends with [endRun]. */
+    @Volatile var strictBusy = false
+    /** A taken prompt becomes a stored user message (pushed as `entry_appended`), or waits in the queue while a run is live. */
+    @Volatile var storePrompts = false
+    /** Every prompt the server took and ran, once each: a repeated command id is answered as done and not run again, like the real server. */
+    val promptsRun = CopyOnWriteArrayList<JsonObject>()
+    private val promptIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val busy: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val queued = java.util.concurrent.ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
+    private val stored = AtomicInteger()
+    /** The daemon restarted: it no longer knows which command ids it ran. */
+    fun forgetPromptIds() = promptIds.clear()
+    fun ran(sessionId: String? = null): List<String> = promptsRun.filter { sessionId == null || it.str("sessionId") == sessionId }.mapNotNull { it.obj("command")?.str("message") }
+    private fun store(sid: String, text: String) {
+        val e = buildJsonObject { put("type", "message"); put("id", "p-${stored.incrementAndGet()}"); put("message", buildJsonObject { put("role", "user"); put("timestamp", 1798003000000 + stored.get()); put("content", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", text) }) }) }) }
+        synchronized(entries) { entries.getOrPut(sid) { ArrayList() }.add(e) }
+        pushEvent(sid, buildJsonObject { put("type", "entry_appended"); put("entry", e) })
+    }
+    private fun queueOf(sid: String?) = buildJsonObject { put("steering", JsonArray(sid?.let { queued[it] }.orEmpty().map { JsonPrimitive(it) })); put("followUp", JsonArray(emptyList())) }
+    /** The run ends; what waited behind it is stored. */
+    fun endRun(sid: String) {
+        busy.remove(sid)
+        pushEvent(sid, buildJsonObject { put("type", "agent_settled") })
+        val waited = queued.remove(sid).orEmpty()
+        if (waited.isNotEmpty()) pushEvent(sid, buildJsonObject { put("type", "queue_update"); put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
+        waited.forEach { store(sid, it) }
+    }
+    /** True when the prompt was taken (now, or earlier under the same id); false when it is refused. */
+    private fun take(m: JsonObject): Boolean {
+        val sid = m.str("sessionId") ?: return true
+        val cmd = m.obj("command") ?: return true
+        val id = cmd.str("id")
+        if (id != null && id in promptIds) return true
+        val joins = cmd.str("streamingBehavior") != null
+        if (strictBusy && sid in busy && !joins) return false
+        if (id != null) promptIds.add(id)
+        promptsRun.add(m)
+        val text = cmd.str("message").orEmpty()
+        if (sid in busy && (strictBusy || storePrompts)) {
+            queued.getOrPut(sid) { CopyOnWriteArrayList() }.add(text)
+            pushEvent(sid, buildJsonObject { put("type", "queue_update"); put("steering", JsonArray(queued[sid].orEmpty().map { JsonPrimitive(it) })); put("followUp", JsonArray(emptyList())) })
+        } else {
+            if (strictBusy) busy.add(sid)
+            if (storePrompts) store(sid, text)
+        }
+        return true
+    }
     /** The status the attach answer carries ("streaming" = a run is live). */
     @Volatile var attachStatus = "idle"
     /** 1.15: what `compact` answers as its data (null = no data, like before). */
@@ -217,14 +268,14 @@ class FakePiHost(val token: String = "test-token") {
                     sid?.let { s0 -> synchronized(tracked) { if (tracked.remove(s0)) subscriptions.merge(s0, -1, Int::plus) } }
                     val finish: () -> Unit = {
                     sid?.let { attached.add(it); synchronized(tracked) { if (tracked.add(it)) subscriptions.merge(it, 1, Int::plus) } }
-                    val all = entries[sid].orEmpty()
+                    val all = synchronized(entries) { entries[sid].orEmpty().toList() }
                     val since = m.str("since")
                     val idx = if (since == null) -1 else all.indexOfFirst { it.str("id") == since }
                     val replaced = replaceHistory || (since != null && idx < 0)
                     val delta = if (replaced || since == null) all else all.drop(idx + 1)
                     reply(webSocket, id, buildJsonObject {
-                        put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", attachStatus)
-                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", attachQueue ?: buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
+                        put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", if (sid != null && sid in busy) "streaming" else attachStatus)
+                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", attachQueue ?: queueOf(sid))
                     })
                     sid?.let { afterAttach?.invoke(it) }
                     }
@@ -239,7 +290,7 @@ class FakePiHost(val token: String = "test-token") {
                         if (cmd?.str("type") == "abort") abortData?.let { put("data", it) }
                     }) }) }
                     val wait = statsDelayMs
-                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) { if (refuseDelayMs > 0) Thread { Thread.sleep(refuseDelayMs); fail(webSocket, id, "unavailable", "The server is busy. Try again.") }.start() else fail(webSocket, id, "unavailable", "The server is busy. Try again.") } else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
+                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) { if (refuseDelayMs > 0) Thread { Thread.sleep(refuseDelayMs); fail(webSocket, id, "unavailable", "The server is busy. Try again.") }.start() else fail(webSocket, id, "unavailable", "The server is busy. Try again.") } else if (cmd?.str("type") == "prompt" && dropPrompts) Unit else if (cmd?.str("type") == "prompt" && !take(m)) fail(webSocket, id, "busy", "The assistant is still working. Say how this message joins.") else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else if (cmd?.str("type") == "prompt" && promptDelayMs > 0) Thread { Thread.sleep(promptDelayMs); answer() }.start() else answer()
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

@@ -88,6 +88,10 @@ fun DrawerPanel(
     today: LocalDate = LocalDate.now(), initialQuery: String = "",
     profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, onProfile: () -> Unit = {},
     projects: DrawerProjects? = null,
+    /** Chats that hold a message shown as "Not sent". */
+    notSent: Set<String> = emptySet(),
+    /** One line said once (a waiting message was removed because its chat is gone). */
+    note: String? = null,
 ) {
     val c = Hearth.colors
     var query by remember { mutableStateOf(initialQuery) }
@@ -123,6 +127,7 @@ fun DrawerPanel(
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
+            if (query.isBlank() && note != null) item(key = "send-note") { Text(note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
             if (query.isBlank()) {
                 if (projects != null) {
                     item(key = "cap-projects") { Cap("Projects") }
@@ -144,7 +149,7 @@ fun DrawerPanel(
                 if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); State("No chats") }
                 for (s in sections) {
                     item(key = "cap-" + s.label) { Cap(if (projects != null) "Chats · " + s.label else s.label) }
-                    items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today) }
+                    items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today, notSent = s.chats[it].id in notSent) }
                 }
             } else {
                 val (found, old) = dev.dickey.hearth.feature.projects.ProjectLogic.search(query, projects?.all.orEmpty(), projects?.archived.orEmpty())
@@ -209,7 +214,7 @@ private fun NavRow(icon: ImageVector, label: String, badge: String?, onClick: ()
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalDate = LocalDate.now()) {
+fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalDate = LocalDate.now(), notSent: Boolean = false) {
     val c = Hearth.colors
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (current) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
@@ -221,6 +226,8 @@ fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalD
         if (chat.running) RunDot()
         Text(chat.title, style = HearthType.rowTitle.copy(fontWeight = if (chat.unread) FontWeight.Bold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (chat.running) Text("Working", style = HearthType.caption, color = c.textSecondary, maxLines = 1)
+        // A message of the person's waits in this chat for their decision.
+        if (notSent) Text("Not sent", style = HearthType.caption, color = c.textSecondary, maxLines = 1)
         if (chat.unread) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
         Text(whenLabel(chat.lastAt, today), style = HearthType.caption, color = c.textMuted, maxLines = 1)
     }

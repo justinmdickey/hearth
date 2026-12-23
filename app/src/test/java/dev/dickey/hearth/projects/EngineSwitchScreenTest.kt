@@ -254,7 +254,7 @@ class EngineSwitchScreenTest {
         first.text("typed offline"); first.send()
         assertEquals(listOf("typed offline"), first.composer.value.outbox)
         first.text("and half a thought")
-        rule.waitUntil(20_000) { container.composerDisk.load("c7").let { it.text == "and half a thought" && it.outbox == listOf("typed offline") } }
+        rule.waitUntil(20_000) { container.composerDisk.load("c7").text == "and half a thought" && container.sendLedger.all().map { it.text } == listOf("typed offline") }
         // The app is closed and opened: a new screen for the same chat, nothing in memory.
         first.retire(); container.composerCarry.clear()
         val again = ChatViewModel(container, "c7")

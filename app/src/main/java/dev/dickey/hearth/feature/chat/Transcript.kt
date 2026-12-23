@@ -31,7 +31,11 @@ data class AssistantItem(override val key: String, val text: String, val streami
 }
 
 /** A message sent while a run was busy: it waits in the queue row until the server's own entry for it arrives. */
-data class WaitingSend(val n: Int, val text: String, val images: List<ImageData> = emptyList())
+data class WaitingSend(
+    val n: Int, val text: String, val images: List<ImageData> = emptyList(),
+    /** The id of the copy on the phone's disk ([KeptSend]) when this row stands for one: a stored message with the same words does not settle it. */
+    val kept: String? = null,
+)
 
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
@@ -181,7 +185,8 @@ object TranscriptReducer {
                 else if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
                 else t.withItem(item)
                 // Marked "Not sent" and here after all: it was sent.
-                t.unsent.firstOrNull { it.text.trim() == text.trim() }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
+                // (Not one that stands for a kept copy: the same words can be sent twice on purpose, so only the count of stored messages settles that.)
+                t.unsent.firstOrNull { it.kept == null && it.text.trim() == text.trim() }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
             }
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)

@@ -101,7 +101,8 @@ class ProjectsRepository(
     private val lastSeq = HashMap<String, Long>()
 
     init {
-        connected.onEach { synchronized(lastSeq) { lastSeq.clear() }; scope.launch { refresh() } }.launchIn(scope)
+        // Listening before this returns: a connection that completes right now is not missed.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { connected.collect { synchronized(lastSeq) { lastSeq.clear() }; scope.launch { refresh() } } }
         frames.onEach { f ->
             when (f.type) {
                 "projects.changed" -> onChanged(f.raw)

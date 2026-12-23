@@ -168,11 +168,17 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         onOpenChat = { id, m -> openChat(id, m) }, onLongChat = { longChat = it },
         onFiles = { page("files") }, onBrain = { page("brain") }, onControls = { page("controls") }, onSettings = { page("settings") },
     )
+    // Chats with a message shown as not sent get a quiet mark; a line about a removed message is said once, then goes when the drawer closes.
+    val sendChanges by container.sendLedger.changes.collectAsState()
+    val notSent = androidx.compose.runtime.remember(sendChanges, link) { container.sendLedger.notSentChats(container.client.address) }
+    val sendNote by container.sendHub.note.collectAsState()
+    var sendNoteShown by androidx.compose.runtime.remember { mutableStateOf(false) }
+    LaunchedEffect(drawer.isOpen, sendNote) { if (drawer.isOpen && sendNote != null) sendNoteShown = true else if (!drawer.isOpen && sendNoteShown) { sendNoteShown = false; container.sendHub.noteSeen() } }
     androidx.compose.material3.ModalNavigationDrawer(
         drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
-                dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects)
+                dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote)
             }
         },
     ) {

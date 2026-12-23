@@ -136,7 +136,8 @@ class ServerChatIndex(
     override val problem: StateFlow<String?> = _problem.asStateFlow()
 
     init {
-        connected.onEach { scope.launch { refresh() } }.launchIn(scope)
+        // Listening before this returns: a connection that completes right now is not missed.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { connected.collect { scope.launch { refresh() } } }
         frames.onEach { f ->
             when (f.type) {
                 "chats.changed" -> onChanged(f.raw)

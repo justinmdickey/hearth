@@ -78,7 +78,9 @@ class PiHostClient(
 
     @Volatile var lastError: Throwable? = null
         private set
-    private var config: ServerConfig? = null
+    @Volatile private var config: ServerConfig? = null
+    /** The address of the server this client connects to (also while the link is down); null before the first connect. */
+    val address: String? get() = config?.address
     private var job: Job? = null
     @Volatile private var socket: WebSocket? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Frame>>()
