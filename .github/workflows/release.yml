@@ -76,7 +76,10 @@ jobs:
         run: |
           set -eu
           # notes = the annotated tag's message (a lightweight tag gets a one-line default)
-          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/^-----BEGIN PGP/,$d' > notes.txt
+          # checkout leaves the tag pointing straight at the commit, which would give the commit's message: fetch the real tag again
+          git fetch -q --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] || echo "::warning::$GITHUB_REF_NAME has no notes of its own"
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed -e '/^-----BEGIN PGP/,$d' -e '/^Co-Authored-By:/Id' -e '1{/^Hearth [0-9.]*$/d}' | sed '/./,$!d' > notes.txt
           [ -s notes.txt ] || echo "Hearth $VERSION" > notes.txt
           printf '\n---\nsha256: `%s`\n' "$(cut -d' ' -f1 dist/hearth-$VERSION.apk.sha256)" >> notes.txt
           # not a prerelease and not a draft: the in-app updater reads releases/latest
