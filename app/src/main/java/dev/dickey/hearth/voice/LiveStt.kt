@@ -79,6 +79,47 @@ class WsSttConnector(private val http: OkHttpClient, private val server: suspend
     }
 }
 
+/**
+ * Records everything and sends it to the app's own speech endpoint in one go when [stop] is called:
+ * the fallback for dictation when the app has its own STT configured, and what "Use local"-style batch setups get instead of live words.
+ */
+class BatchSttConnector(private val scope: CoroutineScope, private val stt: SpeechToText) : SttConnector {
+    override suspend fun open(): SttLink {
+        val events = Channel<SttEvent>(Channel.UNLIMITED)
+        val pcm = java.io.ByteArrayOutputStream()
+        var stopped = false
+        return object : SttLink {
+            override val events = events.receiveAsFlow()
+            override fun audio(chunk: ByteArray, len: Int) { if (!stopped) pcm.write(chunk, 0, len) }
+            override fun stop() {
+                if (stopped) return
+                stopped = true
+                val wav = VoiceLogic.wav(pcm.toByteArray())
+                scope.launch {
+                    try {
+                        val text = stt.transcribe(wav)
+                        events.trySend(SttEvent.Final(text)); events.trySend(SttEvent.Done(text))
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        events.trySend(SttEvent.Error(e.message ?: "Couldn't transcribe", false))
+                    }
+                    events.trySend(SttEvent.Closed); events.close()
+                }
+            }
+            override fun close() { stopped = true; events.close() }
+        }
+    }
+}
+
+/** Dictation follows the app's setting: the speech endpoint configured in the app wins; with none, the server's live model streams. */
+class RoutedSttConnector(
+    private val appHasStt: suspend () -> Boolean,
+    private val batch: suspend () -> SttLink,
+    private val live: suspend () -> SttLink,
+) : SttConnector {
+    override suspend fun open(): SttLink = if (appHasStt()) batch() else live()
+}
+
 /** The words so far: settled segments plus the one hypothesis still changing (drawn grey). */
 data class DictState(val settled: String = "", val partial: String = "", val fallback: Boolean = false, val done: Boolean = false, val error: String? = null) {
     val spoken get() = joinWords(settled, partial)
