@@ -141,11 +141,22 @@ class SettingsUpdateScreensTest {
     @Test fun settingsEndsWithTheUpdate_andHasNoUpdatesRow() {
         val ui = SettingsUi(ServerConfig("https://hearth.example.com", "t"), true, SttConfig("https://speech.example.com/v1"), TtsConfig("https://speech.example.com/v1"), NotifyPrefs(), Appearance(ThemeChoice.Dark, AccentChoice.Gold),
             update = UpdateState.Available(rel), version = "1.4.0")
-        shot("settings-update", 1500) { SettingsContent(ui, SettingsActions(onUpdateInstall = { installs++ })) }
+        // The whole page, scrolled to its end: the update is the last thing on it.
+        var theme by mutableStateOf(ThemeChoice.Dark)
+        rule.setContent {
+            HearthTheme(theme, AccentChoice.Gold) {
+                Box(Modifier.size(360.dp, 760.dp).background(Hearth.colors.background)) { SettingsContent(ui, SettingsActions(onUpdateInstall = { installs++ })) }
+            }
+        }
         rule.onAllNodesWithText("Updates").assertCountEquals(0)
-        rule.onNodeWithText("Licences").assertIsDisplayed()
-        rule.onNodeWithText("Version 1.5.0 is available").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Update").performScrollTo().performClick()
+        rule.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Update").performScrollTo()
+        rule.onNodeWithText("Version 1.5.0 is available").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/settings-update-dark.png", RoborazziOptions())
+        theme = ThemeChoice.Light
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/settings-update-light.png", RoborazziOptions())
+        rule.onNodeWithText("Update").performClick()
         assertEquals(1, installs)
     }
 }
