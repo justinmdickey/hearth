@@ -118,6 +118,30 @@ class Release12Test {
         c.stop()
     }
 
+    @Test fun `text the server cut can be denied but never allowed`() = runBlocking {
+        val c = controller(); c.start(); eventually { c.state.value.attached }
+        host.requestApproval("s1", "apr_cut", "Hearth wants to: run a command", "echo ok", truncated = true, detailLength = 12000)
+        eventually(what = "card") { c.state.value.waiting }
+        val card = c.state.value.approvals.single()
+        assertTrue(card.truncated); assertEquals(12000, card.detailLength)
+        c.answerApproval("apr_cut", true)
+        assertNull("Allow must not reach the server", host.answers["apr_cut"])
+        assertEquals(ApprovalStatus.Pending, c.state.value.approvals.single().status)
+        c.answerApproval("apr_cut", false)
+        assertEquals(false, host.answers["apr_cut"])
+        c.stop()
+    }
+
+    @Test fun `an older server that cut at 2000 characters without saying so is treated as cut`() = runBlocking {
+        val c = controller(); c.start(); eventually { c.state.value.attached }
+        host.requestApproval("s1", "apr_old", "Hearth wants to: run a command", "x".repeat(2000))
+        host.requestApproval("s1", "apr_new", "Hearth wants to: run a command", "x".repeat(2000), truncated = false, detailLength = 2000)
+        eventually(what = "cards") { c.state.value.approvals.size == 2 }
+        assertTrue(c.state.value.approvals.first { it.id == "apr_old" }.truncated)
+        assertFalse(c.state.value.approvals.first { it.id == "apr_new" }.truncated)
+        c.stop()
+    }
+
     @Test fun `Deny is sent as not confirmed`() = runBlocking {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         host.requestApproval("s1", "apr_2", "Hearth wants to: delete files", "rm -r /x")

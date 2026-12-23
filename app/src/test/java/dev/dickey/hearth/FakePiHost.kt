@@ -161,8 +161,12 @@ class FakePiHost(val token: String = "test-token") {
     fun pushEvent(sessionId: String, event: JsonObject) = repeat(maxOf(1, subscriptions[sessionId] ?: 1)) { push1(sessionId, event) }
     private fun push1(sessionId: String, event: JsonObject) = push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", sessionId); put("event", event) })
     /** The server asks for approval: pi.ui_request, then pending_ui with the full set. */
-    fun requestApproval(sessionId: String, id: String, title: String, message: String) {
-        val req = buildJsonObject { put("type", "extension_ui_request"); put("id", id); put("method", "confirm"); put("title", title); put("message", message); put("timeout", 300000) }
+    fun requestApproval(sessionId: String, id: String, title: String, message: String, truncated: Boolean? = null, detailLength: Int? = null) {
+        val req = buildJsonObject {
+            put("type", "extension_ui_request"); put("id", id); put("method", "confirm"); put("title", title); put("message", message); put("timeout", 300000)
+            if (truncated != null) put("truncated", truncated)   // a server from before the field sends neither
+            if (detailLength != null) put("detailLength", detailLength)
+        }
         synchronized(pendingUi) { pendingUi.getOrPut(sessionId) { ArrayList() }.add(req) }
         push(buildJsonObject { put("v", 1); put("type", "pi.ui_request"); put("sessionId", sessionId); put("request", req) })
         pushPending(sessionId, id, "added")

@@ -259,6 +259,12 @@ Rules:
    - **`select` may carry optional display hints** (`default`, `kind`, issue #123): `default` is a numeric option index or a string option label, `kind` a string label. Both tell the client which option pi's timeout auto-resolves to, so the countdown can read "allows in N s" vs "blocks in N s" and the client may use the hinted option as its primary button. The daemon ignores both; the wire format is otherwise unchanged (both are optional on a loose object).
 6. Answer shapes are pi's: `{value}` for select/input/editor, `{confirmed}` for confirm, `{cancelled: true}` for any dialog.
 7. While any dialog is pending, session status is `needs_input` and notifications fire even for a session the user is not looking at (FR-N1/N2).
+8. **A Hearth approval is a `confirm` whose `message` is the exact thing that runs**, whole: the command, the file call, the Home Assistant call with all its data. It is never a paraphrase and never cut silently. Servers after 0.26.0:
+   - `message` carries up to 10,000 characters. Anything longer is **not asked about**: the tool call fails with a message telling the model to split it or put it in a file. (Before, `message` was cut at 2,000 characters while the whole command ran.)
+   - Additive fields on the request, also on `GET /api/brain/approvals`: `truncated` (boolean; true = `message`/`detail` is NOT the whole thing) and `detailLength` (characters of the whole thing), plus `tool` and `risk` on the `confirm`. Older clients ignore them. A server that sends neither is an older one.
+   - **Client rule: no Allow when `truncated` is true**, and no Allow until the whole `message` has been reachable on screen. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
+   - `title` is a headline only ("Hearth wants to: …", cut at 300 characters with a visible "…"). Never show it as if it were the command.
+   - The ntfy push for an approval says only that one is waiting. It never carries the title or the message.
 
 ---
 

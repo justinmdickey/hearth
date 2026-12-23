@@ -1,0 +1,87 @@
+package dev.dickey.hearth.feature.chat
+
+import dev.dickey.hearth.model.ApprovalCard
+import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.long
+import dev.dickey.hearth.net.str
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * What you approve is what runs. The rules every place that draws or answers an approval follows:
+ * the exact text, nothing hidden in it, and no Allow for text that is not whole.
+ */
+object ApprovalText {
+    /** A server from before it said so cut the text here without a word. Text this long from one is treated as cut. */
+    const val OLD_SERVER_CUT = 2000
+    /** The longest command a notification may offer Allow for: it must show whole on one line. */
+    const val NOTE_ALLOW_MAX = 60
+
+    /**
+     * [s] as it must be drawn: every character that draws as nothing, moves the text around it, or passes for a plain space or line
+     * break is written out. Line feeds and tabs stay. A carriage return, an escape, a right-to-left override and the like cannot hide
+     * what follows.
+     */
+    fun visible(s: String): String {
+        if (s.none { needsMark(it.code) || it.isSurrogate() }) return s
+        val out = StringBuilder(s.length + 16)
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            i += Character.charCount(cp)
+            when {
+                cp == '\n'.code || cp == '\t'.code -> out.appendCodePoint(cp)
+                needsMark(cp) -> out.append("\u27e8U+").append(String.format("%04X", cp)).append('\u27e9')
+                else -> out.appendCodePoint(cp)
+            }
+        }
+        return out.toString()
+    }
+
+    private fun needsMark(cp: Int): Boolean {
+        if (cp == '\n'.code || cp == '\t'.code || cp == ' '.code) return false
+        if (cp < 0x20 || cp in 0x7f..0x9f) return true
+        if (cp < 0xa0) return false
+        if (cp == 0x2800 || cp == 0x3164 || cp == 0x115f || cp == 0x1160 || cp == 0xffa0) return true   // letters that draw as blank
+        return when (Character.getType(cp).toByte()) {
+            Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+            Character.SPACE_SEPARATOR, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED -> true
+            else -> false
+        }
+    }
+
+    /** True when [s] holds nothing [visible] had to write out. */
+    fun plain(s: String) = visible(s) == s
+
+    /** The card for one `confirm` request from the server, or null when it is not one. */
+    fun card(r: JsonObject): ApprovalCard? {
+        if (r.str("method") != "confirm") return null
+        val id = r.str("id") ?: return null
+        val title = r.str("title").orEmpty()
+        val detail = r.str("message").orEmpty()
+        val said = r.bool("truncated")
+        return ApprovalCard(
+            id, headline(title), detail,
+            truncated = said ?: (detail.length >= OLD_SERVER_CUT),
+            detailLength = r.long("detailLength")?.toInt(),
+            tool = r.str("tool"),
+        )
+    }
+
+    /** "Hearth wants to: run a command" -> "run a command". */
+    fun headline(title: String): String = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
+
+    /** Allow may be offered once the whole text has been on screen, and never for text that is not whole. */
+    fun mayAllow(card: ApprovalCard, endSeen: Boolean) = !card.truncated && endSeen
+
+    /** One short line under the text when Allow is held back, or null. */
+    fun hold(card: ApprovalCard, endSeen: Boolean): String? = when {
+        card.truncated -> card.detailLength?.takeIf { it > card.detail.length }?.let { "Only part of ${"%,d".format(java.util.Locale.US, it)} characters is shown, so it can’t be allowed" } ?: "Only part is shown, so it can’t be allowed"
+        !endSeen -> "Scroll to the end to allow"
+        else -> null
+    }
+
+    /** A notification offers Allow only for a whole command that it shows whole: one short plain line. Only the shell: its text is the
+     * command itself, while another tool's text does not say on its own what will be done with it. */
+    fun noteMayAllow(detail: String, truncated: Boolean, tool: String?) =
+        tool == "bash" && !truncated && detail.isNotBlank() && detail.length <= NOTE_ALLOW_MAX && '\n' !in detail && '\t' !in detail && plain(detail) && detail == detail.trim()
+}

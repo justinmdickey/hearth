@@ -37,7 +37,17 @@ object NotifyLogic {
     fun firstLine(text: String?): String = text.orEmpty().lineSequence().map { it.trim().trimStart('#', '*', '-', ' ') }.firstOrNull { it.isNotEmpty() }?.take(140).orEmpty()
 
     /** "Hearth wants to: run a command" -> "run a command". */
-    fun approvalSummary(title: String): String = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
+    fun approvalSummary(title: String): String = dev.dickey.hearth.feature.chat.ApprovalText.headline(title)
+
+    /**
+     * What the notification of an approval shows and offers. Allow is there only when the notification shows the whole command:
+     * one short plain line. Anything longer, cut, or with hidden characters gets Open and Deny, and the chat shows the exact text.
+     */
+    fun approvalNote(card: dev.dickey.hearth.model.ApprovalCard): ApprovalNote {
+        val t = dev.dickey.hearth.feature.chat.ApprovalText
+        val whole = t.noteMayAllow(card.detail, card.truncated, card.tool)
+        return ApprovalNote(t.visible(card.summary).replace('\n', ' '), if (whole) card.detail else "", whole)
+    }
 
     // ---- 1.29: a chat that belongs to a project is named after the project.
     fun runningTitle(project: String?): String = project?.takeIf { it.isNotBlank() }?.let { "$it is working" } ?: "Hearth"
@@ -64,6 +74,9 @@ object NotifyLogic {
     fun runningText(step: String?, minutes: Int): String = step ?: if (minutes < 1) "Working" else "Working · $minutes min"
 }
 
+/** An approval as a notification: the headline, and the command itself only when [canAllow] (then it is the whole command). */
+data class ApprovalNote(val summary: String, val command: String, val canAllow: Boolean)
+
 /** What the app says to the person while it is not on screen. A seam, so tests need no Android. */
 interface Alerts {
     fun done(sessionId: String, title: String, text: String)
@@ -73,6 +86,9 @@ interface Alerts {
     fun approval(sessionId: String, approvalId: String, summary: String)
     /** 1.29: the same, titled after the project the chat belongs to. */
     fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) = approval(sessionId, approvalId, summary)
+    /** The same with what may be offered: Allow only when [note] says the whole command is on show. [project] may be empty. */
+    fun approvalAsk(project: String, sessionId: String, approvalId: String, note: ApprovalNote) =
+        if (project.isBlank()) approval(sessionId, approvalId, note.summary) else approvalIn(project, sessionId, approvalId, note.summary)
     fun clearApproval(approvalId: String)
     /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
     fun project(key: String, chatId: String?, title: String, text: String) = done(chatId ?: key, title, text)
@@ -135,16 +151,28 @@ class Notifier(private val ctx: Context) : Alerts {
 
     override fun automation(sessionId: String, name: String, text: String) = done(sessionId, name.ifBlank { "Automation" }, text)
 
+    // Without the command there is nothing whole to show: Open and Deny.
     override fun approval(sessionId: String, approvalId: String, summary: String) = approvalIn("", sessionId, approvalId, summary)
-    override fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) {
+    override fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) = approvalAsk(project, sessionId, approvalId, ApprovalNote(summary, "", false))
+    override fun approvalAsk(project: String, sessionId: String, approvalId: String, note: ApprovalNote) {
         if (!canPost()) return
+        NotificationManagerCompat.from(ctx).notify(approvalId.hashCode(), approvalNotification(project, sessionId, approvalId, note))
+    }
+
+    /**
+     * Allow is offered only beside the whole command, and only on an unlocked phone (it asks to unlock first).
+     * Otherwise the buttons are Open and Deny. Deny never needs the phone unlocked.
+     */
+    fun approvalNotification(project: String, sessionId: String, approvalId: String, note: ApprovalNote): Notification {
         fun act(action: String, code: Int) = PendingIntent.getBroadcast(ctx, approvalId.hashCode() + code,
             Intent(ctx, ApprovalReceiver::class.java).setAction(action).putExtra(EXTRA_APPROVAL, approvalId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+        val text = if (note.canAllow) note.command else note.summary
+        val first = if (note.canAllow) NotificationCompat.Action.Builder(0, "Allow", act(ACTION_ALLOW, 1)).setAuthenticationRequired(true).build()
+            else NotificationCompat.Action.Builder(0, "Open", open(sessionId)).build()
+        return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId))
-            .addAction(0, "Allow", act(ACTION_ALLOW, 1)).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
-        NotificationManagerCompat.from(ctx).notify(approvalId.hashCode(), n)
+            .addAction(first).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
     }
 
     override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }

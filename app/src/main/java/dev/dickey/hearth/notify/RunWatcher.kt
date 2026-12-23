@@ -57,18 +57,18 @@ class RunWatcher(
     private val wasRunning = HashSet<String>()
     private val asked = HashSet<String>()
 
-    private suspend fun onAsk(session: String, approvalId: String?, title: String) {
-        if (approvalId == null || !settings.notifyApproval.first()) return
+    private suspend fun onAsk(session: String, card: dev.dickey.hearth.model.ApprovalCard) {
+        if (!settings.notifyApproval.first()) return
         if (!NotifyLogic.mayNotify(session, sessions.current.value, sessions.info(session), automation = false)) return
         if (visible.value && sessions.open.value == session) return
-        if (asked.add(approvalId)) project(session)?.name?.takeIf { it.isNotBlank() }?.let { alerts.approvalIn(it, session, approvalId, NotifyLogic.approvalSummary(title)) } ?: alerts.approval(session, approvalId, NotifyLogic.approvalSummary(title))
+        if (asked.add(card.id)) alerts.approvalAsk(project(session)?.name.orEmpty(), session, card.id, NotifyLogic.approvalNote(card))
     }
 
     fun start() {
         client.frames.onEach { f ->
             val id = f.sessionId ?: return@onEach
             when (f.type) {
-                "pi.ui_request" -> f.raw.obj("request")?.let { r -> if (r.str("method") == "confirm") onAsk(id, r.str("id"), r.str("title").orEmpty()) }
+                "pi.ui_request" -> f.raw.obj("request")?.let { r -> dev.dickey.hearth.feature.chat.ApprovalText.card(r)?.let { onAsk(id, it) } }
                 "pending_ui" -> {
                     val live = f.raw.arr("pending")?.mapNotNull { (it as? JsonObject)?.str("id") }?.toSet().orEmpty()
                     asked.filter { it !in live }.forEach { asked.remove(it); alerts.clearApproval(it) }
