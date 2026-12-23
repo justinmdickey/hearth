@@ -210,7 +210,8 @@ private fun DiffLineRow(l: DiffPiece.Line, plain: Boolean, open: Boolean, onOpen
         if (!plain) Text(if (l.sign == '+') "+" else if (l.sign == '-') "\u2212" else "", style = HearthType.code, color = if (l.sign == '+') c.success else c.error, modifier = Modifier.width(26.dp).padding(start = 10.dp)) else Box(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             // Soft wrap; continuation lines hang two characters further in than the line's own indent (a monospace letter is 0.6 em wide).
-            Text(text.replace("\t", "    ").ifEmpty { " " }, style = HearthType.code.copy(textIndent = androidx.compose.ui.text.style.TextIndent(restLine = ((indent + 2) * 0.6f).em)), color = if (tinted) c.text else c.textSecondary)
+            // The indent is made of spaces that do not break, or a long first word would drop to the next line and leave this one empty.
+            Text(text.replace("\t", "    ").let { t -> val lead = t.length - t.trimStart(' ').length; "\u00A0".repeat(lead) + t.substring(lead) }.ifEmpty { " " }, style = HearthType.code.copy(textIndent = androidx.compose.ui.text.style.TextIndent(restLine = ((indent + 2) * 0.6f).em)), color = if (tinted) c.text else c.textSecondary)
             if (long) Text("Show ${ChangesLogic.num(l.text.length - ChangesLogic.LONG_LINE)} more characters", style = HearthType.caption, color = c.accentText, modifier = Modifier.clickable(role = Role.Button, onClick = onOpen).padding(vertical = 6.dp))
         }
     }
@@ -251,7 +252,7 @@ fun ChecksScreen(project: String, checks: ProjectChecks?, loading: Boolean, noti
                     CommandBox(checks.command)
                     if (checks.accepted == false) {
                         Text("Hearth has not run this. It comes from the project\u2019s AGENTS.md, which may be somebody else\u2019s text. It runs on your server, inside this project\u2019s folder, only after you say so here, and it asks again if the text changes.", style = HearthType.body, color = c.textSecondary)
-                        PlainButton("This command may run", { a.onAccept("checks", checks.command) }, enabled = !offline, busy = acceptBusy)
+                        PlainButton("Allow this command", { a.onAccept("checks", checks.command) }, enabled = !offline, busy = acceptBusy)
                     } else PlainButton(if (checks.status == CheckStatus.Running) "Running" else "Run checks", a.onRun, enabled = !offline && checks.status != CheckStatus.Running, busy = busy)
                 }
             }
@@ -264,7 +265,7 @@ fun ChecksScreen(project: String, checks: ProjectChecks?, loading: Boolean, noti
                 if (t.accepted == false && !t.command.isNullOrBlank()) {
                     CommandBox(t.command)
                     Text("Hearth has not run this either. It builds a test build after the checks pass, once you say it may.", style = HearthType.body, color = c.textSecondary)
-                    PlainButton("This command may run", { a.onAccept("testBuild", t.command) }, enabled = !offline, busy = acceptBusy)
+                    PlainButton("Allow this command", { a.onAccept("testBuild", t.command) }, enabled = !offline, busy = acceptBusy)
                 }
             }
             if (checks.output.isNotBlank()) { Caption("Output"); CommandBox(checks.output.trimEnd()) }

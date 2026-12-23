@@ -57,8 +57,8 @@ fun ChangesCard(ui: CardUi, a: CardActions, now: Long = System.currentTimeMillis
         CardUi.Kind.Working, CardUi.Kind.Changes -> ProjectCard(Modifier.semantics { contentDescription = ui.spoken }) {
             val off = ui.saved != null
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Caption("Changes", Modifier.weight(1f).semantics { heading() })
-                Text(ui.header, style = HearthType.caption, color = c.textSecondary)
+                Caption("Changes", Modifier.semantics { heading() })
+                Text(ui.header, style = HearthType.caption, color = c.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp))
             }
             if (ui.kind == CardUi.Kind.Working) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

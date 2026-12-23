@@ -320,7 +320,7 @@ class ChangesScreensTest {
         show(height = 700, pad = false) { ChecksScreen("Soda tracker", ProjectParse.checks(fake.checksOf("p1", status = "unknown", reason = "not_accepted", accepted = false, command = "npm ci\nnpm test", summary = null)), false, null, false, false, false, ChecksActions(onAccept = { k, c -> accepted = k to c })) }
         rule.onNodeWithText("Waiting for your OK").assertIsDisplayed(); rule.onNodeWithText("npm ci\nnpm test").assertIsDisplayed()
         gone("Run checks")
-        rule.onNodeWithText("This command may run").performClick(); assertEquals("checks" to "npm ci\nnpm test", accepted)
+        rule.onNodeWithText("Allow this command").performClick(); assertEquals("checks" to "npm ci\nnpm test", accepted)
         shoot("checks-not-accepted")
     }
 

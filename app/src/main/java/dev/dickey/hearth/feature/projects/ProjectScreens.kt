@@ -126,7 +126,6 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 if (repo != null) PageRow(ProjectLogic.sourceName(repo.source), value = repo.fullName.substringAfterLast('/') + if (repo.private) " · private" else " · public")
                 else PageRow("Repo", value = "None. It stays on your server.")
                 PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
-                ui.git?.takeIf { it.isRepo }?.let { g -> PageRow("Branch", value = if (g.detached) "No branch (detached at ${g.head?.take(7).orEmpty()})" else g.branch ?: "Unknown") }
             }
         }
     }

@@ -221,7 +221,7 @@ object ProjectLogic {
 
     /** What to say for the sources that could not be searched; empty when all are fine. */
     fun sourceNotes(sources: List<dev.dickey.hearth.model.RepoSource>): List<String> = sources.filter { it.status != "ok" }.map { s ->
-        s.message?.takeIf { it.isNotBlank() } ?: if (s.status == "not_signed_in") "${s.name} is not signed in for this profile. It is added on the server." else "${s.name} couldn't be searched. Try again."
+        s.message?.takeIf { it.isNotBlank() }?.let { m -> if (m.contains(s.name, ignoreCase = true)) m else "${s.name}: $m" } ?: if (s.status == "not_signed_in") "${s.name} is not signed in for this profile. It is added on the server." else "${s.name} couldn't be searched. Try again."
     }
 
     /** The folder name the server will most likely make from [name]: shown as a preview, the server decides. */
