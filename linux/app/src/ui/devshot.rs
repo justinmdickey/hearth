@@ -259,6 +259,11 @@ fn text_of(root: &gtk::Widget, class: &str) -> Option<String> {
     find(root, &|w| w.has_css_class(class) && w.is::<gtk::Label>()).and_then(|w| w.downcast::<gtk::Label>().ok()).map(|l| l.text().to_string())
 }
 
+/// True when a label under `root` that is on screen has these words in it.
+fn has_text(root: &gtk::Widget, words: &str) -> bool {
+    find(root, &|w| w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text().contains(words))).is_some()
+}
+
 /// True when a button with this label is there, pressable or not.
 fn exists(root: &gtk::Widget, label: &str) -> bool {
     find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))).is_some()
@@ -605,6 +610,8 @@ async fn walk(app: Rc<App>, dir: String) {
     app.close_settings();
     until("back on the chats, as before", || !app.settings_open() && app.settings.shown() == (theme.clone(), "Gold".to_owned())).await;
 
+    projects_walk(&app, &dir).await;
+
     // The list: in a narrow window it is a drawer.
     if !wide {
         app.shell.root.set_show_sidebar(true);
@@ -614,6 +621,199 @@ async fn walk(app: Rc<App>, dir: String) {
     println!("walk done");
     app.end_session();
     std::process::exit(0);
+}
+
+/// Projects: the side list, a project's page, changes and a diff, checks, and Ship with its
+/// refusals. In the wide run a project's work sits beside its chat.
+async fn projects_walk(app: &Rc<App>, dir: &str) {
+    use super::shell::Row;
+    use super::View;
+    let root: gtk::Widget = app.window.clone().upcast();
+    let state_of = |id: &str| app.session.borrow().as_ref().and_then(|s| s.projects.by_id(id).map(|p| p.state));
+    until("the server's projects are listed", || app.session.borrow().as_ref().is_some_and(|s| s.features.projects && s.projects.list.len() == 8)).await;
+    let rows = app.shell.rows();
+    let listed = rows.iter().filter(|r| matches!(r, Row::Project(_))).count();
+    if listed != 5 || !rows.contains(&Row::AllProjects) || !rows.contains(&Row::NewProject) {
+        fail("the side list shows five projects, All projects and New project");
+    }
+    if rows.contains(&Row::Chat("chat-shopping".to_owned())) || !rows.contains(&Row::Chat("chat-lens".to_owned())) {
+        fail("a project's chats are under their project, other chats in the list");
+    }
+    println!("check ok: five projects in the side list, their chats not among the plain ones");
+    // The headless screen is 1024 wide, which is past where a project's work goes beside its chat.
+    let roomy = app.shell.roomy.get();
+    if roomy != (app.window.width() >= 1000) {
+        fail("a project's work is beside its chat from 1000 wide, and only then");
+    }
+    println!("window: {} wide, work beside the chat: {roomy}", app.window.width());
+
+    // A project's page.
+    app.open_project("proj-recipes");
+    let page = &app.shell.project_page;
+    let page_root: gtk::Widget = page.root.clone().upcast();
+    // The tab is called Ship too: the button is looked for where the tab's page is.
+    let ship_root: gtk::Widget = page.work.ship_box.clone().upcast();
+    until("the project page has its chats and changes", || has_text(&page_root, "Cups to grams") && text_of(&page_root, "changes-total").as_deref() == Some("5 files changed · +50 \u{2212}14") && has_text(&page_root, "Ready to ship")).await;
+    if app.shell.rows().iter().filter(|r| matches!(r, Row::Chat(_))).count() == 0 {
+        fail("the chats stay in the side list while a project is open");
+    }
+    shot(app, dir, "11-project").await;
+    page.work.open_diff("src/list.rs", "+9 \u{2212}2");
+    until("a file's diff shows places, gaps and both sides", || {
+        let d = page.work.diff_text();
+        d.contains("Lines 4 to 12") && d.contains("3 lines the same") && d.contains("+     pub unit: Unit,") && d.contains("\u{2212}     pub unit: String,")
+    })
+    .await;
+    shot(app, dir, "11b-diff").await;
+    page.work.show_tab("Checks");
+    until("the checks say what ran and can run again", || has_text(&page_root, "Checks passed · 41 passed") && has_text(&page_root, "cargo test") && pressable(&page_root, "Run checks")).await;
+    shot(app, dir, "11c-checks").await;
+
+    // Ship shows the exact plan first, and takes no press for a moment.
+    page.work.show_tab("Ship");
+    until("Ship is on with changes and passed checks", || pressable(&ship_root, "Ship")).await;
+    click(&ship_root, "Ship");
+    let mut early = None;
+    for _ in 0..300 {
+        if exists(&page_root, "Ship 1.1.1") {
+            early = Some(pressable(&page_root, "Ship 1.1.1"));
+            break;
+        }
+        pause(20).await;
+    }
+    match early {
+        Some(false) => println!("check ok: a plan that just appeared takes no press yet"),
+        Some(true) => println!("note: the plan was first seen after its guard had passed"),
+        None => fail("the ship plan appears"),
+    }
+    until("the plan lists every step with its exact command", || has_text(&page_root, "git tag v1.1.1") && has_text(&page_root, "git push --follow-tags") && has_text(&page_root, "No command: Hearth watches until it ends.") && pressable(&page_root, "Ship 1.1.1")).await;
+    shot(app, dir, "12-ship-plan").await;
+
+    // A chat of the project: its work is beside it in a wide window, one line under it otherwise.
+    app.open_chat("chat-shopping", true);
+    until("the project's chat is open", || idle(app) && app.session.borrow().as_ref().is_some_and(|s| s.view == View::Chat)).await;
+    if roomy {
+        let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
+        until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
+    } else {
+        until("the project is one line under its chat", || app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && has_text(&root, "Recipe box")).await;
+    }
+    if !app.shell.rows().contains(&Row::Project("proj-recipes".to_owned())) {
+        fail("the project stays in the side list");
+    }
+    shot(app, dir, "13-project-chat").await;
+
+    // The files change after the plan was made: it ships nothing and says why.
+    app.open_project("proj-recipes");
+    until("back on the page, the plan is still shown", || pressable(&page_root, "Ship 1.1.1")).await;
+    say(app, "change a file in the project");
+    until("the run changed a file", || app.session.borrow().as_ref().and_then(|s| s.projects.by_id("proj-recipes").and_then(|p| p.changes.clone())).is_some_and(|c| c.files == 6)).await;
+    if !click(&page_root, "Ship 1.1.1") {
+        // The page was drawn again with the news; the plan it shows is the one made before.
+        until("the old plan can still be pressed", || pressable(&page_root, "Ship 1.1.1")).await;
+        click(&page_root, "Ship 1.1.1");
+    }
+    until("a plan made before the files changed ships nothing", || has_text(&page_root, "This plan is out of date") && has_text(&page_root, "Files changed after the plan was made, so nothing was shipped.")).await;
+    if app.session.borrow().as_ref().and_then(|s| s.projects.by_id("proj-recipes").map(|p| p.ship.is_some())) != Some(false) {
+        fail("nothing was shipped");
+    }
+    shot(app, dir, "13b-plan-stale").await;
+    click(&page_root, "Make a new plan");
+    until("the new plan says the checks must run on these files", || has_text(&page_root, "Can’t ship yet") && has_text(&page_root, "The checks have not passed on these files") && !exists(&page_root, "Ship 1.1.1")).await;
+    click(&page_root, "Close");
+    until("Ship is off and says why", || exists(&ship_root, "Ship") && !pressable(&ship_root, "Ship") && text_of(&page_root, "ship-off").as_deref() == Some("Ship is off until the checks have run.")).await;
+    page.work.show_tab("Checks");
+    until("old checks do not count as passed", || has_text(&page_root, "Checks are out of date · files changed since")).await;
+    click(&page_root, "Run checks");
+    until("the checks run", || has_text(&page_root, "Checks running")).await;
+    until("the checks passed on the new files", || has_text(&page_root, "Checks passed · 18 passed") && state_of("proj-recipes") == Some(hearth_core::projects::State::ReadyToShip)).await;
+
+    // Ship for real (the pretend server only waits): steps move, Stop is there, then it is shipped.
+    page.work.show_tab("Ship");
+    click(&ship_root, "Ship");
+    until("a fresh plan", || pressable(&page_root, "Ship 1.1.1")).await;
+    click(&page_root, "Ship 1.1.1");
+    until("shipping shows its steps and Stop", || has_text(&page_root, "Shipping 1.1.1") && has_text(&page_root, "Running") && pressable(&page_root, "Stop") && !exists(&ship_root, "Ship")).await;
+    shot(app, dir, "14-shipping").await;
+    for _ in 0..4 {
+        if has_text(&page_root, "Shipped 1.1.1") {
+            break;
+        }
+        pause(7000).await;
+    }
+    until("shipped: every step done, nothing left to ship", || {
+        has_text(&page_root, "Shipped 1.1.1") && !has_text(&page_root, "Waiting") && text_of(&page_root, "ship-off").as_deref() == Some("Nothing to ship yet.") && !pressable(&ship_root, "Ship") && has_text(&root, "Shipped 1.1.1 · Today")
+    })
+    .await;
+    shot(app, dir, "14b-shipped").await;
+
+    // A check command from AGENTS.md runs only after it was accepted as written.
+    app.open_project("proj-notes");
+    page.work.show_tab("Checks");
+    until("a command nobody accepted offers Accept and no Run", || has_text(&page_root, "make test") && pressable(&page_root, "Accept") && !exists(&page_root, "Run checks") && has_text(&page_root, "Trail notes")).await;
+    shot(app, dir, "15-accept-checks").await;
+    click(&page_root, "Accept");
+    until("once accepted it can run", || pressable(&page_root, "Run checks") && !exists(&page_root, "Accept")).await;
+    click(&page_root, "Run checks");
+    until("the accepted checks passed", || state_of("proj-notes") == Some(hearth_core::projects::State::ReadyToShip) && has_text(&page_root, "Checks passed")).await;
+    // It never shipped: Ship asks for a version before it shows a plan.
+    page.work.show_tab("Ship");
+    until("Ship is on", || pressable(&ship_root, "Ship")).await;
+    click(&ship_root, "Ship");
+    until("a first ship asks which version", || has_text(&page_root, "Which version is this?") && exists(&page_root, "Show the plan") && !pressable(&page_root, "Show the plan")).await;
+    let entry = find(&page_root, &|w| w.is_mapped() && w.is::<gtk::Entry>() && w.has_css_class("field")).and_then(|w| w.downcast::<gtk::Entry>().ok());
+    let Some(entry) = entry else { fail("the version box is there") };
+    entry.set_text("1.0");
+    until("two numbers are not a version", || !pressable(&page_root, "Show the plan")).await;
+    entry.set_text("1.0.0");
+    until("three numbers are", || pressable(&page_root, "Show the plan")).await;
+    shot(app, dir, "15b-version").await;
+    click(&page_root, "Show the plan");
+    until("the plan is for that version", || has_text(&page_root, "git tag v1.0.0") && exists(&page_root, "Ship 1.0.0")).await;
+    click(&page_root, "Cancel");
+
+    // A project without exact ship steps says so and changes nothing.
+    app.open_project("proj-guide");
+    page.work.show_tab("Ship");
+    until("Ship is on for it", || has_text(&page_root, "Field guide") && pressable(&ship_root, "Ship")).await;
+    click(&ship_root, "Ship");
+    until("no exact steps: no way to ship", || has_text(&page_root, "No safe way to ship yet") && has_text(&page_root, "Nothing was changed.") && !exists(&ship_root, "Ship")).await;
+    shot(app, dir, "15c-no-plan").await;
+    click(&page_root, "Close");
+
+    // Failed checks say what failed; a project still downloading offers no chat.
+    app.open_project("proj-garden");
+    page.work.show_tab("Checks");
+    until("failed checks list what failed", || has_text(&page_root, "Checks failed · 2 of 18 failed") && has_text(&page_root, "rows keep 30 cm apart") && has_text(&root, "Needs you · checks failed")).await;
+    shot(app, dir, "15d-checks-failed").await;
+    page.work.show_tab("Ship");
+    until("failed checks keep Ship off", || !pressable(&ship_root, "Ship") && text_of(&page_root, "ship-off").as_deref() == Some("Ship stays off until the checks pass.")).await;
+    app.open_project("proj-atlas");
+    until("a project still downloading has no chats and no Ship", || has_text(&page_root, "Downloading · 40%") && exists(&page_root, "New chat") && !pressable(&page_root, "New chat") && has_text(&page_root, "Chats start once the download finishes.")).await;
+
+    // All projects, and a new one.
+    app.show_all_projects(true);
+    let all_root: gtk::Widget = app.shell.all_projects.root.clone().upcast();
+    until("every project is listed", || has_text(&all_root, "Kite plans") && has_text(&all_root, "Budget sheets") && !pressable(&all_root, "Create")).await;
+    shot(app, dir, "16-all-projects").await;
+    app.new_project("   ");
+    until("a project needs a name", || has_text(&all_root, "Give it a name")).await;
+    app.shell.all_projects.name.set_text("Recipe box");
+    click(&all_root, "Create");
+    until("the same name twice is refused in a sentence", || has_text(&all_root, "There is already a project with that name")).await;
+    app.shell.all_projects.name.set_text("Bird log");
+    click(&all_root, "Create");
+    until("the new project opens on its page", || app.session.borrow().as_ref().is_some_and(|s| matches!(&s.view, View::Project(id) if s.projects.by_id(id).is_some_and(|p| p.name == "Bird log"))) && has_text(&page_root, "New · no changes yet") && has_text(&page_root, "No chats yet")).await;
+    shot(app, dir, "16b-new-project").await;
+    click(&page_root, "New chat");
+    until("a new chat starts in the project", || {
+        app.session.borrow().as_ref().is_some_and(|s| s.view == View::Chat && s.open_id.as_deref().and_then(|id| s.chats.iter().find(|c| c.id == id)).is_some_and(|c| c.project_id.is_some()))
+            && (if roomy { app.shell.chat_split.shows_sidebar() } else { app.shell.pane.project_bar.is_visible() })
+    })
+    .await;
+    // Back to a plain chat: no project beside or under it.
+    app.open_chat("chat-lens", true);
+    until("a plain chat has no project line or side", || !app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && idle(app)).await;
 }
 
 /// Starts the walk when `HEARTH_SHOTS` is set. True when it did.
