@@ -163,10 +163,10 @@ class Screens115Test {
     @Test fun rateLimitLine() {
         shot("rate-limit", 260) {
             Column(Modifier.padding(top = 40.dp)) {
-                Composer(ComposerState(), null, false, ChatActions(), null, false, false, rateLimit = "Weekly limit 92% · resets Thu 9:00")
+                Composer(ComposerState(), null, false, ChatActions(), null, false, false, rateLimit = "Weekly limit 92% · resets Thu 9:00 AM")
             }
         }
-        rule.onNodeWithText("Weekly limit 92% · resets Thu 9:00").assertIsDisplayed()
+        rule.onNodeWithText("Weekly limit 92% · resets Thu 9:00 AM").assertIsDisplayed()
     }
 
     @Test fun effortDoneLine() {

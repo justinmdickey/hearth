@@ -76,7 +76,7 @@ object EffortLogic {
 /** 1.15: the plan-limit line above the composer. Pure. */
 object RateLimitLogic {
     /**
-     * Shown only while Claude warns or refuses; nothing at all otherwise. "Weekly limit 92% · resets Thu 9:00". A warning whose
+     * Shown only while Claude warns or refuses; nothing at all otherwise. "Weekly limit 92% · resets Thu 9:00 AM". A warning whose
      * reset time has passed at [nowMs] is old news and hidden; without a reset time, one seen ([RateLimitInfo.at]) longer ago than
      * its window is too. A missing `at` (an older server) is fine.
      */
@@ -106,7 +106,7 @@ object RateLimitLogic {
     /** 0..1 as a whole percent (a server that already sends 0..100 is read as is). */
     fun percent(u: Double): Int = (if (u <= 1.0) u * 100 else u).roundToInt().coerceIn(0, 100)
 
-    private val FMT = DateTimeFormatter.ofPattern("EEE H:mm", Locale.US)
+    private val FMT = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.US)
     fun resetTime(epochSeconds: Long, zone: ZoneId): String = FMT.format(Instant.ofEpochSecond(epochSeconds).atZone(zone))
 }
 

@@ -81,10 +81,10 @@ class Release115LogicTest {
 
     @Test fun `the limit line shows only while Claude warns or refuses`() {
         val utc = ZoneOffset.UTC
-        assertEquals("Thu 9:00", RateLimitLogic.resetTime(thu9, utc))
+        assertEquals("Thu 9:00 AM", RateLimitLogic.resetTime(thu9, utc))
         val warn = RateLimitInfo("allowed_warning", "seven_day", 0.92, thu9, sevenDay = RateWindow(0.92, thu9))
-        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(warn, utc, wedNoon))
-        assertEquals("5-hour limit reached · resets Mon 6:00", RateLimitLogic.line(RateLimitInfo("rejected", "five_hour", fiveHour = RateWindow(1.0, mon6)), utc, wedNoon))
+        assertEquals("Weekly limit 92% · resets Thu 9:00 AM", RateLimitLogic.line(warn, utc, wedNoon))
+        assertEquals("5-hour limit reached · resets Mon 6:00 AM", RateLimitLogic.line(RateLimitInfo("rejected", "five_hour", fiveHour = RateWindow(1.0, mon6)), utc, wedNoon))
         assertEquals("the fuller window when the type is unknown", "Weekly limit 81%", RateLimitLogic.line(RateLimitInfo("allowed_warning", fiveHour = RateWindow(0.2), sevenDay = RateWindow(0.81)), utc, wedNoon))
         assertNull(RateLimitLogic.line(warn.copy(status = "allowed"), utc, wedNoon))
         assertNull(RateLimitLogic.line(null, utc, wedNoon))
@@ -93,7 +93,7 @@ class Release115LogicTest {
     @Test fun `the limit line goes once its reset time has passed`() {
         val utc = ZoneOffset.UTC
         val warn = RateLimitInfo("allowed_warning", "seven_day", 0.92, thu9, sevenDay = RateWindow(0.92, thu9))
-        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(warn, utc, thu9 * 1000 - 60_000))
+        assertEquals("Weekly limit 92% · resets Thu 9:00 AM", RateLimitLogic.line(warn, utc, thu9 * 1000 - 60_000))
         assertNull("at the reset", RateLimitLogic.line(warn, utc, thu9 * 1000))
         assertNull("after it", RateLimitLogic.line(warn, utc, thu9 * 1000 + 3_600_000))
         // The window's own reset counts when the top-level one is missing.

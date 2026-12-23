@@ -41,6 +41,11 @@ import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import kotlinx.coroutines.launch
 
+object SettingsLogic {
+    /** The Profiles row's small text: "1 profile", "3 profiles"; null when the server has no profiles, and the row is not drawn. */
+    fun profilesNote(available: Boolean, count: Int): String? = if (!available) null else if (count == 1) "1 profile" else "$count profiles"
+}
+
 /** Notification switches. */
 data class NotifyPrefs(val done: Boolean = true, val approval: Boolean = true, val automation: Boolean = true, val listen: Boolean = true)
 
@@ -48,13 +53,15 @@ data class NotifyPrefs(val done: Boolean = true, val approval: Boolean = true, v
 data class SettingsUi(
     val server: ServerConfig?, val serverOk: Boolean?, val stt: SttConfig, val tts: TtsConfig, val notify: NotifyPrefs, val appearance: Appearance,
     val providers: String? = null, val updateNote: String? = null,
+    /** How many profiles there are, as the row's small text; null on a server without profiles (the row is then left out). */
+    val profiles: String? = null,
 )
 
 class SettingsActions(
     val onServer: () -> Unit = {}, val onStt: () -> Unit = {}, val onTts: () -> Unit = {},
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {}, val onUpdates: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
@@ -66,6 +73,10 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
     Column(Modifier.fillMaxSize()) {
         AppHeader("Settings", onBack = a.onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            // Profiles hold the instructions, model and thinking level of every chat: reachable from here, not only from the chat bar.
+            if (ui.profiles != null) SettingsSection("Assistant") {
+                OpenRow("Profiles", ui.profiles, onClick = a.onProfiles)
+            }
             SettingsSection("Connection") {
                 OpenRow("Server", when { ui.server == null -> "Not set"; ui.serverOk == true -> "Connected"; ui.serverOk == false -> "Offline"; else -> "…" }, onClick = a.onServer)
                 OpenRow("Models", ui.providers, onClick = a.onModels)
@@ -96,7 +107,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 }
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onModels: () -> Unit) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -114,10 +125,11 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
     val ui = SettingsUi(
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
         if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, updateSummary(upd),
+        profiles = SettingsLogic.profilesNote(ps.available == true, ps.profiles.count { !it.archived }),
     )
     SettingsContent(ui, SettingsActions(
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
-        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onModels, onBack,
+        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onModels, onBack, onProfiles,
     ))
 }
