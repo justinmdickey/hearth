@@ -76,7 +76,7 @@ impl ConnectPage {
         column.append(&button);
         column.append(&session_only);
 
-        let clamp = adw::Clamp::builder().maximum_size(420).child(&column).vexpand(true).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(420).child(&column).vexpand(true).build();
         let view = adw::ToolbarView::new();
         view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         view.set_content(Some(&clamp));

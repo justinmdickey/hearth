@@ -16,6 +16,7 @@ use hearth_core::approval as rules;
 use hearth_core::chat_list;
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
 
+use super::scale::scaled;
 use super::shell::clock;
 use super::App;
 use crate::{rt, style};
@@ -927,7 +928,7 @@ impl ProjectPage {
         menu.append(&name_line);
         menu.append(&problem);
         menu.append(&archive);
-        let popover = gtk::Popover::builder().child(&menu).build();
+        let popover = gtk::Popover::builder().child(&scaled(&menu)).build();
         let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Rename or archive").popover(&popover).build();
         more.add_css_class("icon");
         header.pack_end(&more);
@@ -939,7 +940,7 @@ impl ProjectPage {
         cols.append(&work.root);
         // The columns take the whole width up to the limit, whatever is in them: a clamp that
         // eases towards its limit makes them move when their content changes.
-        let clamp = adw::Clamp::builder().maximum_size(1400).tightening_threshold(1400).child(&cols).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(1400).tightening_threshold(1400).child(&cols).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
@@ -1141,7 +1142,7 @@ impl AllProjects {
         old.add_css_class("card");
         body.append(&old_head);
         body.append(&old);
-        let clamp = adw::Clamp::builder().maximum_size(720).child(&body).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);

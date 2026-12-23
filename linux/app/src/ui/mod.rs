@@ -11,6 +11,7 @@ mod devshot;
 mod notes;
 mod picture;
 mod projects;
+pub mod scale;
 mod settings_page;
 mod shell;
 mod update;
@@ -60,7 +61,8 @@ fn apply_theme(settings: &Settings) {
         _ => adw::ColorScheme::ForceDark,
     });
     let dark = settings.dark(sm.is_dark());
-    STYLE.with(|p| p.load_from_string(&style::css(dark, &settings.accent)));
+    scale::set(settings.size);
+    STYLE.with(|p| p.load_from_string(&style::css(dark, &settings.accent, scale::factor())));
 }
 
 fn current_settings() -> Settings {
@@ -74,7 +76,7 @@ fn current_settings() -> Settings {
     s
 }
 
-/// Loads the stylesheet and the theme. Called once at startup.
+/// Loads the stylesheet, the theme and the size. Called once at startup, before any window.
 pub fn setup_style() {
     apply_theme(&current_settings());
     if let Some(display) = gdk::Display::default() {
@@ -83,6 +85,10 @@ pub fn setup_style() {
     }
     // "System" follows the desktop when it flips.
     adw::StyleManager::default().connect_dark_notify(|_| apply_theme(&current_settings()));
+    // The desktop's own text scaling counts too, also when it changes.
+    if let Some(gtk) = gtk::Settings::default() {
+        gtk.connect_gtk_xft_dpi_notify(|_| apply_theme(&current_settings()));
+    }
 }
 
 /// A connection to one server and what is known about it.
@@ -129,6 +135,9 @@ pub(crate) type Callback<T> = RefCell<Option<Box<dyn Fn(T)>>>;
 
 pub struct App {
     pub window: adw::ApplicationWindow,
+    /// The size just picked, shown for a moment.
+    pub size_note: gtk::Label,
+    size_serial: Cell<u64>,
     stack: gtk::Stack,
     pub connect: connect::ConnectPage,
     pub shell: shell::Shell,
@@ -170,17 +179,25 @@ pub fn activate(application: &adw::Application) {
     if let Some(w) = application.active_window() {
         return w.present();
     }
-    let window = adw::ApplicationWindow::builder().application(application).title("Hearth").icon_name(crate::APP_ID).default_width(1180).default_height(780).build();
-    window.set_size_request(360, 480);
+    let window = adw::ApplicationWindow::builder().application(application).title("Hearth").icon_name(crate::APP_ID).build();
+    let (w, h) = first_size();
+    window.set_default_size(w, h);
     if let Some((w, h)) = devshot::forced_size() {
         window.set_default_size(w, h);
     }
     let stack = gtk::Stack::new();
     stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-    window.set_content(Some(&stack));
+    // Everything lives in `bin`, at 100%: the breakpoints look at its width, and the least size
+    // holds at every zoom. The scaler draws it larger or smaller.
+    let bin = adw::BreakpointBin::builder().width_request(360).height_request(480).child(&stack).build();
+    let size_note = gtk::Label::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).can_target(false).visible(false).build();
+    size_note.add_css_class("size-note");
+    let over = gtk::Overlay::builder().child(&bin).build();
+    over.add_overlay(&size_note);
+    window.set_content(Some(&scale::scaled_window(&over)));
 
     let connect = connect::ConnectPage::new();
-    let shell = shell::Shell::new(&window);
+    let shell = shell::Shell::new(&bin);
     let settings = settings_page::SettingsPage::new();
     stack.add_named(&connect.root, Some("connect"));
     stack.add_named(&shell.root, Some("shell"));
@@ -189,6 +206,8 @@ pub fn activate(application: &adw::Application) {
     let app = Rc::new(App {
         window: window.clone(),
         stack,
+        size_note,
+        size_serial: Cell::new(0),
         connect,
         shell,
         settings,
@@ -212,7 +231,7 @@ pub fn activate(application: &adw::Application) {
     connect::wire(&app);
     shell::wire(&app);
     // From 1000 wide a project's work sits beside its chat; under that it has a page of its own.
-    let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1000sp").expect("breakpoint"));
+    let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1000px").expect("breakpoint"));
     let weak = Rc::downgrade(&app);
     roomy.connect_apply(move |_| {
         if let Some(app) = weak.upgrade() {
@@ -225,7 +244,7 @@ pub fn activate(application: &adw::Application) {
             app.set_roomy(false);
         }
     });
-    window.add_breakpoint(roomy);
+    bin.add_breakpoint(roomy);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -250,6 +269,31 @@ pub fn activate(application: &adw::Application) {
     }
     let app2 = app.clone();
     glib::spawn_future_local(async move { app2.resume().await });
+}
+
+/// The window's first size: the interface at its scale, within the screen.
+fn first_size() -> (i32, i32) {
+    let z = scale::factor();
+    let screen = gdk::Display::default().and_then(|d| d.monitors().item(0)).and_downcast::<gdk::Monitor>().map(|m| m.geometry());
+    let fit = |wanted: f64, screen: Option<i32>| ((wanted * z) as i32).min(screen.filter(|s| *s > 400).map_or(i32::MAX, |s| s * 9 / 10));
+    (fit(1180.0, screen.map(|s| s.width())), fit(780.0, screen.map(|s| s.height())))
+}
+
+/// What a key pressed with Ctrl does to the size: larger, smaller, or back to the default.
+pub fn size_key(key: gdk::Key) -> Option<SizeKey> {
+    match key {
+        gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => Some(SizeKey::Larger),
+        gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => Some(SizeKey::Smaller),
+        gdk::Key::_0 | gdk::Key::KP_0 | gdk::Key::KP_Insert => Some(SizeKey::Default),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeKey {
+    Larger,
+    Smaller,
+    Default,
 }
 
 /// What Esc does.
@@ -281,6 +325,10 @@ fn shortcuts(app: &Rc<App>) {
     let app2 = app.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        if let Some(size) = size_key(key).filter(|_| ctrl && !mods.contains(gdk::ModifierType::ALT_MASK)) {
+            app2.change_size(size);
+            return glib::Propagation::Stop;
+        }
         if app2.settings_open() {
             return match key {
                 gdk::Key::Escape => {
@@ -310,6 +358,25 @@ fn shortcuts(app: &Rc<App>) {
         glib::Propagation::Stop
     });
     app.window.add_controller(keys);
+
+    // Ctrl and the wheel: a step for each notch, or for as much of a touchpad's movement.
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (app2, moved) = (app.clone(), Cell::new(0.0f64));
+    wheel.connect_scroll(move |wheel, _, dy| {
+        if !wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+            moved.set(0.0);
+            return glib::Propagation::Proceed;
+        }
+        let notch = if wheel.unit() == gdk::ScrollUnit::Surface { 40.0 } else { 1.0 };
+        moved.set(moved.get() + dy / notch);
+        if moved.get().abs() >= 1.0 {
+            app2.change_size(if moved.get() < 0.0 { SizeKey::Larger } else { SizeKey::Smaller });
+            moved.set(0.0);
+        }
+        glib::Propagation::Stop
+    });
+    app.window.add_controller(wheel);
 }
 
 impl App {
@@ -1145,6 +1212,41 @@ impl App {
         self.change_settings(|s| s.theme = theme.to_owned());
     }
 
+    /// The size of the interface: saved at once, drawn at once, and named on the page for a
+    /// moment. The conversation stays at the line it was at.
+    pub fn change_size(self: &Rc<Self>, to: SizeKey) {
+        let now = current_settings().size;
+        self.set_size(match to {
+            SizeKey::Larger => scale::step(now, true),
+            SizeKey::Smaller => scale::step(now, false),
+            SizeKey::Default => scale::DEFAULT,
+        });
+    }
+
+    pub fn set_size(self: &Rc<Self>, percent: u32) {
+        let percent = scale::size(percent);
+        self.shell.pane.hold_place();
+        self.change_settings(|s| s.size = percent);
+        let serial = self.size_serial.get() + 1;
+        self.size_serial.set(serial);
+        self.size_note.set_label(&format!("{percent}%"));
+        self.size_note.set_visible(true);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // Once it is laid out: a small window may not hold it that large.
+            glib::timeout_future(std::time::Duration::from_millis(120)).await;
+            let Some(app) = weak.upgrade().filter(|a| a.size_serial.get() == serial) else { return };
+            if scale::drawn() < scale::factor() * 0.99 {
+                app.size_note.set_label(&format!("{percent}%, but this window has room for {:.0}%", f64::from(percent) * scale::drawn() / scale::factor()));
+            }
+            drop(app);
+            glib::timeout_future(std::time::Duration::from_millis(1100)).await;
+            if let Some(app) = weak.upgrade().filter(|a| a.size_serial.get() == serial) {
+                app.size_note.set_visible(false);
+            }
+        });
+    }
+
     /// One of `style::ACCENTS` by name.
     pub fn set_accent(&self, accent: &str) {
         self.change_settings(|s| s.accent = accent.to_owned());
@@ -1304,6 +1406,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_plus_minus_and_zero_change_the_size() {
+        use gdk::Key;
+        assert!([Key::plus, Key::equal, Key::KP_Add].iter().all(|k| size_key(*k) == Some(SizeKey::Larger)));
+        assert!([Key::minus, Key::KP_Subtract].iter().all(|k| size_key(*k) == Some(SizeKey::Smaller)));
+        assert!([Key::_0, Key::KP_0].iter().all(|k| size_key(*k) == Some(SizeKey::Default)));
+        assert_eq!([Key::n, Key::k, Key::_1].map(size_key), [None; 3]);
+    }
 
     #[test]
     fn esc_closes_the_nearest_thing_and_stops_only_from_the_chat() {

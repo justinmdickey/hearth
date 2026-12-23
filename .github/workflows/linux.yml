@@ -69,6 +69,8 @@ jobs:
           path: |
             shots/dark-wide
             shots/dark-narrow
+            shots/sizes-wide
+            shots/sizes-narrow
             shots/light-wide
             shots/light-narrow
             shots/dark-xwide

@@ -5,6 +5,8 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod sizes;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -850,9 +852,9 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         fail("a project's chats are under their project, other chats in the list");
     }
     println!("check ok: five projects in the side list, their chats not among the plain ones");
-    // The headless screen is 1024 wide, which is past where a project's work goes beside its chat.
+    // The width that counts is the one inside: the window's at the size of the interface.
     let roomy = app.shell.roomy.get();
-    if roomy != (app.window.width() >= 1000) {
+    if roomy != (f64::from(app.window.width()) / super::scale::drawn() >= 1000.0) {
         fail("a project's work is beside its chat from 1000 wide, and only then");
     }
     println!("window: {} wide, work beside the chat: {roomy}", app.window.width());
@@ -1243,7 +1245,11 @@ pub fn start(app: &Rc<App>) -> bool {
     let app = app.clone();
     glib::spawn_future_local(async move {
         pause(600).await;
-        walk(app, dir).await;
+        if std::env::var("HEARTH_WALK").is_ok_and(|v| v == "sizes") {
+            sizes::walk(app, dir).await;
+        } else {
+            walk(app, dir).await;
+        }
     });
     true
 }

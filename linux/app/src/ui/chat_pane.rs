@@ -22,6 +22,7 @@ use hearth_core::pictures::Picture;
 
 use super::blocks;
 use super::picture;
+use super::scale::{self, scaled};
 
 /// One row of the page.
 #[derive(Clone, PartialEq)]
@@ -51,6 +52,14 @@ struct Row {
     holder: gtk::Box,
     /// An answer's own widgets, so that new words change its last block and not all of it.
     answer: Option<blocks::AnswerRow>,
+}
+
+/// A point in the text of the page and how far from the top of the page it lies.
+pub struct Place {
+    label: glib::WeakRef<gtk::Widget>,
+    /// How far down the label, as a part of its height.
+    into: f32,
+    at: f32,
 }
 
 /// How many of the newest rows a chat opens with, and how many more come each time the
@@ -142,6 +151,9 @@ pub struct ChatPane {
     /// True while the page follows the newest line.
     follow: Cell<bool>,
     follow_queued: Cell<bool>,
+    /// Where the page has to stay while the size of the interface changes.
+    place: RefCell<Option<Place>>,
+    place_serial: Cell<u64>,
     generation: Cell<u64>,
 }
 
@@ -155,7 +167,7 @@ impl ChatPane {
         header.pack_start(&menu_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
-        let clamp = adw::Clamp::builder().maximum_size(760).child(&page).valign(gtk::Align::Start).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).child(&page).valign(gtk::Align::Start).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
 
         let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
@@ -202,7 +214,7 @@ impl ChatPane {
         picker.append(&model_scroll);
         picker.append(&effort_title);
         picker.append(&effort_row);
-        let popover = gtk::Popover::builder().child(&picker).has_arrow(false).position(gtk::PositionType::Top).build();
+        let popover = gtk::Popover::builder().child(&scaled(&picker)).has_arrow(false).position(gtk::PositionType::Top).build();
         popover.add_css_class("picker");
         let model_button = gtk::MenuButton::builder().child(&pill(&model_label, true)).popover(&popover).tooltip_text("Model and effort (Ctrl+M)").visible(false).build();
         model_button.add_css_class("tool");
@@ -227,7 +239,7 @@ impl ChatPane {
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(12).margin_end(12).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
         bottom.append(&composer);
-        let bottom_clamp = adw::Clamp::builder().maximum_size(784).child(&bottom).build();
+        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&bottom).build();
 
         // In a window too narrow for the project's work beside the chat: one line that opens it.
         let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(12).margin_end(12).margin_top(4).build();
@@ -237,7 +249,7 @@ impl ChatPane {
         project_stop.add_css_class("pill");
         project_bar.append(&project_open);
         project_bar.append(&project_stop);
-        let bar_clamp = adw::Clamp::builder().maximum_size(784).child(&project_bar).build();
+        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
@@ -304,6 +316,8 @@ impl ChatPane {
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
             follow_queued: Cell::new(false),
+            place: RefCell::new(None),
+            place_serial: Cell::new(0),
             generation: Cell::new(0),
         });
         pane.composer.set_visible(false);
@@ -413,6 +427,11 @@ impl ChatPane {
         let last = Cell::new(0.0f64);
         adj.connect_value_changed(move |a| {
             let Some(pane) = weak.upgrade() else { return };
+            // The size of the interface is changing: these moves are not the person's.
+            if pane.place.borrow().is_some() {
+                last.set(a.value());
+                return;
+            }
             let at_end = a.value() + a.page_size() >= a.upper() - 48.0;
             if at_end {
                 pane.follow.set(true);
@@ -440,6 +459,15 @@ impl ChatPane {
                         if grown > 0.0 {
                             a.set_value(a.value() + grown);
                         }
+                    }
+                });
+                return;
+            }
+            if pane.place.borrow().is_some() {
+                let weak = Rc::downgrade(&pane);
+                glib::idle_add_local_once(move || {
+                    if let Some(pane) = weak.upgrade() {
+                        pane.back_to_place();
                     }
                 });
                 return;
@@ -507,6 +535,56 @@ impl ChatPane {
     /// The last view drawn (dev walk and checks).
     pub fn current(&self) -> Option<Arc<ChatView>> {
         self.view.borrow().clone()
+    }
+
+    /// The size of the interface is about to change: keeps the line at the top of the page where
+    /// it is, however the text wraps then. A page at its end stays at its end by itself.
+    pub fn hold_place(self: &Rc<Self>) {
+        let serial = self.place_serial.get() + 1;
+        self.place_serial.set(serial);
+        if self.place.borrow().is_none() && !self.follow.get() {
+            self.place.replace(self.top_line());
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+            if let Some(pane) = weak.upgrade().filter(|p| p.place_serial.get() == serial) {
+                pane.back_to_place();
+                pane.place.take();
+            }
+        });
+    }
+
+    /// The text at the top of the page: its label, how far into it the top is, and how far
+    /// from the top of the page that point lies.
+    pub fn top_line(&self) -> Option<Place> {
+        let x = f64::from(self.scroller.width()) / 2.0;
+        (0..self.scroller.height()).step_by(6).find_map(|y| {
+            // The answer's text starts at the left and may be short: look there too.
+            let label = [x, x / 2.0].into_iter().find_map(|x| self.scroller.pick(x, f64::from(y), gtk::PickFlags::INSENSITIVE).filter(|w| w.is::<gtk::Label>()))?;
+            let top = label.compute_point(&self.scroller, &gtk::graphene::Point::new(0.0, 0.0))?;
+            let into = (y as f32 - top.y()) / (label.height().max(1) as f32);
+            Some(Place { label: label.downgrade(), into, at: y as f32 })
+        })
+    }
+
+    /// How far a place now lies from where it was. `None` when its text is gone.
+    pub fn strayed(&self, place: &Place) -> Option<f32> {
+        let label = place.label.upgrade()?;
+        let point = gtk::graphene::Point::new(0.0, place.into * label.height() as f32);
+        Some(label.compute_point(&self.scroller, &point)?.y() - place.at)
+    }
+
+    fn back_to_place(&self) {
+        let off = self.place.borrow().as_ref().and_then(|p| self.strayed(p));
+        if let Some(off) = off {
+            let a = self.scroller.vadjustment();
+            a.set_value(a.value() + f64::from(off));
+        }
+    }
+
+    /// Closes the model popover (dev walk).
+    pub fn close_picker(&self) {
+        self.model_button.popdown();
     }
 
     /// Where the page is scrolled: (value, page size, upper).
@@ -1148,7 +1226,7 @@ impl ChatPane {
             for (row, hold) in pane.approval_rows.borrow_mut().iter_mut() {
                 let Some(row) = row.upgrade() else { continue };
                 if let Some(at) = row.compute_point(&pane.root, &gtk::graphene::Point::new(0.0, 0.0)) {
-                    moved |= hold.lies_at(at.y(), now);
+                    moved |= hold.lies_at(at.y() * scale::drawn() as f32, now);
                 }
             }
             if moved {

@@ -27,6 +27,10 @@
 }
 
 window, .background { font-family: "Inter", "Cantarell", sans-serif; font-size: 15px; }
+/* surfaces of GTK's own: not in the scaled window, so they are sized here */
+tooltip.background, popover.menu { font-size: calc(15px * {{scale}}); }
+popover.menu modelbutton { min-height: calc(30px * {{scale}}); }
+.size-note { background: {{raised}}; border: 1px solid {{track}}; border-radius: 999px; padding: 8px 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .muted { color: {{muted}}; }
 .dim { color: {{text2}}; }
 .small { font-size: 13px; }
@@ -104,7 +108,7 @@ button.stop:hover { background: {{raised}}; }
 button.tool, menubutton.tool > button { background: transparent; box-shadow: none; min-height: 30px; padding: 0 10px; border-radius: 999px; color: {{text2}}; font-size: 13px; font-weight: 500; }
 button.tool:hover, menubutton.tool > button:hover { background: {{raised}}; color: {{text}}; }
 .pill-arrow { color: {{muted}}; -gtk-icon-size: 12px; }
-popover.picker > contents { padding: 10px; border-radius: 14px; border: 1px solid {{hairline}}; }
+popover.picker > contents { padding: calc(10px * {{scale}}); border-radius: 14px; border: 1px solid {{hairline}}; }
 list.models { background: transparent; }
 list.models > row { border-radius: 8px; padding: 7px 8px; }
 list.models > row:hover { background: {{track}}; }

@@ -45,6 +45,13 @@ and saves a picture of it. CI runs it on every push and keeps the pictures as th
 
 The walk also runs at 1600 wide inside a headless Weston when `weston` is installed.
 
+## Sizes
+
+The window's content is laid out at 100% and drawn at the person's size (`app/src/ui/scale.rs`), so
+write every size in plain pixels: CSS `px`, `spacing`, `width_request`. No `pt`, `rem` or `sp`; give
+`adw::Clamp` and `OverlaySplitView` the unit `Px`, and add breakpoints to the shell's bin, not the
+window. A popover is its own surface: `.child(&scaled(&content))`. Never read the window's width.
+
 ## Package
 
 ```sh
