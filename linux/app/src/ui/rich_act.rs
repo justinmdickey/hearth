@@ -38,7 +38,7 @@ impl Options {
             let line = row(12);
             let name = words(o, &[]);
             name.set_hexpand(true);
-            let sign = words("✓", &["accent-text"]);
+            let sign = words("✓", &["accent-text", "sign"]);
             line.append(&name);
             line.append(&sign);
             let b = gtk::Button::builder().child(&line).build();
@@ -488,7 +488,7 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
     if at >= n {
         for (title, _) in &s.steps {
             let line = row(10);
-            line.append(&words("✓", &["accent-text"]));
+            line.append(&words("✓", &["accent-text", "sign"]));
             line.append(&words(title, &["dim"]));
             holder.append(&line);
         }

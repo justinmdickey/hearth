@@ -54,6 +54,15 @@ write every size in plain pixels: CSS `px`, `spacing`, `width_request`. No `pt`,
 `adw::Clamp` and `OverlaySplitView` the unit `Px`, and add breakpoints to the shell's bin, not the
 window. A popover is its own surface: `.child(&scaled(&content))`. Never read the window's width.
 
+## Selecting and copying
+
+One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text
+looks like is decided in `core/src/rich_copy.rs`. Every label is part of it by itself. In a new card:
+give what only decorates the class `sign`, wrap what is drawn in `Whole` with its words, and say
+with a class how the pieces of a box belong together (`c-pair`, `c-row`, `c-words`, `c-comma`,
+`c-blocks`). The rich walk fails for any text that can be read but not picked, so add the card to
+the pretend server's chat.
+
 ## Package
 
 ```sh

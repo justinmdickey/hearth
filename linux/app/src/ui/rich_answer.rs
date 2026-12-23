@@ -10,12 +10,14 @@ use gtk::glib;
 
 use hearth_core::markdown::MdBlock;
 use hearth_core::rich as read;
+use hearth_core::rich_copy;
 use hearth_core::rich_flow::{Flow, Step};
 use hearth_core::transcript::{Block, Ending, Item};
 
 use super::blocks;
 use super::chat_pane::ChatPane;
 use super::rich::{self, column, Ctx};
+use super::rich_pick::copy_button;
 use super::rich_soft::{self, Soft};
 use super::text::calm;
 
@@ -53,6 +55,8 @@ struct Inner {
     /// The words that are coming in.
     moving: Vec<Soft>,
     note: Option<gtk::Widget>,
+    /// Copies all of it; seen under the mouse once the answer is whole.
+    copy: gtk::Button,
     ticking: bool,
     last: Instant,
 }
@@ -67,8 +71,13 @@ impl AnswerRow {
             (_, true, _) => Some(Flow::default()),
             (_, false, true) => Some(Flow::opened(text, false, clock())),
         };
-        let inner =
-            Inner { root: root.clone(), ctx: ctx.clone(), flow, arrived: Rc::default(), live: false, ending: Ending::Open, blocks: Vec::new(), widgets: Vec::new(), moving: Vec::new(), note: None, ticking: false, last: Instant::now() };
+        root.add_css_class("answer-row");
+        root.add_css_class("c-blocks");
+        let arrived: Rc<RefCell<String>> = Rc::default();
+        let all = arrived.clone();
+        let copy = copy_button(move || rich_copy::answer(&all.borrow()));
+        root.append(&rich::narrow(&copy));
+        let inner = Inner { root: root.clone(), ctx: ctx.clone(), flow, arrived, live: false, ending: Ending::Open, blocks: Vec::new(), widgets: Vec::new(), moving: Vec::new(), note: None, copy, ticking: false, last: Instant::now() };
         let row = AnswerRow { root, ctx, inner: Rc::new(RefCell::new(inner)) };
         row.update(item);
         row
@@ -100,6 +109,13 @@ impl AnswerRow {
         me.end();
         drop(me);
         self.run();
+    }
+
+    /// All of the answer that can be read, as it is copied.
+    pub fn copied(&self) -> String {
+        let me = self.inner.borrow();
+        let all = me.arrived.borrow();
+        rich_copy::answer(if me.live { read::visible(&all) } else { &all })
     }
 
     /// Words are still on their way in (dev walk).
@@ -176,7 +192,10 @@ impl Inner {
         if let Some(note) = self.note.take() {
             self.root.remove(&note);
         }
-        if self.flow.as_ref().is_some_and(|f| !f.is_out()) {
+        let whole = !self.live && self.flow.as_ref().is_none_or(Flow::is_out);
+        self.copy.parent().iter().for_each(|w| w.set_visible(!self.widgets.is_empty()));
+        self.copy.set_sensitive(whole);
+        if !whole {
             return;
         }
         let words = match self.ending {
@@ -185,7 +204,7 @@ impl Inner {
             Ending::Open | Ending::End => return,
         };
         let note = rich::narrow(&blocks::plain_label(words, "note"));
-        self.root.append(&note);
+        self.root.insert_child_after(&note, self.widgets.last());
         self.note = Some(note);
     }
 
@@ -284,9 +303,8 @@ impl Inner {
                 let softs = rich_soft::softs(&inner);
                 let [s] = softs.as_slice() else { return false };
                 let Some(l) = s.label() else { return false };
-                let (from, picked) = (l.text().len(), l.selection_bounds());
+                let from = l.text().len();
                 l.set_label(text);
-                pick(&l, picked);
                 if let Some(born) = born {
                     s.mark(from, born, false);
                     self.keep(s.clone());
@@ -326,25 +344,18 @@ impl Inner {
         }
     }
 
-    /// New markup for a label that says more now; what is selected in it stays selected.
+    /// New markup for a label that says more now.
     fn put(&mut self, w: &gtk::Widget, markup: &str, born: Option<f64>) -> bool {
         let soft = w.downcast_ref::<Soft>();
         let Some(l) = soft.and_then(Soft::label).or_else(|| w.downcast_ref::<gtk::Label>().cloned()) else { return false };
-        let (from, picked) = (l.text().len(), l.selection_bounds());
-        l.set_markup(&rich::with_targets(markup));
+        let from = l.text().len();
+        l.set_markup(&rich::with_targets(markup.trim_start_matches('\t')));
         calm(&l);
-        pick(&l, picked);
         if let (Some(s), Some(born)) = (soft, born) {
             s.mark(from, born, true);
             self.keep(s.clone());
         }
         true
-    }
-}
-
-fn pick(l: &gtk::Label, picked: Option<(i32, i32)>) {
-    if let Some((a, b)) = picked {
-        l.select_region(a, b);
     }
 }
 

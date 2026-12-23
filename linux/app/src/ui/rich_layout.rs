@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::rich::{self as draw, column, edge, pair, pill, plate, row, words, Ctx};
 use super::rich_draw::{Columns, Pen};
+use super::rich_pick::Whole;
 use super::{rich_act, rich_chart, rich_media};
 
 /// What the pieces of one layout share.
@@ -132,6 +133,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
         }
         "stack" => {
             let col = column(8);
+            col.add_css_class("c-blocks");
             kids(l, &n.kids, &col);
             col.upcast()
         }
@@ -168,6 +170,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
         "tabs" => tabs(l, n, place("tabs")),
         "text" => {
             let col = column(8);
+            col.add_css_class("c-blocks");
             for (i, b) in rich::parse(&s("text")).iter().enumerate() {
                 col.append(&draw::block(ctx, b, &format!("{}-{i}", place("text"))));
             }
@@ -189,6 +192,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
         }
         "tags" => {
             let wrap = adw::WrapBox::builder().child_spacing(8).line_spacing(8).build();
+            wrap.add_css_class("c-comma");
             n.words("items").iter().for_each(|t| wrap.append(&words(t, &["tag"])));
             wrap.upcast()
         }
@@ -324,7 +328,7 @@ fn meter(n: &Node) -> gtk::Widget {
     let p = plate(8);
     if n.s("shape").as_deref() == Some("ring") {
         let line = row(14);
-        line.append(&rich_chart::ring(part, &value, color));
+        line.append(&Whole::new(&rich_chart::ring(part, &value, color), value.clone()));
         // Without this a box gives words the narrowest shape that is as high as the ring.
         let l = words(&label, &["plate-title"]);
         l.set_hexpand(true);
@@ -346,7 +350,7 @@ fn list(n: &Node) -> gtk::Widget {
             v => (word(v), None),
         };
         let line = row(8);
-        let mark = words(&if n.b("ordered") { format!("{}.", i + 1) } else { "•".to_owned() }, &["dim"]);
+        let mark = words(&if n.b("ordered") { format!("{}.", i + 1) } else { "•".to_owned() }, &["dim", "list-mark"]);
         mark.set_valign(gtk::Align::Start);
         mark.set_width_chars(2);
         line.append(&mark);

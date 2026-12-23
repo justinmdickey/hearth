@@ -8,9 +8,11 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use hearth_core::rich_blocks::{with_unit, Chart, ChartKind};
+use hearth_core::rich_copy::{chart_rows, tabbed};
 
 use super::rich::{column, words};
 use super::rich_draw::{faded, set_color, At, Canvas, Pen};
+use super::rich_pick::Whole;
 
 const TEXT: f64 = 14.0;
 const SMALL: f64 = 12.0;
@@ -347,7 +349,7 @@ pub fn chart(c: &Chart) -> gtk::Widget {
         }
         out.append(&legend);
     }
-    out.append(&canvas);
+    out.append(&Whole::new(&canvas, tabbed(&chart_rows(&c))));
     if let Some(line) = reference_line(&c) {
         out.append(&words(&format!("┄ {line}"), &["small", "muted"]));
     }

@@ -8,6 +8,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{glib, graphene, pango};
 
+use super::text;
 use hearth_core::rich_flow::timing::{BLUR_PX, FADE_MS};
 
 /// Words of the label that are not at full strength yet: from, to (bytes) and since when.
@@ -193,10 +194,10 @@ impl Soft {
 }
 
 /// Everything there is to read in `w` can come in softly from here on: each of its labels that
-/// can be selected gets a [`Soft`] around it. Returns the widget to use instead of `w`.
+/// come word by word gets a [`Soft`] around it. Returns the widget to use instead of `w`.
 pub fn soften(w: gtk::Widget) -> gtk::Widget {
     if let Some(l) = w.downcast_ref::<gtk::Label>() {
-        return if l.is_selectable() { Soft::new(l).upcast() } else { w };
+        return if text::is_calm(l) { Soft::new(l).upcast() } else { w };
     }
     if let Some(s) = w.downcast_ref::<gtk::ScrolledWindow>() {
         // A label in it sits in a viewport.
@@ -216,7 +217,7 @@ pub fn soften(w: gtk::Widget) -> gtk::Widget {
             at = child.next_sibling();
             if child.is::<gtk::Label>() {
                 let before = child.prev_sibling();
-                if child.downcast_ref::<gtk::Label>().is_some_and(|l| l.is_selectable()) {
+                if child.downcast_ref::<gtk::Label>().is_some_and(text::is_calm) {
                     b.remove(&child);
                     b.insert_child_after(&soften(child), before.as_ref());
                 }

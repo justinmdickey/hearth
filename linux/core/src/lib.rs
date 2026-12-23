@@ -35,6 +35,7 @@ pub mod projects;
 pub mod rich;
 pub mod rich_blocks;
 pub mod rich_calc;
+pub mod rich_copy;
 pub mod rich_flow;
 pub mod rich_json;
 pub mod rich_net;

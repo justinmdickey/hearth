@@ -92,6 +92,8 @@ const NEAR_TOP: f64 = 600.0;
 pub struct ChatPane {
     /// What the cards in the answers work with.
     pub rich: Rc<super::rich::Env>,
+    /// What is selected on the page.
+    pub picks: Rc<super::rich_pick::Picks>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     /// "Make this a project", for a chat that can become one.
@@ -291,7 +293,11 @@ impl ChatPane {
         root.add_top_bar(&header);
         root.set_content(Some(&body));
 
-        let pane = Rc::new(ChatPane {
+        let pane = Rc::new_cyclic(|me: &std::rc::Weak<ChatPane>| ChatPane {
+            picks: super::rich_pick::Picks::new(&page, &scroller, {
+                let me = me.clone();
+                Box::new(move |row| me.upgrade()?.message_of(row))
+            }),
             rich: super::rich::Env::new(),
             root,
             menu_button,
@@ -1262,6 +1268,22 @@ impl ChatPane {
     }
 
     /// The widgets of the answers, oldest first (dev checks).
+    /// What a row of the page is called in its menu, and all of its text.
+    fn message_of(&self, row: &gtk::Widget) -> Option<(&'static str, String)> {
+        let rows = self.rows.borrow();
+        let row = rows.iter().find(|r| r.holder == *row)?;
+        match (&row.answer, &row.spec) {
+            (Some(answer), _) => Some(("Copy answer", answer.copied())),
+            (_, RowSpec::Item(item)) => match &item.block {
+                Block::User { text, .. } => Some(("Copy message", hearth_core::rich_blocks::shown_text(text))),
+                _ => None,
+            },
+            (_, RowSpec::Out(o)) => Some(("Copy message", hearth_core::rich_blocks::shown_text(&o.text))),
+            _ => None,
+        }
+        .filter(|m| !m.1.is_empty())
+    }
+
     pub fn answers(&self) -> Vec<gtk::Widget> {
         self.rows.borrow().iter().filter(|r| r.answer.is_some()).filter_map(|r| r.holder.first_child()).collect()
     }

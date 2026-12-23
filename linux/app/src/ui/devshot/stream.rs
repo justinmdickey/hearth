@@ -187,11 +187,18 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pause(700).await;
     let label = pane.answers().pop().and_then(|w| all::<gtk::Label>(&w).into_iter().next());
     let Some(label) = label else { fail("no label to pick in") };
-    label.select_region(4, 9);
+    super::pick::sweep(&app, &label, 4, &label, 9);
     pane.show_view(view(&base, "pick", text, false));
     settled(&app).await;
-    if label.selection_bounds() != Some((4, 9)) || label.text() != text {
-        fail("what was picked is lost when more words come");
+    if pane.picks.text().as_deref() != Some("first") || label.text() != text {
+        fail(&format!("what was picked is lost when more words come: {:?}", pane.picks.text()));
+    }
+    // Words that are no longer there are not picked any more, nor what now stands in their place.
+    pane.show_view(view(&base, "pick", "Other words entirely, and rather more of them than before.", true));
+    settled(&app).await;
+    pause(150).await;
+    if let Some(t) = pane.picks.text() {
+        fail(&format!("the picked words are gone and {t:?} is picked"));
     }
     println!("check ok: picked words stay picked");
 

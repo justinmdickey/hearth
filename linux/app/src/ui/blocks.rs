@@ -18,6 +18,7 @@ use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
 use super::rich::{self, Env};
 use super::rich_answer::AnswerRow;
+use super::rich_pick::INDENT;
 use super::text::calm;
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
@@ -63,7 +64,7 @@ pub fn code_block(lang: &str, text: &str) -> gtk::Widget {
 /// A code block whose Copy asks for the text when it is pressed: more may have come.
 pub fn code_block_of(lang: &str, text: &str, whole: impl Fn() -> String + 'static) -> gtk::Widget {
     let name = gtk::Label::builder().label(lang).xalign(0.0).hexpand(true).build();
-    name.add_css_class("code-lang");
+    name.set_css_classes(&["code-lang", "sign"]);
     let copy = gtk::Button::with_label("Copy");
     copy.add_css_class("quiet");
     copy.connect_clicked(move |button| {
@@ -115,10 +116,12 @@ fn list(env: &Rc<Env>, start: Option<u64>, items: &[String]) -> gtk::Widget {
         };
         let mark = gtk::Label::builder().label(mark).xalign(1.0).valign(gtk::Align::Start).width_chars(2).build();
         mark.add_css_class("dim");
+        mark.add_css_class("list-mark");
         mark.add_css_class("answer");
-        let line = gtk::Box::builder().spacing(8).build();
+        let words = item.trim_start_matches('\t');
+        let line = gtk::Box::builder().spacing(8).margin_start((item.len() - words.len()).min(6) as i32 * INDENT).build();
         line.append(&mark);
-        let text = text_label(env, item);
+        let text = text_label(env, words);
         text.set_hexpand(true);
         line.append(&text);
         out.append(&line);

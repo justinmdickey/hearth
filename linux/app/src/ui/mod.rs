@@ -20,6 +20,7 @@ mod rich_chart;
 mod rich_draw;
 mod rich_layout;
 mod rich_media;
+mod rich_pick;
 mod rich_soft;
 pub mod scale;
 mod settings_page;
@@ -362,7 +363,7 @@ fn shortcuts(app: &Rc<App>) {
             app2.change_size(size);
             return glib::Propagation::Stop;
         }
-        if text::key(&app2.window, key, mods) {
+        if text::key(&app2.window, &app2.shell.pane.picks, key, mods) {
             return glib::Propagation::Stop;
         }
         if app2.settings_open() {
@@ -395,7 +396,7 @@ fn shortcuts(app: &Rc<App>) {
     });
     app.window.add_controller(keys);
     let pane = Rc::downgrade(&app.shell.pane);
-    text::watch(&app.window, app.shell.pane.page(), move || {
+    text::watch(&app.window, app.shell.pane.page(), &app.shell.pane.picks, move || {
         if let Some(pane) = pane.upgrade() {
             pane.focus();
         }

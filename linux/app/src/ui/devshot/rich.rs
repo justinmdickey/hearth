@@ -1,14 +1,15 @@
 //! The walk over everything a reply can draw (`HEARTH_WALK=rich`): a picture of each reply of
 //! the pretend server's "Cards and charts" chat, and what presses, forms and devices do.
 
+use super::pick;
 use super::sizes::out_of_reach;
 use super::*;
 use crate::style;
 
-const NAMES: [&str; 20] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken"];
+const NAMES: [&str; 21] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken", "guide"];
 
 /// A picture of one answer, however tall, on the page's own background.
-async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {
+pub async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {
     // Only what has been laid out can be drawn: look at it first.
     show(app, w);
     frames(app, 3).await;
@@ -31,7 +32,7 @@ async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {
 }
 
 /// Scrolls the page to an answer.
-fn show(app: &App, w: &gtk::Widget) {
+pub fn show(app: &App, w: &gtk::Widget) {
     let page = w.ancestor(gtk::Viewport::static_type()).and_then(|v| v.first_child());
     if let Some(b) = page.and_then(|p| w.compute_bounds(&p)) {
         app.shell.pane.scroll_to(f64::from(b.y()) - 40.0);
@@ -56,53 +57,54 @@ fn open_work(root: &gtk::Widget) {
     }
 }
 
-/// Selecting words on the page: one selection at a time, gone with a press elsewhere or Escape,
-/// copied by Ctrl C while the keyboard is in the message box.
+/// A selection on the page of a chat: gone with a press elsewhere or Escape, copied by Ctrl C
+/// while the keyboard is in the message box.
 async fn selecting(app: &App, dir: &str) {
     use crate::ui::text;
     use gtk::gdk::{Key, ModifierType};
-    let root: &gtk::Widget = app.window.upcast_ref();
-    let labels: Vec<gtk::Label> = all::<gtk::Label>(root).into_iter().filter(|l| l.is_mapped() && l.is_selectable()).collect();
-    let reach = labels.iter().find(|l| l.is_focusable() && !l.label().contains("<a "));
-    if let Some(l) = reach {
-        fail(&format!("words without a link take the keyboard: {}", l.text()));
+    let picks = &app.shell.pane.picks;
+    let labels: Vec<gtk::Label> = all::<gtk::Label>(app.shell.pane.page().upcast_ref()).into_iter().filter(|l| l.is_mapped()).collect();
+    if let Some(l) = labels.iter().find(|l| l.is_selectable() || (l.is_focusable() && !l.label().contains("<a "))) {
+        fail(&format!("words take the keyboard: {}", l.text()));
     }
-    // A caret is only drawn where the keyboard is. (No headless screen here has a keyboard, so a
-    // drawn one cannot be looked for.)
     let mine = labels.iter().rfind(|l| l.has_css_class("bubble")).unwrap_or_else(|| fail("no message of the person"));
     let answer = labels.iter().rfind(|l| l.has_css_class("answer")).unwrap_or_else(|| fail("no answer"));
-    let gone = |l: &gtk::Label| l.selection_bounds().is_none();
-    mine.select_region(0, 4);
-    text::pressed(root, Some(mine.upcast_ref()));
-    if gone(mine) {
-        fail("a press on the selected words ends the selection before the menu can open");
+    pick::sweep(app, mine, 0, mine, 4);
+    if picks.text().as_deref() != Some("Look") {
+        fail(&format!("four letters are picked and it is {:?}", picks.text()));
     }
     shot(app, dir, "window-selected").await;
-    text::pressed(root, Some(answer.upcast_ref()));
-    if !gone(mine) {
+    let (x, y) = pick::point(app, answer, 0);
+    picks.press(x, y, 1, false);
+    picks.release();
+    if picks.text().is_some() {
         fail("a press on another message leaves the first one selected");
     }
-    for (name, on) in [("the message box", all::<gtk::TextView>(root).first().map(|t| t.clone().upcast::<gtk::Widget>())), ("empty space", None)] {
-        answer.select_region(0, 5);
-        text::pressed(root, on.as_ref());
-        if !gone(answer) {
-            fail(&format!("a press on {name} leaves words selected"));
-        }
-    }
     app.shell.pane.focus();
-    mine.select_region(0, 4);
-    if !text::key(&app.window, Key::c, ModifierType::CONTROL_MASK) {
+    pick::sweep(app, mine, 0, mine, 4);
+    if !text::key(&app.window, picks, Key::c, ModifierType::CONTROL_MASK) {
         fail("Ctrl C does not take the selected words");
     }
     let copied = app.window.clipboard().read_text_future().await.ok().flatten();
     if copied.as_deref() != Some("Look") {
         fail(&format!("Ctrl C copied {copied:?}"));
     }
-    if !text::key(&app.window, Key::Escape, ModifierType::empty()) || !gone(mine) {
+    if !text::key(&app.window, picks, Key::Escape, ModifierType::empty()) || picks.text().is_some() {
         fail("Escape does not end the selection");
     }
-    if text::key(&app.window, Key::Escape, ModifierType::empty()) || text::key(&app.window, Key::c, ModifierType::CONTROL_MASK) {
+    if text::key(&app.window, picks, Key::Escape, ModifierType::empty()) || text::key(&app.window, picks, Key::c, ModifierType::CONTROL_MASK) {
         fail("keys are taken with nothing selected");
+    }
+    // Ctrl A means the message that was pressed, until something is typed.
+    picks.press(x, y, 1, false);
+    picks.release();
+    if !text::key(&app.window, picks, Key::a, ModifierType::CONTROL_MASK) || !picks.text().is_some_and(|t| t.starts_with(answer.text().as_str())) {
+        fail("Ctrl A after a press in an answer does not take the answer");
+    }
+    text::key(&app.window, picks, Key::Escape, ModifierType::empty());
+    text::key(&app.window, picks, Key::x, ModifierType::empty());
+    if text::key(&app.window, picks, Key::a, ModifierType::CONTROL_MASK) {
+        fail("Ctrl A is taken from the message box");
     }
     println!("check ok: selecting words");
 }
@@ -208,6 +210,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
         println!("check ok: {at}: everything is inside the window");
     };
     wrong("100%");
+    pick::walk(&app, &dir, &NAMES, &answers).await;
     let root: &gtk::Widget = app.window.upcast_ref();
 
     // Reading: sort, hover by keys, open what is folded, links.
@@ -400,6 +403,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     if !has_text(root, "Four beds") {
         fail("a subagent's result does not open");
     }
+    pick::everything(&app, "subagents", app.shell.pane.page().upcast_ref()).await;
     button(root, "Retry").emit_clicked();
     until("Retry asks for the same again", || idle(&app) && last_said(&app) == "Check the links").await;
 
@@ -416,6 +420,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the line opens to exactly what ran", || has_text(root, "Ran a command · failed") && has_text(root, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone") && has_text(root, "Now the shed.")).await;
     frames(&app, 3).await;
     shot(&app, &dir, "window-steps-open").await;
+    pick::everything(&app, "steps", app.shell.pane.page().upcast_ref()).await;
     open_work(root);
     until("and closes again", || !has_text(root, "a command")).await;
     selecting(&app, &dir).await;

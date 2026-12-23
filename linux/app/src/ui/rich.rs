@@ -21,6 +21,7 @@ use hearth_core::rich_tex::{self, Tex};
 
 use super::chat_pane::ChatPane;
 use super::rich_draw::{Columns, Outgrow, Sideways};
+use super::rich_pick::Whole;
 use super::{blocks, rich_act, rich_chart, rich_layout, rich_media};
 use crate::rt;
 
@@ -340,6 +341,7 @@ pub fn with_targets(markup: &str) -> String {
 /// A label on the left and a value on the right; both wrap when there is no room.
 pub fn pair(label: &str, value: &str, label_classes: &[&str], value_classes: &[&str]) -> gtk::Box {
     let line = row(16);
+    line.add_css_class("c-pair");
     let l = words(label, label_classes);
     l.set_hexpand(true);
     l.set_valign(gtk::Align::Start);
@@ -377,7 +379,7 @@ pub fn dot(class: &str) -> gtk::Box {
 pub fn fold(ctx: &Rc<Ctx>, key: &str, title: &str, open: bool, content: impl Fn() -> gtk::Widget + 'static) -> gtk::Widget {
     let out = plate(0);
     out.add_css_class("flush");
-    let sign = words("", &["dim", "plate-title"]);
+    let sign = words("", &["dim", "plate-title", "sign"]);
     let line = row(12);
     let name = words(title, &[]);
     name.set_hexpand(true);
@@ -487,6 +489,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
             let (weak, body, inner) = (ctx.clone(), body.clone(), format!("{at}/d"));
             fold(ctx, &format!("{at}#open"), if summary.is_empty() { "Details" } else { summary }, false, move || {
                 let col = column(10);
+                col.add_css_class("c-blocks");
                 body.iter().enumerate().for_each(|(i, b)| col.append(&block(&weak, b, &format!("{inner}{i}"))));
                 col.upcast()
             })
@@ -731,7 +734,7 @@ fn math_block(tex: &[Tex]) -> gtk::Widget {
     out.update_property(&[gtk::accessible::Property::Label(&rich_tex::line(tex))]);
     line.set_hexpand(true);
     out.append(&line);
-    Sideways::new(&out).upcast()
+    Sideways::new(&Whole::new(&out, rich_tex::line(tex))).upcast()
 }
 
 /// A formula as boxes: a fraction is one part over another, a root has a roof.
@@ -873,9 +876,12 @@ fn compare(c: &Compare) -> gtk::Widget {
         p.append(&words(t, &["plate-title"]));
     }
     let grid = gtk::Grid::builder().column_homogeneous(true).column_spacing(16).build();
+    // The place above the names of the rows.
+    grid.attach(&words("", &[]), 0, 0, 2, 1);
     for (i, side) in c.sides.iter().enumerate() {
         let picked = c.pick == Some(i);
         let col = column(0);
+        col.add_css_class("c-words");
         col.set_margin_bottom(8);
         col.append(&words(side, if picked { &["name", "accent-text"] } else { &["name"] }));
         if picked {
@@ -915,20 +921,20 @@ pub fn sources(env: &Rc<Env>, all: &[Source]) -> gtk::Widget {
     p.append(&words("Sources", &["small", "dim"]));
     for (i, s) in all.iter().enumerate() {
         let line = row(10);
-        let n = words(&format!("{}", i + 1), &["small", "muted", "nums"]);
+        let n = words(&format!("{}", i + 1), &["small", "muted", "nums", "list-mark"]);
         n.set_width_chars(2);
         n.set_valign(gtk::Align::Start);
         n.set_margin_top(2);
         line.append(&n);
         let col = column(0);
         col.set_hexpand(true);
-        col.append(&words(&s.title, &[]));
+        col.append(&words(&s.title, &["goes"]));
         // Where it goes is always said, a note comes beside it.
         let place = if s.is_file() { s.target.rsplit('/').next().unwrap_or("") } else { site(&s.target) };
         let under = words(&s.note.as_ref().map_or_else(|| place.to_owned(), |n| format!("{n} · {place}")), &["small", "muted"]);
         col.append(&under);
         line.append(&col);
-        let sign = words(if s.is_file() { "↓" } else { "↗" }, &["dim"]);
+        let sign = words(if s.is_file() { "↓" } else { "↗" }, &["dim", "sign"]);
         sign.set_valign(gtk::Align::Center);
         line.append(&sign);
         let b = gtk::Button::builder().child(&line).build();
@@ -955,7 +961,9 @@ fn gauge(g: &Gauge) -> gtk::Widget {
     let (value, over) = (format!("{}{}", read::plain(g.value), g.unit), g.over());
     p.append(&pair(&g.label, &value, &["name"], &["dim", "nums"]));
     p.append(&rich_chart::bar(&format!("{} {value}", g.label), g.fill(), g.mark(), move |pen| if over { pen.c.error } else { pen.c.accent }));
-    p.append(&pair(&read::plain(g.min), &read::plain(g.max), &["small", "muted"], &["small", "muted"]));
+    let ends = pair(&read::plain(g.min), &read::plain(g.max), &["small", "muted"], &["small", "muted"]);
+    ends.remove_css_class("c-pair");
+    p.append(&ends);
     if let Some(t) = g.threshold {
         let line = format!("{} {}{}", if over { "Over the limit of" } else { "Limit" }, read::plain(t), g.unit);
         p.append(&words(&line, if over { &["small", "error-text"] } else { &["small", "muted"] }));
@@ -991,6 +999,7 @@ pub fn weather(w: &Weather) -> gtk::Widget {
         for (i, h) in w.hours.iter().enumerate() {
             let col = column(2);
             col.add_css_class("hour");
+            col.add_css_class("c-row");
             let time = h.time.rsplit('T').next().unwrap_or(&h.time);
             let time = read::time(time.get(..5).unwrap_or(time)).map_or_else(|| time.to_owned(), |(h, m)| clock((h, m)).replace(":00 ", " "));
             let all = [(time, if i == 0 { "small" } else { "dim" }), (deg(h.temp), "name"), (h.rain.map(|r| format!("{}%", read::plain(r))).unwrap_or_default(), "info-text")];

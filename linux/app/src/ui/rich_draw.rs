@@ -69,6 +69,11 @@ pub fn recolor(dark: bool, accent: &str) {
     });
 }
 
+/// The colours in use now.
+pub fn colors() -> Colors {
+    COLORS.with(|c| c.borrow().clone())
+}
+
 pub fn faded(c: gdk::RGBA, alpha: f32) -> gdk::RGBA {
     gdk::RGBA::new(c.red(), c.green(), c.blue(), c.alpha() * alpha)
 }
