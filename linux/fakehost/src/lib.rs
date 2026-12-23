@@ -1182,6 +1182,23 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
     }
 
+    // Three subagents, as the server tells about them while they work.
+    if text == "Ask three helpers" {
+        let all = [
+            ("Read the garden notes", json!({"state":"done","elapsedMs":392000,"result":"Four beds, two of them empty."})),
+            ("Check the links", json!({"state":"failed","elapsedMs":41000,"error":"The site did not answer."})),
+            ("Draw a plan of the beds", json!({"state":"running","elapsedMs":134000,"step":"Measuring the second bed"})),
+        ];
+        let g = st.lock().unwrap();
+        for (i, (what, status)) in all.into_iter().enumerate() {
+            let call = format!("sub-{ts}-{i}");
+            g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"task","args":{}}));
+            let mut event = json!({"type":"subagent_status","callId":call,"description":what});
+            event.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
+            g.event(&sid, event);
+        }
+    }
+
     let full = match verdict {
         Some(true) => "Done. The old draft is gone.".to_owned(),
         Some(false) => "I left it alone.".to_owned(),

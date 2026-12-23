@@ -36,6 +36,7 @@ pub mod rich_calc;
 pub mod rich_json;
 pub mod rich_net;
 pub mod rich_store;
+pub mod rich_sub;
 pub mod rich_tex;
 pub mod rich_ui;
 pub mod secrets;

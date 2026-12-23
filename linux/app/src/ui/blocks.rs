@@ -429,7 +429,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     card.upcast()
 }
 
-fn item(i: &Item) -> gtk::Widget {
+fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
     match &i.block {
         Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
         // An answer is made in `build`.
@@ -448,6 +448,10 @@ fn item(i: &Item) -> gtk::Widget {
             }
             out.upcast()
         }
+        Block::Subagent(s) => {
+            let (pane, words) = (Rc::downgrade(pane), s.description.clone());
+            rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
+        }
         Block::Note(text) => plain_label(text, "note").upcast(),
     }
 }
@@ -460,7 +464,7 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<Answer
                 let answer = AnswerRow::new(pane, i);
                 return (answer.root.clone().upcast(), Some(answer));
             }
-            item(i)
+            item(pane, i)
         }
         RowSpec::Out(o) => outgoing(pane, o),
         RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),

@@ -354,8 +354,11 @@ fn digits(s: &str, n: usize) -> Option<u32> {
     (s.len() == n && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
 
+/// Year, month, day.
+pub type Day = (i32, u32, u32);
+
 /// Year, month and day of a real date written `2026-08-14`.
-pub fn date(s: &str) -> Option<(i32, u32, u32)> {
+pub fn date(s: &str) -> Option<Day> {
     let mut p = s.split('-');
     let (y, m, d) = (digits(p.next()?, 4)?, digits(p.next()?, 2)?, digits(p.next()?, 2)?);
     let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
@@ -377,7 +380,7 @@ pub fn time(s: &str) -> Option<(u32, u32)> {
 }
 
 /// The parts of `2026-08-14T09:00`, with or without seconds.
-pub fn date_time(s: &str) -> Option<((i32, u32, u32), (u32, u32))> {
+pub fn date_time(s: &str) -> Option<(Day, (u32, u32))> {
     let (d, t) = s.split_once('T')?;
     let (hm, sec) = (t.get(..5)?, t.get(5..)?);
     if let Some(sec) = sec.strip_prefix(':') {

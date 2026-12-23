@@ -325,7 +325,10 @@ fn meter(n: &Node) -> gtk::Widget {
     if n.s("shape").as_deref() == Some("ring") {
         let line = row(14);
         line.append(&rich_chart::ring(part, &value, color));
-        line.append(&words(&label, &["plate-title"]));
+        // Without this a box gives words the narrowest shape that is as high as the ring.
+        let l = words(&label, &["plate-title"]);
+        l.set_hexpand(true);
+        line.append(&l);
         p.append(&line);
     } else {
         p.append(&pair(&label, &value, &["name"], &["dim", "nums"]));

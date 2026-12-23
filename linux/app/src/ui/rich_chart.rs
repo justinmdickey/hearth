@@ -216,7 +216,13 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
                 }
                 let _ = cr.stroke();
                 for (r, v) in s.values.iter().enumerate().filter_map(|(r, v)| Some((r, (*v)?))) {
-                    let radius = if pick == Some(r) { 5.0 } else if n <= 16 { 3.0 } else { 1.0 };
+                    let radius = if pick == Some(r) {
+                        5.0
+                    } else if n <= 16 {
+                        3.0
+                    } else {
+                        1.0
+                    };
                     cr.arc(p.at(c, r).into(), p.y(v).into(), radius, 0.0, std::f64::consts::TAU);
                     let _ = cr.fill();
                 }
@@ -351,38 +357,48 @@ pub fn chart(c: &Chart) -> gtk::Widget {
 /// A ring filled to `part`, with its value in the middle.
 pub fn ring(part: f64, value: &str, color: impl Fn(&Pen) -> gdk::RGBA + 'static) -> Canvas {
     let text = value.to_owned();
-    let c = Canvas::new(value, (68, 68), |_, _| 68, move |pen| {
-        let (r, middle) = (pen.w.min(pen.h) / 2.0 - 4.0, (pen.w / 2.0, pen.h / 2.0));
-        pen.lines(|cr| {
-            use std::f64::consts::{FRAC_PI_2, TAU};
-            cr.set_line_width(6.0);
-            cr.set_line_cap(gtk::cairo::LineCap::Round);
-            set_color(cr, &pen.c.track);
-            cr.arc(middle.0.into(), middle.1.into(), r.into(), 0.0, TAU);
-            let _ = cr.stroke();
-            if part > 0.0 {
-                set_color(cr, &color(pen));
-                cr.arc(middle.0.into(), middle.1.into(), r.into(), -FRAC_PI_2, -FRAC_PI_2 + TAU * part.min(1.0));
+    let c = Canvas::new(
+        value,
+        (68, 68),
+        |_, _| 68,
+        move |pen| {
+            let (r, middle) = (pen.w.min(pen.h) / 2.0 - 4.0, (pen.w / 2.0, pen.h / 2.0));
+            pen.lines(|cr| {
+                use std::f64::consts::{FRAC_PI_2, TAU};
+                cr.set_line_width(6.0);
+                cr.set_line_cap(gtk::cairo::LineCap::Round);
+                set_color(cr, &pen.c.track);
+                cr.arc(middle.0.into(), middle.1.into(), r.into(), 0.0, TAU);
                 let _ = cr.stroke();
-            }
-        });
-        pen.text(&text, middle.0, middle.1, 13.0, true, At::Middle, Some(pen.w - 16.0), &pen.c.text);
-    });
+                if part > 0.0 {
+                    set_color(cr, &color(pen));
+                    cr.arc(middle.0.into(), middle.1.into(), r.into(), -FRAC_PI_2, -FRAC_PI_2 + TAU * part.min(1.0));
+                    let _ = cr.stroke();
+                }
+            });
+            pen.text(&text, middle.0, middle.1, 13.0, true, At::Middle, Some(pen.w - 16.0), &pen.c.text);
+        },
+    );
     c.set_valign(gtk::Align::Center);
     c
 }
 
 /// A bar filled to `part`, with a mark (a limit) at `mark`.
 pub fn bar(name: &str, part: f64, mark: Option<f64>, color: impl Fn(&Pen) -> gdk::RGBA + 'static) -> Canvas {
-    Canvas::new(name, (60, 200), |_, _| 16, move |pen| {
-        pen.rect(0.0, 3.0, pen.w, 10.0, 5.0, &pen.c.track);
-        if part > 0.0 {
-            pen.rect(0.0, 3.0, (pen.w * part.min(1.0) as f32).max(10.0), 10.0, 5.0, &color(pen));
-        }
-        if let Some(m) = mark {
-            pen.rect((pen.w * m as f32 - 2.0).clamp(0.0, pen.w - 2.0), 0.0, 2.0, 16.0, 1.0, &pen.c.text);
-        }
-    })
+    Canvas::new(
+        name,
+        (60, 200),
+        |_, _| 16,
+        move |pen| {
+            pen.rect(0.0, 3.0, pen.w, 10.0, 5.0, &pen.c.track);
+            if part > 0.0 {
+                pen.rect(0.0, 3.0, (pen.w * part.min(1.0) as f32).max(10.0), 10.0, 5.0, &color(pen));
+            }
+            if let Some(m) = mark {
+                pen.rect((pen.w * m as f32 - 2.0).clamp(0.0, pen.w - 2.0), 0.0, 2.0, 16.0, 1.0, &pen.c.text);
+            }
+        },
+    )
 }
 
 #[cfg(test)]

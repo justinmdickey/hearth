@@ -5,6 +5,7 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod rich;
 mod sizes;
 
 use std::cell::Cell;
@@ -1245,7 +1246,10 @@ pub fn start(app: &Rc<App>) -> bool {
     let app = app.clone();
     glib::spawn_future_local(async move {
         pause(600).await;
-        if std::env::var("HEARTH_WALK").is_ok_and(|v| v == "sizes") {
+        let which = std::env::var("HEARTH_WALK").unwrap_or_default();
+        if which == "rich" {
+            rich::walk(app, dir).await;
+        } else if which == "sizes" {
             sizes::walk(app, dir).await;
         } else {
             walk(app, dir).await;

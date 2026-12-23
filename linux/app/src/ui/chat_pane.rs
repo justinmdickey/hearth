@@ -1125,6 +1125,11 @@ impl ChatPane {
         self.window.set(rows.max(1));
     }
 
+    /// The widgets of the answers, oldest first (dev checks).
+    pub fn answers(&self) -> Vec<gtk::Widget> {
+        self.rows.borrow().iter().filter(|r| r.answer.is_some()).filter_map(|r| r.holder.first_child()).collect()
+    }
+
     /// Moves the page (dev checks).
     pub fn scroll_to(&self, value: f64) {
         let a = self.scroller.vadjustment();

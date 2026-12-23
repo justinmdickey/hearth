@@ -93,6 +93,8 @@ pub enum Block {
     Text { text: String, ending: Ending },
     /// A work step.
     Step(Step),
+    /// A step that is a subagent at work.
+    Subagent(crate::rich_sub::Subagent),
     /// A quiet one-line note (an error text, a summary marker).
     Note(String),
 }
@@ -245,6 +247,7 @@ pub struct Transcript {
     queue: Vec<String>,
     approvals: Vec<Approval>,
     waiting_subagents: i64,
+    subagents: crate::rich_sub::Subagents,
     memo: Memo,
 }
 
@@ -443,6 +446,7 @@ impl Transcript {
                     self.status = Status::Streaming;
                 }
             }
+            "subagent_status" => self.subagents.apply(event),
             "agent_settled" => {
                 self.running = false;
                 self.live = None;
@@ -549,6 +553,10 @@ impl Transcript {
         effect
     }
 
+    fn step(&self, step: Step) -> Block {
+        self.subagents.get(&step.call_id).cloned().map_or_else(|| Block::Step(step), Block::Subagent)
+    }
+
     /// The conversation as blocks, oldest first.
     pub fn items(&self) -> Vec<Item> {
         self.shared_items().iter().map(|i| (**i).clone()).collect()
@@ -576,14 +584,16 @@ impl Transcript {
             let last = live.parts.iter().rev().find(|(_, p)| matches!(p, LivePart::Text(_))).map(|(i, _)| *i);
             for (i, part) in &live.parts {
                 match part {
-                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item { key: format!("assistant:{}:{i}", live.timestamp), block: Block::Text { text: text.clone(), ending: Ending::Open }, live: Some(*i) == last, entry: String::new() }),
+                    LivePart::Text(text) if !text.is_empty() => {
+                        live_items.push(Item { key: format!("assistant:{}:{i}", live.timestamp), block: Block::Text { text: text.clone(), ending: Ending::Open }, live: Some(*i) == last, entry: String::new() })
+                    }
                     LivePart::Tool(call) => {
                         let id = call.str_at("id").unwrap_or("").to_owned();
                         if first_time(&mut late, &id) {
                             let (state, result) = results.get(&id).cloned().unwrap_or((StepState::Running, String::new()));
                             live_items.push(Item {
                                 key: format!("step:{id}"),
-                                block: Block::Step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                block: self.step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
                                 live: false,
                                 entry: String::new(),
                             });
@@ -596,7 +606,7 @@ impl Transcript {
         for (id, name, args, _) in &self.tool_events {
             if !named.contains(id) && first_time(&mut late, id) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
-                out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
+                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
             }
         }
         let mut all = stored.items.clone();
@@ -666,7 +676,7 @@ impl Transcript {
         for (id, name, args, anchor) in &self.tool_events {
             if anchor.as_deref() == Some(key) && !named.contains(id) && !before.is_some_and(|b| b.contains(id)) && shown.insert(id.clone()) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
-                out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
+                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
             }
         }
     }
@@ -709,7 +719,7 @@ impl Transcript {
                             shown.insert(id.clone());
                             out.push(Item {
                                 key: format!("step:{id}"),
-                                block: Block::Step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                block: self.step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
                                 live: false,
                                 entry: String::new(),
                             });
@@ -764,6 +774,7 @@ mod tests {
                 Block::User { text, .. } => format!("U:{text}"),
                 Block::Text { text, .. } => format!("A:{text}"),
                 Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
+                Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
             })
             .collect()

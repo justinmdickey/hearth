@@ -16,10 +16,11 @@ use hearth_core::rich::{Block, Callout, Table};
 use hearth_core::rich_blocks::{self as read, Board, BoardRow, BoardStatus, Compare, Diff, DiffKind, Gauge, Source, Timeline, Weather};
 use hearth_core::rich_net::{self, Tick, Ticks};
 use hearth_core::rich_store::RichStore;
+use hearth_core::rich_sub::{SubState, Subagent};
 use hearth_core::rich_tex::{self, Tex};
 
 use super::chat_pane::ChatPane;
-use super::rich_draw::Columns;
+use super::rich_draw::{Columns, Sideways};
 use super::{blocks, rich_act, rich_chart, rich_layout, rich_media};
 use crate::rt;
 
@@ -624,7 +625,7 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
             place(now.get());
         });
     }
-    let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&grid).build();
+    let scroll = Sideways::new(&grid);
     let frame = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
     frame.add_css_class("grid-table");
     frame.append(&scroll);
@@ -722,7 +723,7 @@ fn math_block(tex: &[Tex]) -> gtk::Widget {
     out.update_property(&[gtk::accessible::Property::Label(&rich_tex::line(tex))]);
     line.set_hexpand(true);
     out.append(&line);
-    gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&out).build().upcast()
+    Sideways::new(&out).upcast()
 }
 
 /// A formula as boxes: a fraction is one part over another, a root has a roof.
@@ -811,7 +812,7 @@ fn diff(d: &Diff) -> gtk::Widget {
         }
         lines.append(&l);
     }
-    let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&lines).build();
+    let scroll = Sideways::new(&lines);
     let out = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).overflow(gtk::Overflow::Hidden).build();
     out.set_css_classes(&["code", "diff-box"]);
     out.append(&head);
@@ -976,7 +977,7 @@ pub fn weather(w: &Weather) -> gtk::Widget {
         p.append(&line);
     }
     if !w.hours.is_empty() {
-        let hours = Columns::new(68, 12);
+        let hours = Columns::new(62, 12);
         let rain = w.hours.iter().any(|h| h.rain.is_some());
         for (i, h) in w.hours.iter().enumerate() {
             let col = column(2);
@@ -1018,9 +1019,6 @@ pub fn weather(w: &Weather) -> gtk::Widget {
             }
         }
         p.append(&grid);
-    }
-    if let Some(u) = &w.updated {
-        p.append(&words(&format!("Updated {u}"), &["small", "muted"]));
     }
     p.upcast()
 }
@@ -1069,6 +1067,65 @@ pub fn board(ctx: &Rc<Ctx>, b: &Board) -> gtk::Widget {
     p.upcast()
 }
 
+// ---- a subagent ----
+
+/// A subagent at work: what it does, how long, its last step, and what came of it. `retry`
+/// asks for the same again.
+pub fn subagent(s: &Subagent, retry: impl Fn() -> bool + 'static) -> gtk::Widget {
+    let p = plate(8);
+    let head = row(8);
+    let dot = dot(match s.state {
+        SubState::Queued => "next",
+        SubState::Running => "ready",
+        SubState::Done => "deployed",
+        SubState::Failed => "failed",
+    });
+    let name = words(&s.description, &[]);
+    name.set_wrap(false);
+    name.set_ellipsize(pango::EllipsizeMode::End);
+    name.set_hexpand(true);
+    name.set_tooltip_text(Some(&s.description));
+    head.append(&dot);
+    head.append(&name);
+    head.append(&words(&s.meta(), &["small", "muted", "nums"]));
+    p.append(&head);
+    let under = column(4);
+    under.set_margin_start(16);
+    match s.state {
+        SubState::Running => s.step.iter().for_each(|t| under.append(&words(t, &["dim"]))),
+        SubState::Done => {
+            if let Some(result) = &s.result {
+                let show = action("Show result");
+                show.set_halign(gtk::Align::Start);
+                let said = text(result, &["small", "dim"]);
+                said.set_visible(false);
+                let weak = said.downgrade();
+                show.connect_clicked(move |b| {
+                    let Some(l) = weak.upgrade() else { return };
+                    l.set_visible(!l.is_visible());
+                    b.set_label(if l.is_visible() { "Hide result" } else { "Show result" });
+                });
+                under.append(&show);
+                under.append(&said);
+            }
+        }
+        SubState::Failed => {
+            under.append(&words(s.error.as_deref().unwrap_or("The subagent failed."), &["error-text"]));
+            let again = action("Retry");
+            again.set_halign(gtk::Align::Start);
+            again.connect_clicked(move |b| {
+                b.set_sensitive(!retry());
+            });
+            under.append(&again);
+        }
+        SubState::Queued => {}
+    }
+    if under.first_child().is_some() {
+        p.append(&under);
+    }
+    p.upcast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1076,7 +1133,10 @@ mod tests {
 
     #[test]
     fn a_link_says_where_it_goes_and_opens_only_the_web_and_mail() {
-        assert_eq!(with_targets("a <a href=\"https://x.example/?a=1&amp;b\">b</a> <a href=\"mailto:a@example.com\">c</a>"), "a <a href=\"https://x.example/?a=1&amp;b\" title=\"https://x.example/?a=1&amp;b\">b</a> <a href=\"mailto:a@example.com\" title=\"mailto:a@example.com\">c</a>");
+        assert_eq!(
+            with_targets("a <a href=\"https://x.example/?a=1&amp;b\">b</a> <a href=\"mailto:a@example.com\">c</a>"),
+            "a <a href=\"https://x.example/?a=1&amp;b\" title=\"https://x.example/?a=1&amp;b\">b</a> <a href=\"mailto:a@example.com\" title=\"mailto:a@example.com\">c</a>"
+        );
         assert_eq!(with_targets("no links"), "no links");
         assert!(["https://example.com", "HTTP://example.com/a", "mailto:a@example.com"].iter().all(|u| link_allowed(u)));
         let long = format!("https://example.com/{}", "a".repeat(2048));

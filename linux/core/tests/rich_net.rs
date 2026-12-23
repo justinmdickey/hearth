@@ -14,13 +14,17 @@ fn api(host: &FakeHost) -> Api {
 
 #[test]
 fn every_invented_reply_reads_as_what_it_shows() {
+    let mut wrong = Vec::new();
     for (name, text) in REPLIES {
         let blocks = rich::parse(text);
         let failed = blocks.iter().filter(|b| matches!(b, Block::UiFailed(_))).count();
-        assert_eq!(failed, usize::from(*name == "broken"), "{name}: {blocks:?}");
-        let code = blocks.iter().filter(|b| matches!(b, Block::Md(hearth_core::markdown::MdBlock::Code { .. }))).count();
-        assert_eq!(code, 0, "{name} has a block that was not understood: {blocks:?}");
+        let partial = blocks.iter().any(|b| matches!(b, Block::Ui { block, .. } if block.partial));
+        let code = blocks.iter().find(|b| matches!(b, Block::Md(hearth_core::markdown::MdBlock::Code { .. })));
+        if failed != usize::from(*name == "broken") || partial || code.is_some() {
+            wrong.push(format!("{name}: failed {failed}, partial {partial}, {code:?}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -106,6 +106,7 @@ impl Pen<'_> {
     }
 
     /// One line of text whose middle is at `y`, cut with "…" at `most`.
+    #[allow(clippy::too_many_arguments)]
     pub fn text(&self, words: &str, x: f32, y: f32, size: f64, bold: bool, at: At, most: Option<f32>, color: &gdk::RGBA) {
         let l = self.on.words(words, size, bold);
         if let Some(most) = most {
@@ -264,6 +265,53 @@ mod imp {
             }
         }
     }
+
+    /// Something that scrolls sideways when it is wider than its room, and is exactly as high
+    /// as it is at that width. (A `ScrolledWindow` alone asks for the height its content would
+    /// have at its narrowest.)
+    #[derive(Default)]
+    pub struct Sideways {
+        pub scroll: RefCell<Option<(gtk::ScrolledWindow, gtk::Widget)>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Sideways {
+        const NAME: &'static str = "HearthSideways";
+        type Type = super::Sideways;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Sideways {
+        fn dispose(&self) {
+            if let Some((s, _)) = self.scroll.take() {
+                s.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Sideways {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some((scroll, child)) = self.scroll.borrow().clone() else { return (0, 0, -1, -1) };
+            let (least, natural, _, _) = child.measure(gtk::Orientation::Horizontal, -1);
+            let scroll_least = scroll.measure(orientation, -1).0;
+            if orientation == gtk::Orientation::Horizontal {
+                return (scroll_least, natural.max(scroll_least), -1, -1);
+            }
+            let width = if for_size < 0 { natural } else { for_size.max(least) };
+            let h = child.measure(gtk::Orientation::Vertical, width).1.max(scroll_least);
+            (h, h, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            if let Some((s, _)) = &*self.scroll.borrow() {
+                s.allocate(width, height, -1, None);
+            }
+        }
+    }
 }
 
 const GAP: i32 = 8;
@@ -338,6 +386,21 @@ impl Columns {
 
     pub fn append(&self, child: &impl IsA<gtk::Widget>) {
         child.set_parent(self);
+    }
+}
+
+glib::wrapper! {
+    pub struct Sideways(ObjectSubclass<imp::Sideways>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Sideways {
+    pub fn new(child: &impl IsA<gtk::Widget>) -> Sideways {
+        let w: Sideways = glib::Object::new();
+        // External, not Never: up and down there is nothing to scroll, and the height is not asked for.
+        let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::External).child(child).build();
+        scroll.set_parent(&w);
+        w.imp().scroll.replace(Some((scroll, child.clone().upcast())));
+        w
     }
 }
 

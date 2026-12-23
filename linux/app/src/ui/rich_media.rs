@@ -14,6 +14,7 @@ use hearth_core::rich_net::{on_step, Control, DeviceError, DeviceState, FileErro
 
 use super::picture::{unpack, Unpacked};
 use super::rich::{action, column, pair, pill, plate, row, words, Env};
+use super::rich_draw::Canvas;
 use super::{blocks, rich_act, scale};
 use crate::rt;
 
@@ -82,10 +83,17 @@ pub fn picture(env: &Rc<Env>, alt: &str, path: &str) -> gtk::Widget {
 fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk::Widget {
     let (w, h) = (f64::from(t.width().max(1)), f64::from(t.height().max(1)));
     let name = if alt.trim().is_empty() { "Picture" } else { alt };
-    let p = gtk::Picture::builder().paintable(t).content_fit(gtk::ContentFit::Contain).can_shrink(true).alternative_text(name).build();
-    let clamp = adw::Clamp::builder().maximum_size((w.min(PICTURE_TALL * w / h)) as i32).unit(adw::LengthUnit::Px).child(&p).build();
-    clamp.set_tightening_threshold(clamp.maximum_size());
-    let b = gtk::Button::builder().child(&clamp).halign(gtk::Align::Start).overflow(gtk::Overflow::Hidden).tooltip_text(name).build();
+    let natural = w.min(PICTURE_TALL * w / h);
+    let picture = t.clone();
+    let p = Canvas::new(
+        name,
+        ((natural as i32).min(60), natural as i32),
+        move |_, at| (f64::from(at).min(natural) * h / w).round() as i32,
+        move |pen| {
+            pen.snapshot.append_scaled_texture(&picture, gtk::gsk::ScalingFilter::Trilinear, &gtk::graphene::Rect::new(0.0, 0.0, pen.w, pen.h));
+        },
+    );
+    let b = gtk::Button::builder().child(&p).halign(gtk::Align::Start).overflow(gtk::Overflow::Hidden).tooltip_text(name).build();
     b.add_css_class("picture-open");
     b.update_property(&[gtk::accessible::Property::Label(&format!("Open {name}"))]);
     let (env, name, path, t) = (env.clone(), name.to_owned(), path.to_owned(), t.clone());
@@ -154,6 +162,7 @@ pub fn file(env: &Rc<Env>, name: &str, path: &str) -> gtk::Widget {
     line.append(&gtk::Image::from_icon_name("text-x-generic-symbolic"));
     let col = column(0);
     col.set_hexpand(true);
+    col.set_valign(gtk::Align::Center);
     let l = words(name, &["name"]);
     l.set_ellipsize(pango::EllipsizeMode::Middle);
     l.set_wrap(false);
@@ -370,6 +379,8 @@ impl Player {
         if broken {
             return self.fail("Can't play here");
         }
+        // A walk plays without a sound.
+        m.set_muted(self.env.dev.borrow().is_some());
         m.set_playing(true);
         self.show();
     }

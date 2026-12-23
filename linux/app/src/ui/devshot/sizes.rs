@@ -8,7 +8,7 @@ use crate::ui::scale;
 const AT: [u32; 4] = [80, 100, 150, 200];
 
 /// What sticks out of the window on `page`, or is out of reach under it.
-fn out_of_reach(app: &App) -> Vec<String> {
+pub(super) fn out_of_reach(app: &App) -> Vec<String> {
     fn look(w: &gtk::Widget, window: &gtk::Widget, scrolls: (bool, bool), found: &mut Vec<String>) {
         if !w.is_mapped() {
             return;

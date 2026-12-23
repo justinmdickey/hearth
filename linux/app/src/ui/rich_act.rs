@@ -14,6 +14,8 @@ use hearth_core::rich_blocks::{self as read, Calc, ChoiceState, Choices, Field, 
 use super::rich::{action, clock, column, pair, pill, plate, row, words, Ctx};
 use super::scale;
 
+type Paint = Box<dyn Fn()>;
+
 /// Pressing `button` sends `text`, while the message can be answered.
 pub fn sends(ctx: &Rc<Ctx>, button: &gtk::Button, text: &str) {
     let (weak, text) = (Rc::downgrade(ctx), text.to_owned());
@@ -109,7 +111,7 @@ pub fn layout_choices(ctx: &Rc<Ctx>, c: &Choices, multi: bool, index: usize, nam
     let (options, name) = (Rc::new(c.options.clone()), name.to_owned());
     let id = move |ctx: &Ctx| format!("{}/{name}", ctx.id(index));
     let chosen: Rc<RefCell<Vec<usize>>> = Rc::default();
-    let paint: Rc<RefCell<Option<Box<dyn Fn()>>>> = Rc::default();
+    let paint: Rc<RefCell<Option<Paint>>> = Rc::default();
     let (weak, all, sel, again, id2) = (Rc::downgrade(ctx), options.clone(), chosen.clone(), paint.clone(), id.clone());
     let rows = Options::new(&out, &c.options, move |i| {
         let Some(ctx) = weak.upgrade().filter(|c| c.open() && c.stored()) else { return };
@@ -469,7 +471,7 @@ pub fn steps(ctx: &Rc<Ctx>, s: &Steps, index: usize) -> gtk::Widget {
     p.upcast()
 }
 
-fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: usize, at: usize) {
+fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: usize, at: usize) -> gtk::Button {
     while let Some(c) = holder.first_child() {
         holder.remove(&c);
     }
@@ -478,9 +480,8 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
         b.connect_clicked(move |_| {
             let (Some(now), Some(holder)) = (ctx.upgrade(), weak.upgrade()) else { return };
             now.env.store.borrow().set(&format!("steps:{}", now.id(index)), &Value::from(to));
-            draw_step(&ctx, &holder, &s, index, to);
             // The keyboard stays in the card: the button that was pressed is gone.
-            holder.child_focus(gtk::DirectionType::TabForward);
+            draw_step(&ctx, &holder, &s, index, to).grab_focus();
         });
     };
     let n = s.steps.len();
@@ -494,7 +495,7 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
         let again = pill("Restart", false);
         go(&again, 0);
         holder.append(&again);
-        return;
+        return again;
     }
     let bar = gtk::ProgressBar::builder().fraction((at + 1) as f64 / n as f64).build();
     bar.update_property(&[gtk::accessible::Property::Label("Progress")]);
@@ -517,6 +518,7 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
     go(&next, at + 1);
     line.append(&next);
     holder.append(&line);
+    next
 }
 
 // ---- calculator ----
@@ -525,7 +527,8 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
 pub fn stepper(name: &str, (min, max, step): (f64, f64, f64), value: Rc<Cell<f64>>, unit: &str, moved: impl Fn(f64) + 'static) -> gtk::Box {
     let line = row(10);
     let shown = words("", &["nums", "name"]);
-    shown.set_width_chars(4);
+    shown.set_width_chars(5);
+    shown.set_wrap(false);
     shown.set_xalign(0.5);
     let button = |sign: &str, what: &str| {
         let b = gtk::Button::builder().label(sign).valign(gtk::Align::Center).build();

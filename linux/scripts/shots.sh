@@ -92,4 +92,6 @@ if command -v weston >/dev/null 2>&1; then
 else
   echo "no weston: the 1600 wide walk was skipped"
 fi
+# Everything a reply can draw.
+"$(dirname "$0")/shots-rich.sh" "$BIN" "$OUT" || status=1
 exit $status

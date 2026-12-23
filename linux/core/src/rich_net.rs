@@ -31,7 +31,17 @@ pub enum FileError {
 pub enum Control {
     Toggle(bool),
     /// A slider, or with `stepper` a minus and a plus.
-    Level { stepper: bool, label: String, min: f64, max: f64, step: f64, unit: String, value: f64, action: String, field: String },
+    Level {
+        stepper: bool,
+        label: String,
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: String,
+        value: f64,
+        action: String,
+        field: String,
+    },
     /// (label, action) each.
     Buttons(Vec<(String, String)>),
 }
