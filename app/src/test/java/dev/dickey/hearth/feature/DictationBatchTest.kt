@@ -36,7 +36,7 @@ class DictationBatchTest {
             val r = server.takeRequest()
             assertEquals("/v1/audio/transcriptions", r.url.encodedPath)
             assertEquals("Bearer sk", r.headers["Authorization"])
-            val body = r.body!!.readByteArray()
+            val body = r.body!!.toByteArray()
             assertTrue("RIFF" in body.toString(Charsets.ISO_8859_1))  // a real wav went out, not the empty probe
             assertTrue(body.size > 44 + 3 * 3200)                     // every frame was kept
         }
