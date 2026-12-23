@@ -79,7 +79,15 @@ button.icon:hover { background: {{raised}}; color: {{text}}; }
 .h3 { font-size: 16px; font-weight: 700; }
 .code { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 10px 14px 14px 14px; }
 .code-lang { font-size: 12px; color: {{muted}}; }
-.mono { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; }
+/* code shows what is there: no -> drawn as an arrow */
+.mono { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "calt" 0, "dlig" 0; }
+/* words to read are not a text field: they select, but have no caret */
+label { caret-color: transparent; -gtk-secondary-caret-color: transparent; }
+label > selection { background: alpha({{accent}}, .35); color: {{text}}; }
+button.work-head image { margin-left: -4px; }
+button.work-head { background: none; border: none; box-shadow: none; padding: 4px 8px 4px 0; min-height: 24px; border-radius: 8px; font-weight: 400; }
+button.work-head:hover { background: {{surface}}; }
+.work-body { padding: 2px 0 6px 24px; }
 button.quiet { background: transparent; box-shadow: none; padding: 2px 8px; min-height: 26px; border-radius: 8px; color: {{text2}}; font-size: 13px; font-weight: 500; }
 button.quiet:hover { background: {{raised}}; color: {{text}}; }
 .table { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 6px 14px; }
@@ -148,4 +156,7 @@ button.project-bar:hover { background: {{raised}}; }
 button.project-name { background: transparent; box-shadow: none; padding: 0; min-height: 28px; font-size: 16px; font-weight: 700; color: {{text}}; }
 button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
+menubutton.project-model > button { margin-left: -10px; }
+textview.doc { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; }
+textview.doc, textview.doc text { background: transparent; color: {{text}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }

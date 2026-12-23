@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     # Arch: the app needs a newer GTK and libadwaita than Ubuntu ships, and Arch is the first target.
     container: archlinux:base-devel
     steps:

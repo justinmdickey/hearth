@@ -210,6 +210,8 @@ pub struct Project {
     pub model: Option<ModelRef>,
     /// `None`: the files are on the server. Else a download: (failed, percent).
     pub download: Option<(bool, Option<i64>)>,
+    /// What the server says about the download: why it failed.
+    pub download_note: Option<String>,
     /// `None`: not read yet, which is never "no changes".
     pub changes: Option<Totals>,
     pub checks: CheckSummary,
@@ -218,6 +220,8 @@ pub struct Project {
     pub ship: Option<ShipRun>,
     /// The project has a repository.
     pub has_repo: bool,
+    /// The lines and the version of its AGENTS.md; `None` when it has none, or it is not known.
+    pub agents: Option<(i64, String)>,
 }
 
 impl Project {
@@ -237,17 +241,24 @@ impl Project {
             chat_count: v.i64_at("chatCount").unwrap_or(0),
             model: v.get("model").and_then(ModelRef::from_json),
             download: v.get("clone").filter(|c| c.is_object()).map(|c| (c.str_at("status") == Some("failed"), c.i64_at("percent").map(|p| p.clamp(0, 100)))),
+            download_note: v.get("clone").and_then(|c| c.str_at("message")).filter(|m| !m.trim().is_empty()).map(str::to_owned),
             changes: v.get("changes").filter(|c| c.is_object()).map(Totals::from_json),
             checks: CheckSummary::from_json(v.get("checks")),
             last_shipped: v.get("lastShipped").and_then(|s| Some((s.str_at("version")?.to_owned(), s.i64_at("at").unwrap_or(0)))),
             ship: ShipRun::from_json(v.get("ship")),
             has_repo: v.get("repo").is_some_and(|r| r.str_at("fullName").is_some()),
+            agents: v.get("agents").filter(|a| a.bool_at("exists") == Some(true)).map(|a| (a.i64_at("lines").unwrap_or(0), a.str_at("version").unwrap_or("").to_owned())),
         })
     }
 
     /// The project's files are on the server: not still downloading, and not a failed download.
     pub fn has_files(&self) -> bool {
         self.state != State::Cloning && self.download.is_none()
+    }
+
+    /// The download ended without the files: it can be tried again or removed.
+    pub fn download_failed(&self) -> bool {
+        matches!(self.download, Some((true, _)))
     }
 
     /// A chat needs files to work in, and an archived project runs nothing.
@@ -725,6 +736,53 @@ pub struct Checks {
     /// server never runs it before.
     pub accepted: Option<bool>,
     pub reason: Option<String>,
+    pub test_build: TestBuild,
+}
+
+/// A build of the project's own app to try, made after the checks pass.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestBuild {
+    pub status: String,
+    pub version: Option<String>,
+    /// Where it can be downloaded. Only a web address, whatever the server says.
+    pub url: Option<String>,
+    pub message: Option<String>,
+    pub command: Option<String>,
+    pub accepted: Option<bool>,
+}
+
+impl TestBuild {
+    fn from_json(v: Option<&Value>) -> TestBuild {
+        let Some(v) = v else { return TestBuild::default() };
+        let text = |key: &str| v.str_at(key).filter(|s| !s.trim().is_empty()).map(str::to_owned);
+        let web = |u: &String| url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.username().is_empty() && u.password().is_none());
+        TestBuild { status: text("status").unwrap_or_default(), version: text("version"), url: text("installUrl").filter(web).or(text("url").filter(web)), message: text("message"), command: text("command"), accepted: v.bool_at("accepted") }
+    }
+
+    /// The line about it; `None` while nothing real is known.
+    pub fn line(&self) -> Option<Line> {
+        match self.status.as_str() {
+            "ready" => Some((self.version.as_ref().map(|v| format!("Test build {v}")).unwrap_or_else(|| "Test build".to_owned()), Tone::Good)),
+            "building" => Some(("Building a test build".to_owned(), Tone::Live)),
+            "failed" => Some((self.message.clone().unwrap_or_else(|| "The test build failed.".to_owned()), Tone::Bad)),
+            _ => None,
+        }
+    }
+
+    /// Its command must be accepted, as written, before the server will run it.
+    pub fn needs_accept(&self) -> bool {
+        self.command.is_some() && self.accepted == Some(false)
+    }
+}
+
+/// Why the checks say nothing, in words. The server's word for it is never shown.
+pub fn checks_reason(reason: &str) -> Option<&'static str> {
+    match reason {
+        "not_set_up" => Some("No checks are set up, so nothing is tested. AGENTS.md can name a command under “Checks”."),
+        "ci_not_seen" | "ci_no_run" => Some("This repo runs its own checks, and they have not seen these files yet."),
+        "stale" => Some("Files changed since the last run."),
+        _ => None,
+    }
 }
 
 impl Checks {
@@ -739,6 +797,7 @@ impl Checks {
             output: v.str_at("output").unwrap_or("").to_owned(),
             accepted: v.bool_at("accepted"),
             reason: v.str_at("reason").map(str::to_owned),
+            test_build: TestBuild::from_json(v.get("testBuild")),
         }
     }
 
@@ -1213,5 +1272,33 @@ mod tests {
         let page = vec![chat("a", Some("p1"), 1), chat("gone", Some("p1"), 2), chat("old", Some("p1"), 0)];
         let list = vec![chat("a", Some("p1"), 9), chat("b", Some("p1"), 5), chat("gone", Some("p2"), 7), chat("plain", None, 8)];
         assert_eq!(page_chats(&page, &list, "p1").iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b", "old"]);
+    }
+
+    #[test]
+    fn a_failed_download_and_the_agents_file_are_read() {
+        let p = Project::from_json(&json!({"id": "a", "state": "needs_you", "clone": {"status": "failed", "message": "GitHub closed the line."}, "agents": {"exists": true, "lines": 12, "version": "v1"}})).unwrap();
+        assert!(p.download_failed() && !p.has_files());
+        assert_eq!((p.download_note.as_deref(), p.agents.clone()), (Some("GitHub closed the line."), Some((12, "v1".to_owned()))));
+        let none = Project::from_json(&json!({"id": "a", "agents": {"exists": false, "version": "none"}})).unwrap();
+        assert_eq!((none.agents, none.download), (None, None));
+    }
+
+    #[test]
+    fn a_test_build_is_offered_only_with_a_web_address() {
+        let build = |v: Value| Checks::from_json(&json!({ "testBuild": v })).test_build;
+        let ready = build(json!({"status": "ready", "version": "1.2", "installUrl": "https://example.org/a.apk", "url": "https://example.org/run"}));
+        assert_eq!((ready.line().unwrap().0.as_str(), ready.url.as_deref()), ("Test build 1.2", Some("https://example.org/a.apk")));
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://ada:secret@example.org/a", "x"] {
+            assert_eq!(build(json!({"status": "ready", "installUrl": bad})).url, None, "{bad}");
+        }
+        assert_eq!(build(json!({"status": "unknown"})).line(), None);
+        assert_eq!(build(json!({"status": "failed", "message": "No SDK"})).line().unwrap(), ("No SDK".to_owned(), Tone::Bad));
+        assert!(build(json!({"command": "make apk", "accepted": false})).needs_accept());
+    }
+
+    #[test]
+    fn the_servers_word_for_a_reason_is_not_shown() {
+        assert!(checks_reason("not_set_up").unwrap().contains("No checks are set up"));
+        assert_eq!(checks_reason("some_new_word"), None);
     }
 }

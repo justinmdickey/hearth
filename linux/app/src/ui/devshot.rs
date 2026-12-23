@@ -5,6 +5,7 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod making;
 mod rich;
 mod sizes;
 
@@ -620,6 +621,7 @@ async fn walk(app: Rc<App>, dir: String) {
     until("back on the chats, as before", || !app.settings_open() && app.settings.shown() == (theme.clone(), "Gold".to_owned())).await;
 
     projects_walk(&app, &dir).await;
+    making::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1253,15 +1255,12 @@ pub fn start(app: &Rc<App>) -> bool {
     let app = app.clone();
     glib::spawn_future_local(async move {
         pause(600).await;
-        let which = std::env::var("HEARTH_WALK").unwrap_or_default();
-        if which == "rich" {
-            rich::walk(app, dir).await;
-        } else if which == "rich-again" {
-            rich::again(app, dir).await;
-        } else if which == "sizes" {
-            sizes::walk(app, dir).await;
-        } else {
-            walk(app, dir).await;
+        match std::env::var("HEARTH_WALK").unwrap_or_default().as_str() {
+            "sizes" => sizes::walk(app, dir).await,
+            "rich" => rich::walk(app, dir).await,
+            "rich-again" => rich::again(app, dir).await,
+            "making" => making::alone(app, dir).await,
+            _ => walk(app, dir).await,
         }
     });
     true

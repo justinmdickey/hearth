@@ -4,7 +4,7 @@
 //! rebuilds its own row and the rest of the page (and a text selection in it) stays put.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,17 +17,20 @@ use hearth_core::approval::Hold;
 use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
 use hearth_core::draft::{self, Draft, Drafts};
 use hearth_core::transcript::{Approval, Block, ItemRef};
+use hearth_core::work::{self, Now, Work};
 
 use hearth_core::pictures::Picture;
 
 use super::blocks;
 use super::picture;
 use super::scale::{self, scaled};
+use super::work::WorkRow;
 
 /// One row of the page.
 #[derive(Clone, PartialEq)]
 pub enum RowSpec {
     Item(ItemRef),
+    Work(Work),
     Out(Outgoing),
     Queued(String),
     Approval(Approval),
@@ -39,6 +42,7 @@ impl RowSpec {
     fn same_row(&self, other: &RowSpec) -> bool {
         match (self, other) {
             (RowSpec::Item(a), RowSpec::Item(b)) => a.key == b.key,
+            (RowSpec::Work(a), RowSpec::Work(b)) => a.key == b.key,
             (RowSpec::Out(a), RowSpec::Out(b)) => a.id == b.id,
             (RowSpec::Queued(a), RowSpec::Queued(b)) => a == b,
             (RowSpec::Approval(a), RowSpec::Approval(b)) => a.id == b.id,
@@ -52,6 +56,18 @@ struct Row {
     holder: gtk::Box,
     /// An answer's own widgets, so that new words change its last block and not all of it.
     answer: Option<blocks::AnswerRow>,
+    /// The same for a run of work.
+    work: Option<Rc<WorkRow>>,
+}
+
+/// The conversation as rows, oldest first: steps in a row are one.
+fn page_rows(view: &ChatView) -> Vec<RowSpec> {
+    let now = Now { running: view.running, waiting: view.waiting_subagents > 0, saved: matches!(view.source, Source::SavedCopy { .. }) };
+    let row = |r| match r {
+        work::Row::Item(i) => RowSpec::Item(i),
+        work::Row::Work(w) => RowSpec::Work(w),
+    };
+    work::rows(&view.items, now).into_iter().map(row).collect()
 }
 
 /// A point in the text of the page and how far from the top of the page it lies.
@@ -76,6 +92,8 @@ pub struct ChatPane {
     pub rich: Rc<super::rich::Env>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
+    /// "Make this a project", for a chat that can become one.
+    pub make_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
     /// The line above the message box while the chat's project ships.
     pub project_bar: gtk::Box,
@@ -139,6 +157,8 @@ pub struct ChatPane {
     approval_seen: RefCell<std::collections::HashSet<(String, String)>>,
     /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
     answer_texts: RefCell<HashMap<String, String>>,
+    /// The runs of work that are open.
+    open_work: RefCell<HashSet<String>>,
     seen_answers_failed: Cell<u64>,
     /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
     /// to its chat: switching away keeps it, coming back brings it back.
@@ -170,10 +190,13 @@ impl ChatPane {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
+        let make_button = gtk::Button::builder().icon_name("folder-new-symbolic").tooltip_text("Make this a project").visible(false).build();
+        make_button.add_css_class("icon");
+        header.pack_end(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::rich::PAGE_WIDTH + 40).child(&page).valign(gtk::Align::Start).build();
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        page.set_valign(gtk::Align::Start);
+        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
 
         let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
         status.add_css_class("status");
@@ -241,20 +264,20 @@ impl ChatPane {
         composer.append(&overlay);
         composer.append(&tools);
 
-        let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(12).margin_end(12).margin_bottom(12).margin_top(4).build();
+        let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
         bottom.append(&composer);
-        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&bottom).build();
+        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).tightening_threshold(760).child(&bottom).build();
 
         // In a window too narrow for the project's work beside the chat: one line that opens it.
-        let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(12).margin_end(12).margin_top(4).build();
+        let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(20).margin_end(20).margin_top(4).build();
         let project_open = gtk::Button::builder().hexpand(true).tooltip_text("Open the project").build();
         project_open.add_css_class("project-bar");
         let project_stop = gtk::Button::builder().label("Stop").valign(gtk::Align::Center).build();
         project_stop.add_css_class("pill");
         project_bar.append(&project_open);
         project_bar.append(&project_stop);
-        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&project_bar).build();
+        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).tightening_threshold(760).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
@@ -269,6 +292,7 @@ impl ChatPane {
             rich: super::rich::Env::new(),
             root,
             menu_button,
+            make_button,
             project_bar,
             project_open,
             project_stop,
@@ -312,6 +336,7 @@ impl ChatPane {
             rows_look_queued: Cell::new(false),
             approval_seen: RefCell::new(Default::default()),
             answer_texts: RefCell::new(HashMap::new()),
+            open_work: RefCell::default(),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
             store: RefCell::new(None),
@@ -1146,9 +1171,34 @@ impl ChatPane {
 
     fn new_row(self: &Rc<Self>, spec: RowSpec) -> Row {
         let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        if let RowSpec::Work(w) = &spec {
+            let work = WorkRow::new(self, w);
+            holder.append(&work.root);
+            return Row { spec, holder, answer: None, work: Some(work) };
+        }
         let (widget, answer) = blocks::build(self, &spec);
         holder.append(&widget);
-        Row { spec, holder, answer }
+        Row { spec, holder, answer, work: None }
+    }
+
+    /// Whether a run of work was opened.
+    pub fn work_open(&self, key: &str) -> bool {
+        self.open_work.borrow().contains(key)
+    }
+
+    pub fn set_work_open(&self, key: &str, open: bool) {
+        if open {
+            // The line pressed stays where it is; its rows come below it.
+            self.follow.set(false);
+            self.open_work.borrow_mut().insert(key.to_owned());
+        } else {
+            self.open_work.borrow_mut().remove(key);
+        }
+    }
+
+    /// The conversation itself.
+    pub fn page(&self) -> &gtk::Box {
+        &self.page
     }
 
     /// Opens chats with this many rows (measurements only: a huge number builds every row, as
@@ -1172,6 +1222,7 @@ impl ChatPane {
     pub fn top_row_key(&self) -> String {
         match self.rows.borrow().first().map(|r| &r.spec) {
             Some(RowSpec::Item(i)) => i.key.clone(),
+            Some(RowSpec::Work(w)) => w.key.clone(),
             _ => String::new(),
         }
     }
@@ -1190,12 +1241,13 @@ impl ChatPane {
         }
         let Some(view) = self.view.borrow().clone() else { return };
         // The hidden rows are the oldest blocks of the conversation.
-        if hidden > view.items.len() {
+        let all = page_rows(&view);
+        if hidden > all.len() {
             return;
         }
         let from = hidden.saturating_sub(MORE);
         self.anchor.set(Some(self.scroller.vadjustment().upper()));
-        let mut earlier: Vec<Row> = view.items[from..hidden].iter().cloned().map(|i| self.new_row(RowSpec::Item(i))).collect();
+        let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r)).collect();
         for row in earlier.iter().rev() {
             self.page.prepend(&row.holder);
         }
@@ -1344,7 +1396,7 @@ impl ChatPane {
             }
         }
 
-        let mut specs: Vec<RowSpec> = view.items.iter().cloned().map(RowSpec::Item).collect();
+        let mut specs: Vec<RowSpec> = page_rows(&view);
         specs.extend(view.outbox.iter().cloned().map(RowSpec::Out));
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
         specs.extend(view.approvals.iter().cloned().map(RowSpec::Approval));
@@ -1370,6 +1422,7 @@ impl ChatPane {
                 if row.spec != spec {
                     // An answer whose words changed keeps its widgets and changes its last block.
                     match (&spec, row.answer.as_mut()) {
+                        (RowSpec::Work(w), _) if row.work.is_some() => row.work.iter().for_each(|r| r.update(w)),
                         (RowSpec::Item(item), Some(answer)) if matches!(item.block, Block::Text { .. }) => answer.update(item),
                         _ => {
                             while let Some(child) = row.holder.first_child() {

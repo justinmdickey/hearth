@@ -266,6 +266,50 @@ mod imp {
         }
     }
 
+    /// Starts where the text column in the middle of the page starts, and may go on to the right
+    /// of it: a reply has one left edge.
+    #[derive(Default)]
+    pub struct Outgrow {
+        pub child: RefCell<Option<gtk::Widget>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Outgrow {
+        const NAME: &'static str = "HearthOutgrow";
+        type Type = super::Outgrow;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Outgrow {
+        fn dispose(&self) {
+            if let Some(c) = self.child.take() {
+                c.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Outgrow {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(child) = self.child.borrow().clone() else { return (0, 0, -1, -1) };
+            let for_size = if orientation == gtk::Orientation::Vertical && for_size >= 0 { super::outgrown(for_size).1.max(child.measure(gtk::Orientation::Horizontal, -1).0) } else { for_size };
+            let (least, natural, _, _) = child.measure(orientation, for_size);
+            (least, natural, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            if let Some(c) = &*self.child.borrow() {
+                let (start, w) = super::outgrown(width);
+                let w = w.max(c.measure(gtk::Orientation::Horizontal, -1).0);
+                let x = if self.obj().direction() == gtk::TextDirection::Rtl { width - start - w } else { start };
+                c.allocate(w, height, -1, Some(gsk::Transform::new().translate(&graphene::Point::new(x as f32, 0.0))));
+            }
+        }
+    }
+
     /// Something that scrolls sideways when it is wider than its room, and is exactly as high
     /// as it is at that width. (A `ScrolledWindow` alone asks for the height its content would
     /// have at its narrowest.)
@@ -315,6 +359,12 @@ mod imp {
 }
 
 const GAP: i32 = 8;
+
+/// Where wide content starts on a page this wide, and how wide it is.
+fn outgrown(page: i32) -> (i32, i32) {
+    let start = (page - super::rich::TEXT_WIDTH).max(0) / 2;
+    (start, (page - start).min(super::rich::PAGE_WIDTH))
+}
 
 fn each(width: i32, columns: usize) -> i32 {
     (width - GAP * (columns as i32 - 1)) / columns as i32
@@ -404,9 +454,31 @@ impl Sideways {
     }
 }
 
+glib::wrapper! {
+    pub struct Outgrow(ObjectSubclass<imp::Outgrow>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Outgrow {
+    pub fn new(child: &impl IsA<gtk::Widget>) -> Outgrow {
+        let w: Outgrow = glib::Object::new();
+        child.set_parent(&w);
+        w.imp().child.replace(Some(child.clone().upcast()));
+        w
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_content_starts_where_the_text_starts_and_grows_to_the_right() {
+        assert_eq!(outgrown(380), (0, 380));
+        assert_eq!(outgrown(720), (0, 720));
+        assert_eq!(outgrown(954), (117, 837));
+        assert_eq!(outgrown(1274), (277, 997));
+        assert_eq!(outgrown(2400), (840, 1040));
+    }
 
     #[test]
     fn columns_fill_the_room_and_leave_nobody_alone() {

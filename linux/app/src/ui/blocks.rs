@@ -11,14 +11,14 @@ use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
 use hearth_core::markdown::MdBlock;
 use hearth_core::rich as read;
-use hearth_core::steps;
-use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
+use hearth_core::transcript::{Approval, Block, Ending, Item};
 
 use hearth_core::pictures::Picture;
 
 use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
 use super::rich::{self, Ctx, Env};
+use super::text::calm;
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
 pub fn send_arrow() -> gtk::DrawingArea {
@@ -68,7 +68,8 @@ pub fn code_block(lang: &str, text: &str) -> gtk::Widget {
     let head = gtk::Box::builder().spacing(8).build();
     head.append(&name);
     head.append(&copy);
-    let body = gtk::Label::builder().label(text).xalign(0.0).selectable(true).build();
+    let body = gtk::Label::builder().label(text).xalign(0.0).build();
+    calm(&body);
     body.add_css_class("mono");
     // Long lines scroll sideways inside the block; the page itself never does.
     let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&body).build();
@@ -194,6 +195,7 @@ impl AnswerRow {
         if let (Some(read::Block::Md(MdBlock::Para(_))), Some(read::Block::Md(MdBlock::Para(markup)))) = (self.blocks.get(same), blocks.get(same)) {
             if let Some(label) = self.widgets[same].downcast_ref::<adw::Clamp>().and_then(|c| c.child()).and_downcast::<gtk::Label>() {
                 label.set_markup(&rich::with_targets(markup));
+                calm(&label);
                 from = same + 1;
             }
         }
@@ -202,7 +204,7 @@ impl AnswerRow {
         }
         for (i, block) in blocks.iter().enumerate().skip(from) {
             let w = rich::block(&self.ctx, block, &self.ctx.id(i));
-            let w = if rich::wide(block) { w } else { rich::narrow(&w) };
+            let w = if rich::wide(block) { rich::outgrow(&w) } else { rich::narrow(&w) };
             // Above a note that is still there.
             self.root.insert_child_after(&w, self.widgets.last());
             self.widgets.push(w);
@@ -221,7 +223,8 @@ fn thumbs(images: &[Picture]) -> gtk::Widget {
 }
 
 fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::Widget {
-    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
+    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
+    calm(&l);
     l.add_css_class("bubble");
     l.set_halign(gtk::Align::End);
     let out = column(4);
@@ -309,7 +312,8 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let mut letters = head.chars();
         let head = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
         card.append(&plain_label(&head, "approval-title"));
-        let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).selectable(true).build();
+        let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).build();
+        calm(&text);
         text.add_css_class("mono");
         text.add_css_class("approval-text");
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(APPROVAL_TEXT_HEIGHT).child(&text).build();
@@ -355,7 +359,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         }
         if !a.message.is_empty() {
             let m = plain_label(&rules::visible(&a.message), "mono");
-            m.set_selectable(true);
+            calm(&m);
             card.append(&m);
         }
     }
@@ -434,20 +438,7 @@ fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
         Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
         // An answer is made in `build`.
         Block::Text { text, .. } => plain_label(text, "answer").upcast(),
-        Block::Step(step) => {
-            let out = column(2);
-            let line = plain_label(&steps::step_line(step), "step");
-            if step.state == StepState::Failed {
-                line.add_css_class("error-text");
-            }
-            out.append(&line);
-            if let Some(detail) = steps::step_detail(step) {
-                let d = plain_label(&rules::visible(&detail), "mono");
-                d.add_css_class("muted");
-                out.append(&d);
-            }
-            out.upcast()
-        }
+        Block::Step(step) => super::work::step(step),
         Block::Subagent(s) => {
             let (pane, words) = (Rc::downgrade(pane), s.description.clone());
             rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
@@ -467,6 +458,7 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<Answer
             item(pane, i)
         }
         RowSpec::Out(o) => outgoing(pane, o),
+        RowSpec::Work(w) => super::work::WorkRow::new(pane, w).root.clone(),
         RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     };

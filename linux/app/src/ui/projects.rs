@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::glib;
 
-use hearth_core::api::{Api, ApiError, ChatSummary};
+use hearth_core::api::{Api, ApiError, ChatSummary, ModelInfo, ModelRef};
 use hearth_core::approval as rules;
 use hearth_core::chat_list;
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
@@ -27,7 +27,7 @@ pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     l
 }
 
-fn clear(b: &gtk::Box) {
+pub fn clear(b: &gtk::Box) {
     while let Some(child) = b.first_child() {
         b.remove(&child);
     }
@@ -63,7 +63,7 @@ fn state_row(line: &projects::Line) -> gtk::Box {
     row
 }
 
-fn pill(text: &str, primary: bool) -> gtk::Button {
+pub fn pill(text: &str, primary: bool) -> gtk::Button {
     let b = gtk::Button::builder().label(text).build();
     b.add_css_class("pill");
     b.add_css_class(if primary { "primary" } else { "outline" });
@@ -82,7 +82,7 @@ fn exact(text: &str) -> gtk::Box {
     b
 }
 
-fn section(text: &str) -> gtk::Label {
+pub fn section(text: &str) -> gtk::Label {
     label(&text.to_uppercase(), &["section"])
 }
 
@@ -529,7 +529,7 @@ impl WorkPanel {
             b.append(&label(&format!("Couldn’t read the checks. {why}"), &["error-text"]));
         }
         let Some(Ok(c)) = checks.as_ref() else { return };
-        if let Some(reason) = c.reason.as_deref().filter(|_| c.command.is_none()) {
+        if let Some(reason) = c.reason.as_deref().filter(|_| c.command.is_none()).and_then(projects::checks_reason) {
             b.append(&label(reason, &["small", "dim"]));
         }
         if let Some(command) = &c.command {
@@ -537,20 +537,7 @@ impl WorkPanel {
             b.append(&exact(command));
             let buttons = gtk::Box::builder().spacing(8).build();
             if c.needs_accept() {
-                let accept = pill("Accept", false);
-                if self.busy.get() {
-                    accept.set_sensitive(false);
-                } else {
-                    asleep_at_first(&accept);
-                }
-                let (me, id, kind, command) = (Rc::downgrade(self), p.id.clone(), c.source.clone(), command.clone());
-                accept.connect_clicked(move |_| {
-                    let Some(me) = me.upgrade() else { return };
-                    let Some((_, api)) = me.api() else { return };
-                    let (id, kind, command) = (id.clone(), kind.clone(), command.clone());
-                    me.act(async move { api.accept_checks(&id, &kind, &command).await.map(|_| ()) });
-                });
-                buttons.append(&accept);
+                buttons.append(&self.accept("Accept", &p.id, "checks", command));
             } else {
                 let run = pill(if c.status == projects::CheckStatus::Running { "Running" } else { "Run checks" }, false);
                 run.set_sensitive(c.can_run() && !self.busy.get() && !p.archived);
@@ -575,6 +562,57 @@ impl WorkPanel {
             if !c.output.trim().is_empty() {
                 b.append(&exact(c.output.trim_end()));
             }
+        }
+        self.draw_test_build(&p.id, &c.test_build);
+    }
+
+    /// The button that lets the server run `command`, exactly as shown above it.
+    fn accept(self: &Rc<Self>, text: &str, id: &str, kind: &'static str, command: &str) -> gtk::Button {
+        let accept = pill(text, false);
+        if self.busy.get() {
+            accept.set_sensitive(false);
+        } else {
+            asleep_at_first(&accept);
+        }
+        let (me, id, command) = (Rc::downgrade(self), id.to_owned(), command.to_owned());
+        accept.connect_clicked(move |_| {
+            let Some(me) = me.upgrade() else { return };
+            let Some((_, api)) = me.api() else { return };
+            let (id, command) = (id.clone(), command.clone());
+            me.act(async move { api.accept_checks(&id, kind, &command).await.map(|_| ()) });
+        });
+        accept
+    }
+
+    /// The test build: its command while it waits for a yes, how it goes, and the way to get it.
+    fn draw_test_build(self: &Rc<Self>, id: &str, t: &projects::TestBuild) {
+        let b = &self.checks_box;
+        let line = t.line();
+        if line.is_none() && !t.needs_accept() {
+            return;
+        }
+        let head = section("Test build");
+        head.set_margin_top(14);
+        b.append(&head);
+        if let Some(line) = &line {
+            b.append(&state_row(&(rules::visible(&line.0), line.1)));
+        }
+        if let Some(command) = t.command.as_ref().filter(|_| t.needs_accept()) {
+            b.append(&label("Hearth has not run this either. It builds a test build after the checks pass, once you say it may.", &["small", "dim"]));
+            b.append(&exact(command));
+            let allow = self.accept("Allow this command", id, "testBuild", command);
+            allow.set_halign(gtk::Align::Start);
+            b.append(&allow);
+        }
+        if let Some(url) = t.url.clone().filter(|_| t.status == "ready") {
+            let get = pill("Download", false);
+            get.set_halign(gtk::Align::Start);
+            get.set_tooltip_text(Some(&url));
+            get.connect_clicked(move |b| {
+                let window = b.root().and_downcast::<gtk::Window>();
+                gtk::UriLauncher::new(&url).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+            });
+            b.append(&get);
         }
     }
 
@@ -889,12 +927,27 @@ impl WorkPanel {
     }
 }
 
+/// The first choice of the model list: no model of the project's own.
+pub const OWN_MODEL: &str = "The profile’s own";
+
 /// One project: its state, its chats, and its work.
 pub struct ProjectPage {
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     title: gtk::Label,
     info: gtk::Box,
+    /// The parts drawn again with every piece of news; the model row between them stays, so
+    /// its open list is not closed by a push.
+    live: gtk::Box,
+    notes: gtk::Box,
+    model_box: gtk::Box,
+    pub model: gtk::MenuButton,
+    model_name: gtk::Label,
+    model_list: gtk::ListBox,
+    /// What the rows of the model list pick; the first is the profile's own.
+    models: RefCell<Vec<ModelInfo>>,
+    /// The project's own model, when it has one.
+    own_model: RefCell<Option<ModelRef>>,
     cols: gtk::Box,
     pub work: Rc<WorkPanel>,
     roomy: Cell<bool>,
@@ -934,6 +987,28 @@ impl ProjectPage {
         more.add_css_class("icon");
         header.pack_end(&more);
         let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
+        let live = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+        let notes = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+        let model_name = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let model_child = gtk::Box::builder().spacing(6).build();
+        model_child.append(&model_name);
+        let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
+        arrow.add_css_class("pill-arrow");
+        model_child.append(&arrow);
+        let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).width_request(280).build();
+        model_list.add_css_class("models");
+        let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
+        let model_pop = gtk::Popover::builder().child(&scaled(&model_scroll)).has_arrow(false).build();
+        model_pop.add_css_class("picker");
+        let model = gtk::MenuButton::builder().child(&model_child).popover(&model_pop).halign(gtk::Align::Start).tooltip_text("The model new chats here start with").build();
+        model.add_css_class("tool");
+        model.add_css_class("project-model");
+        let model_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(14).build();
+        model_box.append(&section("Model"));
+        model_box.append(&model);
+        info.append(&live);
+        info.append(&model_box);
+        info.append(&notes);
         let work = WorkPanel::new(false);
         work.root.set_hexpand(true);
         let cols = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(28).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
@@ -946,7 +1021,29 @@ impl ProjectPage {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        ProjectPage { root, menu_button, title, info, cols, work, roomy: Cell::new(false), more, rename, rename_button, archive, problem, shown: RefCell::new(None) }
+        ProjectPage {
+            root,
+            menu_button,
+            title,
+            info,
+            live,
+            notes,
+            model_box,
+            model,
+            model_name,
+            model_list,
+            models: RefCell::new(Vec::new()),
+            own_model: RefCell::new(None),
+            cols,
+            work,
+            roomy: Cell::new(false),
+            more,
+            rename,
+            rename_button,
+            archive,
+            problem,
+            shown: RefCell::new(None),
+        }
     }
 
     pub fn wire(&self, app: &Rc<App>) {
@@ -972,6 +1069,29 @@ impl ProjectPage {
                 app.archive_project(&id, true);
             }
         });
+        let weak = Rc::downgrade(app);
+        if let Some(popover) = self.model.popover() {
+            popover.connect_show(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    app.shell.project_page.read_models(&app);
+                }
+            });
+        }
+        let weak = Rc::downgrade(app);
+        self.model_list.connect_row_activated(move |_, row| {
+            let Some(app) = weak.upgrade() else { return };
+            let page = &app.shell.project_page;
+            let Some((id, _)) = page.shown.borrow().clone() else { return };
+            let picked = match row.index() {
+                0 => None,
+                n => match page.models.borrow().get(n as usize - 1) {
+                    Some(m) if m.usable => Some(m.model_ref()),
+                    _ => return,
+                },
+            };
+            page.model.popdown();
+            app.project_call(&id, |api, id| async move { api.set_project_model(&id, picked.as_ref()).await });
+        });
         // Opened fresh each time: the name as it is, and no old complaint.
         let weak = Rc::downgrade(app);
         if let Some(popover) = self.more.popover() {
@@ -985,6 +1105,69 @@ impl ProjectPage {
                 }
             });
         }
+    }
+
+    /// The models of this profile, for the list that just opened.
+    fn read_models(&self, app: &Rc<App>) {
+        self.draw_models(None);
+        let (Some((api, profile, _)), generation) = (app.place(), app.generation()) else { return };
+        let app = app.clone();
+        glib::spawn_future_local(async move {
+            let asked = profile.clone();
+            let got = rt::net(async move { api.models_for_profile(&asked).await }).await;
+            if app.generation() != generation || !app.shows_profile(&profile) {
+                return;
+            }
+            let page = &app.shell.project_page;
+            let problem = got.as_ref().err().map(|e| format!("Couldn’t read the models. {}", e.plain()));
+            if let Ok(models) = got {
+                page.models.replace(models);
+            }
+            page.draw_models(problem.as_deref());
+        });
+    }
+
+    fn draw_models(&self, problem: Option<&str>) {
+        while let Some(row) = self.model_list.first_child() {
+            self.model_list.remove(&row);
+        }
+        let add = |name: &str, under: &str, on: bool, usable: bool| {
+            let cell = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
+            cell.append(&label(name, if on { &["accent-text"] } else { &[] }));
+            if !under.is_empty() {
+                cell.append(&label(under, &["small", "muted"]));
+            }
+            self.model_list.append(&gtk::ListBoxRow::builder().child(&cell).sensitive(usable).activatable(usable).build());
+        };
+        let own = self.own_model.borrow().clone();
+        add(OWN_MODEL, "Whatever this profile starts chats with", own.is_none(), true);
+        for m in self.models.borrow().iter() {
+            let on = own.as_ref().is_some_and(|o| o.same(&m.model_ref()));
+            add(m.label(), if m.usable { &m.description } else { &m.reason }, on, m.usable);
+        }
+        if let Some(problem) = problem {
+            add(problem, "", false, false);
+        }
+    }
+
+    /// Opens the list of models (dev walk).
+    pub fn open_models(&self) {
+        self.model.popup();
+    }
+
+    /// Picks a model by the name shown, as a press on its row (dev walk).
+    pub fn pick_model(&self, name: &str) -> bool {
+        let at = if name == OWN_MODEL { Some(0) } else { self.models.borrow().iter().position(|m| m.label() == name).map(|n| n + 1) };
+        let row = at.and_then(|n| self.model_list.row_at_index(n as i32));
+        row.is_some_and(|row| {
+            self.model_list.emit_by_name::<()>("row-activated", &[&row]);
+            true
+        })
+    }
+
+    /// The model the page names (dev walk).
+    pub fn model_text(&self) -> String {
+        self.model_name.label().to_string()
     }
 
     /// A refusal, under the name box of the menu.
@@ -1051,17 +1234,36 @@ impl ProjectPage {
         }
         // Archive is there only when it can be done: not while the project works, downloads or ships.
         self.archive.set_visible(projects::can_archive(p));
-        clear(&self.info);
+        clear(&self.live);
         let (now, offset) = clock();
-        self.info.append(&state_row(&projects::state_line(p, now, offset)));
+        self.live.append(&state_row(&projects::state_line(p, now, offset)));
         if !p.folder_label.is_empty() {
-            self.info.append(&label(&p.folder_label, &["small", "muted"]));
+            self.live.append(&label(&p.folder_label, &["small", "muted"]));
+        }
+        if p.download.is_some() {
+            self.live.append(&super::new_project::download_box(app, p));
+        } else if let Some(said) = app.project_note(&p.id) {
+            self.live.append(&label(&said, &["small", "error-text"]));
+        }
+        if let Some(why) = app.repo_note(p) {
+            self.live.append(&label(&why, &["warning-text"]));
+            let again = pill("Try again", false);
+            again.set_halign(gtk::Align::Start);
+            let (weak, id) = (Rc::downgrade(app), p.id.clone());
+            again.connect_clicked(move |b| {
+                if let Some(app) = weak.upgrade() {
+                    b.set_sensitive(false);
+                    b.set_label("Making the repo");
+                    app.make_repo(&id);
+                }
+            });
+            self.live.append(&again);
         }
         let head = section("Chats");
         head.set_margin_top(14);
-        self.info.append(&head);
+        self.live.append(&head);
         if chats.is_empty() {
-            self.info.append(&label(if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." }, &["dim"]));
+            self.live.append(&label(if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." }, &["dim"]));
         } else {
             let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
             list.add_css_class("files");
@@ -1079,7 +1281,7 @@ impl ProjectPage {
                     app.open_chat(id, true);
                 }
             });
-            self.info.append(&list);
+            self.live.append(&list);
         }
         let new = pill("New chat", false);
         new.set_halign(gtk::Align::Start);
@@ -1090,7 +1292,29 @@ impl ProjectPage {
                 app.new_project_chat(&id);
             }
         });
-        self.info.append(&new);
+        self.live.append(&new);
+        self.own_model.replace(p.model.clone());
+        self.model_name.set_label(&p.model.as_ref().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_else(|| OWN_MODEL.to_owned()));
+        self.model_box.set_visible(p.has_files());
+        self.model.set_sensitive(!p.archived);
+        clear(&self.notes);
+        if p.has_files() {
+            let head = section("AGENTS.md");
+            head.set_margin_top(14);
+            self.notes.append(&head);
+            let line = p.agents.as_ref().map(|(n, _)| if *n == 1 { "1 line".to_owned() } else { format!("{} lines", projects::num(*n)) });
+            self.notes.append(&label(line.as_deref().unwrap_or("There is none yet"), &[]));
+            self.notes.append(&label("Claude and the local models both follow it", &["small", "muted"]));
+            let open = pill(if line.is_some() { "Read and edit" } else { "Write one" }, false);
+            open.set_halign(gtk::Align::Start);
+            let (weak, id) = (Rc::downgrade(app), p.id.clone());
+            open.connect_clicked(move |_| {
+                if let Some(app) = weak.upgrade() {
+                    app.open_agents(&id);
+                }
+            });
+            self.notes.append(&open);
+        }
         self.work.set_project(Some(p.clone()));
         self.lay_out();
     }
@@ -1104,6 +1328,7 @@ pub struct AllProjects {
     ids: RefCell<Vec<String>>,
     pub name: gtk::Entry,
     create: gtk::Button,
+    add_repo: gtk::Button,
     problem: gtk::Label,
     empty: gtk::Label,
     old_head: gtk::Label,
@@ -1134,6 +1359,13 @@ impl AllProjects {
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
         body.append(&make);
         body.append(&problem);
+        let repo = gtk::Box::builder().spacing(12).build();
+        let repo_words = label("One you already have on GitHub or Forgejo", &["small", "dim"]);
+        repo_words.set_hexpand(true);
+        let add_repo = pill("Add a repo", false);
+        repo.append(&repo_words);
+        repo.append(&add_repo);
+        body.append(&repo);
         body.append(&empty);
         body.append(&list);
         let old_head = section("Archived");
@@ -1148,7 +1380,7 @@ impl AllProjects {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, problem, empty, old_head, old }
+        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_head, old }
     }
 
     pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
@@ -1195,6 +1427,12 @@ impl AllProjects {
             let id = app.shell.all_projects.ids.borrow().get(row.index().max(0) as usize).cloned();
             if let Some(id) = id {
                 app.open_project(&id);
+            }
+        });
+        let app2 = Rc::downgrade(app);
+        self.add_repo.connect_clicked(move |_| {
+            if let Some(app) = app2.upgrade() {
+                app.open_add_repo();
             }
         });
         let create = self.create.clone();

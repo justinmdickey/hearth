@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod make;
 mod projects;
 mod releases;
 pub mod rich;
@@ -100,6 +101,10 @@ struct Inner {
     /// How many connections were accepted.
     connects: u32,
     projects: HashMap<String, projects::Proj>,
+    /// Projects made so far, repo searches asked, and whether the one failing draft has failed.
+    made: u64,
+    repo_searches: Vec<String>,
+    draft_failed: bool,
     project_order: Vec<String>,
     /// The projects whose checks were started, in order.
     checks_runs: Vec<String>,
@@ -255,7 +260,13 @@ impl FakeHost {
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/projects", get(projects::list).post(projects::create))
-            .route("/api/projects/{id}", get(projects::page).patch(projects::patch))
+            .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
+            .route("/api/projects/{id}/clone/retry", post(make::retry))
+            .route("/api/projects/{id}/agents", get(make::agents).put(make::save_agents))
+            .route("/api/projects/{id}/agents-draft", post(make::agents_draft))
+            .route("/api/projects/{id}/repo", post(make::make_repo))
+            .route("/api/profiles/{id}/repos", get(make::repos))
+            .route("/api/chats/{id}/project-draft", post(make::project_draft))
             .route("/api/projects/{id}/changes", get(projects::changes))
             .route("/api/projects/{id}/diff", get(projects::diff))
             .route("/api/projects/{id}/checks", get(projects::checks))
@@ -476,6 +487,16 @@ impl FakeHost {
         self.inner.lock().unwrap().touch_project(project);
     }
 
+    /// Writes a project's AGENTS.md behind the app's back.
+    pub fn write_agents(&self, project: &str, text: &str) {
+        self.inner.lock().unwrap().write_agents(project, text.to_owned());
+    }
+
+    /// Every search for repos, as asked.
+    pub fn repo_searches(&self) -> Vec<String> {
+        self.inner.lock().unwrap().repo_searches.clone()
+    }
+
     /// Sends a frame to every connection as given, for a late or odd one.
     pub fn push_frame(&self, frame: Value) {
         self.inner.lock().unwrap().push_all(frame);
@@ -542,7 +563,7 @@ fn seed(g: &mut Inner) {
         ]),
         ("chat-bike", "Bike service checklist", "personal", &[
             ("user", "Make me a short checklist for a spring bike service."),
-            ("assistant", "1. Clean and oil the chain\n2. Check brake pads\n3. Pump the tyres\n4. Test every gear\n\n```sh\n# tyre pressure, road bike\necho \"90 psi\"\n```"),
+            ("assistant", "1. Clean and oil the chain\n2. Check brake pads\n3. Pump the tires\n4. Test every gear\n\n```sh\n# tire pressure, road bike\necho \"90 psi\"\n```"),
         ]),
         ("chat-week", "Week plan", "personal", &[("user", "Plan my week."), ("assistant", "Monday is for errands, and the rest is yours.")]),
         ("chat-work", "Quarterly plan", "work", &[("user", "Outline the quarter."), ("assistant", "Three goals, one per month.")]),
@@ -1182,6 +1203,45 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
     }
 
+    // Commands one after the other, one of them failing, with a note between.
+    if text == "Look after the garden" {
+        let all = [
+            ("Let me look.", "cd garden\nfor bed in beds/*; do\n  test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone"),
+            ("", "cat beds/herbs.txt"),
+            ("Now the shed.", "ls shed != tools"),
+            ("", "date +%A"),
+            ("", "water beds/roses --minutes 5"),
+        ];
+        for (i, (said, command)) in all.into_iter().enumerate() {
+            let call = format!("garden-{ts}-{i}");
+            {
+                let mut g = st.lock().unwrap();
+                let mut content = Vec::new();
+                if !said.is_empty() {
+                    content.push(json!({"type":"text","text":said}));
+                }
+                content.push(json!({"type":"toolCall","id":call,"name":"bash","arguments":{"command":command}}));
+                let message = json!({"role":"assistant","timestamp":ts,"stopReason":"toolUse","content":content});
+                g.event(&sid, json!({"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[]}}));
+                g.event(&sid, json!({"type":"message_end","message":message}));
+                let entry = g.store(&sid, ts, message);
+                g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+                g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":command}}));
+            }
+            tokio::time::sleep(Duration::from_millis(if i == 4 { 2500 } else { 50 })).await;
+            let mut g = st.lock().unwrap();
+            let result = json!([{"type":"text","text":"ok"}]);
+            g.event(&sid, json!({"type":"tool_execution_end","toolCallId":call,"toolName":"bash","isError":i == 2,"result":{"content":result}}));
+            let rts = g.tick();
+            let entry = g.store(&sid, rts, json!({"role":"toolResult","toolCallId":call,"toolName":"bash","timestamp":rts,"isError":i == 2,"content":result}));
+            g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+            ts = g.tick();
+            if let Some(r) = g.sessions.get_mut(&sid).and_then(|s| s.run.as_mut()) {
+                r.ts = ts;
+            }
+        }
+    }
+
     // Three subagents, as the server tells about them while they work.
     if text == "Ask three helpers" {
         let all = [
@@ -1245,13 +1305,16 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             e
         };
         g.event(&sid, json!({"type":"agent_end"}));
-        g.event(&sid, json!({"type":"agent_settled"}));
+        g.event(&sid, json!({"type":"agent_settled","subagentsRunning":if text == "Ask three helpers" { 1 } else { 0 }}));
         g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
         g.status(&sid, "idle");
         g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
         // A run in a project's chat that was asked to change a file leaves one changed.
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change a file")) {
             g.touch_project(&project);
+        }
+        if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("edit the agents file")) {
+            g.write_agents(&project, "# Recipe box\n\nA run of the chat wrote this.\n".to_owned());
         }
         let s = g.sessions.get_mut(&sid).unwrap();
         if s.queue.is_empty() {

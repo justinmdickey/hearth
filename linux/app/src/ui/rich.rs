@@ -20,7 +20,7 @@ use hearth_core::rich_sub::{SubState, Subagent};
 use hearth_core::rich_tex::{self, Tex};
 
 use super::chat_pane::ChatPane;
-use super::rich_draw::{Columns, Sideways};
+use super::rich_draw::{Columns, Outgrow, Sideways};
 use super::{blocks, rich_act, rich_chart, rich_layout, rich_media};
 use crate::rt;
 
@@ -299,7 +299,7 @@ pub fn words(text: &str, classes: &[&str]) -> gtk::Label {
 /// Plain words that can be selected.
 pub fn text(text: &str, classes: &[&str]) -> gtk::Label {
     let l = words(text, classes);
-    l.set_selectable(true);
+    super::text::calm(&l);
     l
 }
 
@@ -307,6 +307,7 @@ pub fn text(text: &str, classes: &[&str]) -> gtk::Label {
 pub fn marked(env: &Rc<Env>, markup: &str, classes: &[&str]) -> gtk::Label {
     let l = text("", classes);
     l.set_markup(&with_targets(markup));
+    super::text::calm(&l);
     guard_links(env, &l);
     l
 }
@@ -320,10 +321,11 @@ pub fn guard_links(env: &Rc<Env>, label: &gtk::Label) {
     });
 }
 
-/// The address of each link as its tooltip.
+/// The address of each link as its tooltip, and code letter by letter: `->` stays two characters.
 pub fn with_targets(markup: &str) -> String {
+    let markup = markup.replace("<tt>", "<tt><span font_features=\"liga=0, clig=0, calt=0, dlig=0\">").replace("</tt>", "</span></tt>");
     let mut out = String::new();
-    let mut rest = markup;
+    let mut rest = markup.as_str();
     while let Some(at) = rest.find("<a href=\"") {
         let from = at + "<a href=\"".len();
         let Some(end) = rest[from..].find('"') else { break };
@@ -438,6 +440,11 @@ pub const PAGE_WIDTH: i32 = 1040;
 /// `w` in the column of the text.
 pub fn narrow(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
     adw::Clamp::builder().maximum_size(TEXT_WIDTH).tightening_threshold(TEXT_WIDTH).unit(adw::LengthUnit::Px).child(w).build().upcast()
+}
+
+/// Wide content: the same left edge as the text, more room to the right.
+pub fn outgrow(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
+    Outgrow::new(w).upcast()
 }
 
 /// True for a block that gains from more room than a line of text.
@@ -802,7 +809,8 @@ fn diff(d: &Diff) -> gtk::Widget {
     head.set_margin_end(14);
     let lines = column(0);
     for (kind, line) in &d.lines {
-        let l = gtk::Label::builder().label(if line.is_empty() { " " } else { line }).xalign(0.0).selectable(true).build();
+        let l = gtk::Label::builder().label(if line.is_empty() { " " } else { line }).xalign(0.0).build();
+        super::text::calm(&l);
         l.add_css_class("mono");
         l.add_css_class("diff-line");
         match kind {
@@ -1141,6 +1149,7 @@ mod tests {
             "a <a href=\"https://x.example/?a=1&amp;b\" title=\"https://x.example/?a=1&amp;b\">b</a> <a href=\"mailto:a@example.com\" title=\"mailto:a@example.com\">c</a>"
         );
         assert_eq!(with_targets("no links"), "no links");
+        assert_eq!(with_targets("<tt>a -&gt; b</tt>"), "<tt><span font_features=\"liga=0, clig=0, calt=0, dlig=0\">a -&gt; b</span></tt>");
         assert!(["https://example.com", "HTTP://example.com/a", "mailto:a@example.com"].iter().all(|u| link_allowed(u)));
         let long = format!("https://example.com/{}", "a".repeat(2048));
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://", "https://a b", "ssh://x", "", "geo:1,2", "https://a\nb", &long] {

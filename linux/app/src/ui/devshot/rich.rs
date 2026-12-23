@@ -48,6 +48,86 @@ fn last_said(app: &App) -> String {
     said.unwrap_or_default()
 }
 
+/// Presses the newest line of folded steps.
+fn open_work(root: &gtk::Widget) {
+    match all::<gtk::Button>(root).into_iter().rfind(|b| b.is_mapped() && b.has_css_class("work-head")) {
+        Some(b) => b.emit_clicked(),
+        None => fail("there is no line of folded steps"),
+    }
+}
+
+/// Selecting words on the page: one selection at a time, gone with a press elsewhere or Escape,
+/// copied by Ctrl C while the keyboard is in the message box.
+async fn selecting(app: &App, dir: &str) {
+    use crate::ui::text;
+    use gtk::gdk::{Key, ModifierType};
+    let root: &gtk::Widget = app.window.upcast_ref();
+    let labels: Vec<gtk::Label> = all::<gtk::Label>(root).into_iter().filter(|l| l.is_mapped() && l.is_selectable()).collect();
+    let reach = labels.iter().find(|l| l.is_focusable() && !l.label().contains("<a "));
+    if let Some(l) = reach {
+        fail(&format!("words without a link take the keyboard: {}", l.text()));
+    }
+    // A caret is only drawn where the keyboard is. (No headless screen here has a keyboard, so a
+    // drawn one cannot be looked for.)
+    let mine = labels.iter().rfind(|l| l.has_css_class("bubble")).unwrap_or_else(|| fail("no message of the person"));
+    let answer = labels.iter().rfind(|l| l.has_css_class("answer")).unwrap_or_else(|| fail("no answer"));
+    let gone = |l: &gtk::Label| l.selection_bounds().is_none();
+    mine.select_region(0, 4);
+    text::pressed(root, Some(mine.upcast_ref()));
+    if gone(mine) {
+        fail("a press on the selected words ends the selection before the menu can open");
+    }
+    shot(app, dir, "window-selected").await;
+    text::pressed(root, Some(answer.upcast_ref()));
+    if !gone(mine) {
+        fail("a press on another message leaves the first one selected");
+    }
+    for (name, on) in [("the message box", all::<gtk::TextView>(root).first().map(|t| t.clone().upcast::<gtk::Widget>())), ("empty space", None)] {
+        answer.select_region(0, 5);
+        text::pressed(root, on.as_ref());
+        if !gone(answer) {
+            fail(&format!("a press on {name} leaves words selected"));
+        }
+    }
+    app.shell.pane.focus();
+    mine.select_region(0, 4);
+    if !text::key(&app.window, Key::c, ModifierType::CONTROL_MASK) {
+        fail("Ctrl C does not take the selected words");
+    }
+    let copied = app.window.clipboard().read_text_future().await.ok().flatten();
+    if copied.as_deref() != Some("Look") {
+        fail(&format!("Ctrl C copied {copied:?}"));
+    }
+    if !text::key(&app.window, Key::Escape, ModifierType::empty()) || !gone(mine) {
+        fail("Escape does not end the selection");
+    }
+    if text::key(&app.window, Key::Escape, ModifierType::empty()) || text::key(&app.window, Key::c, ModifierType::CONTROL_MASK) {
+        fail("keys are taken with nothing selected");
+    }
+    println!("check ok: selecting words");
+}
+
+/// Everything the assistant says starts at one line down the page, the message box too.
+async fn one_edge(app: &App) {
+    frames(app, 3).await;
+    let root: &gtk::Widget = app.window.upcast_ref();
+    let left = |w: &gtk::Widget| w.compute_bounds(root).map_or(-1.0, |b| b.x().round());
+    let composer = find(root, &|w| w.has_css_class("composer")).unwrap_or_else(|| fail("no message box"));
+    let edge = left(&composer);
+    for answer in app.shell.pane.answers() {
+        let mut child = answer.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            let Some(inner) = c.first_child().filter(|_| c.is_mapped()) else { continue };
+            // A block may be narrower than its column, but it begins on the line.
+            if (left(&inner) - edge).abs() > 1.0 {
+                fail(&format!("a reply starts at {} and the message box at {edge}", left(&inner)));
+            }
+        }
+    }
+    println!("check ok: one left edge");
+}
+
 /// How many messages the person has in the open chat.
 fn said_count(app: &App) -> usize {
     app.shell.pane.current().map_or(0, |v| v.items.iter().filter(|i| matches!(i.block, Block::User { .. })).count() + v.outbox.len())
@@ -300,13 +380,21 @@ pub async fn walk(app: Rc<App>, dir: String) {
     if button(&l, "Bake it").is_sensitive() || !button(&l, "Small").has_css_class("on") || button(&l, "Send").is_visible() {
         fail("an answered layout does not look answered");
     }
+    ask(&app, "words").await;
+    shot(&app, &dir, "window-words").await;
+    one_edge(&app).await;
     let b = ask(&app, "board").await;
     button(&b, "Ship it").emit_clicked();
     until("a ready item sends its own words", || idle(&app) && last_said(&app) == "Ship Recipe box 1.4.0").await;
 
     // Subagents.
     say(&app, "Ask three helpers");
-    until("the subagents are cards", || idle(&app) && has_text(root, "Measuring the second bed") && has_text(root, "Failed · 0:41") && has_text(root, "2:14")).await;
+    until("the subagents are cards", || idle(&app) && has_text(root, "Measuring the second bed") && has_text(root, "2:14") && has_text(root, "1 error")).await;
+    if has_text(root, "Four beds") || has_text(root, "Read the garden notes") {
+        fail("finished subagents do not fold");
+    }
+    open_work(root);
+    until("the line opens to all three", || has_text(root, "Failed · 0:41") && has_text(root, "Read the garden notes")).await;
     button(root, "Show result").emit_clicked();
     shot(&app, &dir, "window-subagents").await;
     if !has_text(root, "Four beds") {
@@ -314,6 +402,23 @@ pub async fn walk(app: Rc<App>, dir: String) {
     }
     button(root, "Retry").emit_clicked();
     until("Retry asks for the same again", || idle(&app) && last_said(&app) == "Check the links").await;
+
+    // Steps fold into one line: what runs stays in sight, a failure is told, a press opens it.
+    say(&app, "Look after the garden");
+    until("only the running step is in sight", || has_text(root, "Working") && has_text(root, "3 steps") && has_text(root, "Now the shed.") && has_text(root, "Running a command") && has_text(root, "water beds/roses")).await;
+    if has_text(root, "Ran a command") || has_text(root, "date +%A") {
+        fail("finished steps stand in the page while another runs");
+    }
+    shot(&app, &dir, "window-steps-running").await;
+    until("finished steps are one line", || idle(&app) && has_text(root, "Work done") && has_text(root, "5 steps") && has_text(root, "1 error") && !has_text(root, "a command")).await;
+    shot(&app, &dir, "window-steps-folded").await;
+    open_work(root);
+    until("the line opens to exactly what ran", || has_text(root, "Ran a command · failed") && has_text(root, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone") && has_text(root, "Now the shed.")).await;
+    frames(&app, 3).await;
+    shot(&app, &dir, "window-steps-open").await;
+    open_work(root);
+    until("and closes again", || !has_text(root, "a command")).await;
+    selecting(&app, &dir).await;
 
     // The Work profile has no house.
     app.open_chat("chat-rich", true);

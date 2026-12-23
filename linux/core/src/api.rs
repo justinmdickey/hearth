@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::doc::{Doc, Saved};
 use crate::json::JsonExt;
+use crate::new_project::{Made, MakeWish, ProjectDraft, RepoList};
 use crate::projects::{self, Project};
 use crate::server_url::ServerUrl;
 
@@ -328,6 +330,23 @@ pub(crate) fn seg(id: &str) -> String {
     url::form_urlencoded::byte_serialize(id.as_bytes()).collect()
 }
 
+fn read_project(v: &Value) -> Result<Project, ApiError> {
+    v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
+}
+
+/// The answer, or what the server said was wrong.
+fn read_reply(status: u16, json: Option<Value>) -> Result<Value, ApiError> {
+    match status {
+        200..=299 => json.ok_or(ApiError::NotHearth),
+        401 => Err(ApiError::Unauthorized),
+        _ => Err(ApiError::Server {
+            status,
+            message: json.as_ref().and_then(|j| j.str_at("message").map(str::to_owned)).unwrap_or_default(),
+            code: json.as_ref().and_then(|j| j.str_at("error").or(j.str_at("code")).map(str::to_owned)).unwrap_or_default(),
+        }),
+    }
+}
+
 /// The REST client for one server.
 #[derive(Clone)]
 pub struct Api {
@@ -343,20 +362,16 @@ impl Api {
         Api { server, token, http }
     }
 
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
+    async fn exchange(&self, request: reqwest::RequestBuilder) -> Result<(u16, Option<Value>), ApiError> {
         let response = request.bearer_auth(&self.token).send().await.map_err(|_| ApiError::Unreachable)?;
         let status = response.status().as_u16();
         let body = response.text().await.map_err(|_| ApiError::Unreachable)?;
-        let json = crate::json::parse_object(&body);
-        match status {
-            200..=299 => json.ok_or(ApiError::NotHearth),
-            401 => Err(ApiError::Unauthorized),
-            _ => Err(ApiError::Server {
-                status,
-                message: json.as_ref().and_then(|j| j.str_at("message").map(str::to_owned)).unwrap_or_default(),
-                code: json.as_ref().and_then(|j| j.str_at("error").or(j.str_at("code")).map(str::to_owned)).unwrap_or_default(),
-            }),
-        }
+        Ok((status, crate::json::parse_object(&body)))
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
+        let (status, json) = self.exchange(request).await?;
+        read_reply(status, json)
     }
 
     pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
@@ -370,6 +385,11 @@ impl Api {
 
     pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, ApiError> {
         self.send(self.http.put(self.server.rest(path)).json(&body)).await
+    }
+
+    /// A call the server may take longer over: it reads a chat, or copies files.
+    async fn post_slow(&self, path: &str, body: Value, seconds: u64) -> Result<Value, ApiError> {
+        self.send(self.http.post(self.server.rest(path)).timeout(Duration::from_secs(seconds)).json(&body)).await
     }
 
     /// Checks address and token in one call. `Ok` carries the server's `features` object.
@@ -420,7 +440,7 @@ impl Api {
     /// Makes an empty project called `name`.
     pub async fn create_project(&self, profile: &str, name: &str) -> Result<Project, ApiError> {
         let v = self.post("/api/projects", json!({ "profile": profile, "name": name.trim() })).await?;
-        v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
+        read_project(&v)
     }
 
     /// Every project of `profile` that is archived.
@@ -441,6 +461,84 @@ impl Api {
     /// Archives a project, or restores it.
     pub async fn set_project_archived(&self, id: &str, archived: bool) -> Result<Project, ApiError> {
         self.patch_project(id, json!({ "archived": archived })).await
+    }
+
+    /// The model new chats of the project start with; `None` = the profile's own.
+    pub async fn set_project_model(&self, id: &str, model: Option<&ModelRef>) -> Result<Project, ApiError> {
+        self.patch_project(id, json!({ "model": model.map(|m| json!({"provider": m.provider, "modelId": m.id})) })).await
+    }
+
+    /// The repos this profile's sign-ins can see, by name.
+    pub async fn repos(&self, profile: &str, query: &str) -> Result<RepoList, ApiError> {
+        Ok(RepoList::from_json(&self.get(&format!("/api/profiles/{}/repos", seg(profile)), &[("q", query), ("limit", "100")]).await?))
+    }
+
+    /// Makes a project from a repo. The answer comes at once; the download goes on.
+    pub async fn add_repo(&self, profile: &str, source: &str, full_name: &str, name: &str) -> Result<Project, ApiError> {
+        let body = json!({ "profile": profile, "repo": {"source": source, "fullName": full_name}, "name": name.trim() });
+        read_project(&self.post_slow("/api/projects", body, 90).await?)
+    }
+
+    /// Tries a failed download again.
+    pub async fn retry_download(&self, id: &str) -> Result<Project, ApiError> {
+        read_project(&self.post(&format!("/api/projects/{}/clone/retry", seg(id)), json!({})).await?)
+    }
+
+    /// Removes a project whose download never finished. The server refuses it for any other.
+    pub async fn remove_failed_download(&self, id: &str) -> Result<(), ApiError> {
+        self.send(self.http.delete(self.server.rest(&format!("/api/projects/{}", seg(id))))).await.map(|_| ())
+    }
+
+    /// A name and a first AGENTS.md for a chat. Nothing is made yet.
+    pub async fn project_draft(&self, chat: &str) -> Result<ProjectDraft, ApiError> {
+        Ok(ProjectDraft::from_json(&self.post_slow(&format!("/api/chats/{}/project-draft", seg(chat)), json!({}), 45).await?))
+    }
+
+    /// Makes a project of a chat.
+    pub async fn project_from_chat(&self, profile: &str, wish: &MakeWish) -> Result<Made, ApiError> {
+        let mut body = json!({ "profile": profile, "name": wish.name.trim(), "agentsMd": wish.agents_md, "fromChat": wish.chat, "createRepo": wish.create_repo });
+        if wish.copy_files {
+            body["copyFiles"] = json!(true);
+        }
+        Made::from_json(&self.post_slow("/api/projects", body, 90).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Makes the private GitHub repo a project has not got yet.
+    pub async fn create_repo(&self, id: &str) -> Result<Project, ApiError> {
+        read_project(&self.post_slow(&format!("/api/projects/{}/repo", seg(id)), json!({}), 60).await?)
+    }
+
+    fn agents_path(id: &str) -> String {
+        format!("/api/projects/{}/agents", seg(id))
+    }
+
+    /// The project's AGENTS.md.
+    pub async fn agents(&self, id: &str) -> Result<Doc, ApiError> {
+        Ok(Doc::from_json(&self.get(&Api::agents_path(id), &[]).await?))
+    }
+
+    /// Saves AGENTS.md over the version it was read at. Somebody else's newer text is never
+    /// overwritten: it comes back instead.
+    pub async fn save_agents(&self, id: &str, text: &str, base: &str) -> Result<Saved, ApiError> {
+        let request = self.http.put(self.server.rest(&Api::agents_path(id))).json(&json!({ "text": text, "baseVersion": base }));
+        let (status, json) = self.exchange(request).await?;
+        if let Some(current) = json.as_ref().filter(|_| status == 409).and_then(|j| j.get("current")).filter(|c| c.is_object()) {
+            return Ok(Saved::Changed(Doc::from_json(current)));
+        }
+        Ok(Saved::Done(Doc::from_json(&read_reply(status, json)?)))
+    }
+
+    /// A first AGENTS.md from what is in the project: the text, and whether a model wrote it.
+    /// Nothing is saved.
+    pub async fn agents_draft(&self, id: &str) -> Result<(String, bool), ApiError> {
+        let v = self.post_slow(&format!("/api/projects/{}/agents-draft", seg(id)), json!({}), 45).await?;
+        Ok((v.str_at("agentsMd").unwrap_or("").to_owned(), v.str_at("drafted") == Some("model")))
+    }
+
+    /// The models a profile may use.
+    pub async fn models_for_profile(&self, profile: &str) -> Result<Vec<ModelInfo>, ApiError> {
+        let v = self.get("/api/models", &[("profile", profile), ("allowed", "1")]).await?;
+        Ok(v.arr_at("models").iter().filter_map(ModelInfo::from_json).collect())
     }
 
     async fn patch_project(&self, id: &str, body: Value) -> Result<Project, ApiError> {
