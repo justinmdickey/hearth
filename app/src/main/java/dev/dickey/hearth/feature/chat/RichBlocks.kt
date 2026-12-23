@@ -710,12 +710,13 @@ fun ArtifactWebView(html: String) {
     val c = Hearth.colors
     val uri = LocalUriHandler.current
     var ask by remember { mutableStateOf<String?>(null) }
+    val links = remember { LinkGate() }
     val doc = remember(html, c) { ArtifactPage.build(html, c) }
     run {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
-                    ArtifactPage.lockDown(this) { ask = it }
+                    ArtifactPage.lockDown(this, links) { ask = it }
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
                 }
@@ -724,13 +725,8 @@ fun ArtifactWebView(html: String) {
             modifier = Modifier.fillMaxSize(),
         )
         ask?.let { url ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { ask = null }, containerColor = c.raised,
-                title = { Text("Open in browser?", style = HearthType.title, color = c.text) },
-                text = { Text(url.take(200), style = HearthType.body, color = c.textSecondary) },
-                confirmButton = { dev.dickey.hearth.ui.components.TextAction("Open", { ask = null; runCatching { uri.openUri(url) } }) },
-                dismissButton = { dev.dickey.hearth.ui.components.TextAction("Cancel", { ask = null }, color = c.textSecondary) },
-            )
+            fun close() { ask = null; links.closed() }
+            LinkAskDialog(url, onOpen = { close(); runCatching { uri.openUri(url) } }, onCancel = { close() })
         }
     }
 }
@@ -758,8 +754,10 @@ object ArtifactPage {
     /** True only for what an artifact may load. */
     fun allowed(url: String) = url.startsWith("data:") || url == "about:blank"
 
-    @SuppressLint("SetJavaScriptEnabled")
-    fun lockDown(w: WebView, onLink: (String) -> Unit) {
+    /** A link is handed to [onLink] only when [links] says a real tap asked for it; nothing ever loads in the page itself. */
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    fun lockDown(w: WebView, links: LinkGate = LinkGate(), onLink: (String) -> Unit) {
+        w.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) links.touched(); false }
         w.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false; allowContentAccess = false; allowFileAccessFromFileURLs = false; allowUniversalAccessFromFileURLs = false
@@ -780,7 +778,7 @@ object ArtifactPage {
                 if (allowed(request.url.toString())) null else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url.toString()
-                if (u.startsWith("http://") || u.startsWith("https://")) { if (request.isForMainFrame) onLink(u) }
+                if (links.offer(u, request.hasGesture(), request.isForMainFrame)) onLink(u)
                 return !allowed(u)
             }
         }

@@ -290,13 +290,7 @@ class ChatController(
         }
     }
 
-    private fun cardOf(r: JsonObject): ApprovalCard? {
-        if (r.str("method") != "confirm") return null
-        val id = r.str("id") ?: return null
-        val title = r.str("title").orEmpty()
-        val summary = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
-        return ApprovalCard(id, summary, r.str("message").orEmpty())
-    }
+    private fun cardOf(r: JsonObject): ApprovalCard? = ApprovalText.card(r)
 
     private fun addApproval(r: JsonObject) {
         val card = cardOf(r) ?: return
@@ -317,7 +311,9 @@ class ChatController(
 
     /** Allow or Deny a card. The card settles when the server says it is gone (or at once if the server says it already is). */
     suspend fun answerApproval(id: String, allow: Boolean) {
-        if (_state.value.approvals.firstOrNull { it.id == id }?.status != ApprovalStatus.Pending) return
+        val card = _state.value.approvals.firstOrNull { it.id == id }
+        if (card == null || card.status != ApprovalStatus.Pending) return
+        if (allow && card.truncated) return   // text that is not whole can only be denied, whoever asks
         chosen[id] = allow
         try {
             try {

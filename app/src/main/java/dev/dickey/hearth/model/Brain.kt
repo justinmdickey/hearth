@@ -59,4 +59,8 @@ data class ApprovalCard(
     val status: ApprovalStatus = ApprovalStatus.Pending,
     /** Key of the last transcript item when it was raised: the card is drawn right after it. null = at the end. */
     val after: String? = null,
+    /** True when [detail] is not the whole thing that runs (the server cut it, or an older server may have). Then there is no Allow. */
+    val truncated: Boolean = false,
+    /** Characters in the whole thing, when the server says. */
+    val detailLength: Int? = null,
 )
