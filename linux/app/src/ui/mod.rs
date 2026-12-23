@@ -9,6 +9,7 @@ mod chat_pane;
 mod connect;
 mod devshot;
 mod picture;
+mod projects;
 mod settings_page;
 mod shell;
 
@@ -24,6 +25,7 @@ use hearth_core::cache::Cache;
 use hearth_core::chat::ChatOptions;
 use hearth_core::hub::Hub;
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
+use hearth_core::projects::{Features, Projects, Pushed, ShipRun};
 use hearth_core::wire::Push;
 use hearth_core::{secrets, ServerUrl};
 
@@ -94,6 +96,21 @@ pub struct Session {
     pub hub: Hub,
     /// The newest status heard for each chat (`sessions.status`).
     pub statuses: HashMap<String, String>,
+    /// What the server can do with projects; all off for a server from before them.
+    pub features: Features,
+    pub projects: Projects,
+    pub view: View,
+    /// The chats the open project's page came with; the chat list keeps them fresh.
+    page_chats: Vec<ChatSummary>,
+}
+
+/// What the content beside the list shows.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum View {
+    #[default]
+    Chat,
+    Project(String),
+    AllProjects,
 }
 
 pub struct App {
@@ -144,6 +161,21 @@ pub fn activate(application: &adw::Application) {
     let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), refreshing: Cell::new(false), no_keyring: Cell::new(false), refresh_again: Cell::new(false), dev: dev_server() });
     connect::wire(&app);
     shell::wire(&app);
+    // From 1000 wide a project's work sits beside its chat; under that it has a page of its own.
+    let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1000sp").expect("breakpoint"));
+    let weak = Rc::downgrade(&app);
+    roomy.connect_apply(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.set_roomy(true);
+        }
+    });
+    let weak = Rc::downgrade(&app);
+    roomy.connect_unapply(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.set_roomy(false);
+        }
+    });
+    window.add_breakpoint(roomy);
     settings_page::wire(&app);
     if app.dev.is_some() {
         DEV_SETTINGS.with(|d| d.replace(Some(current_settings())));
@@ -324,7 +356,7 @@ impl App {
         // A pretend server (dev) leaves the person's saved copies and kept messages alone.
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
-        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, open_session: None, hub, statuses: HashMap::new() });
+        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, open_session: None, hub, statuses: HashMap::new(), features: Features::default(), projects: Projects::default(), view: View::Chat, page_chats: Vec::new() });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
         self.shell.set_link_state(&LinkState::Connecting);
@@ -378,6 +410,14 @@ impl App {
                         app.show_chats();
                         app.follow_move();
                     }
+                    Ok(Push::Projects(frame)) => {
+                        let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
+                        match pushed {
+                            Some(Pushed::Changed) => app.show_chats(),
+                            Some(Pushed::Unreadable) => app.request_refresh(generation),
+                            _ => {}
+                        }
+                    }
                     Ok(Push::Status { session, status }) => {
                         if let Some(s) = app.session.borrow_mut().as_mut() {
                             s.statuses.insert(session, status);
@@ -403,8 +443,12 @@ impl App {
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
         }
-        self.shell.set_chats(&[], None, &HashMap::new());
+        self.shell.set_chats(&[], None, &HashMap::new(), None);
         self.shell.set_profiles(&[], "");
+        self.shell.content.set_visible_child_name("chat");
+        self.shell.chat_work.set_project(None);
+        self.shell.chat_split.set_show_sidebar(false);
+        self.shell.pane.set_project_bar(None);
     }
 
     /// Fetches the list again. While one fetch is out, more requests fold into one more after it.
@@ -436,13 +480,16 @@ impl App {
             // No list without a known profile: one asked for under none would mix them all.
             let profile = hearth_core::api::profile_to_list(&known, server.as_ref(), &last)?;
             let chats = api.chats(&profile).await.ok()?;
-            Some((server.map(|s| s.0).unwrap_or_default(), profile, chats))
+            // A server from before projects has no such list, and none is asked for.
+            let features = api.check().await.map(|f| Features::from_json(&f)).unwrap_or_default();
+            let projects = if features.projects { api.projects(&profile).await.unwrap_or_default() } else { Vec::new() };
+            Some((server.map(|s| s.0).unwrap_or_default(), profile, chats, features, projects))
         })
         .await;
         if self.generation.get() != generation {
             return;
         }
-        let Some((profiles, profile, chats)) = result else {
+        let Some((profiles, profile, chats, features, projects)) = result else {
             // Tried again shortly while nothing is shown and the connection is up.
             let waiting = self.session.borrow().as_ref().is_some_and(|s| s.profile.is_empty() && s.link.state().borrow().is_online());
             if waiting {
@@ -458,7 +505,8 @@ impl App {
             }
             return;
         };
-        let first = chats.first().map(|c| c.id.clone());
+        // A project's chats are found under their project, not in the list.
+        let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
         let nothing_open = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -472,6 +520,8 @@ impl App {
             }
             s.chats = chats;
             s.statuses.clear();
+            s.projects = Projects::new(&s.profile, projects);
+            s.features = features;
             self.shell.set_profiles(&s.profiles, &s.profile);
             // Messages kept on disk for chats nobody has open go out now, each to the session
             // its chat lives in today.
@@ -491,13 +541,189 @@ impl App {
         }
     }
 
-    fn show_chats(&self) {
-        if let Some(s) = self.session.borrow().as_ref() {
-            self.shell.set_chats(&s.chats, s.open_id.as_deref(), &s.statuses);
-            if let Some(open) = s.open_id.as_deref().and_then(|id| s.chats.iter().find(|c| c.id == id)) {
+    fn show_chats(self: &Rc<Self>) {
+        // What to draw is worked out first: drawing can start requests that look at the session.
+        let drawn = {
+            let session = self.session.borrow();
+            let Some(s) = session.as_ref() else { return };
+            let on = s.features.projects;
+            let plain: Vec<ChatSummary> = s.chats.iter().filter(|c| !on || c.project_id.is_none()).cloned().collect();
+            let open = s.open_id.as_deref().and_then(|id| s.chats.iter().find(|c| c.id == id));
+            let chat_project = open.and_then(|c| c.project_id.as_deref()).filter(|_| on).and_then(|id| s.projects.by_id(id)).cloned();
+            let marked = match &s.view {
+                View::Chat => chat_project.as_ref().map(|p| p.id.clone()),
+                View::Project(id) => Some(id.clone()),
+                View::AllProjects => None,
+            };
+            let note = s.features.reason.clone().filter(|_| !s.features.ready);
+            let side = shell::SideProjects { list: &s.projects.list, open: marked.as_deref(), note: note.as_deref() };
+            let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
+            self.shell.set_chats(&plain, chat_shown, &s.statuses, on.then_some(&side));
+            if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
+            let page = match &s.view {
+                View::Project(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
+                _ => None,
+            };
+            (s.view.clone(), chat_project, page, s.projects.list.clone())
+        };
+        let (view, chat_project, page, all) = drawn;
+        let roomy = self.shell.roomy.get();
+        self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());
+        let (now, offset) = shell::clock();
+        let line = chat_project.as_ref().map(|p| (p.name.clone(), hearth_core::projects::state_line(p, now, offset).0));
+        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state)| (name.as_str(), state.as_str())));
+        self.shell.chat_work.set_project(chat_project);
+        match view {
+            View::Project(_) => match page {
+                Some((project, chats)) => self.shell.project_page.show(self, &project, &chats),
+                // The project is gone (removed elsewhere): back to the list of them.
+                None => self.show_all_projects(false),
+            },
+            View::AllProjects => self.shell.all_projects.show(&all),
+            View::Chat => {}
         }
+    }
+
+    pub fn features(&self) -> Features {
+        self.session.borrow().as_ref().map(|s| s.features.clone()).unwrap_or_default()
+    }
+
+    fn set_roomy(self: &Rc<Self>, roomy: bool) {
+        self.shell.roomy.set(roomy);
+        self.shell.project_page.set_roomy(roomy);
+        self.show_chats();
+    }
+
+    fn set_view(self: &Rc<Self>, view: View) {
+        let name = match &view {
+            View::Chat => "chat",
+            View::Project(_) => "project",
+            View::AllProjects => "projects",
+        };
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            if s.view != view {
+                s.page_chats.clear();
+            }
+            s.view = view;
+        }
+        self.shell.content.set_visible_child_name(name);
+    }
+
+    /// Opens a project's page, and asks the server for its chats.
+    pub fn open_project(self: &Rc<Self>, id: &str) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        self.end_search();
+        self.set_view(View::Project(id.to_owned()));
+        self.show_chats();
+        self.shell.close_drawer();
+        let (app, generation, id) = (self.clone(), self.generation.get(), id.to_owned());
+        glib::spawn_future_local(async move {
+            let asked = id.clone();
+            let got = rt::net(async move { api.project(&asked).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            if let Ok(detail) = got {
+                {
+                    let mut session = app.session.borrow_mut();
+                    let Some(s) = session.as_mut() else { return };
+                    if s.view != View::Project(id) {
+                        return;
+                    }
+                    s.page_chats = detail.chats;
+                    s.projects.apply(detail.project);
+                }
+                app.show_chats();
+            }
+        });
+    }
+
+    /// Shows every project; `make` puts the keyboard in the box for a new one's name.
+    pub fn show_all_projects(self: &Rc<Self>, make: bool) {
+        if self.session.borrow().is_none() {
+            return;
+        }
+        self.end_search();
+        self.set_view(View::AllProjects);
+        self.shell.all_projects.say(None);
+        self.show_chats();
+        self.shell.close_drawer();
+        if make {
+            self.shell.all_projects.name.grab_focus();
+        }
+    }
+
+    /// Makes an empty project and opens it.
+    pub fn new_project(self: &Rc<Self>, name: &str) {
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        if let Some(problem) = hearth_core::projects::name_problem(name) {
+            return self.shell.all_projects.say(Some(problem));
+        }
+        self.shell.all_projects.say(None);
+        let (app, generation, name) = (self.clone(), self.generation.get(), name.to_owned());
+        glib::spawn_future_local(async move {
+            let asked = profile.clone();
+            let made = rt::net(async move { api.create_project(&profile, &name).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            match made {
+                Ok(project) => {
+                    let id = project.id.clone();
+                    {
+                        let mut session = app.session.borrow_mut();
+                        let Some(s) = session.as_mut() else { return };
+                        if s.profile != asked {
+                            return;
+                        }
+                        s.projects.apply(project);
+                    }
+                    app.shell.all_projects.name.set_text("");
+                    app.open_project(&id);
+                }
+                Err(e) => app.shell.all_projects.say(Some(&e.plain())),
+            }
+        });
+    }
+
+    /// Starts a chat in a project and opens it.
+    pub fn new_project_chat(self: &Rc<Self>, project: &str) {
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        let (app, generation, project) = (self.clone(), self.generation.get(), project.to_owned());
+        glib::spawn_future_local(async move {
+            let asked = profile.clone();
+            let made = rt::net(async move { api.create_chat_in(&profile, &project).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            match made {
+                Ok(chat) => {
+                    let id = chat.id.clone();
+                    {
+                        let mut session = app.session.borrow_mut();
+                        let Some(s) = session.as_mut() else { return };
+                        if s.profile != asked {
+                            return;
+                        }
+                        if !s.chats.iter().any(|c| c.id == id) {
+                            s.chats.insert(s.chats.iter().take_while(|c| c.pinned).count(), chat);
+                        }
+                    }
+                    app.open_chat(&id, true);
+                }
+                Err(e) => app.shell.pane.show_notice(&e.plain()),
+            }
+        });
+    }
+
+    /// A ship run as the server just answered it, ahead of the push.
+    pub fn ship_news(self: &Rc<Self>, project: &str, run: ShipRun) {
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            s.projects.apply_ship(project, run);
+        }
+        self.show_chats();
     }
 
     /// Opens a chat in the conversation pane. `by_hand` is true when the person picked it.
@@ -519,6 +745,10 @@ impl App {
                 Some((chat, title, model))
             }
         };
+        let was_elsewhere = self.session.borrow().as_ref().is_some_and(|s| s.view != View::Chat);
+        if by_hand || opened.is_some() {
+            self.set_view(View::Chat);
+        }
         if let Some((chat, title, model)) = opened {
             if let Some(model) = model {
                 chat.know_model(model);
@@ -526,6 +756,8 @@ impl App {
             self.shell.pane.set_chat(Some(chat), &title, id);
             self.show_chats();
             self.load_models(id);
+        } else if was_elsewhere {
+            self.show_chats();
         }
         if by_hand {
             self.end_search();
@@ -703,7 +935,7 @@ impl App {
     }
 
     /// Closes the search and shows the chats again.
-    pub fn end_search(&self) {
+    pub fn end_search(self: &Rc<Self>) {
         if self.shell.searching() {
             self.search_serial.set(self.search_serial.get() + 1);
             self.shell.close_search();
@@ -753,10 +985,12 @@ impl App {
             s.profile = id.to_owned();
             s.chats.clear();
             s.statuses.clear();
+            s.projects = Projects::new(id, Vec::new());
             s.open_id = None;
             s.open_session = None;
             self.shell.set_profiles(&s.profiles, id);
         }
+        self.set_view(View::Chat);
         self.shell.pane.set_chat(None, "", "");
         self.show_chats();
         if self.dev.is_none() {

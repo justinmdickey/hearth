@@ -61,6 +61,8 @@ const NEAR_TOP: f64 = 600.0;
 pub struct ChatPane {
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
+    /// The open chat's project in one line; pressing it opens the project.
+    pub project_bar: gtk::Button,
     title: gtk::Label,
     scroller: gtk::ScrolledWindow,
     page: gtk::Box,
@@ -211,8 +213,14 @@ impl ChatPane {
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().maximum_size(784).child(&bottom).build();
 
+        // In a window too narrow for the project's work beside the chat: one line that opens it.
+        let project_bar = gtk::Button::builder().visible(false).margin_start(12).margin_end(12).margin_top(4).build();
+        project_bar.add_css_class("project-bar");
+        let bar_clamp = adw::Clamp::builder().maximum_size(784).child(&project_bar).build();
+
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
+        body.append(&bar_clamp);
         body.append(&bottom_clamp);
 
         let root = adw::ToolbarView::new();
@@ -222,6 +230,7 @@ impl ChatPane {
         let pane = Rc::new(ChatPane {
             root,
             menu_button,
+            project_bar,
             title,
             scroller,
             page,
@@ -436,6 +445,22 @@ impl ChatPane {
 
     pub fn focus(&self) {
         self.input.grab_focus();
+    }
+
+    /// The line about the chat's project, or none.
+    pub fn set_project_bar(&self, line: Option<(&str, &str)>) {
+        self.project_bar.set_visible(line.is_some());
+        if let Some((name, state)) = line {
+            let row = gtk::Box::builder().spacing(8).build();
+            let name = gtk::Label::builder().label(name).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            name.add_css_class("strong");
+            row.append(&name);
+            let state = gtk::Label::builder().label(state).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            state.add_css_class("dim");
+            row.append(&state);
+            row.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+            self.project_bar.set_child(Some(&row));
+        }
     }
 
     pub fn set_title(&self, title: &str) {

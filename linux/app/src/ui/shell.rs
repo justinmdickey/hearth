@@ -10,16 +10,27 @@ use gtk::glib;
 use hearth_core::api::{ChatSummary, Profile, SearchHit};
 use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
+use hearth_core::projects::{self, Project};
 
 use super::chat_pane::ChatPane;
+use super::projects::{AllProjects, ProjectPage, WorkPanel};
 use super::App;
 
 pub struct Shell {
     pub root: adw::OverlaySplitView,
     pub pane: Rc<ChatPane>,
+    /// What the content shows: `chat`, `project` (one project's page) or `projects` (all of them).
+    pub content: gtk::Stack,
+    /// The conversation with, in a wide window, its project's work at the right.
+    pub chat_split: adw::OverlaySplitView,
+    pub chat_work: Rc<WorkPanel>,
+    pub project_page: ProjectPage,
+    pub all_projects: AllProjects,
+    /// The window has room for the work beside the chat.
+    pub roomy: Cell<bool>,
     list: gtk::ListBox,
     /// The chat behind each row of the list; `None` for a section heading.
-    ids: RefCell<Vec<Option<String>>>,
+    ids: RefCell<Vec<Row>>,
     new_button: gtk::Button,
     /// Search (Ctrl+K): a box above the list; while it is open the list shows what was found.
     pub search: gtk::SearchEntry,
@@ -34,6 +45,26 @@ pub struct Shell {
     profile_ids: RefCell<Vec<String>>,
     dot: gtk::Box,
     state: gtk::Label,
+}
+
+/// What a row of the side list opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    /// A heading or a note.
+    Nothing,
+    Chat(String),
+    Project(String),
+    AllProjects,
+    NewProject,
+}
+
+/// The projects part of the side list.
+pub struct SideProjects<'a> {
+    pub list: &'a [Project],
+    /// The project whose page or chat is shown.
+    pub open: Option<&'a str>,
+    /// Why project chats cannot run yet, when the server says so.
+    pub note: Option<&'a str>,
 }
 
 /// Now, and how far local time is from UTC, for the list's sections and times.
@@ -105,21 +136,46 @@ impl Shell {
         side.set_content(Some(&side_body));
         side.add_bottom_bar(&footer_wrap);
 
-        let root = adw::OverlaySplitView::builder().sidebar(&side).content(&pane.root).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
+        let chat_work = WorkPanel::new(true);
+        chat_work.root.set_margin_top(4);
+        chat_work.root.set_margin_bottom(20);
+        chat_work.root.set_margin_start(16);
+        chat_work.root.set_margin_end(16);
+        let work_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&chat_work.root).build();
+        let work_side = adw::ToolbarView::new();
+        work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        work_side.set_content(Some(&work_scroll));
+        work_side.add_css_class("work-side");
+        let chat_split = adw::OverlaySplitView::builder().content(&pane.root).sidebar(&work_side).sidebar_position(gtk::PackType::End).show_sidebar(false).min_sidebar_width(320.0).max_sidebar_width(400.0).sidebar_width_fraction(0.32).build();
+        let split = chat_split.clone();
+        chat_work.connect_diff(move |open| {
+            split.set_max_sidebar_width(if open { 720.0 } else { 400.0 });
+            split.set_sidebar_width_fraction(if open { 0.5 } else { 0.32 });
+        });
+        let project_page = ProjectPage::new();
+        let all_projects = AllProjects::new();
+        let content = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
+        content.add_named(&chat_split, Some("chat"));
+        content.add_named(&project_page.root, Some("project"));
+        content.add_named(&all_projects.root, Some("projects"));
+
+        let root = adw::OverlaySplitView::builder().sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
         // Under 720: one pane, the list is a drawer behind the menu button.
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("breakpoint"));
         narrow.add_setter(&root, "collapsed", Some(&true.to_value()));
         narrow.add_setter(&root, "show-sidebar", Some(&false.to_value()));
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
+        narrow.add_setter(&project_page.menu_button, "visible", Some(&true.to_value()));
+        narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
-        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, search, search_button, settings_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
+        Shell { root, pane, content, chat_split, chat_work, project_page, all_projects, roomy: Cell::new(false), list, ids: RefCell::new(Vec::new()), new_button, search, search_button, settings_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
     }
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
     /// newest status heard for each chat.
-    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>) {
+    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, projects: Option<&SideProjects>) {
         // While searching, the list belongs to the results.
         if self.searching() {
             return;
@@ -129,13 +185,49 @@ impl Shell {
         }
         let mut ids = Vec::new();
         let (now, offset) = clock();
-        for section in chat_list::sections(chats, now, offset) {
-            let label = gtk::Label::builder().label(section.label.to_uppercase()).xalign(0.0).build();
+        let heading = |text: &str| {
+            let label = gtk::Label::builder().label(text.to_uppercase()).xalign(0.0).build();
             label.add_css_class("section");
             let head = gtk::ListBoxRow::builder().child(&label).selectable(false).activatable(false).can_focus(false).build();
             head.add_css_class("section-row");
-            self.list.append(&head);
-            ids.push(None);
+            head
+        };
+        if let Some(side) = projects {
+            self.list.append(&heading("Projects"));
+            ids.push(Row::Nothing);
+            if let Some(note) = side.note {
+                let l = super::projects::label(note, &["small", "muted"]);
+                let row = gtk::ListBoxRow::builder().child(&l).selectable(false).activatable(false).can_focus(false).build();
+                self.list.append(&row);
+                ids.push(Row::Nothing);
+            }
+            for p in side.list.iter().take(projects::MENU_PROJECTS) {
+                let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
+                self.list.append(&row);
+                if side.open == Some(p.id.as_str()) {
+                    self.list.select_row(Some(&row));
+                }
+                ids.push(Row::Project(p.id.clone()));
+            }
+            let more = |text: &str, icon: Option<&str>| {
+                let line = gtk::Box::builder().spacing(8).build();
+                if let Some(icon) = icon {
+                    line.append(&gtk::Image::from_icon_name(icon));
+                }
+                line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
+                line.add_css_class("dim");
+                gtk::ListBoxRow::builder().child(&line).selectable(false).build()
+            };
+            if !side.list.is_empty() {
+                self.list.append(&more(&format!("All projects · {}", side.list.len()), None));
+                ids.push(Row::AllProjects);
+            }
+            self.list.append(&more("New project", Some("list-add-symbolic")));
+            ids.push(Row::NewProject);
+        }
+        for section in chat_list::sections(chats, now, offset) {
+            self.list.append(&heading(&section.label));
+            ids.push(Row::Nothing);
             for chat in &section.chats {
                 let mark = chat_list::mark(chat, statuses.get(&chat.id).map(String::as_str));
                 let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
@@ -164,7 +256,7 @@ impl Shell {
                 if Some(chat.id.as_str()) == open {
                     self.list.select_row(Some(&row));
                 }
-                ids.push(Some(chat.id.clone()));
+                ids.push(Row::Chat(chat.id.clone()));
             }
         }
         *self.ids.borrow_mut() = ids;
@@ -187,9 +279,14 @@ impl Shell {
         self.state.set_label(&text);
     }
 
+    /// What each row of the side list opens (dev walk).
+    pub fn rows(&self) -> Vec<Row> {
+        self.ids.borrow().clone()
+    }
+
     /// How many section headings the list shows (dev walk).
     pub fn heading_count(&self) -> usize {
-        self.ids.borrow().iter().filter(|id| id.is_none()).count()
+        self.ids.borrow().iter().filter(|id| **id == Row::Nothing).count()
     }
 
     /// The profiles and which one is shown.
@@ -242,7 +339,10 @@ impl Shell {
 
     /// The chat of the first result.
     pub fn first_result(&self) -> Option<String> {
-        self.ids.borrow().iter().flatten().next().cloned()
+        self.ids.borrow().iter().find_map(|row| match row {
+            Row::Chat(id) => Some(id.clone()),
+            _ => None,
+        })
     }
 
     /// Draws what a search found, for the words `query`.
@@ -272,7 +372,7 @@ impl Shell {
                 cell.append(&words);
             }
             self.list.append(&gtk::ListBoxRow::builder().child(&cell).build());
-            ids.push(Some(hit.chat_id.clone()));
+            ids.push(Row::Chat(hit.chat_id.clone()));
         }
         if hits.is_empty() {
             let line = gtk::Label::builder().label(if query.trim().is_empty() { "Titles and messages of this profile" } else { "Nothing found" }).xalign(0.0).wrap(true).build();
@@ -280,7 +380,7 @@ impl Shell {
             line.add_css_class("dim");
             let row = gtk::ListBoxRow::builder().child(&line).selectable(false).activatable(false).can_focus(false).build();
             self.list.append(&row);
-            ids.push(None);
+            ids.push(Row::Nothing);
         }
         self.results.set(hits.len());
         self.ids.replace(ids);
@@ -313,9 +413,13 @@ pub fn wire(app: &Rc<App>) {
     let shell = &app.shell;
     let app2 = app.clone();
     shell.list.connect_row_activated(move |_, row| {
-        let id = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned().flatten();
-        if let Some(id) = id {
-            app2.open_chat(&id, true);
+        let picked = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned();
+        match picked {
+            Some(Row::Chat(id)) => app2.open_chat(&id, true),
+            Some(Row::Project(id)) => app2.open_project(&id),
+            Some(Row::AllProjects) => app2.show_all_projects(false),
+            Some(Row::NewProject) => app2.show_all_projects(true),
+            _ => {}
         }
     });
     let app2 = app.clone();
@@ -346,4 +450,24 @@ pub fn wire(app: &Rc<App>) {
     shell.new_button.connect_clicked(move |_| app2.new_chat());
     let app2 = app.clone();
     shell.pane.menu_button.connect_clicked(move |_| app2.shell.root.set_show_sidebar(true));
+    let app2 = app.clone();
+    shell.project_page.menu_button.connect_clicked(move |_| app2.shell.root.set_show_sidebar(true));
+    let app2 = app.clone();
+    shell.all_projects.menu_button.connect_clicked(move |_| app2.shell.root.set_show_sidebar(true));
+    let app2 = app.clone();
+    shell.pane.project_bar.connect_clicked(move |_| {
+        let id = app2.shell.chat_work.project_id();
+        if let Some(id) = id {
+            app2.open_project(&id);
+        }
+    });
+    shell.chat_work.bind(app);
+    shell.project_page.work.bind(app);
+    shell.all_projects.wire(app);
+    let weak = Rc::downgrade(app);
+    shell.project_page.work.connect_diff(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.shell.project_page.lay_out();
+        }
+    });
 }

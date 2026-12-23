@@ -132,3 +132,16 @@ button.tool.round { padding: 0; min-width: 30px; }
 .card > .setting + .setting { border-top: 1px solid {{hairline}}; }
 button.swatch { min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; box-shadow: none; border: 2px solid transparent; background-clip: padding-box; }
 button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
+
+/* projects */
+.good-text { color: {{success}}; }
+list.files { background: transparent; }
+list.files > row { background: transparent; border-radius: 8px; padding: 8px 8px; margin: 0 -8px; }
+list.files > row:hover { background: {{raised}}; }
+.work-side { background: {{bg}}; border-left: 1px solid {{hairline}}; }
+button.project-bar { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; box-shadow: none; min-height: 40px; padding: 0 14px; font-weight: 400; }
+button.project-bar:hover { background: {{raised}}; }
+button.project-name { background: transparent; box-shadow: none; padding: 0; min-height: 28px; font-size: 16px; font-weight: 700; color: {{text}}; }
+button.project-name:hover { color: {{accent_text}}; }
+.step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
+textview.diff, textview.diff text { background: transparent; color: {{text}}; }
