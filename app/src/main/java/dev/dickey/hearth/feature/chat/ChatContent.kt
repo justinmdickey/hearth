@@ -305,6 +305,8 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
     LaunchedEffect(s.text, s.cursorSeq) {
         val newSeq = s.cursorSeq != appliedSeq
         appliedSeq = s.cursorSeq
+        // Emptied from outside (sent): no echo is on its way any more, so the same words coming back (the server refused them) are an outside change.
+        if (s.text.isEmpty() && tfv.text.isNotEmpty()) sent.clear()
         if (newSeq) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(if (s.cursor < 0) s.text.length else s.cursor.coerceAtMost(s.text.length)))
         else if (tfv.text != s.text && (s.text.isEmpty() || s.text !in sent)) tfv = androidx.compose.ui.text.input.TextFieldValue(s.text, androidx.compose.ui.text.TextRange(s.text.length))
     }

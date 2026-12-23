@@ -185,6 +185,11 @@ class ChatTruthLogicTest {
         val after = ComposerLogic.afterLateSend(held, "also check the gate")
         assertEquals("", after.text); assertNull(after.notice); assertEquals(ComposerLogic.SENT_AFTER_ALL, after.quiet)
         assertEquals("edited meanwhile: left alone", held.copy(text = "also check the gate and the hedge"), ComposerLogic.afterLateSend(held.copy(text = "also check the gate and the hedge"), "also check the gate"))
+        // More was typed while it was on its way: the message came back above it, and only the message leaves again.
+        val both = ComposerLogic.giveBack(ComposerState(text = "and the hedge"), "also check the gate", emptyList())
+        assertEquals("also check the gate\n\nand the hedge", both.text)
+        assertEquals("and the hedge", ComposerLogic.afterLateSend(both, "also check the gate").text)
+        assertEquals("also check the gate", ComposerLogic.giveBack(ComposerState(), "also check the gate", emptyList()).text)
         assertEquals("also check the gate", TranscriptReducer.userText(ev("""{"type":"message","id":"e7","message":{"role":"user","timestamp":77,"content":[{"type":"text","text":"also check the gate"}]}}""")))
         assertNull(TranscriptReducer.userText(ev("""{"type":"message","id":"e8","message":{"role":"assistant","timestamp":78,"content":[{"type":"text","text":"ok"}]}}""")))
     }
