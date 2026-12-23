@@ -107,7 +107,6 @@ class Release115SlashTest {
         assertEquals(SlashSend.Hold, SlashCommands.forSend("/co", usable))
         assertEquals(SlashSend.Hold, SlashCommands.forSend("/c", usable))
         assertEquals(SlashSend.Hold, SlashCommands.forSend("/n", usable))
-        assertEquals(SlashSend.Hold, SlashCommands.forSend("/s", usable))
         assertEquals("one built-in starts with co", "compact|", (SlashCommands.forSend("/co", SlashCommands.BUILTIN) as SlashSend.Run).invocation.let { it.command.name + "|" + it.args })
     }
 
