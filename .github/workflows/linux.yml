@@ -28,7 +28,7 @@ jobs:
       - name: Dependencies
         run: |
           for i in 1 2 3; do
-            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita libsecret inter-font ttf-jetbrains-mono adwaita-icon-theme && break
+            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita libsecret inter-font ttf-jetbrains-mono adwaita-icon-theme weston && break
             sleep 10
           done
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -63,4 +63,6 @@ jobs:
             shots/dark-narrow
             shots/light-wide
             shots/light-narrow
+            shots/dark-xwide
+            shots/light-xwide
           if-no-files-found: warn

@@ -24,6 +24,11 @@ pub fn forced_size() -> Option<(i32, i32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
+/// True in the walk and the measuring run: nothing may reach a real desktop then.
+pub fn headless() -> bool {
+    ["HEARTH_SHOTS", "HEARTH_BENCH"].iter().any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
+}
+
 fn save(app: &App, dir: &str, name: &str) -> bool {
     save_widget(app, app.window.upcast_ref(), dir, name)
 }
@@ -611,6 +616,8 @@ async fn walk(app: Rc<App>, dir: String) {
     until("back on the chats, as before", || !app.settings_open() && app.settings.shown() == (theme.clone(), "Gold".to_owned())).await;
 
     projects_walk(&app, &dir).await;
+    notes_walk(&app).await;
+    update_walk(&app, &dir).await;
 
     // The list: in a narrow window it is a drawer.
     if !wide {
@@ -621,6 +628,137 @@ async fn walk(app: Rc<App>, dir: String) {
     println!("walk done");
     app.end_session();
     std::process::exit(0);
+}
+
+/// The Update section against the pretend release server. The install is a stand-in that
+/// only writes down what it was handed: pkexec and pacman are never run here.
+async fn update_walk(app: &Rc<App>, dir: &str) {
+    let root: gtk::Widget = app.settings.root.clone().upcast();
+    app.open_settings();
+    until("Settings ends with Update, which has the version and nothing it cannot do", || app.settings_open() && has_text(&root, concat!("Hearth ", env!("CARGO_PKG_VERSION"))) && pressable(&root, "Check for updates") && !has_text(&root, "Not in this build")).await;
+    click(&root, "Check for updates");
+    until("no newer release: up to date", || app.settings.update_text() == "Up to date").await;
+    app.close_settings();
+
+    // A release whose checksum file does not match its package.
+    say(app, "release 9.9.0 wrong");
+    until("the pretend release is out", || idle(app)).await;
+    app.open_settings();
+    click(&root, "Check for updates");
+    until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
+    shot(app, dir, "17-update-found").await;
+    click(&root, "Update to 9.9.0");
+    until("a download that does not match its sha256 is not installed", || app.settings.update_text() == "The download does not match its sha256, so it was deleted. Nothing was installed.").await;
+    if app.update_installed().is_some() {
+        fail("nothing reached the installer");
+    }
+    shot(app, dir, "17b-update-refused").await;
+    app.close_settings();
+
+    // One that matches.
+    say(app, "release 9.9.1 right");
+    until("the second pretend release is out", || idle(app)).await;
+    app.open_settings();
+    click(&root, "Check for updates");
+    until("the newest version is offered", || pressable(&root, "Update to 9.9.1")).await;
+    click(&root, "Update to 9.9.1");
+    until("a checked download is handed to the installer", || app.settings.update_text() == "Installed 9.9.1. Restart Hearth to use it." && app.update_installed().is_some_and(|said| said.starts_with("hearth-9.9.1-1-x86_64.pkg.tar.zst "))).await;
+    shot(app, dir, "17c-update-installed").await;
+    app.close_settings();
+}
+
+/// Notifications for questions. Nothing is handed to a desktop here: the walk reads what
+/// would be shown and presses the buttons through the same actions the desktop calls.
+async fn notes_walk(app: &Rc<App>) {
+    use hearth_core::notify;
+    let press = |action: &str, note: &notify::Note| {
+        if let Some(application) = app.window.application() {
+            application.activate_action(action, Some(&notify::target(note).to_variant()));
+        }
+    };
+    let status = |session: &str| app.session.borrow().as_ref().and_then(|s| s.statuses.get(session).cloned()).unwrap_or_default();
+    // A headless window is never in front: the walk says it is looked at.
+    app.pretend_active.set(true);
+
+    // A finished answer. Looked at: nothing. Window not in front: said once, by its first
+    // sentence. Inside the profile's quiet hours (10 PM to 7 AM in the pretend data): nothing.
+    app.pretend_minute.set(Some(12 * 60));
+    let done = || app.notes_up().iter().filter(|(n, _)| n.key.starts_with("done:")).map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    say(app, "hello there");
+    until("an answer finishes in the chat on screen", || idle(app)).await;
+    pause(600).await;
+    if !done().is_empty() {
+        fail("no finished notice for the chat being looked at");
+    }
+    app.pretend_active.set(false);
+    app.pretend_minute.set(Some(23 * 60));
+    say(app, "hello again");
+    until("an answer finishes during quiet hours", || idle(app)).await;
+    pause(600).await;
+    if !done().is_empty() {
+        fail("no finished notice inside quiet hours");
+    }
+    println!("check ok: no finished notice while looking or inside quiet hours");
+    app.pretend_minute.set(Some(12 * 60));
+    say(app, "hello once more");
+    until("a finished answer is said once, with its first sentence, and offers only Open", || idle(app) && done().len() == 1 && done()[0].title == "Hearth" && !done()[0].body.is_empty() && done()[0].body != "Finished" && !done()[0].allow && app.notes_up().iter().all(|(_, deny)| !deny)).await;
+    println!("finished notice: {}", done()[0].body);
+    let note = done()[0].clone();
+    press("note-open", &note);
+    until("opening it takes it down", || done().is_empty()).await;
+    app.pretend_active.set(true);
+
+    // The chat on screen asks: its card is there, and no notification.
+    say(app, "ask in chat-lens: ls -la notes");
+    until("the chat on screen shows its question", || app.shell.pane.current().is_some_and(|v| v.approvals.len() == 1)).await;
+    pause(600).await;
+    if !app.notes_up().is_empty() {
+        fail("no notification for the chat being looked at");
+    }
+    println!("check ok: no notification for the chat being looked at");
+    click(app.shell.root.upcast_ref(), "Deny");
+    until("answered in the chat", || idle(app)).await;
+
+    // Another chat asks with a whole one-line shell command: Open, Deny and Allow.
+    say(app, "ask in chat-week: ls -la notes");
+    until("a notification for the other chat, with the command itself", || app.notes_up().iter().any(|(n, deny)| n.chat == "chat-week" && n.allow && *deny && n.body == "ls -la notes" && n.title == "Hearth needs your OK")).await;
+    until("this chat's run is over", || idle(app)).await;
+    let note = app.notes_up()[0].0.clone();
+    press("note-deny", &note);
+    until("Deny on the notification answers it and takes it down", || app.notes_up().is_empty() && status(&note.session) == "idle").await;
+    if app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).as_deref() != Some("chat-lens") {
+        fail("Deny leaves the window where it was");
+    }
+
+    // A chat of another profile asks to write a file: Open and Deny only, and Allow does nothing.
+    say(app, "ask in chat-work to write notes.txt");
+    until("a notification without Allow for what is not a shell command", || app.notes_up().iter().any(|(n, deny)| n.chat == "chat-work" && n.profile == "work" && !n.allow && *deny && n.body == "write a file")).await;
+    until("this chat's run is over", || idle(app)).await;
+    let note = app.notes_up()[0].0.clone();
+    press("note-allow", &note);
+    pause(700).await;
+    if app.notes_up().len() != 1 || status(&note.session) != "needs_input" {
+        fail("Allow is refused for a notification that did not offer it");
+    }
+    println!("check ok: Allow is refused for a notification that did not offer it");
+    // A press with a made-up question changes nothing either.
+    let mut forged = note.clone();
+    forged.approval = "something-else".to_owned();
+    press("note-deny", &forged);
+    pause(400).await;
+    if app.notes_up().len() != 1 {
+        fail("a press that does not match the notification is ignored");
+    }
+    press("note-open", &note);
+    until("Open switches profile and opens that chat on its question", || {
+        app.session.borrow().as_ref().is_some_and(|s| s.profile == "work" && s.open_id.as_deref() == Some("chat-work") && s.view == super::View::Chat) && app.shell.pane.current().is_some_and(|v| v.approvals.len() == 1)
+    })
+    .await;
+    pause(500).await;
+    click(app.shell.root.upcast_ref(), "Deny");
+    until("answered there, and the notification is down", || idle(app) && app.notes_up().is_empty()).await;
+    app.switch_profile("personal");
+    until("back in the first profile", || app.session.borrow().as_ref().is_some_and(|s| s.profile == "personal" && s.open_id.is_some()) && idle(app)).await;
 }
 
 /// Projects: the side list, a project's page, changes and a diff, checks, and Ship with its
@@ -658,6 +796,13 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         fail("the chats stay in the side list while a project is open");
     }
     shot(app, dir, "11-project").await;
+    let columns = page.columns();
+    let same_columns = |when: &str| {
+        if page.columns() != columns {
+            fail(&format!("the columns stay where they are {when}: {:?} became {:?}", columns, page.columns()));
+        }
+        println!("check ok: the columns stay where they are {when}");
+    };
     page.work.open_diff("src/list.rs", "+9 \u{2212}2");
     until("a file's diff shows places, gaps and both sides", || {
         let d = page.work.diff_text();
@@ -688,6 +833,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     }
     until("the plan lists every step with its exact command", || has_text(&page_root, "git tag v1.1.1") && has_text(&page_root, "git push --follow-tags") && has_text(&page_root, "No command: Hearth watches until it ends.") && pressable(&page_root, "Ship 1.1.1")).await;
     shot(app, dir, "12-ship-plan").await;
+    same_columns("when the ship plan opens");
 
     // A chat of the project: its work is beside it in a wide window, one line under it otherwise.
     app.open_chat("chat-shopping", true);
@@ -734,7 +880,13 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     until("a fresh plan", || pressable(&page_root, "Ship 1.1.1")).await;
     click(&page_root, "Ship 1.1.1");
     until("shipping shows its steps and Stop", || has_text(&page_root, "Shipping 1.1.1") && has_text(&page_root, "Running") && pressable(&page_root, "Stop") && !exists(&ship_root, "Ship")).await;
+    // It is "working" now, which sorts under "ready to ship", and it still has the row it had.
+    if app.shell.rows().iter().filter(|r| matches!(r, Row::Project(_))).nth(1) != Some(&Row::Project("proj-recipes".to_owned())) {
+        fail("the open project keeps its row in the side list");
+    }
+    println!("check ok: the open project keeps its row in the side list");
     shot(app, dir, "14-shipping").await;
+    same_columns("while it ships");
     for _ in 0..4 {
         if has_text(&page_root, "Shipped 1.1.1") {
             break;
@@ -932,6 +1084,12 @@ pub fn start(app: &Rc<App>) -> bool {
     let Ok(dir) = std::env::var("HEARTH_SHOTS") else { return false };
     if dir.is_empty() {
         return false;
+    }
+    // Pictures are of a settled window, not of a page halfway through sliding in.
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    // A headless window is never in front: the walk says it is looked at, except where it tests the opposite.
+    app.pretend_active.set(true);
     }
     let app = app.clone();
     glib::spawn_future_local(async move {

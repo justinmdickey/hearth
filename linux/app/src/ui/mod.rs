@@ -9,6 +9,8 @@ mod chat_pane;
 mod connect;
 mod devshot;
 mod picture;
+mod notes;
+mod update;
 mod projects;
 mod settings_page;
 mod shell;
@@ -102,6 +104,12 @@ pub struct Session {
     pub view: View,
     /// The chats the open project's page came with; the chat list keeps them fresh.
     page_chats: Vec<ChatSummary>,
+    /// The projects the side list showed when it was last drawn: the open one keeps its row.
+    side_shown: Vec<String>,
+    /// The questions a notification was shown for.
+    said: hearth_core::notify::Said,
+    /// A chat to open once the profile just switched to has its list (from a notification).
+    open_after: Option<String>,
 }
 
 /// What the content beside the list shows.
@@ -131,6 +139,18 @@ pub struct App {
     /// Dev only: a server and token from the environment (a pretend server); the keyring and
     /// the saved-copy folder are left alone.
     pub dev: Option<(String, String)>,
+    /// The notifications that are up, and whether each offers Deny.
+    notes: RefCell<Vec<(hearth_core::notify::Note, bool)>>,
+    /// Dev walk: notifications are kept here only and never handed to a desktop.
+    quiet_notes: bool,
+    /// Dev walk: a headless window is never "in front"; the walk says when it is looked at.
+    pub pretend_active: Cell<bool>,
+    /// Sessions seen working, so only a run that ended here is said as finished.
+    was_running: RefCell<std::collections::HashSet<String>>,
+    /// Dev walk: the minute of the day to take for quiet hours.
+    pub pretend_minute: Cell<Option<u32>>,
+    update: update::Update,
+    update_state: RefCell<update::UpState>,
 }
 
 fn dev_server() -> Option<(String, String)> {
@@ -142,7 +162,7 @@ pub fn activate(application: &adw::Application) {
     if let Some(w) = application.active_window() {
         return w.present();
     }
-    let window = adw::ApplicationWindow::builder().application(application).title("Hearth").default_width(1180).default_height(780).build();
+    let window = adw::ApplicationWindow::builder().application(application).title("Hearth").icon_name(crate::APP_ID).default_width(1180).default_height(780).build();
     window.set_size_request(360, 480);
     if let Some((w, h)) = devshot::forced_size() {
         window.set_default_size(w, h);
@@ -158,7 +178,8 @@ pub fn activate(application: &adw::Application) {
     stack.add_named(&shell.root, Some("shell"));
     stack.add_named(&settings.root, Some("settings"));
 
-    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), refreshing: Cell::new(false), no_keyring: Cell::new(false), refresh_again: Cell::new(false), dev: dev_server() });
+    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), refreshing: Cell::new(false), no_keyring: Cell::new(false), refresh_again: Cell::new(false), dev: dev_server(), notes: RefCell::new(Vec::new()), quiet_notes: devshot::headless(), pretend_active: Cell::new(false), was_running: RefCell::new(Default::default()), pretend_minute: Cell::new(None), update: update::Update::new(dev_server().is_some()), update_state: RefCell::new(update::UpState::Idle) });
+    notes::wire(&app, application);
     connect::wire(&app);
     shell::wire(&app);
     // From 1000 wide a project's work sits beside its chat; under that it has a page of its own.
@@ -356,7 +377,7 @@ impl App {
         // A pretend server (dev) leaves the person's saved copies and kept messages alone.
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
-        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, open_session: None, hub, statuses: HashMap::new(), features: Features::default(), projects: Projects::default(), view: View::Chat, page_chats: Vec::new() });
+        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, open_session: None, hub, statuses: HashMap::new(), features: Features::default(), projects: Projects::default(), view: View::Chat, page_chats: Vec::new(), side_shown: Vec::new(), said: Default::default(), open_after: None });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
         self.shell.set_link_state(&LinkState::Connecting);
@@ -420,9 +441,21 @@ impl App {
                     }
                     Ok(Push::Status { session, status }) => {
                         if let Some(s) = app.session.borrow_mut().as_mut() {
-                            s.statuses.insert(session, status);
+                            s.statuses.insert(session.clone(), status.clone());
                         }
                         app.show_chats();
+                        if status == "needs_input" {
+                            app.note_question(&session);
+                        } else {
+                            app.notes_settled(&session);
+                        }
+                        // A run seen working here that ends is said once.
+                        if status == "streaming" {
+                            app.was_running.borrow_mut().insert(session.clone());
+                            app.done_seen(&session);
+                        } else if (status == "idle" || status == "error") && app.was_running.borrow_mut().remove(&session) {
+                            app.note_finished(&session);
+                        }
                     }
                     // Asked for, not awaited here: pushes keep being read, and a burst of these is one fetch.
                     Ok(Push::Lost) | Err(RecvError::Lagged(_)) => app.request_refresh(generation),
@@ -440,6 +473,7 @@ impl App {
         self.shell.close_search();
         self.shell.pane.set_chat(None, "", "");
         self.shell.pane.forget_drafts();
+        self.was_running.borrow_mut().clear();
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
         }
@@ -507,6 +541,9 @@ impl App {
         };
         // A project's chats are found under their project, not in the list.
         let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
+        // A notification asked for a chat of this profile: that one opens, not the first.
+        let wanted = self.session.borrow_mut().as_mut().and_then(|s| s.open_after.take()).filter(|id| chats.iter().any(|c| c.id == *id));
+        let first = wanted.clone().or(first);
         let nothing_open = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -543,6 +580,7 @@ impl App {
 
     fn show_chats(self: &Rc<Self>) {
         // What to draw is worked out first: drawing can start requests that look at the session.
+        let shown: Vec<String>;
         let drawn = {
             let session = self.session.borrow();
             let Some(s) = session.as_ref() else { return };
@@ -556,7 +594,9 @@ impl App {
                 View::AllProjects => None,
             };
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
-            let side = shell::SideProjects { list: &s.projects.list, open: marked.as_deref(), note: note.as_deref() };
+            let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
+            shown = rows.iter().map(|p| p.id.clone()).collect();
+            let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref() };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
             self.shell.set_chats(&plain, chat_shown, &s.statuses, on.then_some(&side));
             if let Some(open) = open {
@@ -568,6 +608,9 @@ impl App {
             };
             (s.view.clone(), chat_project, page, s.projects.list.clone())
         };
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            s.side_shown = shown;
+        }
         let (view, chat_project, page, all) = drawn;
         let roomy = self.shell.roomy.get();
         self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());

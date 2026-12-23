@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::cache::Cache;
 use crate::chat::{Chat, ChatOptions};
+use crate::json::JsonExt;
 use crate::link::Link;
+use crate::transcript::Approval;
+use crate::wire::WireError;
 
 /// See the module text. Cheap to clone.
 #[derive(Clone)]
@@ -93,6 +96,67 @@ impl Hub {
         let running = self.chats.lock().unwrap().get(to).cloned();
         if let Some(running) = running {
             running.reload();
+        }
+    }
+
+    fn task(&self, session: &str) -> Option<Chat> {
+        let mut chats = self.chats.lock().unwrap();
+        chats.retain(|_, c| c.is_alive());
+        chats.get(session).cloned()
+    }
+
+    /// The newest answer text of a chat that is open here, for its "finished" notification.
+    /// `None` for a chat with no task (its list row's preview is used then).
+    pub fn last_answer(&self, session: &str) -> Option<String> {
+        let view = self.task(session)?.view();
+        let view = view.borrow();
+        view.items.iter().rev().find_map(|i| match &i.block {
+            crate::transcript::Block::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    /// What `session` is asking right now, for a notification. A chat that is open (seen or
+    /// not) is read from its own task. Any other is attached to just long enough to read the
+    /// questions, and let go again unless the screen opened it meanwhile.
+    pub async fn pending(&self, session: &str) -> Result<Vec<Approval>, WireError> {
+        if let Some(task) = self.task(session) {
+            // The question travels beside the status that led here: give it a moment.
+            let mut view = task.view();
+            for _ in 0..40 {
+                if !view.borrow().approvals.is_empty() {
+                    break;
+                }
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(50), view.changed()).await;
+            }
+            let asked = view.borrow().approvals.clone();
+            return Ok(asked);
+        }
+        let snapshot = self.link.request("sessions.attach", Some(session), serde_json::json!({})).await?;
+        let asked = snapshot.arr_at("pendingUi").iter().filter_map(Approval::from_json).collect();
+        self.let_go(session).await;
+        Ok(asked)
+    }
+
+    /// Answers a yes-or-no question of `session` from outside its chat (a notification).
+    /// The answer is for that question's id only: one that was answered already is refused
+    /// by the server, and that comes back as the error.
+    pub async fn answer(&self, session: &str, request: &str, yes: bool) -> Result<(), WireError> {
+        let seen = self.task(session).is_some();
+        if !seen {
+            self.link.request("sessions.attach", Some(session), serde_json::json!({})).await?;
+        }
+        let response = serde_json::json!({"type": "extension_ui_response", "id": request, "confirmed": yes});
+        let sent = self.link.request("pi.ui_response", Some(session), serde_json::json!({ "response": response })).await;
+        if !seen {
+            self.let_go(session).await;
+        }
+        sent.map(|_| ())
+    }
+
+    async fn let_go(&self, session: &str) {
+        if self.task(session).is_none() {
+            let _ = self.link.request("sessions.detach", Some(session), serde_json::json!({})).await;
         }
     }
 

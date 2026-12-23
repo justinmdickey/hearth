@@ -27,11 +27,13 @@ pub mod json;
 pub mod link;
 pub mod markdown;
 pub mod pictures;
+pub mod notify;
 pub mod projects;
 pub mod secrets;
 pub mod server_url;
 pub mod steps;
 pub mod transcript;
+pub mod update;
 pub mod wire;
 
 pub use server_url::ServerUrl;

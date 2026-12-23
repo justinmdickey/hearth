@@ -1,5 +1,5 @@
-//! Settings, in this order: the server it talks to, how the app looks, about, and last the
-//! app's own update.
+//! Settings, in this order: the server it talks to, how the app looks, and last the app's own
+//! update, which is also where the version is.
 //! Plain rows on one page; every control only reports what was picked, `App` does the work.
 
 use std::cell::RefCell;
@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
+use super::update::UpState;
 use super::App;
 use crate::settings::Settings;
 use crate::style;
@@ -20,6 +21,9 @@ pub struct SettingsPage {
     swatches: Vec<gtk::Button>,
     server: gtk::Label,
     disconnect: gtk::Button,
+    update_button: gtk::Button,
+    changed_button: gtk::Button,
+    update_line: gtk::Label,
     /// What the page shows as picked: theme and accent.
     shown: RefCell<(String, String)>,
 }
@@ -91,28 +95,31 @@ impl SettingsPage {
         line.append(&disconnect);
         srv_card.append(&line);
 
-        let (about, about_card) = group("About");
-        let version = gtk::Label::new(Some(env!("CARGO_PKG_VERSION")));
-        version.add_css_class("dim");
-        about_card.append(&row("Version", &version));
-
-        // The app's own update is always the last section.
+        // The app's own update is always the last section, and the version is in it.
         let (update, update_card) = group("Update");
-        let later = gtk::Label::new(Some("Not in this build yet"));
-        later.add_css_class("dim");
-        update_card.append(&row("Updates", &later));
+        let update_button = gtk::Button::with_label("Check for updates");
+        update_button.add_css_class("chip");
+        let changed_button = gtk::Button::builder().label("What changed").visible(false).build();
+        changed_button.add_css_class("chip");
+        let buttons = gtk::Box::builder().spacing(6).build();
+        buttons.append(&changed_button);
+        buttons.append(&update_button);
+        update_card.append(&row(concat!("Hearth ", env!("CARGO_PKG_VERSION")), &buttons));
+        let update_line = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        update_line.add_css_class("setting");
+        update_line.add_css_class("dim");
+        update_card.append(&update_line);
 
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(16).margin_bottom(32).margin_start(16).margin_end(16).build();
         column.append(&srv);
         column.append(&look);
-        column.append(&about);
         column.append(&update);
         let clamp = adw::Clamp::builder().maximum_size(560).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        SettingsPage { root, back, themes, swatches, server, disconnect, shown: RefCell::new((String::new(), String::new())) }
+        SettingsPage { root, back, themes, swatches, server, disconnect, update_button, changed_button, update_line, shown: RefCell::new((String::new(), String::new())) }
     }
 
     /// Marks what is in use.
@@ -131,6 +138,36 @@ impl SettingsPage {
     /// The theme and accent marked as picked.
     pub fn shown(&self) -> (String, String) {
         self.shown.borrow().clone()
+    }
+
+    /// Draws where the update stands: one line, and the one thing to press.
+    pub fn set_update(&self, state: &UpState) {
+        let (line, button, changed) = match state {
+            UpState::Idle => (String::new(), Some("Check for updates".to_owned()), false),
+            UpState::Checking => ("Checking".to_owned(), None, false),
+            UpState::UpToDate => ("Up to date".to_owned(), Some("Check for updates".to_owned()), false),
+            UpState::Found { release, can_install } => {
+                let line = if *can_install { format!("Version {} is out. Installing asks for your password.", release.version) } else { format!("Version {} is out. {}", release.version, hearth_core::update::UpdateError::NoInstaller.plain()) };
+                (line, can_install.then(|| format!("Update to {}", release.version)), true)
+            }
+            UpState::Working(what) => (what.clone(), None, false),
+            UpState::Installed(version) => (format!("Installed {version}. Restart Hearth to use it."), None, false),
+            UpState::Failed(why) => (why.clone(), Some("Check for updates".to_owned()), false),
+        };
+        self.update_line.set_label(&line);
+        self.update_line.set_visible(!line.is_empty());
+        set_class(&self.update_line, "error-text", matches!(state, UpState::Failed(_)));
+        set_class(&self.update_line, "dim", !matches!(state, UpState::Failed(_)));
+        self.update_button.set_visible(button.is_some());
+        if let Some(label) = button {
+            self.update_button.set_label(&label);
+        }
+        self.changed_button.set_visible(changed);
+    }
+
+    /// The update line as shown (dev walk).
+    pub fn update_text(&self) -> String {
+        self.update_line.label().to_string()
     }
 
     /// The address on the page.
@@ -161,4 +198,8 @@ pub fn wire(app: &Rc<App>) {
     }
     let app2 = app.clone();
     page.disconnect.connect_clicked(move |_| app2.disconnect());
+    let app2 = app.clone();
+    page.update_button.connect_clicked(move |_| app2.update_pressed());
+    let app2 = app.clone();
+    page.changed_button.connect_clicked(move |_| app2.open_release_page());
 }

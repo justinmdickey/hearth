@@ -828,7 +828,9 @@ impl ProjectPage {
         let cols = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(28).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
         cols.append(&info);
         cols.append(&work.root);
-        let clamp = adw::Clamp::builder().maximum_size(1120).child(&cols).build();
+        // The columns take the whole width up to the limit, whatever is in them: a clamp that
+        // eases towards its limit makes them move when their content changes.
+        let clamp = adw::Clamp::builder().maximum_size(1400).tightening_threshold(1400).child(&cols).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
@@ -840,6 +842,13 @@ impl ProjectPage {
     pub fn set_roomy(&self, roomy: bool) {
         self.roomy.set(roomy);
         self.lay_out();
+    }
+
+    /// Where the two columns are in the page: left edge and width of each (dev walk).
+    pub fn columns(&self) -> [i32; 4] {
+        let at = |w: &gtk::Widget| w.compute_bounds(&self.root).map(|b| (b.x().round() as i32, b.width().round() as i32)).unwrap_or((-1, -1));
+        let (a, b) = (at(self.info.upcast_ref()), at(self.work.root.upcast_ref()));
+        [a.0, a.1, b.0, b.1]
     }
 
     pub fn lay_out(&self) {

@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
 mod projects;
+mod releases;
+pub use releases::Sha as ReleaseSha;
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
 pub const TOKEN: &str = "fake-token-for-tests";
@@ -102,6 +104,7 @@ struct Inner {
     checks_runs: Vec<String>,
     /// A server from before projects: says so and has none of their calls.
     no_projects: bool,
+    releases: releases::Releases,
 }
 
 impl Inner {
@@ -263,9 +266,12 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
+            .route("/repos/{owner}/{repo}/releases", get(releases::list))
+            .route("/releases/download/{name}", get(releases::download))
             .with_state((inner.clone(), wake.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
+        inner.lock().unwrap().releases.base = format!("http://{addr}");
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
@@ -614,7 +620,7 @@ async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Respon
         return r;
     }
     Json(json!({"profiles":[
-        {"id":"personal","name":"Personal","icon":"home","archived":false,"active":true,"engine":"durable"},
+        {"id":"personal","name":"Personal","icon":"home","archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
         {"id":"work","name":"Work","icon":"briefcase","archived":false,"active":false,"engine":"durable"}
     ],"active":"personal"}))
     .into_response()
@@ -1056,6 +1062,27 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         g.chunk_ms
     };
     let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);
+
+    // "release 9.9.0 wrong" publishes a pretend desktop release whose checksum file is
+    // wrong; "right" one that matches. For the walk through the Update section.
+    if let Some(rest) = text.strip_prefix("release ") {
+        if let Some((version, kind)) = rest.split_once(' ') {
+            let sha = if kind == "right" { releases::Sha::Right } else { releases::Sha::Wrong };
+            releases::add_desktop(&mut st.lock().unwrap().releases, version, format!("not a real package {version}").as_bytes(), sha);
+        }
+    }
+    // "ask in chat-week: ls -la" raises a yes-or-no question in another chat, as a run there
+    // would; "ask in chat-work to write notes.txt" one that is not a shell command.
+    if let Some(rest) = text.strip_prefix("ask in ") {
+        let mut g = st.lock().unwrap();
+        let id = format!("ask-{ts}");
+        if let Some((chat, command)) = rest.split_once(": ") {
+            ask_locked(&mut g, chat, &id, "Hearth wants to: run a command", command);
+        } else if let Some((chat, file)) = rest.split_once(" to write ") {
+            ask_request(&mut g, chat, json!({"type":"extension_ui_request","id":id,"method":"confirm","title":"Hearth wants to: write a file","message":file,
+                "timeout":300000,"truncated":false,"detailLength":file.encode_utf16().count(),"tool":"write","risk":"medium"}));
+        }
+    }
 
     // A step that needs a yes first, when the message asks for one.
     let mut verdict: Option<bool> = None;

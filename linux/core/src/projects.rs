@@ -373,6 +373,23 @@ pub fn order(projects: &mut [Project]) {
 /// The side list shows this many; the rest are behind "All projects".
 pub const MENU_PROJECTS: usize = 5;
 
+/// The projects the side list shows, in order. The one that is open keeps the row it had the
+/// last time the list was drawn (`shown`), whatever its state has become since: a row must
+/// not move away from under the page it opened. One opened from "All projects" that is not
+/// among the first takes the last row, so what is open is always in the list.
+pub fn side_rows(list: &[Project], shown: &[String], open: Option<&str>) -> Vec<Project> {
+    let Some(held) = open.and_then(|id| list.iter().find(|p| p.id == id)) else {
+        return list.iter().take(MENU_PROJECTS).cloned().collect();
+    };
+    let mut rows: Vec<Project> = list.iter().filter(|p| p.id != held.id).take(MENU_PROJECTS - 1).cloned().collect();
+    let at = match shown.iter().position(|id| *id == held.id) {
+        Some(at) => at,
+        None => list.iter().position(|p| p.id == held.id).unwrap_or(MENU_PROJECTS),
+    };
+    rows.insert(at.min(rows.len()), held.clone());
+    rows
+}
+
 /// "5 files changed", or what is true when there are none. Not read yet is never "No changes".
 pub fn changes_line(t: Option<&Totals>) -> String {
     match t {
@@ -850,6 +867,32 @@ mod tests {
             base[k] = val.clone();
         }
         Project::from_json(&base).unwrap()
+    }
+
+    #[test]
+    fn the_open_project_keeps_its_row_in_the_side_list() {
+        let p = |id: &str, state: State, at: i64| Project { id: id.to_owned(), state, updated_at: at, ..Project::default() };
+        let mut list = vec![p("a", State::NeedsYou, 9), p("b", State::ReadyToShip, 8), p("c", State::ReadyToShip, 7), p("d", State::Working, 6), p("e", State::Idle, 5), p("f", State::Idle, 4), p("g", State::Idle, 3)];
+        order(&mut list);
+        let ids = |rows: &[Project]| rows.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let shown = ids(&side_rows(&list, &[], None));
+        assert_eq!(shown, ["a", "b", "c", "d", "e"]);
+        // "b" is open and starts shipping: by urgency it would drop under "c". It stays second.
+        list.iter_mut().find(|p| p.id == "b").unwrap().state = State::Working;
+        order(&mut list);
+        assert_eq!(ids(&list)[..3], ["a", "c", "b"]);
+        assert_eq!(ids(&side_rows(&list, &shown, Some("b"))), ["a", "b", "c", "d", "e"]);
+        // Once it is no longer open the list is by urgency again.
+        assert_eq!(ids(&side_rows(&list, &shown, None)), ["a", "c", "b", "d", "e"]);
+        // It goes idle and would leave the first five: still in its row while open.
+        list.iter_mut().find(|p| p.id == "b").unwrap().state = State::Idle;
+        list.iter_mut().find(|p| p.id == "b").unwrap().updated_at = 0;
+        order(&mut list);
+        assert_eq!(ids(&side_rows(&list, &shown, Some("b"))), ["a", "b", "c", "d", "e"]);
+        // One opened from "All projects" that was not shown takes the last row.
+        assert_eq!(ids(&side_rows(&list, &["a".to_owned(), "c".to_owned(), "d".to_owned(), "e".to_owned(), "f".to_owned()], Some("g"))), ["a", "c", "d", "e", "g"]);
+        // Never more than the list has, and never the same project twice.
+        assert_eq!(ids(&side_rows(&list[..2], &shown, Some("a"))).len(), 2);
     }
 
     #[test]

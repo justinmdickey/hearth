@@ -205,7 +205,7 @@ mod profile_tests {
     use super::*;
 
     fn p(id: &str) -> Profile {
-        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new() }
+        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), notes: Default::default() }
     }
 
     #[test]
@@ -296,6 +296,8 @@ pub struct Profile {
     pub name: String,
     /// The name of its icon.
     pub icon: String,
+    /// Whether "finished" notices are on, and its quiet hours.
+    pub notes: crate::notify::ProfileNotes,
 }
 
 /// Applies a `chats.changed` push to a list held in memory: the changed chat is replaced, added
@@ -491,6 +493,7 @@ impl Api {
                     id: p.str_at("id")?.to_owned(),
                     name: p.str_at("name").unwrap_or("").to_owned(),
                     icon: p.str_at("icon").unwrap_or("").to_owned(),
+                    notes: crate::notify::ProfileNotes::from_json(p),
                 })
             })
             .collect();
@@ -535,7 +538,7 @@ mod model_tests {
 
     #[test]
     fn the_profile_used_last_wins_while_it_exists() {
-        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new() };
+        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), notes: Default::default() };
         let list = [p("personal"), p("work")];
         assert_eq!(pick_profile(&list, "work", "personal"), "work");
         assert_eq!(pick_profile(&list, "gone", "personal"), "personal");

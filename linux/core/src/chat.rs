@@ -43,6 +43,16 @@ pub enum Source {
     Server,
 }
 
+/// A message typed longer ago than this never goes out by itself (the phone's rule): what
+/// was true when it was typed may not be any more. It shows as not sent, for the person.
+pub const MAX_AGE_MS: i64 = 30 * 60_000;
+
+/// Typed too long ago to go out by itself. A clock that went backwards, or a time that is
+/// not known, makes the age unknown, and unknown counts as too old.
+pub fn too_old(typed_at: i64, now: i64) -> bool {
+    typed_at <= 0 || now - typed_at < 0 || now - typed_at > MAX_AGE_MS
+}
+
 /// Where a message stood when it first went out.
 #[derive(Clone, Debug)]
 struct Tried {
@@ -249,6 +259,8 @@ impl Chat {
             model: None,
             effort: String::new(),
             tried: HashMap::new(),
+            typed: HashMap::new(),
+            asked_again: HashSet::new(),
             accepted: HashSet::new(),
             timeouts: HashMap::new(),
             watched: !unwatched,
@@ -387,6 +399,10 @@ struct Task {
     /// Ids that went out at least once (the server may have taken them even with no answer),
     /// each with the last stored entry at that moment.
     tried: HashMap<String, Tried>,
+    /// When each waiting message was typed (ms since 1970).
+    typed: HashMap<String, i64>,
+    /// "Not sent" messages the person pressed Send again on, that the chat is asked about first.
+    asked_again: HashSet<String>,
     /// Ids the server said it took.
     accepted: HashSet<String>,
     /// How often a message got no answer while nobody was looking.
@@ -415,6 +431,7 @@ impl Task {
                 if k.tried {
                     self.tried.insert(k.id.clone(), Tried { after: k.after.clone(), ahead: k.ahead });
                 }
+                self.typed.insert(k.id.clone(), k.at);
                 let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
                 self.outbox.push(Outgoing { id: k.id.clone(), text: k.text.clone(), images: k.images.clone(), state });
             }
@@ -499,6 +516,7 @@ impl Task {
                 after: self.tried.get(&o.id).and_then(|t| t.after.clone()),
                 ahead: self.tried.get(&o.id).map_or(0, |t| t.ahead),
                 unsent: o.state == OutState::NotSent,
+                at: self.typed.get(&o.id).copied().unwrap_or(0),
             })
             .collect();
         if waiting != self.kept {
@@ -658,16 +676,34 @@ impl Task {
                 taken.push(o.text.clone());
                 self.outbox[i].state = OutState::Waiting;
             } else if stored.is_none() {
-                self.outbox[i].state = OutState::NotSent;
+                self.unknown(i);
             } else if seen > spoken_for {
                 taken.push(o.text.clone());
                 self.outbox.remove(i);
             } else if seen > spoken_for - ahead {
                 // Some are there, but not more than were on their way before it: it cannot be
                 // told whether this one is among them. A visible doubt, not a lost message.
-                self.outbox[i].state = OutState::NotSent;
+                self.unknown(i);
             }
         }
+        // Everything asked about has its answer now.
+        self.asked_again.clear();
+    }
+
+    /// Nobody can know whether the server took `outbox[i]`. It shows as not sent, for the
+    /// person to decide. When the person already said "send again" and the chat was asked,
+    /// it goes as a new message under a new id.
+    fn unknown(&mut self, i: usize) {
+        let old = self.outbox[i].id.clone();
+        if !self.asked_again.remove(&old) {
+            self.outbox[i].state = OutState::NotSent;
+            return;
+        }
+        let id = ids::message_id();
+        self.tried.remove(&old);
+        self.typed.remove(&old);
+        self.typed.insert(id.clone(), now_ms());
+        self.outbox[i].id = id;
     }
 
     fn on_push(&mut self, push: Push) {
@@ -707,6 +743,7 @@ impl Task {
                 // theirs. With pictures it is a new message (as on the phone): the words alone do
                 // not say it is the same one.
                 let id = if images.is_empty() { self.unanswered.remove(&text) } else { None }.unwrap_or_else(ids::message_id);
+                self.typed.insert(id.clone(), now_ms());
                 self.notice = None;
                 // No connection: it waits in the conversation and goes out when there is one.
                 // The same while an earlier message is still on its way: whether this one starts a
@@ -721,12 +758,26 @@ impl Task {
             Cmd::Retry(id) => {
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
                     let o = self.outbox.remove(i);
-                    // One the server took and a Stop dropped is a new message to it. One it never
-                    // answered for keeps its id, so that it runs once if it did arrive.
+                    self.notice = None;
+                    self.timeouts.remove(&o.id);
+                    let at = self.typed.remove(&o.id);
+                    if self.tried.contains_key(&o.id) && !self.accepted.contains(&o.id) {
+                        // It went out once and nobody knows whether the server took it: the
+                        // chat is asked first (a fresh attach), so that nothing goes twice.
+                        // `check_tried` then drops it if it is there, or sends it.
+                        self.typed.insert(o.id.clone(), at.unwrap_or(0));
+                        self.asked_again.insert(o.id.clone());
+                        self.outbox.push(Outgoing { id: o.id, text: o.text, images: o.images, state: OutState::Offline });
+                        if self.link_state.borrow().is_online() {
+                            self.attach();
+                        }
+                        return;
+                    }
+                    // One the server took and a Stop dropped is a new message to it; so is one
+                    // that never went out. The person sends it now: its age starts again.
                     let id = if self.accepted.contains(&o.id) { ids::message_id() } else { o.id };
                     self.tried.remove(&id);
-                    self.timeouts.remove(&id);
-                    self.notice = None;
+                    self.typed.insert(id.clone(), now_ms());
                     self.outbox.push(Outgoing { id, text: o.text, images: o.images, state: OutState::Offline });
                     self.flush();
                 }
@@ -768,6 +819,7 @@ impl Task {
                 if let Some(cache) = &self.cache {
                     for k in cache.load_queue(&self.server, &self.chat) {
                         if self.outbox.iter().all(|o| o.id != k.id) {
+                            self.typed.insert(k.id.clone(), k.at);
                             let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
                             self.outbox.push(Outgoing { id: k.id, text: k.text, images: k.images, state });
                         }
@@ -785,10 +837,24 @@ impl Task {
         if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| o.state == OutState::Sending) {
             return;
         }
-        if let Some(o) = self.outbox.iter_mut().find(|o| o.state == OutState::Offline) {
+        // One still asked about waits for the chat's answer (the attach that is out).
+        if self.outbox.iter().any(|o| o.state == OutState::Offline && self.asked_again.contains(&o.id)) {
+            return;
+        }
+        let now = now_ms();
+        loop {
+            let (tried, typed) = (&self.tried, &self.typed);
+            let Some(o) = self.outbox.iter_mut().find(|o| o.state == OutState::Offline) else { return };
+            // Typed too long ago and never sent: it does not go by itself any more. One that
+            // went out already is not judged by its age; the chat was asked about it.
+            if !tried.contains_key(&o.id) && too_old(typed.get(&o.id).copied().unwrap_or(0), now) {
+                o.state = OutState::NotSent;
+                continue;
+            }
             o.state = OutState::Sending;
             let (id, text) = (o.id.clone(), o.text.clone());
             self.dispatch(id, text);
+            return;
         }
     }
 
@@ -847,6 +913,12 @@ impl Task {
             Done::Attached(_, Err(e)) => {
                 self.attached = false;
                 self.notice = Some(e.plain());
+                // The chat could not be asked: what waited on its answer is not sent blind.
+                for o in self.outbox.iter_mut().filter(|o| o.state == OutState::Offline) {
+                    if self.asked_again.remove(&o.id) {
+                        o.state = OutState::NotSent;
+                    }
+                }
             }
             Done::Prompt { id, busy, result: Ok(_), .. } => {
                 self.accepted.insert(id.clone());

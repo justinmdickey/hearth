@@ -290,3 +290,91 @@ async fn the_same_words_twice_are_not_taken_for_one_message_after_a_restart() {
     until(&mut view, "both to be stored", |v| v.outbox.is_empty() && count(v, "U:Again") == 2).await;
     assert_eq!(host.prompts_run().len(), 3);
 }
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+// The phone's 1.30.0 rule: a message typed more than 30 minutes ago never goes out by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_older_than_thirty_minutes_does_not_go_out_by_itself() {
+    use hearth_core::cache::Kept;
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(1);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let session = host.session_of("chat-week");
+    let kept = |id: &str, text: &str, at: i64| Kept { id: id.into(), text: text.into(), at, ..Kept::default() };
+    cache.save_queue(
+        &host.url(),
+        &session,
+        "chat-week",
+        &[
+            kept("m-old", "Typed long ago", now_ms() - 31 * 60_000),
+            kept("m-future", "Typed by a clock that went back", now_ms() + 5 * 60_000),
+            kept("m-undated", "Typed nobody knows when", 0),
+            kept("m-fresh", "Typed just now", now_ms() - 5 * 60_000),
+        ],
+    );
+    let link = link_to(&host, TOKEN);
+    let hub = hub(&link, &host, &cache);
+    let chat = hub.open(&session, "chat-week");
+    let mut view = chat.view();
+    let v = until(&mut view, "the fresh one to be stored", |v| count(v, "U:Typed just now") == 1 && !v.running && v.outbox.len() == 3).await;
+    assert!(v.outbox.iter().all(|o| o.state == OutState::NotSent), "{:?}", v.outbox);
+    assert_eq!(ran(&host), vec![("chat-week".to_owned(), "Typed just now".to_owned())]);
+    assert_eq!(cache.load_queue(&host.url(), &session).iter().filter(|k| k.unsent).count(), 3, "they stay on disk as not sent");
+    // The person sends one: it goes, once, whatever its age.
+    let old = v.outbox.iter().find(|o| o.text == "Typed long ago").unwrap().id.clone();
+    chat.retry(&old);
+    until(&mut view, "the old one to be stored", |v| count(v, "U:Typed long ago") == 1 && v.outbox.len() == 2).await;
+    assert_eq!(host.prompts_run().len(), 2);
+    assert!(hearth_core::chat::too_old(now_ms() - 30 * 60_000 - 1_000, now_ms()) && !hearth_core::chat::too_old(now_ms() - 29 * 60_000, now_ms()));
+}
+
+// The phone's 1.30.0 rule: Send again on a message that went out once asks the chat first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_again_asks_the_chat_first_and_sends_nothing_the_server_has() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(1);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let session = host.session_of("chat-week");
+    {
+        let link = link_to(&host, TOKEN);
+        let hub = hub(&link, &host, &cache);
+        let chat = hub.open(&session, "chat-week");
+        let mut view = chat.view();
+        until(&mut view, "attached", |v| v.source == Source::Server).await;
+        // The server takes it and runs it; its answer never reaches this machine.
+        host.mute_prompt_answers(true);
+        chat.send("Did this arrive");
+        eventually("the server to take it", || host.prompts_run().len() == 1).await;
+        eventually("it to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried)).await;
+        link.shutdown();
+    }
+    host.mute_prompt_answers(false);
+    // It stands in the chat as not sent (as after a doubt nobody could settle), and the
+    // server no longer knows the id it came under.
+    let mut kept = cache.load_queue(&host.url(), &session);
+    assert_eq!(kept.len(), 1);
+    kept[0].unsent = true;
+    cache.save_queue(&host.url(), &session, "chat-week", &kept);
+    host.forget_command_ids();
+    host.set_paused(false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let link = link_to(&host, TOKEN);
+    let hub = hub(&link, &host, &cache);
+    let chat = hub.open(&session, "chat-week");
+    let mut view = chat.view();
+    let v = until(&mut view, "it to show as not sent", |v| v.source == Source::Server && !v.running && v.outbox.len() == 1 && v.outbox[0].state == OutState::NotSent).await;
+    assert_eq!(count(&v, "U:Did this arrive"), 1, "the conversation has it");
+    let attaches = host.attach_log().len();
+    chat.retry(&v.outbox[0].id);
+    until(&mut view, "Send again to find it in the chat", |v| v.outbox.is_empty()).await;
+    assert!(host.attach_log().len() > attaches, "the chat was asked");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(host.prompts_run().len(), 1, "nothing was sent a second time");
+    assert!(cache.load_queue(&host.url(), &session).is_empty());
+}

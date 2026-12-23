@@ -10,7 +10,7 @@ use gtk::glib;
 use hearth_core::api::{ChatSummary, Profile, SearchHit};
 use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
-use hearth_core::projects::{self, Project};
+use hearth_core::projects::Project;
 
 use super::chat_pane::ChatPane;
 use super::projects::{AllProjects, ProjectPage, WorkPanel};
@@ -61,6 +61,8 @@ pub enum Row {
 /// The projects part of the side list.
 pub struct SideProjects<'a> {
     pub list: &'a [Project],
+    /// The ones with a row, in the order of the rows.
+    pub rows: &'a [Project],
     /// The project whose page or chat is shown.
     pub open: Option<&'a str>,
     /// Why project chats cannot run yet, when the server says so.
@@ -201,7 +203,7 @@ impl Shell {
                 self.list.append(&row);
                 ids.push(Row::Nothing);
             }
-            for p in side.list.iter().take(projects::MENU_PROJECTS) {
+            for p in side.rows.iter() {
                 let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
                 self.list.append(&row);
                 if side.open == Some(p.id.as_str()) {

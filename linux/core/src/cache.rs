@@ -40,6 +40,8 @@ pub struct Kept {
     pub ahead: usize,
     /// True when it will not go out by itself any more: the person has to send it again.
     pub unsent: bool,
+    /// When it was typed, in ms since 1970 by this machine's clock. 0 when not known.
+    pub at: i64,
 }
 
 /// A session with kept messages.
@@ -117,7 +119,7 @@ impl Cache {
         }
         let list: Vec<Value> = waiting
             .iter()
-            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "unsent": k.unsent}))
+            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "at": k.at, "unsent": k.unsent}))
             .collect();
         let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "server": server, "session": session, "chat": chat, "waiting": list}).to_string().as_bytes());
     }
@@ -137,6 +139,7 @@ impl Cache {
                     after: m.str_at("after").map(str::to_owned),
                     ahead: m.i64_at("ahead").unwrap_or(0).max(0) as usize,
                     unsent: m.bool_at("unsent").unwrap_or(false),
+                    at: m.i64_at("at").unwrap_or(0),
                 })
             })
             .filter(|k| !k.id.is_empty() && (!k.text.is_empty() || !k.images.is_empty()))
@@ -235,7 +238,7 @@ mod tests {
         assert!(cache.load_queue(server, session).is_empty());
         let waiting = vec![
             Kept { id: "m-1".into(), text: "First".into(), ..Kept::default() },
-            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), ahead: 2, unsent: false },
+            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), ahead: 2, unsent: false, at: 1_768_000_000_000 },
         ];
         cache.save_queue(server, session, "chat-1", &waiting);
         cache.save(server, session, &sample());
