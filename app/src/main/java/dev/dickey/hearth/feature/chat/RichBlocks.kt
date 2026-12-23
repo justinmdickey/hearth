@@ -154,7 +154,7 @@ fun FullScreen(title: String, onClose: () -> Unit, actions: @Composable () -> Un
 // ---------- code ----------
 
 @Composable
-fun CodeBlockView(b: MdBlock.Code) {
+fun CodeBlockView(b: MdBlock.Code, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val env = LocalReplyEnv.current
     val clip = LocalClipboardManager.current
@@ -165,7 +165,9 @@ fun CodeBlockView(b: MdBlock.Code) {
             IconTap(HIcons.Copy, "Copy code", c.textSecondary, { clip.setText(AnnotatedString(b.text)) })
             IconTap(HIcons.Expand, "Full screen", c.textSecondary, { env.openCode(b.lang, b.text) })
         }
-        Text(text, style = HearthType.code, color = c.text, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+            SoftText(text, soft) { m, onLayout -> Text(text, style = HearthType.code, color = c.text, modifier = m, onTextLayout = onLayout) }
+        }
     }
 }
 
@@ -266,7 +268,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
 // ---------- checklist ----------
 
 @Composable
-fun ChecklistView(b: MdBlock.Checklist, index: Int) {
+fun ChecklistView(b: MdBlock.Checklist, index: Int, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val env = LocalReplyEnv.current
     val msg = LocalMsg.current
@@ -282,6 +284,7 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
                 else -> item.checked
             }
             val label = item.spans.joinToString("") { it.text }
+            val from = if (soft == null) 0 else b.items.take(i).sumOf { SoftStream.of(it.spans) }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Checkbox) {
                     val next = !on
@@ -291,10 +294,11 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
-                    Modifier.size(24.dp).clip(CircleShape).then(if (on) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.track, CircleShape)),
+                    Modifier.softMark(soft, from).size(24.dp).clip(CircleShape).then(if (on) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.track, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) { if (on) HIcon(HIcons.Check, null, c.onAccent, size = 16.dp) }
-                LinkText(spansToAnnotated(item.spans, c), style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).semantics { contentDescription = label })
+                val words = spansToAnnotated(item.spans, c)
+                SoftText(words, soft, from) { m, onLayout -> LinkText(words, style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).then(m).semantics { contentDescription = label }, onTextLayout = onLayout) }
             }
         }
     }
@@ -303,7 +307,7 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
 // ---------- callout ----------
 
 @Composable
-fun CalloutView(b: MdBlock.Callout) {
+fun CalloutView(b: MdBlock.Callout, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val tone = when (b.kind) { CalloutKind.Note -> c.info; CalloutKind.Tip -> c.success; CalloutKind.Important -> c.accentText; CalloutKind.Warning -> c.warning; CalloutKind.Caution -> c.error }
     // Treatment D (issue #5): colour only at block level — a low-saturation tint, a 3px state-coloured
@@ -311,10 +315,11 @@ fun CalloutView(b: MdBlock.Callout) {
     // is the word, so no state is carried by colour alone.
     val tint = when (b.kind) { CalloutKind.Note -> c.infoTint; CalloutKind.Tip -> c.successTint; CalloutKind.Important -> c.accentMuted; CalloutKind.Warning -> c.warningTint; CalloutKind.Caution -> c.errorTint }
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(tint)) {
-        Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
+        Box(Modifier.softMark(soft).padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(b.kind.label, style = HearthType.label, color = c.text)
-            LinkText(spansToAnnotated(b.spans, c), style = HearthType.body, color = c.textSecondary)
+            val words = spansToAnnotated(b.spans, c)
+            SoftText(words, soft) { m, onLayout -> LinkText(words, style = HearthType.body, color = c.textSecondary, modifier = m, onTextLayout = onLayout) }
         }
     }
 }

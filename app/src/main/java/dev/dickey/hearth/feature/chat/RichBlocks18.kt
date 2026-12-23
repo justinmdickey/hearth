@@ -411,7 +411,7 @@ fun DetailsView(b: DetailsBlock, index: Int) {
             T(if (open) "−" else "+", HearthType.title, c.textSecondary)
         }
         if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            blocks.forEachIndexed { i, blk -> BlockView(blk, 1000 * (index + 1) + i, false) }
+            blocks.forEachIndexed { i, blk -> BlockView(blk, 1000 * (index + 1) + i) }
         }
     }
 }

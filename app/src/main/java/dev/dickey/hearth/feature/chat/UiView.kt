@@ -135,7 +135,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
-        "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i, false) } } }
+        "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
         "stat" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

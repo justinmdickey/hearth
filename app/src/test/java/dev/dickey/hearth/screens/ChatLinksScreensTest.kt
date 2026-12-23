@@ -38,6 +38,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.dickey.hearth.feature.chat.AssistantBlock
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.BlockView
+import dev.dickey.hearth.feature.chat.MarkdownText
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.UserBubble
 import dev.dickey.hearth.feature.chat.UserItem
@@ -141,7 +142,7 @@ class ChatLinksScreensTest {
 
     @Test fun `a link in the line that is still streaming opens`() {
         // The newest line of a streaming reply is drawn with the fade at its tail: the same text, the other code path.
-        show { Column { Markdown.parse("Streaming [the guide](https://example.com/s) and more").forEachIndexed { i, b -> BlockView(b, i, true) } } }
+        show { MarkdownText("Streaming [the guide](https://example.com/s) and more", streaming = true) }
         tap("Streaming", "the guide")
         assertEquals(listOf("https://example.com/s"), opened)
     }

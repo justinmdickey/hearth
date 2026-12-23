@@ -46,7 +46,7 @@ class Screens161Test {
 
     @Test fun chartUnits() = shot("chart-units") {
         val md = "```chart bar\nunit: GB\n| Model | Size |\n|---|---|\n| Qwen3.8 27B Q4_K_M | 16 |\n| Llama 3.1 8B | 4.9 |\n| Gemma 12B instruct, long name for a long file | 7.3 |\n| Phi | 2.3 |\n```"
-        Column { Markdown.parse(md).forEachIndexed { i, b -> BlockView(b, i, false) } }
+        Column { Markdown.parse(md).forEachIndexed { i, b -> BlockView(b, i) } }
     }
 
     @Test fun stepRowsAlign() = shot("step-rows") {
