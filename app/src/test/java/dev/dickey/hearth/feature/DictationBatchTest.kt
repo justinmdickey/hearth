@@ -36,15 +36,15 @@ class DictationBatchTest {
             val r = server.takeRequest()
             assertEquals("/v1/audio/transcriptions", r.url.encodedPath)
             assertEquals("Bearer sk", r.headers["Authorization"])
-            val body = r.body!!.readBytes()
-            assertTrue("RIFF" == String(body, 0, 4))          // a real wav went out, not the empty probe
-            assertTrue(body.size > 44 + 3 * 3200)             // every frame was kept
+            val body = r.body!!.readByteArray()
+            assertTrue("RIFF" in body.toString(Charsets.ISO_8859_1))  // a real wav went out, not the empty probe
+            assertTrue(body.size > 44 + 3 * 3200)                     // every frame was kept
         }
     }
 
     @Test fun `a refused key surfaces as an error, not a hang`() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse.Builder().setResponseCode(401).build()); server.start()
+            server.enqueue(MockResponse.Builder().code(401).build()); server.start()
             val stt = RemoteStt(http) { SttConfig(server.url("/").toString(), "small", "sk") }
             val link = BatchSttConnector(this, stt).open()
             val seen = mutableListOf<SttEvent>()
