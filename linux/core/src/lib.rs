@@ -7,6 +7,7 @@
 //! - [`transcript`]: a chat as the screen needs it, built from entries and live events (pure)
 //! - [`chat`]: one open chat: attach, catch up, send, Stop, approvals
 //! - [`cache`]: the saved copy of a chat on disk
+//! - [`chat_list`]: the list's sections, little times and marks
 //! - [`draft`]: what happens to the message box when a message comes back
 //! - [`markdown`]: assistant text cut into blocks the screen draws natively
 //! - [`steps`]: work steps in plain words
@@ -17,6 +18,7 @@ pub mod api;
 pub mod backoff;
 pub mod cache;
 pub mod chat;
+pub mod chat_list;
 pub mod draft;
 pub mod ids;
 pub mod json;

@@ -1,12 +1,14 @@
 //! The shell: the chat list beside the conversation. Under 720 wide the list becomes a drawer.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
 
 use hearth_core::api::ChatSummary;
+use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
 
 use super::chat_pane::ChatPane;
@@ -16,27 +18,25 @@ pub struct Shell {
     pub root: adw::OverlaySplitView,
     pub pane: Rc<ChatPane>,
     list: gtk::ListBox,
-    ids: RefCell<Vec<String>>,
+    /// The chat behind each row of the list; `None` for a section heading.
+    ids: RefCell<Vec<Option<String>>>,
     new_button: gtk::Button,
     dot: gtk::Box,
     state: gtk::Label,
 }
 
-/// A time for the list: today as "9:41 AM", this year as "Dec 3", older with the year.
-pub fn short_time(stamp: i64) -> String {
-    if stamp <= 0 {
-        return String::new();
+/// Now, and how far local time is from UTC, for the list's sections and times.
+pub fn clock() -> (i64, i64) {
+    match glib::DateTime::now_local() {
+        Ok(now) => (now.to_unix() * 1000, now.utc_offset().as_seconds()),
+        Err(_) => (0, 0),
     }
-    let secs = if stamp > 100_000_000_000 { stamp / 1000 } else { stamp };
-    let (Ok(then), Ok(now)) = (glib::DateTime::from_unix_local(secs), glib::DateTime::now_local()) else { return String::new() };
-    let format = if then.year() == now.year() && then.day_of_year() == now.day_of_year() {
-        "%-l:%M %p"
-    } else if then.year() == now.year() {
-        "%b %-e"
-    } else {
-        "%b %-e, %Y"
-    };
-    then.format(format).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// A time as the list shows it.
+pub fn short_time(stamp: i64) -> String {
+    let (now, offset) = clock();
+    chat_list::when_label(stamp, now, offset)
 }
 
 impl Shell {
@@ -84,31 +84,51 @@ impl Shell {
         Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, dot, state }
     }
 
-    /// Redraws the list. `open` is the chat shown in the conversation pane.
-    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>) {
+    /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
+    /// newest status heard for each chat.
+    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>) {
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
         let mut ids = Vec::new();
-        for chat in chats {
-            let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-            let time = gtk::Label::new(Some(&short_time(chat.updated_at)));
-            time.add_css_class("chat-time");
-            let line = gtk::Box::builder().spacing(10).build();
-            if chat.unread {
-                let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
-                dot.add_css_class("dot");
-                dot.add_css_class("live");
-                line.append(&dot);
+        let (now, offset) = clock();
+        for section in chat_list::sections(chats, now, offset) {
+            let label = gtk::Label::builder().label(section.label.to_uppercase()).xalign(0.0).build();
+            label.add_css_class("section");
+            let head = gtk::ListBoxRow::builder().child(&label).selectable(false).activatable(false).can_focus(false).build();
+            head.add_css_class("section-row");
+            self.list.append(&head);
+            ids.push(None);
+            for chat in &section.chats {
+                let mark = chat_list::mark(chat, statuses.get(&chat.id).map(String::as_str));
+                let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
+                time.add_css_class("chat-time");
+                let line = gtk::Box::builder().spacing(8).build();
+                line.append(&title);
+                let (class, tip) = match mark {
+                    Mark::None => ("", ""),
+                    Mark::Unread => ("unread", "Unread"),
+                    Mark::Working => ("live", "Working"),
+                    Mark::NeedsYou => ("warn", "Needs you"),
+                };
+                if mark != Mark::None {
+                    let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text(tip).build();
+                    dot.add_css_class("dot");
+                    dot.add_css_class(class);
+                    line.append(&dot);
+                    if mark != Mark::Working {
+                        title.add_css_class("strong");
+                    }
+                }
+                line.append(&time);
+                let row = gtk::ListBoxRow::builder().child(&line).build();
+                self.list.append(&row);
+                if Some(chat.id.as_str()) == open {
+                    self.list.select_row(Some(&row));
+                }
+                ids.push(Some(chat.id.clone()));
             }
-            line.append(&title);
-            line.append(&time);
-            let row = gtk::ListBoxRow::builder().child(&line).build();
-            self.list.append(&row);
-            if Some(chat.id.as_str()) == open {
-                self.list.select_row(Some(&row));
-            }
-            ids.push(chat.id.clone());
         }
         *self.ids.borrow_mut() = ids;
     }
@@ -130,6 +150,11 @@ impl Shell {
         self.state.set_label(&text);
     }
 
+    /// How many section headings the list shows (dev walk).
+    pub fn heading_count(&self) -> usize {
+        self.ids.borrow().iter().filter(|id| id.is_none()).count()
+    }
+
     /// In a narrow window, puts the drawer away.
     pub fn close_drawer(&self) {
         if self.root.is_collapsed() {
@@ -142,7 +167,7 @@ pub fn wire(app: &Rc<App>) {
     let shell = &app.shell;
     let app2 = app.clone();
     shell.list.connect_row_activated(move |_, row| {
-        let id = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned();
+        let id = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned().flatten();
         if let Some(id) = id {
             app2.open_chat(&id, true);
         }

@@ -14,6 +14,7 @@ pub struct Palette {
     pub muted: &'static str,
     pub error: &'static str,
     pub success: &'static str,
+    pub warning: &'static str,
     /// The accent as a fill (Send, Connect, the live caret).
     pub accent: &'static str,
     /// The accent as text on the ground.
@@ -35,6 +36,7 @@ pub const DARK: Palette = Palette {
     muted: "#8C8C8C",
     error: "#CF6679",
     success: "#22C55E",
+    warning: "#F59E0B",
     accent: "#E9B949",
     accent_text: "#E9B949",
     on_accent: "#161616",
@@ -52,6 +54,7 @@ pub const LIGHT: Palette = Palette {
     muted: "#696969",
     error: "#B3261E",
     success: "#157A3C",
+    warning: "#A3530A",
     accent: "#E9B949",
     accent_text: "#8A6100",
     on_accent: "#161616",
@@ -78,6 +81,7 @@ pub fn css(dark: bool) -> String {
         ("muted", p.muted),
         ("error", p.error),
         ("success", p.success),
+        ("warning", p.warning),
         ("accent_text", p.accent_text),
         ("on_accent", p.on_accent),
         ("accent", p.accent),

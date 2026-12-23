@@ -151,6 +151,7 @@ async fn walk(app: Rc<App>, dir: String) {
     app.connect.fill(&server, &token);
     app.connect_with(server.clone(), token.clone()).await;
     until("the chat list arrives", || app.session.borrow().as_ref().map(|s| s.chats.len() >= 3).unwrap_or(false)).await;
+    until("the list is in day sections", || app.shell.heading_count() >= 3).await;
     until("the newest chat opens from the server", || idle(&app)).await;
     until("its words are on the page", || last_answer(&app).is_some()).await;
     shot(&app, &dir, "03-chat").await;

@@ -54,7 +54,13 @@ list.chats > row:selected { background: {{track}}; }
 .dot { min-width: 8px; min-height: 8px; border-radius: 999px; background: {{muted}}; }
 .dot.ok { background: {{success}}; }
 .dot.bad { background: {{error}}; }
-.dot.live { background: {{accent}}; }
+@keyframes pulse { 0% { opacity: 1; } 50% { opacity: .35; } 100% { opacity: 1; } }
+.dot.live { background: {{accent_text}}; animation: pulse 1.4s ease-in-out infinite; }
+.dot.unread { background: {{accent_text}}; }
+.dot.warn { background: {{warning}}; }
+.strong { font-weight: 700; }
+list.chats > row.section-row { padding: 14px 8px 4px 8px; min-height: 0; }
+list.chats > row.section-row:hover { background: transparent; }
 .footer { border-top: 1px solid {{hairline}}; }
 button.icon { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: transparent; box-shadow: none; color: {{text2}}; }
 button.icon:hover { background: {{raised}}; color: {{text}}; }

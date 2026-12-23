@@ -11,6 +11,7 @@ mod devshot;
 mod shell;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -73,6 +74,8 @@ pub struct Session {
     pub profile: String,
     pub chats: Vec<ChatSummary>,
     pub open_id: Option<String>,
+    /// The newest status heard for each chat (`sessions.status`).
+    pub statuses: HashMap<String, String>,
 }
 
 pub struct App {
@@ -203,7 +206,7 @@ impl App {
         let link = Link::start(&rt::handle(), server.clone(), token, LinkOptions::default());
         let mut states = link.state();
         let mut pushes = link.subscribe();
-        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), chats: Vec::new(), open_id: None });
+        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), chats: Vec::new(), open_id: None, statuses: HashMap::new() });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
         self.shell.set_link_state(&LinkState::Connecting);
@@ -253,6 +256,12 @@ impl App {
                         }
                         app.show_chats();
                     }
+                    Ok(Push::Status { session, status }) => {
+                        if let Some(s) = app.session.borrow_mut().as_mut() {
+                            s.statuses.insert(session, status);
+                        }
+                        app.show_chats();
+                    }
                     Ok(Push::Lost) | Err(RecvError::Lagged(_)) => app.refresh_chats(generation).await,
                     Ok(_) => {}
                     Err(RecvError::Closed) => break,
@@ -268,7 +277,7 @@ impl App {
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
         }
-        self.shell.set_chats(&[], None);
+        self.shell.set_chats(&[], None, &HashMap::new());
     }
 
     async fn refresh_chats(self: &Rc<Self>, generation: u64) {
@@ -289,6 +298,7 @@ impl App {
             let Some(s) = session.as_mut() else { return };
             s.profile = profile;
             s.chats = chats;
+            s.statuses.clear();
             s.open_id.is_none()
         };
         self.show_chats();
@@ -302,7 +312,7 @@ impl App {
 
     fn show_chats(&self) {
         if let Some(s) = self.session.borrow().as_ref() {
-            self.shell.set_chats(&s.chats, s.open_id.as_deref());
+            self.shell.set_chats(&s.chats, s.open_id.as_deref(), &s.statuses);
             if let Some(open) = s.open_id.as_deref().and_then(|id| s.chats.iter().find(|c| c.id == id)) {
                 self.shell.pane.set_title(&open.display_title());
             }

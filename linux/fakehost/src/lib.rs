@@ -51,6 +51,7 @@ struct Sess {
     pending_ui: Vec<Value>,
     queue: Vec<(String, String)>,
     updated: i64,
+    unread: bool,
 }
 
 #[derive(Default)]
@@ -130,7 +131,7 @@ impl Inner {
             .unwrap_or("");
         json!({
             "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": "chat",
-            "pinned": false, "unread": false, "lastReadAt": null,
+            "pinned": false, "unread": s.unread, "lastReadAt": null,
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
@@ -220,6 +221,20 @@ impl FakeHost {
     /// While paused the server refuses new sockets and REST calls (it is "down").
     pub fn set_paused(&self, paused: bool) {
         self.inner.lock().unwrap().paused = paused;
+    }
+
+    /// Spreads the seeded chats over the last days before `now_ms` and marks one unread, so a
+    /// list drawn from them shows every section. The clock goes on from `now_ms`.
+    pub fn spread_over_days(&self, now_ms: i64) {
+        let mut g = self.inner.lock().unwrap();
+        g.clock = now_ms;
+        let ages_min: [(&str, i64); 5] = [("chat-lens", 4), ("chat-sourdough", 95), ("chat-bike", 26 * 60), ("chat-week", 4 * 24 * 60), ("chat-work", 60)];
+        for (id, minutes) in ages_min {
+            if let Some(s) = g.sessions.get_mut(id) {
+                s.updated = now_ms - minutes * 60_000;
+                s.unread = id == "chat-sourdough";
+            }
+        }
     }
 
     /// The next `n` prompts are refused (`unavailable`), as a busy server does.

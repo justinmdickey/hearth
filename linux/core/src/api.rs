@@ -56,6 +56,8 @@ pub struct ChatSummary {
     pub preview: String,
     /// The project it belongs to, when it has one.
     pub project_id: Option<String>,
+    /// What it was doing when the list was read: `idle`, `streaming`, `needs_input`, `error`, or empty.
+    pub status: String,
 }
 
 impl ChatSummary {
@@ -70,6 +72,7 @@ impl ChatSummary {
             unread: v.bool_at("unread").unwrap_or(false),
             updated_at: v.i64_at("updatedAt").unwrap_or(0),
             preview: v.str_at("preview").unwrap_or("").to_owned(),
+            status: v.str_at("status").unwrap_or("").to_owned(),
             project_id: v.str_at("projectId").map(str::to_owned),
         })
     }

@@ -6,6 +6,8 @@ async fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(18787);
     let host = hearth_fakehost::FakeHost::start_on(port).await;
     host.set_chunk_ms(std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(60));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    host.spread_over_days(now);
     // A message with these words is refused, to see a message come back into the box.
     host.refuse_prompts_containing("refuse this");
     println!("Pretend Hearth server on {} (token: {})", host.url(), hearth_fakehost::TOKEN);
