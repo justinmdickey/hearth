@@ -4,7 +4,8 @@ mod common;
 
 use common::*;
 use hearth_core::api::{Api, ApiError};
-use hearth_core::link::{LinkState, StopReason};
+use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
+use std::time::Duration;
 use hearth_core::wire::{Push, WireError};
 use hearth_core::ServerUrl;
 use hearth_fakehost::{FakeHost, TOKEN};
@@ -166,4 +167,39 @@ async fn search_finds_titles_and_messages_of_one_profile() {
     assert!(hits.iter().any(|h| !h.title_match && h.snippet_markup().contains("<b>lens</b>")));
     assert!(api.search("work", "lens").await.unwrap().is_empty(), "another profile's chats are not searched");
     assert!(api.search("personal", "zzzz").await.unwrap().is_empty());
+}
+
+// Review finding 14: a server that takes the hello and drops again (restarting in a loop) is
+// asked less and less often; only a connection that lasted makes the wait small again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flapping_server_is_asked_less_often_until_a_connection_lasts() {
+    let host = FakeHost::start().await;
+    let options = LinkOptions { backoff_base_ms: 40, backoff_max_ms: 5_000, stable_after: Duration::from_millis(400), ..fast() };
+    let link = Link::start(&tokio::runtime::Handle::current(), ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned(), options);
+    let flap_for = |ms: u64| {
+        let (link, host) = (link.clone(), &host);
+        async move {
+            let end = tokio::time::Instant::now() + Duration::from_millis(ms);
+            while tokio::time::Instant::now() < end {
+                if link.state().borrow().is_online() {
+                    host.close_all(1012);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    flap_for(1_300).await;
+    // Waits of 40, 80, 160, 320, 640 ms fit in that time; a wait that started over each time
+    // would have fitted thirty connections.
+    let flapping = host.connects();
+    assert!((3..=8).contains(&flapping), "{flapping} connections while flapping");
+
+    // It stays up long enough to count as good: the next drop is followed by a quick return.
+    link_until(&link, "online", LinkState::is_online).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let before = host.connects();
+    host.close_all(1012);
+    let began = tokio::time::Instant::now();
+    common::eventually("the quick return", || host.connects() > before).await;
+    assert!(began.elapsed() < Duration::from_millis(400), "returned after {:?}", began.elapsed());
 }

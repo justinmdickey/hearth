@@ -48,7 +48,23 @@ fn safe_link(url: &str) -> bool {
 /// One line of text with `**bold**`, `*italic*`, `` `code` ``, `~~struck~~` and `[links](https://…)` as Pango markup.
 pub fn inline(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let find = |from: usize, pat: &[char]| -> Option<usize> { (from..chars.len().saturating_sub(pat.len() - 1)).find(|&i| chars[i..i + pat.len()] == *pat) };
+    // Where each mark was last looked for and what was found. A search that starts later and
+    // not past that find has the same answer, so every mark walks the text once in all, and a
+    // line of a thousand lone brackets costs a thousand steps, not a million.
+    let mut found: Vec<(Vec<char>, usize, Option<usize>)> = Vec::new();
+    let mut find = |from: usize, pat: &[char]| -> Option<usize> {
+        if let Some((_, since, hit)) = found.iter().find(|(p, _, _)| p.as_slice() == pat) {
+            if from >= *since && hit.map(|h| h >= from).unwrap_or(true) {
+                return *hit;
+            }
+        }
+        let hit = (from..chars.len().saturating_sub(pat.len() - 1)).find(|&i| chars[i..i + pat.len()] == *pat);
+        match found.iter_mut().find(|(p, _, _)| p.as_slice() == pat) {
+            Some(entry) => *entry = (pat.to_vec(), from, hit),
+            None => found.push((pat.to_vec(), from, hit)),
+        }
+        hit
+    };
     let mut out = String::new();
     let mut plain = String::new();
     let mut i = 0;
@@ -76,7 +92,8 @@ pub fn inline(text: &str) -> String {
             }
         }
         if c == '[' {
-            if let Some(close) = find(i + 1, &[']', '(']) {
+            // The label ends at the first `]`, and only a `(` right after it makes a link.
+            if let Some(close) = find(i + 1, &[']']).filter(|c| chars.get(c + 1) == Some(&'(')) {
                 if let Some(end) = find(close + 2, &[')']) {
                     let label: String = chars[i + 1..close].iter().collect();
                     let url: String = chars[close + 2..end].iter().collect();
@@ -390,5 +407,20 @@ mod tests {
     fn nothing_and_blank_lines_make_no_blocks() {
         assert!(parse("").is_empty());
         assert!(parse("\n\n  \n").is_empty());
+    }
+
+    // Review finding 15: marks that never close must not make the work grow with the square
+    // of the length.
+    #[test]
+    fn many_unclosed_marks_stay_fast_and_read_the_same() {
+        assert_eq!(inline("a [ b [ c ` d * e ** f"), "a [ b [ c ` d * e ** f");
+        assert_eq!(inline("[x] then `z` and [y](https://example.com) [w]"), "[x] then <tt>z</tt> and <a href=\"https://example.com\">y</a> [w]");
+        assert_eq!(inline("*a* [ *b* [ `c` ["), "<i>a</i> [ <i>b</i> [ <tt>c</tt> [");
+        let brackets = "[a ".repeat(100_000);
+        let mixed = "[ ` * ** ~~ _ ".repeat(40_000);
+        let began = std::time::Instant::now();
+        assert_eq!(inline(&brackets), brackets);
+        assert!(!inline(&mixed).is_empty());
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "took {:?}", began.elapsed());
     }
 }

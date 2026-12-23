@@ -21,6 +21,8 @@ pub fn fast() -> LinkOptions {
         request_timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(5),
         ping_every: Duration::from_secs(20),
+        stable_after: Duration::ZERO,
+        gap_settle: Duration::from_millis(60),
     }
 }
 

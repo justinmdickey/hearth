@@ -240,3 +240,53 @@ async fn a_message_refused_unseen_waits_in_its_chat_as_not_sent() {
     chat.retry(&v.outbox[0].id);
     until(&mut view, "it to be stored", |v| v.outbox.is_empty() && count(v, "U:Refuse me later") == 1).await;
 }
+
+// The same words twice: the first waits behind a run, the second goes out and the app is
+// killed before any answer. The first is stored later. One stored copy says nothing about the
+// second, so it must not vanish: it shows as not sent, and is not sent again by guess.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_words_twice_are_not_taken_for_one_message_after_a_restart() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(20);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let session = host.session_of("chat-week");
+    {
+        let link = link_to(&host, TOKEN);
+        let hub = hub(&link, &host, &cache);
+        let chat = hub.open(&session, "chat-week");
+        let mut view = chat.view();
+        until(&mut view, "attached", |v| v.source == Source::Server).await;
+        chat.send("Start something long");
+        until(&mut view, "a run", |v| v.running && v.outbox.is_empty()).await;
+        chat.send("Again");
+        until(&mut view, "the first to wait behind the run", |v| v.outbox.len() == 1 && v.outbox[0].state == OutState::Waiting).await;
+        host.set_silent_prompts(true);
+        chat.send("Again");
+        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried)).await;
+        let kept = cache.load_queue(&host.url(), &session);
+        assert_eq!(kept.iter().map(|k| (k.text.as_str(), k.tried, k.ahead)).collect::<Vec<_>>(), vec![("Again", true, 1)], "it knows one with the same words was on its way before it");
+        // Killed: no close, no save.
+        link.shutdown();
+    }
+    host.set_silent_prompts(false);
+    host.set_chunk_ms(1);
+    assert_eq!(host.prompts_run().len(), 2);
+
+    let link = link_to(&host, TOKEN);
+    let hub = hub(&link, &host, &cache);
+    let chat = hub.open(&session, "chat-week");
+    let mut view = chat.view();
+    // The long answer ends, then the first "Again" is run and stored.
+    until(&mut view, "the long answer to end", |v| count(v, "U:Again") == 1 || !v.running).await;
+    until(&mut view, "the first to be stored", |v| count(v, "U:Again") == 1).await;
+    let v = until(&mut view, "the second to show as not sent", |v| v.source == Source::Server && !v.running && v.outbox.iter().any(|o| o.state == OutState::NotSent)).await;
+    assert_eq!(count(&v, "U:Again"), 1, "only the first is in the conversation");
+    assert_eq!(v.outbox.len(), 1);
+    assert_eq!(host.prompts_run().len(), 2, "not sent again by guess");
+    assert!(cache.load_queue(&host.url(), &session).iter().any(|k| k.text == "Again" && k.unsent), "and it stays on disk");
+    // Send again: now it runs, once.
+    chat.retry(&v.outbox[0].id);
+    until(&mut view, "both to be stored", |v| v.outbox.is_empty() && count(v, "U:Again") == 2).await;
+    assert_eq!(host.prompts_run().len(), 3);
+}

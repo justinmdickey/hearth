@@ -51,6 +51,25 @@ impl Picture {
     }
 }
 
+/// The most pixels a picture may claim to have and still be opened at all (100 megapixels).
+/// A small file can claim far more and would fill the memory when unpacked.
+pub const MAX_PIXELS: i64 = 100_000_000;
+
+/// The size to unpack a picture of `w` by `h` at so that its longest side is about `longest`
+/// (never larger than it is), or `None` when it claims more pixels than are ever opened.
+/// Asked before unpacking, so a huge picture is never held whole in memory.
+pub fn decode_size(w: i32, h: i32, longest: i32) -> Option<(i32, i32)> {
+    if w <= 0 || h <= 0 || (w as i64) * (h as i64) > MAX_PIXELS {
+        return None;
+    }
+    let side = w.max(h);
+    if side <= longest {
+        return Some((w, h));
+    }
+    let f = longest as f64 / side as f64;
+    Some((((w as f64 * f) as i32).max(1), ((h as f64 * f) as i32).max(1)))
+}
+
 /// The size to shrink to: the longest side at most `MAX_SIDE`, never larger than it was.
 pub fn target(w: i32, h: i32) -> (i32, i32) {
     let longest = w.max(h);
@@ -121,5 +140,15 @@ mod tests {
     fn pictures_are_told_by_their_ending() {
         assert!(looks_like_a_picture("Holiday.JPG") && looks_like_a_picture("a.b.webp"));
         assert!(!looks_like_a_picture("notes.txt") && !looks_like_a_picture("png"));
+    }
+
+    #[test]
+    fn a_picture_is_unpacked_small_and_a_huge_one_not_at_all() {
+        assert_eq!(decode_size(800, 600, MAX_SIDE), Some((800, 600)));
+        assert_eq!(decode_size(3000, 1500, MAX_SIDE), Some(target(3000, 1500)));
+        assert_eq!(decode_size(8000, 6000, 192), Some((192, 144)));
+        assert_eq!(decode_size(50_000, 50_000, MAX_SIDE), None, "2,500 megapixels");
+        assert_eq!(decode_size(10_000, 10_000, MAX_SIDE), Some((1568, 1568)), "exactly the limit is opened");
+        assert_eq!(decode_size(0, 10, MAX_SIDE), None);
     }
 }

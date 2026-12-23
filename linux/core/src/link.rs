@@ -81,6 +81,12 @@ pub struct LinkOptions {
     pub connect_timeout: Duration,
     /// A ping goes out this often; a connection silent for three of these is taken for dead.
     pub ping_every: Duration,
+    /// A connection that stayed up this long counts as good: only then does the wait before
+    /// the next reconnect start small again. One that drops sooner keeps the waits growing.
+    pub stable_after: Duration,
+    /// After a lost frame is noticed, this long passes before the chats are told, so that a
+    /// burst of losses is one catch-up and not one per frame.
+    pub gap_settle: Duration,
 }
 
 impl Default for LinkOptions {
@@ -92,6 +98,8 @@ impl Default for LinkOptions {
             request_timeout: Duration::from_secs(20),
             connect_timeout: Duration::from_secs(15),
             ping_every: Duration::from_secs(20),
+            stable_after: Duration::from_secs(10),
+            gap_settle: Duration::from_millis(300),
         }
     }
 }
@@ -315,6 +323,8 @@ impl Task {
         let mut last_heard = Instant::now();
         let mut ticker = tokio::time::interval(self.options.ping_every.min(Duration::from_millis(250)).max(Duration::from_millis(20)));
         let mut last_ping = Instant::now();
+        let mut greeted_at: Option<Instant> = None;
+        let mut lost_due: Option<Instant> = None;
 
         if sink.send(Message::text(wire::hello(seq_out, "hello", &self.options.client_version))).await.is_err() {
             return End::Dropped;
@@ -334,14 +344,14 @@ impl Task {
                             // A gap means frames were lost: open chats must attach again.
                             if seq > 0 {
                                 if seq_in > 0 && seq != seq_in + 1 {
-                                    let _ = self.pushes.send(Push::Lost);
+                                    lost_due.get_or_insert(Instant::now() + self.options.gap_settle);
                                 }
                                 seq_in = seq;
                             }
                             match incoming {
                                 Incoming::HelloOk { body, .. } => {
                                     greeted = true;
-                                    backoff.reset();
+                                    greeted_at = Some(Instant::now());
                                     let _ = self.state.send(LinkState::Online(Arc::new(body)));
                                 }
                                 Incoming::Result { id, outcome } => {
@@ -397,6 +407,10 @@ impl Task {
                     if !greeted && now >= hello_deadline {
                         break End::Dropped;
                     }
+                    if lost_due.is_some_and(|due| due <= now) {
+                        lost_due = None;
+                        let _ = self.pushes.send(Push::Lost);
+                    }
                     let late: Vec<String> = pending.iter().filter(|(_, (_, due))| *due <= now).map(|(id, _)| id.clone()).collect();
                     for id in late {
                         if let Some((reply, _)) = pending.remove(&id) {
@@ -415,6 +429,11 @@ impl Task {
                 }
             }
         };
+        // Only a connection that lasted counts as good; one that drops right after hello
+        // (a server restarting in a loop) keeps the waits growing.
+        if greeted_at.is_some_and(|at| at.elapsed() >= self.options.stable_after) {
+            backoff.reset();
+        }
         for (_, (reply, _)) in pending.drain() {
             let _ = reply.send(Err(WireError::Offline));
         }

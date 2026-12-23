@@ -88,6 +88,10 @@ struct Inner {
     /// Sessions that chats have left (a model on another engine was picked), and their chat.
     left: HashMap<String, String>,
     attach_log: Vec<(String, Option<String>)>,
+    /// How many of the next frames skip a number, as if the frame before each was lost.
+    gaps: Arc<std::sync::atomic::AtomicU32>,
+    /// How many connections were accepted.
+    connects: u32,
 }
 
 impl Inner {
@@ -296,6 +300,16 @@ impl FakeHost {
         }
     }
 
+    /// The next `n` frames each skip a number, which a client reads as a lost frame.
+    pub fn skip_numbers(&self, n: u32) {
+        self.inner.lock().unwrap().gaps.store(n, Ordering::Relaxed);
+    }
+
+    /// How many connections were accepted so far.
+    pub fn connects(&self) -> u32 {
+        self.inner.lock().unwrap().connects
+    }
+
     /// The next `n` answers to questions fail (`unavailable`); the question stays open.
     pub fn fail_next_answers(&self, n: u32) {
         self.inner.lock().unwrap().fail_answers = n;
@@ -376,6 +390,25 @@ impl FakeHost {
     /// Adds a finished message to a chat without telling anyone, as if it happened while the app was away.
     pub fn add_quiet_entry(&self, chat: &str, role: &str, text: &str) {
         self.inner.lock().unwrap().add_entry(chat, role, text, if role == "assistant" { Some("stop") } else { None });
+    }
+
+    /// Adds the chat `chat-long` with `entries` stored messages of mixed shape, for measuring.
+    pub fn add_long_chat(&self, entries: usize) {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-long".to_owned(), Sess { title: "A very long chat".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-long".to_owned());
+        for n in 0..entries {
+            if n % 2 == 0 {
+                g.add_entry("chat-long", "user", &format!("Question {n}: what about the next thing on the list, and how long does it take?"), None);
+            } else {
+                let text = match n % 6 {
+                    1 => format!("Answer {n}. It takes about **two hours**, give or take, and the `timer` tells you when. Some more words follow so that the paragraph wraps over a few lines on a normal window and is not just one short line."),
+                    3 => format!("Answer {n}, as a list:\n\n1. First do this\n2. Then that\n3. Then wait\n\nThat is all of it."),
+                    _ => format!("Answer {n}.\n\n```sh\necho \"step {n}\"\n```\n\nRun it once."),
+                };
+                g.add_entry("chat-long", "assistant", &text, Some("stop"));
+            }
+        }
     }
 
     /// Replaces a chat's history (new entry ids), as a fork does: old cursors stop being valid.
@@ -622,13 +655,21 @@ async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
     let (mut sink, mut stream) = sock.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let conn_id = CONN_IDS.fetch_add(1, Ordering::Relaxed);
-    st.lock().unwrap().conns.push(Conn { id: conn_id, tx: tx.clone(), attached: HashSet::new() });
+    let gaps = {
+        let mut g = st.lock().unwrap();
+        g.conns.push(Conn { id: conn_id, tx: tx.clone(), attached: HashSet::new() });
+        g.connects += 1;
+        g.gaps.clone()
+    };
     let writer = tokio::spawn(async move {
         let mut seq = 0u64;
         while let Some(out) = rx.recv().await {
             match out {
                 Out::Frame(mut v) => {
                     seq += 1;
+                    if seq > 1 && gaps.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+                        seq += 1;
+                    }
                     v["seq"] = json!(seq);
                     if sink.send(Message::Text(v.to_string().into())).await.is_err() {
                         break;
@@ -875,6 +916,18 @@ fn reply_for(text: &str) -> String {
         "Here it is as a table.\n\n| Ingredient | 2 servings | 6 servings |\n|---|---|---|\n| Flour | 1 ½ cups | 4 ½ cups |\n| Butter | 2 tbsp | 6 tbsp |\n| Salt | a pinch | a pinch |\n\nA pinch stays a pinch.".to_owned()
     } else if low.contains("code") {
         "The rule lives in one place:\n\n```kotlin\nfun Amount.scale(from: Int, to: Int): Amount =\n    if (unit == Unit.PINCH) this\n    else copy(qty = qty * to / from)\n```\n\nNothing else needs to change.".to_owned()
+    } else if low.contains("essay") {
+        // A long answer for measuring: headings, lists, marks and code, about 4,500 words.
+        let mut out = String::new();
+        for n in 1..=60 {
+            out.push_str(&format!("## Part {n}\n\nThe **first** point of part {n} is that a `small_value` stays small, and the [second](https://example.com/{n}) is *not* far behind it. A line with a lone [ bracket and a lone * star and a lone ` tick reads as it is written.\n\n- one item with some words in it\n- another item with `code` in it\n- a third, a little longer than the others, to wrap around\n\n"));
+            if n % 10 == 0 {
+                out.push_str("```sh\n# a few lines of code\nfor f in *.txt; do\n  echo \"$f\"\ndone\n```\n\n");
+            }
+            out.push_str("And a closing sentence that goes on for a while so that the paragraph has a fair number of words to lay out on the page before the next part begins. ");
+            out.push_str("\n\n");
+        }
+        out
     } else if low.contains("long") {
         "This is a long answer so that there is time to stop it. ".repeat(40)
     } else {

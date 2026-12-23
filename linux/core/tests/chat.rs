@@ -620,3 +620,26 @@ async fn a_failed_answer_can_be_given_again() {
     let v = until(&mut view, "the question to go", |v| v.approvals.is_empty()).await;
     assert_eq!(v.answers_failed, 1);
 }
+
+// Review finding 14: a burst of lost frames is one catch-up, not one per frame, and nothing
+// of the answer is missing afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_burst_of_lost_frames_is_one_catch_up() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(3);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    let attaches_before = host.attach_log().len();
+    chat.send("Tell me something long");
+    until(&mut view, "the answer to begin", |v| v.items.iter().any(|i| i.live)).await;
+    host.skip_numbers(40);
+    until(&mut view, "the run to finish", |v| !v.running && v.outbox.is_empty() && v.items.iter().any(|i| matches!(&i.block, Block::Text { ending: Ending::End, .. }) && i.key != v.items[1].key)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let attaches = host.attach_log().len() - attaches_before;
+    assert!((1..=4).contains(&attaches), "{attaches} catch-ups for 40 lost frames");
+    let v = view.borrow().clone();
+    let last = v.items.iter().rev().find_map(|i| match &i.block { Block::Text { text, .. } => Some(text.clone()), _ => None }).unwrap();
+    assert_eq!(last.trim(), "This is a long answer so that there is time to stop it. ".repeat(40).trim(), "the whole answer is there");
+}

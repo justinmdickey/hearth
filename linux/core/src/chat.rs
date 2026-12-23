@@ -29,7 +29,7 @@ use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
 use crate::api::ModelRef;
 use crate::pictures::Picture;
-use crate::transcript::{Approval, Item, Status, Transcript};
+use crate::transcript::{Approval, ItemRef, Status, Transcript};
 use crate::wire::{Push, WireError};
 
 /// Where what is on screen came from.
@@ -41,6 +41,15 @@ pub enum Source {
     SavedCopy { saved_at: i64 },
     /// The server's state.
     Server,
+}
+
+/// Where a message stood when it first went out.
+#[derive(Clone, Debug)]
+struct Tried {
+    /// The last stored entry of the chat then.
+    after: Option<String>,
+    /// The same words already on their way from here then, not stored yet.
+    ahead: usize,
 }
 
 /// Where one of the person's own messages stands.
@@ -86,7 +95,7 @@ pub struct Returned {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatView {
     /// The conversation, oldest first.
-    pub items: Vec<Item>,
+    pub items: Vec<ItemRef>,
     /// What the chat is doing.
     pub status: Status,
     /// True while a run is going (Stop makes sense).
@@ -232,6 +241,7 @@ impl Chat {
             outbox: Vec::new(),
             unanswered: HashMap::new(),
             notice: None,
+            saved_mark: None,
             answers_failed: 0,
             returned: Vec::new(),
             retracted: None,
@@ -366,6 +376,8 @@ struct Task {
     /// Messages handed back to the box, by their words, with the id a resend must reuse.
     unanswered: HashMap<String, String>,
     notice: Option<String>,
+    /// How many entries and which last one the copy on disk has.
+    saved_mark: Option<(usize, Option<String>)>,
     answers_failed: u64,
     returned: Vec<Returned>,
     retracted: Option<(u64, String)>,
@@ -374,7 +386,7 @@ struct Task {
     effort: String,
     /// Ids that went out at least once (the server may have taken them even with no answer),
     /// each with the last stored entry at that moment.
-    tried: HashMap<String, Option<String>>,
+    tried: HashMap<String, Tried>,
     /// Ids the server said it took.
     accepted: HashSet<String>,
     /// How often a message got no answer while nobody was looking.
@@ -401,7 +413,7 @@ impl Task {
             self.kept = cache.load_queue(&self.server, &self.chat);
             for k in &self.kept {
                 if k.tried {
-                    self.tried.insert(k.id.clone(), k.after.clone());
+                    self.tried.insert(k.id.clone(), Tried { after: k.after.clone(), ahead: k.ahead });
                 }
                 let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
                 self.outbox.push(Outgoing { id: k.id.clone(), text: k.text.clone(), images: k.images.clone(), state });
@@ -484,7 +496,8 @@ impl Task {
                 text: o.text.clone(),
                 images: o.images.clone(),
                 tried: self.tried.contains_key(&o.id),
-                after: self.tried.get(&o.id).cloned().flatten(),
+                after: self.tried.get(&o.id).and_then(|t| t.after.clone()),
+                ahead: self.tried.get(&o.id).map_or(0, |t| t.ahead),
                 unsent: o.state == OutState::NotSent,
             })
             .collect();
@@ -505,7 +518,7 @@ impl Task {
             }
         }
         let view = ChatView {
-            items: self.transcript.items(),
+            items: self.transcript.shared_items(),
             status: self.transcript.status(),
             running: self.transcript.running(),
             approvals: self.transcript.approvals().to_vec(),
@@ -535,10 +548,16 @@ impl Task {
         self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending))
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
         if self.source != Source::Server {
             return;
         }
+        // Nothing new is stored since the last save: the copy on disk is the same.
+        let mark = (self.transcript.entries().len(), self.transcript.last_entry_id().map(str::to_owned));
+        if self.saved_mark.as_ref() == Some(&mark) {
+            return;
+        }
+        self.saved_mark = Some(mark);
         if let Some(cache) = &self.cache {
             let saved = SavedChat {
                 entries: self.transcript.entries().to_vec(),
@@ -620,31 +639,33 @@ impl Task {
     /// its id. When the place it was sent from is no longer in the conversation nothing can be
     /// said, and it waits as not sent for the person to decide; it is never sent twice by guess.
     fn check_tried(&mut self) {
-        let mut queue: Vec<String> = self.transcript.queue().to_vec();
+        let queue: Vec<String> = self.transcript.queue().to_vec();
         let mut used: HashMap<Option<String>, Vec<String>> = HashMap::new();
         for i in (0..self.outbox.len()).rev() {
             let o = &self.outbox[i];
-            let Some(after) = self.tried.get(&o.id).cloned() else { continue };
+            let Some(Tried { after, ahead }) = self.tried.get(&o.id).cloned() else { continue };
             if o.state != OutState::Offline {
                 continue;
             }
-            if let Some(q) = queue.iter().position(|q| *q == o.text) {
-                queue.remove(q);
+            let stored = self.transcript.user_texts_after(after.as_deref()).map(|s| s.iter().filter(|t| **t == o.text).count());
+            let waiting = queue.iter().filter(|q| **q == o.text).count();
+            let seen = waiting + stored.unwrap_or(0);
+            // Each one seen answers for one of ours at most, and the first `ahead` of them
+            // belong to the same words sent before this message.
+            let taken = used.entry(after).or_default();
+            let spoken_for = ahead + taken.iter().filter(|t| **t == o.text).count();
+            if waiting > 0 && seen > spoken_for {
+                taken.push(o.text.clone());
                 self.outbox[i].state = OutState::Waiting;
-                continue;
-            }
-            match self.transcript.user_texts_after(after.as_deref()) {
-                None => self.outbox[i].state = OutState::NotSent,
-                Some(stored) => {
-                    // Each stored message answers for one of ours at most.
-                    let taken = used.entry(after).or_default();
-                    let stored_n = stored.iter().filter(|t| **t == o.text).count();
-                    let taken_n = taken.iter().filter(|t| **t == o.text).count();
-                    if stored_n > taken_n {
-                        taken.push(o.text.clone());
-                        self.outbox.remove(i);
-                    }
-                }
+            } else if stored.is_none() {
+                self.outbox[i].state = OutState::NotSent;
+            } else if seen > spoken_for {
+                taken.push(o.text.clone());
+                self.outbox.remove(i);
+            } else if seen > spoken_for - ahead {
+                // Some are there, but not more than were on their way before it: it cannot be
+                // told whether this one is among them. A visible doubt, not a lost message.
+                self.outbox[i].state = OutState::NotSent;
             }
         }
     }
@@ -663,7 +684,14 @@ impl Task {
             Push::PendingUi { session, pending } if session == self.chat => self.transcript.set_pending(&pending),
             Push::Status { session, status } if session == self.chat => self.transcript.set_status(&status),
             Push::Answer { token, result } => self.on_answer(token, result),
-            Push::Lost => self.attach(),
+            // Frames were lost. An attach that is still out answers with a snapshot made after
+            // them, so it covers the loss; otherwise catch up now.
+            Push::Lost => {
+                let serial = self.attach_serial;
+                if !self.awaiting.values().any(|a| matches!(a, Await::Attached(s) if *s == serial)) {
+                    self.attach();
+                }
+            }
             _ => {}
         }
     }
@@ -772,7 +800,11 @@ impl Task {
     fn dispatch(&mut self, id: String, text: String) {
         let busy = self.transcript.running();
         if !self.tried.contains_key(&id) {
-            self.tried.insert(id.clone(), self.transcript.last_entry_id().map(str::to_owned));
+            // The same words already on their way from here will be stored after this point
+            // too: that many stored ones must not be taken for this message later.
+            let tried = &self.tried;
+            let ahead = self.outbox.iter().filter(|o| o.id != id && o.text == text && o.state != OutState::NotSent && (o.state != OutState::Offline || tried.contains_key(&o.id))).count();
+            self.tried.insert(id.clone(), Tried { after: self.transcript.last_entry_id().map(str::to_owned), ahead });
         }
         let mut command = json!({"id": id, "type": "prompt", "message": text});
         if let Some(o) = self.outbox.iter().find(|o| o.id == id).filter(|o| !o.images.is_empty()) {
@@ -806,6 +838,8 @@ impl Task {
                 if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
                     self.notice = None;
                 }
+                // Seen whole from the server just now: the copy on disk gets this time.
+                self.saved_mark = None;
                 self.save();
                 self.flush();
             }

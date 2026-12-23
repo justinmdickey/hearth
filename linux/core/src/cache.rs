@@ -35,6 +35,9 @@ pub struct Kept {
     /// The last stored entry of the chat when it first went out. If the server took it, it is
     /// stored somewhere after this one.
     pub after: Option<String>,
+    /// How many messages with the same words had gone out from here before it and were not
+    /// stored yet when it went out. That many stored ones after `after` say nothing about it.
+    pub ahead: usize,
     /// True when it will not go out by itself any more: the person has to send it again.
     pub unsent: bool,
 }
@@ -114,7 +117,7 @@ impl Cache {
         }
         let list: Vec<Value> = waiting
             .iter()
-            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "unsent": k.unsent}))
+            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "unsent": k.unsent}))
             .collect();
         let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "server": server, "session": session, "chat": chat, "waiting": list}).to_string().as_bytes());
     }
@@ -132,6 +135,7 @@ impl Cache {
                     images: m.arr_at("images").iter().filter_map(Picture::from_json).collect(),
                     tried: m.bool_at("tried").unwrap_or(false),
                     after: m.str_at("after").map(str::to_owned),
+                    ahead: m.i64_at("ahead").unwrap_or(0).max(0) as usize,
                     unsent: m.bool_at("unsent").unwrap_or(false),
                 })
             })
@@ -174,7 +178,7 @@ impl Cache {
         if from == to {
             return;
         }
-        let moving: Vec<Kept> = self.load_queue(server, from).into_iter().map(|k| Kept { unsent: k.unsent || k.tried, after: None, tried: false, ..k }).collect();
+        let moving: Vec<Kept> = self.load_queue(server, from).into_iter().map(|k| Kept { unsent: k.unsent || k.tried, after: None, ahead: 0, tried: false, ..k }).collect();
         if moving.is_empty() {
             return;
         }
@@ -231,7 +235,7 @@ mod tests {
         assert!(cache.load_queue(server, session).is_empty());
         let waiting = vec![
             Kept { id: "m-1".into(), text: "First".into(), ..Kept::default() },
-            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), unsent: false },
+            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), ahead: 2, unsent: false },
         ];
         cache.save_queue(server, session, "chat-1", &waiting);
         cache.save(server, session, &sample());

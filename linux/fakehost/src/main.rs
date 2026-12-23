@@ -14,6 +14,10 @@ async fn main() {
     host.drop_on_prompts_containing("drop the line", 4000);
     // The first answer to a question fails, to see its buttons come back.
     host.fail_next_answers(1);
+    // `HEARTH_FAKE_LONG=2000` adds a chat with that many stored messages, for measuring.
+    if let Some(n) = std::env::var("HEARTH_FAKE_LONG").ok().and_then(|n| n.parse().ok()) {
+        host.add_long_chat(n);
+    }
     println!("Pretend Hearth server on {} (token: {})", host.url(), hearth_fakehost::TOKEN);
     std::future::pending::<()>().await;
 }

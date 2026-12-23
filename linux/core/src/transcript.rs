@@ -11,6 +11,7 @@
 //! - anything unknown is skipped, never an error
 
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
@@ -107,6 +108,55 @@ pub struct Item {
     pub live: bool,
 }
 
+/// A block that views share instead of copying. Two of them are equal when they are the same
+/// block, which is checked first and is the usual case, or when their blocks are equal.
+#[derive(Clone, Debug)]
+pub struct ItemRef(Arc<Item>);
+
+impl std::ops::Deref for ItemRef {
+    type Target = Item;
+    fn deref(&self) -> &Item {
+        &self.0
+    }
+}
+
+impl PartialEq for ItemRef {
+    fn eq(&self, other: &ItemRef) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
+    }
+}
+
+impl From<Item> for ItemRef {
+    fn from(item: Item) -> ItemRef {
+        ItemRef(Arc::new(item))
+    }
+}
+
+/// What was made from the stored entries, kept until the transcript changes under it.
+#[derive(Debug)]
+struct Stored {
+    rev: u64,
+    items: Vec<ItemRef>,
+    /// The tool calls these blocks show.
+    shown: HashSet<String>,
+    results: HashMap<String, (StepState, String)>,
+    named: HashSet<String>,
+}
+
+/// The kept blocks and the count that tells when they are out of date. Not part of what a
+/// transcript is: two transcripts are equal whatever they have kept.
+#[derive(Clone, Debug, Default)]
+struct Memo {
+    rev: u64,
+    cached: RefCell<Option<Arc<Stored>>>,
+}
+
+impl PartialEq for Memo {
+    fn eq(&self, _: &Memo) -> bool {
+        true
+    }
+}
+
 /// A question the server waits on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Approval {
@@ -188,6 +238,7 @@ pub struct Transcript {
     queue: Vec<String>,
     approvals: Vec<Approval>,
     waiting_subagents: i64,
+    memo: Memo,
 }
 
 fn message_text(message: &Value) -> String {
@@ -261,6 +312,7 @@ impl Transcript {
     }
 
     fn add_entry(&mut self, entry: Value) -> Option<String> {
+        self.memo.rev += 1;
         let id = entry.str_at("id").unwrap_or("").to_owned();
         if !id.is_empty() && !self.ids.insert(id) {
             return None;
@@ -293,6 +345,7 @@ impl Transcript {
 
     /// Takes the answer to `sessions.attach`.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> Effect {
+        self.memo.rev += 1;
         let mut effect = Effect::default();
         if snapshot.bool_at("replacedHistory") == Some(true) {
             self.pictures.borrow_mut().clear();
@@ -352,6 +405,7 @@ impl Transcript {
 
     /// The server took a message while nothing ran: a run starts now, before the server says so.
     pub fn begin_run(&mut self) {
+        self.memo.rev += 1;
         self.running = true;
         if self.status == Status::Idle {
             self.status = Status::Streaming;
@@ -359,6 +413,7 @@ impl Transcript {
     }
 
     pub fn set_status(&mut self, status: &str) {
+        self.memo.rev += 1;
         self.status = Status::from_wire(status);
         if self.status == Status::Idle || self.status == Status::Error {
             self.running = false;
@@ -368,6 +423,12 @@ impl Transcript {
     /// Takes one event of the run.
     pub fn apply_event(&mut self, event: &Value) -> Effect {
         let mut effect = Effect::default();
+        // Words (and thinking) arriving touch only the message being written.
+        let words_only = event.str_at("type") == Some("message_update")
+            && matches!(event.get("assistantMessageEvent").and_then(|a| a.str_at("type")), Some("text_start" | "text_delta" | "thinking_start" | "thinking_delta"));
+        if !words_only {
+            self.memo.rev += 1;
+        }
         match event.str_at("type").unwrap_or("") {
             "agent_start" => {
                 self.running = true;
@@ -484,6 +545,70 @@ impl Transcript {
 
     /// The conversation as blocks, oldest first.
     pub fn items(&self) -> Vec<Item> {
+        self.shared_items().iter().map(|i| (**i).clone()).collect()
+    }
+
+    /// The conversation as shared blocks, oldest first. The blocks of stored entries are made
+    /// once and handed out again until something other than streamed words changes, so a word
+    /// arriving in a long chat costs the same as in a short one.
+    pub fn shared_items(&self) -> Vec<ItemRef> {
+        let stored = self.stored();
+        let (results, named) = (&stored.results, &stored.named);
+        let running = self.running();
+        // Tool calls shown by this call, beyond the ones the stored part shows.
+        let mut late: HashSet<String> = HashSet::new();
+        let first_time = |late: &mut HashSet<String>, id: &str| !stored.shown.contains(id) && late.insert(id.to_owned());
+        let mut out: Vec<Item> = Vec::new();
+        for (n, m) in self.settled.iter().enumerate() {
+            let key = key_of(m, &format!("settled{n}"));
+            self.emit(&mut out, key.clone(), m, &mut late, results, running);
+            self.orphans_after(&mut out, &key, Some(&stored.shown), &mut late, named, results);
+        }
+        // The message being written, and tool runs no message has named yet.
+        let mut live_items = Vec::new();
+        if let Some(live) = &self.live {
+            let last = live.parts.iter().rev().find(|(_, p)| matches!(p, LivePart::Text(_))).map(|(i, _)| *i);
+            for (i, part) in &live.parts {
+                match part {
+                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item {
+                        key: format!("assistant:{}:{i}", live.timestamp),
+                        block: Block::Text { text: text.clone(), ending: Ending::Open },
+                        live: Some(*i) == last,
+                    }),
+                    LivePart::Tool(call) => {
+                        let id = call.str_at("id").unwrap_or("").to_owned();
+                        if first_time(&mut late, &id) {
+                            let (state, result) = results.get(&id).cloned().unwrap_or((StepState::Running, String::new()));
+                            live_items.push(Item {
+                                key: format!("step:{id}"),
+                                block: Block::Step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                live: false,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (id, name, args, _) in &self.tool_events {
+            if !named.contains(id) && first_time(&mut late, id) {
+                let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
+                out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
+            }
+        }
+        let mut all = stored.items.clone();
+        all.extend(out.into_iter().chain(live_items).map(ItemRef::from));
+        all
+    }
+
+    /// The part of the conversation that comes from stored entries, with what the rest needs
+    /// to know about it. Made again only when the transcript changed in a way that can touch it.
+    fn stored(&self) -> Arc<Stored> {
+        if let Some(s) = self.memo.cached.borrow().as_ref() {
+            if s.rev == self.memo.rev {
+                return s.clone();
+            }
+        }
         // What is known about each tool call: stored results first, then the stream.
         let mut results: HashMap<String, (StepState, String)> = HashMap::new();
         let stored_messages = self.entries.iter().filter_map(|e| e.get("message").map(|m| (e, m)));
@@ -498,73 +623,6 @@ impl Transcript {
         for (id, s) in &self.tool_state {
             results.entry(id.clone()).or_insert_with(|| s.clone());
         }
-
-        let mut out = Vec::new();
-        let mut shown_calls: HashSet<String> = HashSet::new();
-        let running = self.running();
-        let emit = |out: &mut Vec<Item>, key_base: String, message: &Value, shown: &mut HashSet<String>| {
-            let role = message.str_at("role").unwrap_or("");
-            match role {
-                "user" => {
-                    // Read once per message: the data is large and this runs for every word that streams.
-                    let has_images = message.arr_at("content").iter().any(|p| p.str_at("type") == Some("image"));
-                    let images = if has_images {
-                        self.pictures.borrow_mut().entry(key_base.clone()).or_insert_with(|| message.arr_at("content").iter().filter_map(Picture::from_json).collect()).clone()
-                    } else {
-                        Vec::new()
-                    };
-                    out.push(Item { key: format!("{key_base}:0"), block: Block::User { text: message_text(message), images }, live: false });
-                }
-                "assistant" => {
-                    let ending = match message.str_at("stopReason") {
-                        Some("stop") => Ending::End,
-                        Some("aborted") => Ending::Stopped,
-                        Some("error") => Ending::Failed,
-                        _ => Ending::Open,
-                    };
-                    let parts: Vec<Value> = match message.get("content") {
-                        Some(Value::Array(a)) => a.clone(),
-                        Some(Value::String(s)) => vec![serde_json::json!({"type":"text","text":s})],
-                        _ => Vec::new(),
-                    };
-                    let last_text = parts.iter().rposition(|p| p.str_at("type") == Some("text") && !p.str_at("text").unwrap_or("").trim().is_empty());
-                    for (i, p) in parts.iter().enumerate() {
-                        match p.str_at("type") {
-                            Some("text") => {
-                                let text = p.str_at("text").unwrap_or("");
-                                if !text.trim().is_empty() {
-                                    let ending = if Some(i) == last_text { ending } else { Ending::Open };
-                                    out.push(Item { key: format!("{key_base}:{i}"), block: Block::Text { text: text.to_owned(), ending }, live: false });
-                                }
-                            }
-                            Some("toolCall") => {
-                                let id = p.str_at("id").unwrap_or("").to_owned();
-                                let (state, result) = results.get(&id).cloned().unwrap_or((if running { StepState::Running } else { StepState::Done }, String::new()));
-                                shown.insert(id.clone());
-                                out.push(Item {
-                                    key: format!("step:{id}"),
-                                    block: Block::Step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
-                                    live: false,
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                    if ending == Ending::Stopped && last_text.is_none() {
-                        out.push(Item { key: format!("{key_base}:stopped"), block: Block::Note("Stopped".to_owned()), live: false });
-                    }
-                    if ending == Ending::Failed {
-                        let why = message.str_at("errorMessage").unwrap_or("The run ended with an error");
-                        out.push(Item { key: format!("{key_base}:error"), block: Block::Note(why.to_owned()), live: false });
-                    }
-                }
-                _ => {}
-            }
-        };
-        let key_of = |message: &Value, fallback: &str| match identity(message) {
-            Some((role, ts)) => format!("{role}:{ts}"),
-            None => fallback.to_owned(),
-        };
         // Tool runs that no message names (stored, settled or being written) are drawn where they
         // happened: right after the message that was the newest when they began.
         let mut named: HashSet<String> = HashSet::new();
@@ -583,58 +641,95 @@ impl Transcript {
                 }
             }
         }
-        let orphans_after = |out: &mut Vec<Item>, key: &str, shown: &mut HashSet<String>| {
-            for (id, name, args, anchor) in &self.tool_events {
-                if anchor.as_deref() == Some(key) && !named.contains(id) && shown.insert(id.clone()) {
-                    let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
-                    out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
-                }
-            }
-        };
+        let running = self.running();
+        let mut out = Vec::new();
+        let mut shown: HashSet<String> = HashSet::new();
         for (e, m) in stored_messages {
             let key = key_of(m, e.str_at("id").unwrap_or("entry"));
-            emit(&mut out, key.clone(), m, &mut shown_calls);
-            orphans_after(&mut out, &key, &mut shown_calls);
+            self.emit(&mut out, key.clone(), m, &mut shown, &results, running);
+            self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
-        for (n, m) in self.settled.iter().enumerate() {
-            let key = key_of(m, &format!("settled{n}"));
-            emit(&mut out, key.clone(), m, &mut shown_calls);
-            orphans_after(&mut out, &key, &mut shown_calls);
-        }
-        // The message being written, and tool runs no message has named yet.
-        let mut live_items = Vec::new();
-        if let Some(live) = &self.live {
-            let last = live.parts.iter().rev().find(|(_, p)| matches!(p, LivePart::Text(_))).map(|(i, _)| *i);
-            for (i, part) in &live.parts {
-                match part {
-                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item {
-                        key: format!("assistant:{}:{i}", live.timestamp),
-                        block: Block::Text { text: text.clone(), ending: Ending::Open },
-                        live: Some(*i) == last,
-                    }),
-                    LivePart::Tool(call) => {
-                        let id = call.str_at("id").unwrap_or("").to_owned();
-                        if shown_calls.insert(id.clone()) {
-                            let (state, result) = results.get(&id).cloned().unwrap_or((StepState::Running, String::new()));
-                            live_items.push(Item {
-                                key: format!("step:{id}"),
-                                block: Block::Step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
-                                live: false,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for (id, name, args, _) in &self.tool_events {
-            if !named.contains(id) && shown_calls.insert(id.clone()) {
+        let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named });
+        self.memo.cached.replace(Some(stored.clone()));
+        stored
+    }
+
+    /// The tool runs no message names that began right after the message `key`.
+    fn orphans_after(&self, out: &mut Vec<Item>, key: &str, before: Option<&HashSet<String>>, shown: &mut HashSet<String>, named: &HashSet<String>, results: &HashMap<String, (StepState, String)>) {
+        for (id, name, args, anchor) in &self.tool_events {
+            if anchor.as_deref() == Some(key) && !named.contains(id) && !before.is_some_and(|b| b.contains(id)) && shown.insert(id.clone()) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
                 out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
             }
         }
-        out.extend(live_items);
-        out
+    }
+
+    /// The blocks of one message.
+    fn emit(&self, out: &mut Vec<Item>, key_base: String, message: &Value, shown: &mut HashSet<String>, results: &HashMap<String, (StepState, String)>, running: bool) {
+        let role = message.str_at("role").unwrap_or("");
+        match role {
+            "user" => {
+                // Read once per message: the data is large and this runs for every word that streams.
+                let has_images = message.arr_at("content").iter().any(|p| p.str_at("type") == Some("image"));
+                let images = if has_images {
+                    self.pictures.borrow_mut().entry(key_base.clone()).or_insert_with(|| message.arr_at("content").iter().filter_map(Picture::from_json).collect()).clone()
+                } else {
+                    Vec::new()
+                };
+                out.push(Item { key: format!("{key_base}:0"), block: Block::User { text: message_text(message), images }, live: false });
+            }
+            "assistant" => {
+                let ending = match message.str_at("stopReason") {
+                    Some("stop") => Ending::End,
+                    Some("aborted") => Ending::Stopped,
+                    Some("error") => Ending::Failed,
+                    _ => Ending::Open,
+                };
+                let parts: Vec<Value> = match message.get("content") {
+                    Some(Value::Array(a)) => a.clone(),
+                    Some(Value::String(s)) => vec![serde_json::json!({"type":"text","text":s})],
+                    _ => Vec::new(),
+                };
+                let last_text = parts.iter().rposition(|p| p.str_at("type") == Some("text") && !p.str_at("text").unwrap_or("").trim().is_empty());
+                for (i, p) in parts.iter().enumerate() {
+                    match p.str_at("type") {
+                        Some("text") => {
+                            let text = p.str_at("text").unwrap_or("");
+                            if !text.trim().is_empty() {
+                                let ending = if Some(i) == last_text { ending } else { Ending::Open };
+                                out.push(Item { key: format!("{key_base}:{i}"), block: Block::Text { text: text.to_owned(), ending }, live: false });
+                            }
+                        }
+                        Some("toolCall") => {
+                            let id = p.str_at("id").unwrap_or("").to_owned();
+                            let (state, result) = results.get(&id).cloned().unwrap_or((if running { StepState::Running } else { StepState::Done }, String::new()));
+                            shown.insert(id.clone());
+                            out.push(Item {
+                                key: format!("step:{id}"),
+                                block: Block::Step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                live: false,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                if ending == Ending::Stopped && last_text.is_none() {
+                    out.push(Item { key: format!("{key_base}:stopped"), block: Block::Note("Stopped".to_owned()), live: false });
+                }
+                if ending == Ending::Failed {
+                    let why = message.str_at("errorMessage").unwrap_or("The run ended with an error");
+                    out.push(Item { key: format!("{key_base}:error"), block: Block::Note(why.to_owned()), live: false });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn key_of(message: &Value, fallback: &str) -> String {
+    match identity(message) {
+        Some((role, ts)) => format!("{role}:{ts}"),
+        None => fallback.to_owned(),
     }
 }
 
@@ -891,5 +986,51 @@ mod tests {
         let again = t.items();
         let Block::User { images: second, .. } = &again[0].block else { panic!("a user item") };
         assert!(std::sync::Arc::ptr_eq(&images[0].data, &second[0].data));
+    }
+    // Review finding 15: the blocks of stored entries are kept between streamed words, and
+    // what comes out is the same as when nothing is kept.
+    #[test]
+    fn kept_blocks_match_fresh_ones_and_are_shared_while_words_arrive() {
+        let events = vec![
+            json!({"type":"agent_start"}),
+            json!({"type":"message_start","message":{"role":"assistant","timestamp":30,"content":[]}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Looking "}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"now."}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"t1","name":"read","arguments":{"path":"a.txt"}}}}),
+            json!({"type":"tool_execution_start","toolCallId":"t1","toolName":"read","args":{"path":"a.txt"}}),
+            json!({"type":"tool_execution_start","toolCallId":"t2","toolName":"bash","args":{"command":"ls"}}),
+            json!({"type":"tool_execution_end","toolCallId":"t1","result":{"content":[{"type":"text","text":"ok"}]}}),
+            json!({"type":"message_end","message":{"role":"assistant","timestamp":30,"stopReason":"toolUse","content":[{"type":"text","text":"Looking now."},{"type":"toolCall","id":"t1","name":"read","arguments":{"path":"a.txt"}}]}}),
+            json!({"type":"message_start","message":{"role":"assistant","timestamp":40,"content":[]}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Done"}}),
+            json!({"type":"entry_appended","entry":{"type":"message","id":"e3","message":{"role":"assistant","timestamp":30,"stopReason":"toolUse","content":[{"type":"text","text":"Looking now."},{"type":"toolCall","id":"t1","name":"read","arguments":{"path":"a.txt"}}]}}}),
+            json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" and dusted."}}),
+            json!({"type":"message_end","message":{"role":"assistant","timestamp":40,"stopReason":"stop","content":[{"type":"text","text":"Done and dusted."}]}}),
+            json!({"type":"agent_settled"}),
+        ];
+        let start = || Transcript::from_entries(vec![entry("e1", "user", 10, "Hi"), entry("e2", "assistant", 20, "Hello")]);
+        let mut warm = start();
+        for (n, e) in events.iter().enumerate() {
+            warm.apply_event(e);
+            let seen = warm.items();
+            let mut cold = start();
+            for e in &events[..=n] {
+                cold.apply_event(e);
+            }
+            assert_eq!(seen, cold.items(), "after event {n}");
+        }
+
+        let mut t = start();
+        t.apply_event(&events[0]);
+        t.apply_event(&events[1]);
+        let a = t.shared_items();
+        t.apply_event(&events[3]);
+        let b = t.shared_items();
+        t.apply_event(&events[4]);
+        let c = t.shared_items();
+        assert!(Arc::ptr_eq(&a[0].0, &b[0].0) && Arc::ptr_eq(&b[1].0, &c[1].0), "stored blocks are the same ones while words arrive");
+        assert_eq!(c.len(), 3);
+        assert!(c[2].live);
     }
 }
