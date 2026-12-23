@@ -81,7 +81,8 @@ object ModelFormat {
      * a full id of a shape that could not be read is still shown. Other models: the full name when it differs from the short one.
      */
     fun caption(m: ModelInfo): String? = when {
-        m.provider == "claude-code" -> if (version(m) != null) null else m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id }
+        // Opus Plan and "best" stand for more than one model: one id underneath would be wrong; the description says both.
+        m.provider == "claude-code" -> if (version(m) != null || !oneModel(m.id)) null else m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id }
         else -> m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id } ?: m.name.takeIf { shortModelName(m.id, m.name) != it }
     }
     /**

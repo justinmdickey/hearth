@@ -308,7 +308,7 @@ class FakeProjects(private val token: String = "test-token") {
                 val engine = if (provider == "claude-code") "claude-code" else "durable"
                 val switched = engine != chat.str("engine")
                 val next = JsonObject(chat + mapOf("engine" to JsonPrimitive(engine), "model" to buildJsonObject { put("provider", provider); put("modelId", body?.str("modelId").orEmpty()) },
-                    "sessionId" to JsonPrimitive(if (switched) "$id-s${++n}" else chat.str("sessionId").orEmpty()), "engineSwitches" to JsonPrimitive(if (switched) 1 else 0)))
+                    "sessionId" to JsonPrimitive(if (switched) "$id-s${++n}" else chat.str("sessionId").orEmpty()), "engineSwitches" to JsonPrimitive((chat["engineSwitches"]?.toString()?.toIntOrNull() ?: 0) + if (switched) 1 else 0)))
                 chats.removeAll { it.str("id") == id }; chats.add(next)
                 ok(buildJsonObject { put("chat", next); put("switched", switched); put("handoff", if (switched) handoffs[id] ?: JsonNull else JsonNull) })
             }

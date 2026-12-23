@@ -90,6 +90,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
         // 1.29: the chat changed engine a moment ago; what was typed came along.
         if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
+        // What the box held when the app was last alive: the typed text and the messages still waiting to go.
+        container.composerDisk.load(id).let { kept -> _composer.update { ComposerKeep.restore(it, kept) } }
+        jobs += container.scope.launch { _composer.map { it.text to it.outbox }.distinctUntilChanged().collect { (t, o) -> container.composerDisk.save(id, t, o) } }
         // Again when the chat's profile (or its engine) changes or becomes known: a chat the list didn't know yet, a profile switch.
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
@@ -138,6 +141,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** A choices tap or a form submit: goes out as the next user message, as if typed. */
     fun sendBlock(text: String) {
         if (!container.client.isConnected) { _composer.update { it.copy(notice = "Not connected") }; return }
+        if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
         container.scope.launch { if (!controller.send(text)) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
     }
 
@@ -152,6 +156,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (inv != null && inv.command.run != "prompt") { _composer.update { it.copy(text = "", notice = null, quiet = null) }; dispatch(inv); return }
         // A Claude Code skill or command goes out as a prompt, under its own name (a typed prefix or alias becomes the full name).
         val text = if (inv != null) (inv.command.slash + if (inv.args.isNotEmpty()) " " + inv.args else "") else typed
+        // 1.29: the chat's own model was switched off: nothing goes out and nothing typed is lost; the line above the box says why.
+        if (blocked() != null) { _composer.update { it.copy(notice = ChatSeats.NOT_SENT, quiet = null) }; return }
         // Offline: the message waits and goes when the connection is back (photos can't wait: they stay in the field).
         if (draft && container.client.isConnected) { startChat(text, s.attachments); return }
         if (!container.client.isConnected) {
@@ -192,6 +198,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     private suspend fun flushOutbox() {
         while (true) {
             val next = _composer.value.outbox.firstOrNull() ?: return
+            if (blocked() != null) return
             if (draft || !container.client.isConnected || !controller.send(next)) { if (draft && container.client.isConnected) { _composer.update { it.copy(outbox = it.outbox.drop(1)) }; startChat(next) }; return }
             _composer.update { it.copy(outbox = it.outbox.drop(1)) }
         }
@@ -235,10 +242,20 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     fun perChat(): Boolean = container.projects.state.value.features.perChatModel
     /** 1.29: every model with whether this profile may use it, or null (an older server, or not loaded yet: the old list shows). */
     fun allowedModels(): List<dev.dickey.hearth.model.ModelInfo>? = if (perChat()) container.profiles.allowedFor(container.profiles.state.value, profile()?.id ?: container.profiles.state.value.active, chatId)?.takeIf { it.isNotEmpty() } else null
+    /** 1.29: why this chat's own model cannot answer now (switched off for the profile, no key, not signed in), or null when it can or the server has not said. */
+    fun blocked(): String? {
+        if (draft) return null
+        val ref = controller.state.value.model ?: return null
+        val m = allowedModels()?.firstOrNull { it.ref == ref } ?: return null
+        val provider = container.profiles.state.value.providers.firstOrNull { it.id == ref.provider }?.name ?: (if (ref.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE) "Claude" else ref.provider)
+        return dev.dickey.hearth.feature.profiles.AccessLogic.chatBlocked(m, provider, profile()?.name ?: "this profile")
+    }
     /** Stop listening to this chat's session: the chat goes on in another one. */
-    private var retired = false
+    @Volatile var retired = false
+        private set
     fun retire() {
         if (retired) return; retired = true
+        container.chatTurns.merge(id, 1, Int::plus)
         _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty()) container.composerCarry[id] = c.text to c.attachments }
         controller.persist(); voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
     }
@@ -249,7 +266,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     private suspend fun modelByName(arg: String) {
         dev.dickey.hearth.data.ProfilesRepository.modelKey(profile()?.id, chatId)?.let { k -> if (container.profiles.state.value.profileModels[k] == null) loadPickerModels() }
         if (container.profiles.state.value.models.isEmpty()) container.profiles.loadServer()
-        val m = ModelLogic.resolve(arg, pickerModels(), engine()) ?: return notice("No model called ${arg.trim().take(32)}")
+        // 1.29: first among this engine's models, then among every model this profile may use (the chat then changes engine).
+        val m = ModelLogic.resolve(arg, pickerModels(), engine()) ?: allowedModels()?.filter { it.usable != false }?.let { ModelLogic.resolve(arg, it, null) } ?: return notice("No model called ${arg.trim().take(32)}")
         if (pickModel(m)) quiet("Model: " + (dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id))
         else { notice(container.profiles.state.value.error ?: "Couldn't switch the model"); container.profiles.clearError() }
     }
@@ -303,18 +321,20 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     fun stopRun() { container.scope.launch { controller.stopRun() } }
 
     /** A message that a Stop left unsent, and the person taps Retry on. */
-    fun resendUnsent(n: Int) { container.scope.launch { controller.resendUnsent(n) } }
+    fun resendUnsent(n: Int) { if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }; container.scope.launch { controller.resendUnsent(n) } }
 
     /** An outbox message (typed offline) that the person taps Retry on. */
     fun resendOutbox(i: Int) {
         val t = _composer.value.outbox.getOrNull(i) ?: return
         if (!container.client.isConnected) { notice("Offline"); return }
+        if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
         _composer.update { it.copy(outbox = it.outbox.filterIndexed { n, _ -> n != i }) }
         if (draft) startChat(t) else container.scope.launch { controller.send(t) }
     }
 
     fun retry() {
         val last = controller.state.value.transcript.items.lastOrNull { it is UserItem } as? UserItem ?: return
+        if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
         container.scope.launch { controller.send(last.text, last.images) }
     }
 
@@ -390,11 +410,15 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // 1.29: a chat that changed engine runs in another session; the screen then listens to that one (a fresh view model per change).
     val listed0 by container.chatIndex.chats.collectAsState()
     val mine0 = listed0.firstOrNull { it.id == id }
-    val sid = mine0?.sessionId?.takeIf { it.isNotEmpty() } ?: id
+    // What the chat list knew about this chat when it was last open: the header says it before the server answers.
+    val known = remember(id) { if (id.isEmpty()) emptyMap<String, String>() else container.transcripts.loadMeta(id) }
+    val lastSeat = remember(id) { arrayOfNulls<ChatSeat>(1) }
+    val seat = ChatSeats.seat(id, mine0, lastSeat[0], known).also { lastSeat[0] = it }
+    val sid = seat.session
     // The switch may have been made on another device: what was typed here still comes along, and the old session is let go.
     val before = remember(id) { arrayOfNulls<ChatViewModel>(1) }
     before[0]?.takeIf { it.id == id && it.session != sid }?.retire()
-    val vm: ChatViewModel = viewModel(key = if (id.isEmpty()) "draft" else if (sid == id && (mine0?.engineSwitches ?: 0) == 0) id else "$id@$sid#${mine0?.engineSwitches}", factory = ChatViewModel.Factory(container, id, sid))
+    val vm: ChatViewModel = viewModel(key = ChatSeats.key(id, seat, if (id.isEmpty()) 0 else container.chatTurns[id] ?: 0), factory = ChatViewModel.Factory(container, id, sid))
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val chat by vm.controller.state.collectAsState()
@@ -448,8 +472,6 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
 
     val ps by container.profiles.state.collectAsState()
     val accents by container.profiles.accents.collectAsState()
-    // What the chat list knew about this chat when it was last open: the header says it before the server answers.
-    val known = remember(id) { if (id.isEmpty()) emptyMap<String, String>() else container.transcripts.loadMeta(id) }
     // The model picker: the short name sits in the composer row; a pick switches this conversation, then offers the profile default.
     val recentKeys by container.settings.recentModelsFor(ps.active).collectAsState(emptyList())
     val sheet by vm.sheet.collectAsState()
@@ -504,7 +526,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     LaunchedEffect(id, vm.session, me?.engineSwitches, link) { if (id.isNotEmpty() && link == LinkState.Connected && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) container.chatParts.load(id) }
     // 1.29: the chat's own model was switched off (or lost its key) for this profile: say so above the message box; nothing answers with another model.
     LaunchedEffect(id, link) { if (id.isNotEmpty() && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id) }
-    val blockedLine = if (id.isEmpty()) null else chat.model?.let { ref -> vm.allowedModels()?.firstOrNull { it.ref == ref }?.let { m -> dev.dickey.hearth.feature.profiles.AccessLogic.chatBlocked(m, ps.providers.firstOrNull { it.id == ref.provider }?.name ?: (if (ref.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE) "Claude" else ref.provider), vm.profile()?.name ?: "this profile") } }
+    val blockedLine = if (chat.model == null) null else vm.blocked()
     val projectsNow by container.projects.state.collectAsState()
     val draftProject by container.draftProject.collectAsState()
     val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
@@ -517,8 +539,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         }
     }
     val activeProfile = shell.profile?.active
-    LaunchedEffect(id, me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon) {
-        val meta = ChatMeta.of(me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon)
+    LaunchedEffect(id, me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon, me?.sessionId, me?.engineSwitches) {
+        val meta = ChatMeta.of(me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon, me?.sessionId?.takeIf { it != id }, me?.engineSwitches ?: 0)
         if (id.isNotEmpty() && me != null && meta != known) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.transcripts.saveMeta(id, meta) }
     }
     var titleSheet by remember { mutableStateOf(false) }
@@ -648,7 +670,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
 
 /** What a chat's header needs before the server answers (title, model, profile), as kept beside its saved copy. Pure. */
 object ChatMeta {
-    fun of(title: String?, model: String?, profileId: String?, profileName: String?, profileIcon: String?): Map<String, String> = buildMap {
+    fun of(title: String?, model: String?, profileId: String?, profileName: String?, profileIcon: String?, session: String? = null, switches: Int = 0): Map<String, String> = buildMap {
+        // 1.29: the session the chat runs in after an engine switch, so a cold start offline opens the right part.
+        if (!session.isNullOrBlank()) { put("session", session); put("switches", switches.coerceAtLeast(1).toString()) }
         if (!title.isNullOrBlank()) put("title", title)
         if (!model.isNullOrBlank()) put("model", model)
         if (!profileId.isNullOrBlank() && !profileName.isNullOrBlank()) { put("profileId", profileId); put("profileName", profileName); put("profileIcon", profileIcon.orEmpty()) }

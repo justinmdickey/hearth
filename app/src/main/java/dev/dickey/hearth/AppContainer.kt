@@ -46,7 +46,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Hand-built singletons. No DI framework. */
-class AppContainer(val app: Application) {
+class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox = KeystoreSecretBox()) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val visible = MutableStateFlow(false)
     /** The artifact or file open in the viewer. */
@@ -62,8 +62,14 @@ class AppContainer(val app: Application) {
 
     val settings = SettingsStore(
         PreferenceDataStoreFactory.create(scope = scope) { File(app.filesDir, "datastore/settings.preferences_pb") },
-        KeystoreSecretBox(),
+        box,
     )
+    /**
+     * For web requests. [http] never times out a read because the socket to the server stays open for hours; a web request on
+     * it would wait for ever on a server that took the request and went quiet. Here a silent half minute is a failure the
+     * screen can say.
+     */
+    val web: OkHttpClient = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
     val client = PiHostClient(http, scope)
     /** Debug builds have another application id, so a release APK could not update them: the updater is off there. */
     val updates = UpdateManager(
@@ -72,10 +78,10 @@ class AppContainer(val app: Application) {
     )
     /** The profile every list is asked for (1.14): the active one. Null until the server answered = the server's default (Personal). */
     private val activeProfile: () -> String? = { profiles.state.value.active }
-    val brainApi = BrainApi(http, activeProfile) { settings.serverNow() }
-    val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
-    val devices = dev.dickey.hearth.net.DevicesApi(http) { settings.serverNow() }
-    val libraryApi = dev.dickey.hearth.net.LibraryApi(http, activeProfile) { settings.serverNow() }
+    val brainApi = BrainApi(web, activeProfile) { settings.serverNow() }
+    val files = dev.dickey.hearth.net.FilesApi(web) { settings.serverNow() }
+    val devices = dev.dickey.hearth.net.DevicesApi(web) { settings.serverNow() }
+    val libraryApi = dev.dickey.hearth.net.LibraryApi(web, activeProfile) { settings.serverNow() }
     val library = dev.dickey.hearth.data.LibraryRepository(libraryApi, scope, File(app.filesDir, "library"), settings)
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
@@ -87,16 +93,16 @@ class AppContainer(val app: Application) {
         { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
     )
     val sessions = SessionsRepository(client, settings, scope)
-    val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
+    val profilesApi = dev.dickey.hearth.net.ProfilesApi(web) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
     /** 1.15: slash commands per profile and the usage/status panels. */
     val commands = dev.dickey.hearth.data.CommandsRepository(profilesApi)
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
-    val chatsApi = dev.dickey.hearth.net.ChatsApi(http, activeProfile) { settings.serverNow() }
+    val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
     /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
-    val projectsApi = dev.dickey.hearth.net.ProjectsApi(http) { settings.serverNow() }
+    val projectsApi = dev.dickey.hearth.net.ProjectsApi(web) { settings.serverNow() }
     val projects = dev.dickey.hearth.data.ProjectsRepository(
         projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
     )
@@ -212,11 +218,15 @@ class AppContainer(val app: Application) {
         sessions = { projectsApi.sessions(it) },
         read = { sid ->
             val data = client.request("sessions.attach", sid)
-            if (sessions.open.value != sid && !sessions.isRunning(sid)) runCatching { client.request("sessions.detach", sid) }
+            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.open.value == sid } }
             data["entries"].let { it as? kotlinx.serialization.json.JsonArray }?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
         },
         cache = transcripts,
     )
+    /** How many times each chat's screen let go of a session (an engine switch): a screen never gets a let-go view model back. */
+    val chatTurns = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** What each chat's message box held (typed text, messages waiting for a connection), on disk: it outlives the app being closed. */
+    val composerDisk = dev.dickey.hearth.feature.chat.ComposerDisk(drafts)
     /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
     val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
 

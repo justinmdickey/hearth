@@ -191,7 +191,7 @@ class ChatController(
         if (sessions.open.value == sessionId) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { if (sessions.open.value != sessionId) runCatching { client.request("sessions.detach", sessionId) } }
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
     }
 
     suspend fun attach() = attachLock.withLock {

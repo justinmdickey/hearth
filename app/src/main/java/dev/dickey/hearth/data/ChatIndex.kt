@@ -105,6 +105,22 @@ object ChatGroups {
     }
 }
 
+/**
+ * 1.29: a chat only moves forward through its sessions. News about it can arrive out of order (a push sent before an engine
+ * switch, a list read before it): the title and marks are taken, but an older answer never moves the chat back to the session
+ * it left. Pure.
+ */
+object ChatOrder {
+    fun settle(old: ChatSummary?, incoming: ChatSummary): ChatSummary =
+        if (old != null && incoming.engineSwitches < old.engineSwitches) incoming.copy(sessionId = old.sessionId, engine = old.engine, engineSwitches = old.engineSwitches, model = old.model) else incoming
+
+    fun settle(old: List<ChatSummary>, incoming: List<ChatSummary>): List<ChatSummary> {
+        if (old.none { it.engineSwitches > 0 }) return incoming
+        val by = old.associateBy { it.id }
+        return incoming.map { settle(by[it.id], it) }
+    }
+}
+
 /** [ChatIndex] on the 1.13 REST API. The list is kept fresh by the `chats.changed` push and a refresh on every (re)connection. */
 class ServerChatIndex(
     private val api: ChatsApi,
@@ -142,14 +158,14 @@ class ServerChatIndex(
         recount()
     }
 
-    private fun upsert(c: ChatSummary) = _chats.update { l -> (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    private fun upsert(c0: ChatSummary) = _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
 
     override suspend fun reload(): Boolean { _chats.value = emptyList(); _unread.value = 0; return refresh() }
 
     override suspend fun refresh(): Boolean = try {
         val p = api.list(limit = 200)
-        _chats.value = p.chats; _unread.value = p.unread; _problem.value = null; true
+        _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 
     override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?, thinking: String?): CreatedChat {
