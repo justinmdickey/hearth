@@ -129,9 +129,9 @@ fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.Bad, a
 /** A project's row in the side menu: folder mark, name, and one line of state. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ProjectRow(p: dev.dickey.hearth.model.Project, current: Boolean, now: Long, today: java.time.LocalDate, onClick: () -> Unit, onLongClick: () -> Unit) {
+fun ProjectRow(p: dev.dickey.hearth.model.Project, current: Boolean, now: Long, today: java.time.LocalDate, onClick: () -> Unit, onLongClick: () -> Unit, second: String? = null) {
     val c = Hearth.colors
-    val line = ProjectLogic.stateLine(p, now, today)
+    val line = second?.let { StateLine(it) } ?: ProjectLogic.stateLine(p, now, today)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(if (current) c.accentMuted else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Project options", role = Role.Button).semantics(mergeDescendants = true) { contentDescription = "Project ${p.name}, ${line.text}" }.padding(horizontal = 12.dp, vertical = 6.dp),

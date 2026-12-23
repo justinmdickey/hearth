@@ -118,7 +118,7 @@ fun AddRepoContent(ui: AddRepoUi, a: AddRepoActions) {
             Found("Downloads its own copy into " + ui.profileName + " / " + ProjectLogic.slug(ui.name.ifBlank { picked.name }).ifEmpty { picked.name })
             Found("If it has an AGENTS.md, Claude and the local models follow it")
             Found("The copy on ${ProjectLogic.sourceName(picked.source)} is not touched until you ship")
-            if (ui.addProblem != null) Notice(ui.addProblem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (ui.addProblem != null) Notice(ui.addProblem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), actions = if (ui.adding) emptyList() else listOf("Try again" to a.onAdd))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlainButton("Back", a.onUnpick, Modifier.weight(1f), enabled = !ui.adding)
                 PlainButton(if (ui.adding) "Adding" else "Add project", a.onAdd, Modifier.weight(1f), enabled = ProjectLogic.nameProblem(ui.name) == null, busy = ui.adding)

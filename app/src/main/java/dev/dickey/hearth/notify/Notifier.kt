@@ -74,6 +74,8 @@ interface Alerts {
     /** 1.29: the same, titled after the project the chat belongs to. */
     fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) = approval(sessionId, approvalId, summary)
     fun clearApproval(approvalId: String)
+    /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
+    fun project(key: String, chatId: String?, title: String, text: String) = done(chatId ?: key, title, text)
 }
 
 class Notifier(private val ctx: Context) : Alerts {
@@ -146,6 +148,13 @@ class Notifier(private val ctx: Context) : Alerts {
     }
 
     override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }
+
+    override fun project(key: String, chatId: String?, title: String, text: String) {
+        if (!canPost()) return
+        val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).build()
+        NotificationManagerCompat.from(ctx).notify(("project:$key").hashCode(), n)
+    }
 
     override fun done(sessionId: String, title: String, text: String) {
         if (!canPost()) return

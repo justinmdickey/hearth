@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -72,6 +73,7 @@ class ProjectScreensTest {
     private fun show(width: Int = 360, height: Int = 780, content: @Composable () -> Unit) {
         rule.setContent { HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(width.dp, height.dp).background(Hearth.colors.background)) { content() } } }
     }
+    private fun gone(text: String) = assertEquals("\"$text\" is not shown", 0, rule.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size)
     /** Both themes of what is on screen now. */
     private fun shoot(name: String) {
         theme = ThemeChoice.Dark; rule.waitForIdle()
@@ -113,6 +115,21 @@ class ProjectScreensTest {
         rule.onNodeWithText("All projects · 7").performClick(); assertEquals(true, all)
         rule.onNodeWithText("New project").performClick(); assertEquals(true, fresh)
         shoot("drawer")
+    }
+
+    @Test fun `side menu - search finds archived projects under their own heading`() {
+        var opened: String? = null; var asked = 0
+        val old = p(fake.project("p9", "Week planner (old)", archived = true))
+        show { DrawerPanel(chats, null, 0, true, DrawerActions(), today = today, initialQuery = "week",
+            projects = DrawerProjects(projects.take(5), now = at, onOpen = { opened = it.id }, all = projects, archived = listOf(old), onSearch = { asked++ })) }
+        rule.waitForIdle()
+        assertEquals("the archived projects are read when a search begins", 1, asked)
+        rule.onNodeWithText("PROJECTS").assertIsDisplayed()
+        rule.onNodeWithText("Week planner").assertIsDisplayed()   // sixth in the list: found though the menu shows five
+        rule.onNodeWithText("ARCHIVED").assertIsDisplayed()
+        rule.onNodeWithText("archived project").assertIsDisplayed()
+        rule.onNodeWithText("Week planner (old)").performClick(); assertEquals("p9", opened)
+        shoot("search-archived")
     }
 
     @Test fun `side menu - no projects yet says what a project is`() {
@@ -159,6 +176,10 @@ class ProjectScreensTest {
         rule.onNodeWithText("One-page layout").assertIsDisplayed()
         rule.onNodeWithText("Read and edit").performClick(); assertEquals("agents", went)
         rule.onNodeWithText("5 files changed").performClick(); assertEquals("changes", went)
+        // Like every settings row: values end at the right edge (16 inside the card), or just before the arrow.
+        fun right(text: String) = rule.onNodeWithText(text, substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().right.value
+        assertEquals(332f, right("Personal / soda-tracker"), 1f); assertEquals(332f, right("soda-tracker · private"), 1f); assertEquals(332f, right("1.3.2 ·"), 1f)
+        assertEquals(310f, right("+212"), 1f)
         shoot("project-page")
     }
 
@@ -172,6 +193,7 @@ class ProjectScreensTest {
         show { ProjectPage(ProjectPageUi(projects[3], now = at, today = today), ProjectPageActions()) }
         rule.onNodeWithText("Downloading weather-wall · 45%").assertIsDisplayed()
         assertEquals("no chat can start while it downloads", 0, rule.onAllNodes(androidx.compose.ui.test.hasText("New chat")).fetchSemanticsNodes().size)
+        gone("Checks"); gone("Changes not read yet"); gone("No changes")
         shoot("project-downloading")
     }
 
@@ -182,6 +204,9 @@ class ProjectScreensTest {
         rule.onNodeWithText("The connection dropped part way. Nothing was downloaded.", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Try again").performClick(); assertEquals("retry", did)
         rule.onNodeWithText("Remove").performClick(); assertEquals("remove", did)
+        // Nothing was downloaded: there is nothing to chat in, check or compare yet.
+        gone("New chat"); gone("Checks"); gone("CHANGES"); gone("No changes"); gone("Changes not read yet")
+        gone("Changes"); gone("Write one"); gone("No chats yet")
         shoot("project-download-failed")
     }
 
@@ -189,6 +214,8 @@ class ProjectScreensTest {
         var restored = false
         show { ProjectPage(ProjectPageUi(p(fake.project("p9", "Week planner (old)", archived = true)), now = at, today = today), ProjectPageActions(onRestore = { restored = true })) }
         rule.onNodeWithText("Restore").performClick(); assertEquals(true, restored)
+        // Nothing runs in an archived project: no checks row and no new chat. What changed can still be read.
+        gone("Checks"); gone("New chat"); rule.onNodeWithText("No changes").assertIsDisplayed()
         shoot("project-archived")
     }
 
@@ -305,8 +332,10 @@ class ProjectScreensTest {
     }
 
     @Test fun `add a repo - refused, the reason and the way on`() {
-        show(height = 620) { AddRepoContent(AddRepoUi(picked = repoList[0], name = "weather-wall", profileName = "Personal", today = today, addProblem = "GitHub won\u2019t open weather-wall for Personal\u2019s sign-in. Nothing was added. It may have been made private, or moved, since the list was loaded."), AddRepoActions()) }
+        var again = 0
+        show(height = 620) { AddRepoContent(AddRepoUi(picked = repoList[0], name = "weather-wall", profileName = "Personal", today = today, addProblem = "GitHub won\u2019t open weather-wall for Personal\u2019s sign-in. Nothing was added. It may have been made private, or moved, since the list was loaded."), AddRepoActions(onAdd = { again++ })) }
         rule.onNodeWithText("Nothing was added", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Try again").performClick(); assertEquals(1, again)
         shoot("add-repo-refused")
     }
 

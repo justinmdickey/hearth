@@ -103,6 +103,22 @@ object ProjectLogic {
     /** Archive is off while something runs in the project. */
     fun canArchive(p: Project) = !p.archived && p.state != ProjectState.Working && !(p.state == ProjectState.Cloning && p.clone?.failed != true) && p.ship?.running != true
 
+    /** A search of the side menu: projects whose name matches, then archived ones that do. A project is never in both. */
+    fun search(query: String, all: List<Project>, archived: List<Project>): Pair<List<Project>, List<Project>> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList<Project>() to emptyList()
+        val live = all.filter { !it.archived && it.name.contains(q, ignoreCase = true) }
+        val ids = live.map { it.id }.toSet()
+        return live to (archived + all.filter { it.archived }).filter { it.id !in ids && it.name.contains(q, ignoreCase = true) }.distinctBy { it.id }
+    }
+
+    /** The project's files are on the server: not still downloading, and not a download that failed. */
+    fun hasFiles(p: Project) = p.state != ProjectState.Cloning && p.clone == null
+    /** A chat needs files to work in, and an archived project runs nothing. */
+    fun canNewChat(p: Project) = !p.archived && hasFiles(p)
+    /** Checks are shown where they can run. */
+    fun showsChecks(p: Project) = !p.archived && hasFiles(p)
+
     /** The starter AGENTS.md. The server reads commands from the fenced blocks under the last two headings. */
     fun starterAgents(name: String) = "# $name\n\n## How to work here\n\n\n## Checks\n\n```sh\n```\n\n## How to ship\n\n```sh\n```\n"
 

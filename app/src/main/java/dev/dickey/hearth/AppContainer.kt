@@ -201,6 +201,11 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     }) }
+    /** 1.29: Ship, checks and downloads that end while the person is elsewhere. */
+    val projectWatcher by lazy { dev.dickey.hearth.notify.ProjectWatcher(projects.state, notifier,
+        watching = { if (!visible.value) null else sessions.current.value?.let { cur -> chatIndex.chats.value.firstOrNull { it.id == cur }?.projectId } },
+        allowed = { chat -> settings.notifyDone.first() && profiles.state.value.let { st -> (st.profiles.firstOrNull { p -> chat != null && chatIndex.chats.value.firstOrNull { it.id == chat }?.profileId == p.id } ?: st.current)?.notifications?.silentAt(java.time.LocalTime.now()) != true } },
+        scope = scope) }
     /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
     val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
         .stateIn(scope, SharingStarted.Eagerly, false)
@@ -257,6 +262,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        projectWatcher.start()
         scope.launch { projects.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.

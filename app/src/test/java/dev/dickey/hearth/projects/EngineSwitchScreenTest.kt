@@ -78,6 +78,7 @@ class EngineSwitchScreenTest {
         host.projects.enabled = true
         host.start()
         // The fake answers the socket and its own routes; here it also lists the chats and the models, and says 404 to the rest like an older server would.
+        host.acceptNext(6)   // queued on the fake's own dispatcher, before it is wrapped
         val base = host.server.dispatcher
         host.server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -91,7 +92,6 @@ class EngineSwitchScreenTest {
                 }
             }
         }
-        host.acceptNext(6)
         host.session("c1", "Trip notes")
         host.entries["c1"] = mutableListOf(entry("e1", "user", "Plan the trip"), entry("e2", "assistant", "Here is the plan from Claude."))
         host.projects.chat("c1", "Trip notes", engine = "claude-code")

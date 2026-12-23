@@ -159,6 +159,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             ordered.take(dev.dickey.hearth.feature.projects.ProjectLogic.MENU_PROJECTS), currentId = chats.firstOrNull { it.id == current }?.projectId ?: draftProject,
             note = projectsState.problem ?: if (!projectsState.features.projectsReady) projectsState.features.projectsReason else null,
             onOpen = { openProject(it) }, onLong = { longProject = it.id }, onNew = { newProject = "menu" }, allChats = chats, total = ordered.size, onAll = { page("projects") },
+            all = ordered, archived = projectsState.archived.orEmpty(), onSearch = { if (projectsState.archived == null) scope.launch { container.projects.loadArchived() } },
         )
     } else null
     // Show in chat: open the chat that made the item and land on its message.

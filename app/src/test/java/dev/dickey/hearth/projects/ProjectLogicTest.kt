@@ -115,4 +115,27 @@ class ProjectLogicTest {
         assertEquals("12:46 AM", ProjectLogic.clock(LocalDate.of(2026, 12, 23).atTime(0, 46).atZone(utc).toInstant().toEpochMilli(), utc))
         assertEquals("1:05 PM", ProjectLogic.clock(LocalDate.of(2026, 12, 23).atTime(13, 5).atZone(utc).toInstant().toEpochMilli(), utc))
     }
+
+    @Test fun `a project whose files are not on the server offers nothing that needs them`() {
+        val fake = FakeProjects()
+        fun p(o: JsonObject) = ProjectParse.project(o)!!
+        val downloading = p(fake.project("a", "weather-wall", state = "cloning", clonePercent = 10))
+        val failed = p(fake.project("b", "weather-wall", state = "needs_you", detail = "clone_failed", cloneFailed = "The connection dropped."))
+        val archived = p(fake.project("c", "Week planner (old)", archived = true))
+        val plain = p(fake.project("d", "Soda tracker"))
+        assertEquals(listOf(false, false, true, true), listOf(downloading, failed, archived, plain).map(ProjectLogic::hasFiles))
+        assertEquals(listOf(false, false, false, true), listOf(downloading, failed, archived, plain).map(ProjectLogic::canNewChat))
+        assertEquals("an archived project runs no checks", listOf(false, false, false, true), listOf(downloading, failed, archived, plain).map(ProjectLogic::showsChecks))
+    }
+
+    @Test fun `search finds projects by name, and archived ones in their own list`() {
+        val fake = FakeProjects()
+        fun p(o: JsonObject) = ProjectParse.project(o)!!
+        val live = listOf(p(fake.project("a", "Week planner")), p(fake.project("b", "Soda tracker")))
+        val old = listOf(p(fake.project("c", "Week planner (old)", archived = true)), p(fake.project("d", "Bird log", archived = true)))
+        val (found, archived) = ProjectLogic.search(" week ", live, old)
+        assertEquals(listOf("a"), found.map { it.id }); assertEquals(listOf("c"), archived.map { it.id })
+        assertEquals("nothing typed, nothing found", emptyList<Project>() to emptyList<Project>(), ProjectLogic.search("  ", live, old))
+        assertEquals("a restored project the archived list still holds is shown once", emptyList<String>(), ProjectLogic.search("soda", live, listOf(live[1])).second.map { it.id })
+    }
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -86,7 +88,8 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             if (p.archived) Notice("This project is archived. Its files are untouched, and nothing can run in it until it is restored.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Restore" to a.onRestore))
             ClonePart(p, a)
 
-            SettingsSection("AGENTS.md") {
+            // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
+            if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Read and edit AGENTS.md", onClick = a.onAgents).padding(horizontal = 16.dp, vertical = 10.dp)) {
                     if (!ui.agentsPreview.isNullOrBlank()) Text(ui.agentsPreview, style = HearthType.code, color = c.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.surface).padding(12.dp))
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -100,16 +103,17 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 }
             }
 
-            SettingsSection("Chats") {
+            if (ProjectLogic.hasFiles(p) || ui.chats.isNotEmpty()) SettingsSection("Chats") {
                 if (ui.chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 ui.chats.forEach { chat -> PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } }
-                if (!p.archived && p.state != ProjectState.Cloning) ActionRow("New chat", a.onNewChat)
+                if (ProjectLogic.canNewChat(p)) ActionRow("New chat", a.onNewChat)
             }
 
-            SettingsSection("Changes") {
-                PageRow(ProjectLogic.changesLine(p.changes), value = p.changes?.takeIf { it.files > 0 }?.let { "+${it.additions} −${it.deletions}" }, enabled = (p.changes?.files ?: 0) > 0, onClick = a.onChanges)
+            // Nothing to show until the files are on the server; an archived project runs no checks.
+            if (ProjectLogic.hasFiles(p) || p.lastShipped != null) SettingsSection("Changes") {
+                if (ProjectLogic.hasFiles(p)) PageRow(ProjectLogic.changesLine(p.changes), value = p.changes?.takeIf { it.files > 0 }?.let { "+${it.additions} −${it.deletions}" }, enabled = (p.changes?.files ?: 0) > 0, onClick = a.onChanges)
                 val word = ProjectLogic.checksWord(p.checks)
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Open checks", onClick = a.onChecks).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Checks, ${word.text}" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ProjectLogic.showsChecks(p)) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Open checks", onClick = a.onChecks).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Checks, ${word.text}" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text("Checks", style = HearthType.rowTitle, color = c.text)
                         p.checks.summary?.let { Text(it, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -124,7 +128,7 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             SettingsSection("Where it lives") {
                 val repo = p.repo
                 if (repo != null) PageRow(ProjectLogic.sourceName(repo.source), value = repo.fullName.substringAfterLast('/') + if (repo.private) " · private" else " · public")
-                else PageRow("Repo", value = "None. It stays on your server.")
+                else PageRow("Repo", value = "None", second = "It stays on your server")
                 PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
             }
         }
@@ -152,13 +156,20 @@ private fun ClonePart(p: Project, a: ProjectPageActions) {
     }
 }
 
+/** A row of the page, laid out like every settings row: the name on the left, the value and the arrow against the right edge. */
 @Composable
-private fun PageRow(title: String, value: String? = null, enabled: Boolean = true, onClick: (() -> Unit)? = null) {
+private fun PageRow(title: String, value: String? = null, enabled: Boolean = true, second: String? = null, onClick: (() -> Unit)? = null) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f, fill = value == null || onClick != null))
-        if (value != null) Text(value, style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f, fill = false), maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (onClick != null && enabled) HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null && enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (second != null) Text(second, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (value != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(value, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.widthIn(max = 200.dp))
+        }
+        if (onClick != null && enabled) { Spacer(Modifier.width(4.dp)); HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp) }
     }
 }
 
