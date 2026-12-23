@@ -99,7 +99,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
                 AccentRow(ui.appearance.accent, a.onAccent)
             }
             SettingsSection("About") {
-                OpenRow("Licences", onClick = a.onLicences)
+                OpenRow("Licenses", onClick = a.onLicences)
             }
             // Last on the page: the installed version and the whole update, in place.
             UpdateSection(ui.update, ui.version, a.onUpdateCheck, a.onUpdateInstall, a.onUpdateAllow, a.onUpdateConfirm)

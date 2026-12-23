@@ -13,7 +13,7 @@ import dev.dickey.hearth.ui.components.SettingsSection
 @Composable
 fun LicencesScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        AppHeader("Licences", onBack = onBack)
+        AppHeader("Licenses", onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SettingsSection(null) {
                 InfoRow("Hearth", "Own")

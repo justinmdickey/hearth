@@ -64,6 +64,12 @@ class PiHostClient(
     val hello: StateFlow<HelloInfo?> = _hello.asStateFlow()
 
     private val _frames = MutableSharedFlow<Frame>(extraBufferCapacity = 1024, onBufferOverflow = BufferOverflow.SUSPEND)
+    /**
+     * Everything the socket thread reads waits here, in order, until the readers have taken it. The socket thread cannot wait,
+     * and a frame dropped because a reader was busy is a hole in an answer: so nothing is dropped, however far behind a reader is.
+     */
+    private val inbox = kotlinx.coroutines.channels.Channel<Frame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     /** Pushes (pi.event, sessions.status, sessions.changed, …). Results are consumed by [request]. */
     val frames: SharedFlow<Frame> = _frames.asSharedFlow()
     /** Emits once per successful (re)connection, after hello. Session code re-attaches on it. */
@@ -78,7 +84,9 @@ class PiHostClient(
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Frame>>()
     private val ids = AtomicInteger()
     private val seq = AtomicInteger()
-    private var generation = 0
+    @Volatile private var generation = 0
+
+    init { scope.launch { for (f in inbox) _frames.emit(f) } }
 
     /** Start (or restart with new settings) and keep the link up until [disconnect]. */
     fun connect(config: ServerConfig) {
@@ -112,9 +120,30 @@ class PiHostClient(
             if (gen != generation) return
             when (end) {
                 is End.Fatal -> { _state.value = end.state; return }
-                is End.Retry -> { _state.value = LinkState.Reconnecting(backoff.attempts.coerceAtLeast(1)); sleep(backoff.next()) }
+                is End.Retry -> { _state.value = LinkState.Reconnecting(backoff.attempts.coerceAtLeast(1)); nap(backoff.next()) }
             }
         }
+    }
+
+    /** Wait before the next try, unless [networkBack] says there is no reason to. */
+    private suspend fun nap(ms: Long) {
+        while (wake.tryReceive().isSuccess) Unit
+        kotlinx.coroutines.coroutineScope {
+            val timer = launch { sleep(ms) }
+            val waker = launch { wake.receive() }
+            kotlinx.coroutines.selects.select<Unit> { timer.onJoin {}; waker.onJoin {} }
+            timer.cancel(); waker.cancel()
+        }
+    }
+
+    /**
+     * The phone has a network again. A link that is waiting out its backoff (up to 30 s) tries now instead:
+     * coming out of a tunnel should not leave the chat offline for half a minute.
+     */
+    fun networkBack() {
+        if (_state.value !is LinkState.Reconnecting) return
+        backoff.reset()
+        wake.trySend(Unit)
     }
 
     private sealed interface End {
@@ -144,7 +173,7 @@ class PiHostClient(
                 val type = o.str("type") ?: return
                 val frame = Frame(type, o.str("id"), o.str("sessionId"), o)
                 when (type) {
-                    "hello.ok" -> {
+                    "hello.ok" -> if (gen == generation) {
                         _hello.value = HelloInfo(
                             daemonVersion = o.str("daemonVersion").orEmpty(),
                             durableSessions = o.obj("features")?.bool("durableSessions") == true,
@@ -157,20 +186,20 @@ class PiHostClient(
                         onReady()
                     }
                     "result" -> frame.id?.let { pending.remove(it)?.complete(frame) }
-                    else -> if (gen == generation) _frames.tryEmit(frame)
+                    else -> if (gen == generation) inbox.trySend(frame)
                 }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                failPending(LinkClosedException())
+                // An old link that closes late must not fail what was asked on the new one.
+                if (gen == generation) failPending(LinkClosedException())
                 if (cont.isActive) cont.resume(endFor(code, reason))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                failPending(LinkClosedException())
-                lastError = t
+                if (gen == generation) { failPending(LinkClosedException()); lastError = t }
                 val http = response?.code
                 val end = when {
                     http == 401 || http == 403 -> End.Fatal(LinkState.Refused)
