@@ -129,6 +129,8 @@ class ChatActions(
     val tail: (@Composable () -> Unit)? = null, val aboveComposer: (@Composable () -> Unit)? = null,
     /** 1.29: a chat that changed engine shows its earlier parts folded above, then [head] (the handoff), then the part it runs in now. */
     val head: (@Composable () -> Unit)? = null,
+    /** Retry on a message that a Stop left unsent (its number in [Transcript.unsent]). */
+    val onResendUnsent: (Int) -> Unit = {},
     /** Drawn in place of the list while there is nothing yet (the new chat: profile chips and suggestions). */
     val empty: (@Composable () -> Unit)? = null,
     /** Read aloud: the message key that is being spoken (or null) and what a tap does. */
@@ -245,7 +247,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Note -> NoteLine(r.text)
                     is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
-                    is Row.Queued -> if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
+                    is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) UserBubble(UserItem("q", r.text, chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }) else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
                         is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
@@ -379,7 +381,7 @@ fun ModelChip(name: String, onClick: () -> Unit, family: dev.dickey.hearth.ui.co
     val c = Hearth.colors
     Box(Modifier.heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
         Row(Modifier.clip(RoundedCornerShape(14.dp)).background(c.track).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(family), null, c.textSecondary, size = 14.dp)
+            dev.dickey.hearth.ui.components.FamilyLogo(family, c.textSecondary, 14.dp)
             Text(name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
@@ -426,7 +428,7 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
-            if (model != null) HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(modelFamily), null, c.accentText, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+            if (model != null) dev.dickey.hearth.ui.components.FamilyLogo(modelFamily, c.accentText, 16.dp, Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
         }
         // How hard the model thinks, one tap away: the same sheet /effort opens.

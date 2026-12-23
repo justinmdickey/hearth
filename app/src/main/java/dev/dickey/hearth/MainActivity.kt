@@ -45,7 +45,6 @@ import dev.dickey.hearth.feature.chat.ChatScreen
 import dev.dickey.hearth.feature.server.ServerScreen
 import dev.dickey.hearth.feature.settings.LicencesScreen
 import dev.dickey.hearth.feature.settings.SettingsScreen
-import dev.dickey.hearth.feature.settings.UpdatesScreen
 import dev.dickey.hearth.feature.settings.SttScreen
 import dev.dickey.hearth.feature.settings.TtsScreen
 import dev.dickey.hearth.notify.Notifier
@@ -210,7 +209,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("changes/{id}/file?path={path}", arguments = listOf(androidx.navigation.navArgument("path") { defaultValue = "" })) { e -> Page { dev.dickey.hearth.feature.projects.ChangeFileRoute(container, e.arguments?.getString("id").orEmpty(), e.arguments?.getString("path").orEmpty()) { nav.popBackStack() } } }
             composable("checks/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ChecksRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("profile/{id}/instructions") { e -> Page { dev.dickey.hearth.feature.projects.InstructionsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
-            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("updates") }, { nav.navigate("providers") }, onProfiles = { nav.navigate("profiles") }) } }
+            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onProfiles = { nav.navigate("profiles") }) } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
             composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
@@ -218,7 +217,6 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("stt") { Page { SttScreen(container) { nav.popBackStack() } } }
             composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
             composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
-            composable("updates") { Page { UpdatesScreen(container) { nav.popBackStack() } } }
             composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }
         }
         dev.dickey.hearth.feature.shell.SnackLayer(container.snacks, Modifier.align(androidx.compose.ui.Alignment.BottomCenter))

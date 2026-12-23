@@ -302,6 +302,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun stopRun() { container.scope.launch { controller.stopRun() } }
 
+    /** A message that a Stop left unsent, and the person taps Retry on. */
+    fun resendUnsent(n: Int) { container.scope.launch { controller.resendUnsent(n) } }
+
     /** An outbox message (typed offline) that the person taps Retry on. */
     fun resendOutbox(i: Int) {
         val t = _composer.value.outbox.getOrNull(i) ?: return
@@ -457,9 +460,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val dm by vm.draftModel.collectAsState()
     // The listed name first (the server names Claude Code aliases such as opus[1m] or best), then the stats' name, then the id.
     val listed = vm.pickerModels()
-    fun listedName(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed)?.name ?: ps.models.firstOrNull { it.ref == m }?.name
-    val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(chat.model) ?: chat.modelName, chat.model?.modelId)
-        ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) }
+    fun listedRow(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed) ?: ps.models.firstOrNull { it.ref == m }
+    // A Claude Code model is named with its version ("Opus 5.6"): the one that answered in this chat when known, else the listed one.
+    val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(m, null, listedRow(m)) } else null)
+        ?: dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(chat.model, chat.modelRan, listedRow(chat.model), chat.modelName)
+        ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(m, null, listedRow(m)) }
         ?: known["model"]
     val modelFam = (if (vm.draft) dm else chat.model ?: ps.current?.model).let { m -> dev.dickey.hearth.ui.components.ModelFamilies.of(m?.modelId, m?.let { r -> ps.models.firstOrNull { it.ref == r }?.name } ?: chat.modelName, m?.provider) }
     if (modelSheet) {
@@ -558,7 +563,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             shipLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
         }),
-        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,
+        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
             if (speaking == key) { speakJob?.cancel(); speaking = null } else {

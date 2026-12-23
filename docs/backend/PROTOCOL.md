@@ -757,7 +757,8 @@ Without `profile` or `chat` the answer is unchanged. With it, only the models va
 | Field | Meaning |
 |---|---|
 | `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is "Not available on this plan"), `null` or missing (not tried yet / older server) |
-| `resolvedModel` | the full id the alias ran as, e.g. `claude-opus-5-5`; shown as the row's caption |
+| `resolvedModel` | the full id the alias stands for, e.g. `claude-opus-5-6`: what Claude Code itself lists, or what a run reported when that is newer. The app reads the version from it when `versionName` is absent (an older server) |
+| `versionName` | 1.28.1: the version the alias is right now, e.g. `Opus 5.6`, read by the server from Claude Code (never a table). Absent = not known: the app shows the plain name. Never on `opusplan`, whose `description` names both versions when known ("Opus 5.6 plans, Sonnet 5.6 does the work"). The alias stays the id that is sent |
 | `description` | a few words, e.g. `Most capable` |
 | `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
 | `contextWindow` | observed window when known, else the default (1000000 for opus, sonnet, fable, opusplan; 200000 for haiku) |
@@ -792,7 +793,7 @@ Older apps ignore unknown event types. The daemon keeps a per-profile cache of t
 
 Existing fields kept; filled or added:
 
-- `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`.
+- `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`. The app names a chat's model from `resolvedModel` when it has the shape of a Claude id ("Opus 5.5"): the version that answered in this chat, which can be older than the one the picker lists.
 - `contextUsage: {tokens, contextWindow, maxTokens, percent}` (`maxTokens` equals `contextWindow`; percent 0..100).
 - `cost`: the last result's `total_cost_usd` (already cumulative across resumes).
 - `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`, plus `at` (ms, when it was seen). `utilization` is 0..1, `resetsAt` epoch seconds.
@@ -824,6 +825,7 @@ What the app relies on, all of it optional (an older server leaves it out and th
 - **`message_start`** for an assistant message may already carry text (Hearth's own engine sends what it has, then only what is added as `text_delta`). The app starts the live text from it.
 - **Attach during a streaming answer**: the server does not replay the text sent so far, so the app shows "… " before what arrives until the finished message replaces it. Showing it from the beginning needs the server to send the partial with the attach answer.
 - **Messages sent during a run**: the app shows each once, in the queue row, matching its own send against `queue_update` by text, until the message's `entry_appended` arrives; it is then drawn where it arrived. `clear_queue` answers with the cleared texts as the command's `data` (`{steering, followUp}`); the app puts them back in the field (with an older server: the texts of its own queue row).
+- **Stop with messages waiting**: `abort` no longer drops the queue. The server stops the run, then sends the waiting messages on as the next turn, in order, each once, with its images, and answers `abort` with `data: {queueKept: n}` (how many it sends on). Claude Code keeps them listed in `queue_update` until the new run takes the first; the Hearth engine empties the queue first and the entries follow. `clear_queue` before or after Stop still removes them. The app keeps its own waiting messages in the queue row from Stop until the answer: with `queueKept` they stay there until their `entry_appended` arrives; with no `queueKept` (an older server, which dropped them) or a refused `abort` they show "Not sent" with Retry, never as sent. `abort` with `dropQueue: true` asks for the old drop (the server's agent-job API uses it; the app does not send it).
 - **A prompt that got no answer in 20 s** is not echoed and its text stays in the field. If its `entry_appended` arrives after all, the app clears the field so it is not sent twice.
 - **Saved copy**: until `sessions.attach` answers, the transcript on screen is the phone's copy and says so ("Saved copy from 1:51 PM · connecting…"). An attach error is shown there; `not_found` reads "This chat is no longer on the server". The copy is written on attach, when a run settles, when the chat closes, and during a run after 20 new entries or 30 s.
 

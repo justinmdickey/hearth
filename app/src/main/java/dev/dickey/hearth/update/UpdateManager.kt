@@ -147,6 +147,8 @@ class UpdateManager(
 
     fun onAppForeground() {
         foreground = true
+        // Back from Android's "install unknown apps" page with it allowed: the install goes on without another tap.
+        retryAfterPermission()
         if (launchOnReturn && _state.value is UpdateState.AwaitingConfirmation) launchConfirm()
     }
 

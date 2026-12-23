@@ -74,6 +74,8 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
     val resolvedModel: String? = null,
     /** A few words about the model ("Most capable"). */
     val description: String? = null,
+    /** 1.28.1, Claude Code: the version this alias is right now ("Opus 5.6"), as the server read it from Claude Code. Null = not known. */
+    val versionName: String? = null,
     /** 1.29 (`?allowed=1`): the engine that runs it, whether this profile may use it now, and why not ([reason] is the sentence). Null = the server did not say. */
     val engine: String? = null, val usable: Boolean? = null, val reasonCode: String? = null) {
     val ref get() = ModelRef(provider, id)

@@ -131,7 +131,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
                 if (claude != null && !claude.available && !onClaude) InfoRow("Claude Code", claude.reason?.takeIf { it.isNotBlank() } ?: "Not set up on the server")
                 // 1.15: the server's list for this profile's engine; the built-in Claude four only on an older server.
                 val models = container.profiles.modelsFor(st, p)
-                ChoiceRow("Model", p.model?.let { m -> ModelFormat.shortModelName(m.modelId, models.firstOrNull { it.id == m.modelId }?.name) } ?: "Server default") { dlg = "model" }
+                ChoiceRow("Model", p.model?.let { m -> models.firstOrNull { it.id == m.modelId }?.let(ModelFormat::title) ?: ModelFormat.shortModelName(m.modelId, null) } ?: "Server default") { dlg = "model" }
                 // Only the levels the chosen model supports. A model that does not think has no row.
                 val info = models.firstOrNull { it.id == p.model?.modelId }
                 val levels = if (onClaude) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(info) else ThinkingLevels.of(info)
