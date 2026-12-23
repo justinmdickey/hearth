@@ -125,7 +125,7 @@ class InboxScreenTest {
     private val drafts = "rm notes/draft-1.md notes/draft-2.md"
     private fun personal(): List<JsonObject> = listOf(
         approvalRow(shed, "a1", drafts, summary = "Delete 2 old drafts", created = ago(3)),
-        row(chat("c2", "Seed order", "personal", "needs_you", "failed", since = ago(41))),
+        row(chat("c2", "Seed order", "personal", "needs_you", "failed", since = ago(1))),
         row(chat("c3", "Bed layout", "personal", "working", since = ago(4)), project = "Garden"),
         row(chat("c4", "Fence quote", "personal", "unseen", since = ago(95), preview = "Two quotes are in. The cedar one is cheaper.")),
         row(chat("c5", "Morning weather", "personal", "unseen", since = ago(400), preview = "Dry until the evening.", kind = "auto")),

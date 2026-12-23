@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.InboxState
-import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.ui.components.ConnectionLine
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.HIcon
@@ -201,9 +200,10 @@ private fun Bar(text: String, action: String?, onAction: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SnoozeSheet(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit, onDismiss: () -> Unit) {
-    HSheet(onDismiss) { SnoozeChoices(choices, onPick) }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.raised) { SnoozeChoices(choices, onPick) }
 }
 
 /** What the snooze sheet holds: the title and one row per choice, the time at the right. */

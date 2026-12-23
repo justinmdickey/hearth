@@ -54,11 +54,13 @@ data class InboxState(
     val available: Boolean = false, val profile: String? = null, val list: InboxList? = null,
     val offline: Boolean = false, val asked: Boolean = false,
     val expired: Set<String> = emptySet(), val answering: Set<String> = emptySet(),
+    /** Approvals the server has just taken an answer for: their rows are gone at once, before the next list says so. */
+    val answered: Set<String> = emptySet(),
     val hidden: Set<String> = emptySet(), val held: InboxHeld? = null,
     val note: String? = null, val otherNeeds: Set<String> = emptySet(),
 ) {
     /** The rows to draw: the server's, without the ones the person just put away. */
-    val items: List<InboxItem> get() = list?.items.orEmpty().filter { it.chat.id !in hidden }
+    val items: List<InboxItem> get() = list?.items.orEmpty().filter { it.chat.id !in hidden && it.id !in answered }
     /** The drawer's number: rows that need the person, in this profile only (the server counts the same way: two approvals are two). */
     val needsYou: Int get() = if (!available) 0 else items.count { it.approval != null || it.chat.inbox?.state == InboxMark.NEEDS }
 }
@@ -192,7 +194,7 @@ class InboxRepository(
                 // A row that left the server's list needs no hiding any more; one whose call is still held stays hidden.
                 val still = if (same) old.hidden.filter { h -> h == old.held?.chatId || list.items.any { it.chat.id == h } }.toSet() else emptySet()
                 InboxState(available = true, profile = p, list = list, asked = true, hidden = still, held = if (same) old.held else null,
-                    answering = if (same) old.answering else emptySet(), note = if (same) old.note else null, otherNeeds = old.otherNeeds - p)
+                    answering = if (same) old.answering else emptySet(), answered = if (same) old.answered else emptySet(), note = if (same) old.note else null, otherNeeds = old.otherNeeds - p)
             }
             true
         } catch (e: ChatsException) {
@@ -227,11 +229,17 @@ class InboxRepository(
         val a = item.approval ?: return null
         val st = _state.value
         if (st.offline || item.id in st.expired || item.id in st.answering || item.chat.profileId != st.profile) return null
+        // Only a row that is in the list now can be answered: not one that has just been answered or has left.
+        if (st.items.none { it.id == item.id }) return null
         _state.update { it.copy(answering = it.answering + item.id) }
         return scope.launch {
             try {
                 answerApproval(a.id, allow)
-                wake.tryEmit(Unit)
+                // Answered: the row goes now, so a second tap has nothing to land on. The list read next is the truth again.
+                _state.update { it.copy(answered = it.answered + item.id) }
+                refresh()
+                _state.update { it.copy(answered = it.answered - item.id) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) {
                 if (isGone(e)) _state.update { it.copy(expired = it.expired + item.id) }
                 else _state.update { it.copy(note = OFFLINE) }

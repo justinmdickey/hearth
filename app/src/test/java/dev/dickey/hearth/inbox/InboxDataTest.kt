@@ -125,6 +125,8 @@ class InboxDataTest {
         // A second tap on the same row while or after: nothing more for it.
         until("the list after the answer") { r.state.value.items.none { it.id == "a1" } }
         assertNull("the row is gone: nothing to answer twice", r.state.value.items.firstOrNull { it.id == "a1" })
+        assertNull("a tap that was already on its way does nothing", r.answer(first, true))
+        Thread.sleep(200)
         assertEquals(listOf("POST /api/brain/approvals/a1?profile=personal {\"decision\":\"allow\"}"), answers())
         assertEquals(listOf("a2", "c2", "c3"), r.state.value.items.map { it.id })
     }
