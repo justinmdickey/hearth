@@ -265,6 +265,8 @@ class ChatTruthLogicTest {
         assertNull("a reply after the work", ChatLogic.tailNote(listOf(UserItem("u:1", "go"), step(1), text("a:1", 10))))
         assertNull("an error line is a reply of a kind", ChatLogic.tailNote(listOf(UserItem("u:1", "go"), step(1), AssistantItem("a:err", "", error = "The model didn't answer"))))
         assertNull("no work, nothing to say", ChatLogic.tailNote(listOf(UserItem("u:1", "go"))))
+        val asking = dev.dickey.hearth.model.ApprovalCard("c1", "run a command", "ls", after = "t:1")
+        assertTrue("a question waiting for Allow or Deny is not an ending", ChatLogic.rows(Transcript(items = listOf(UserItem("u:1", "go"), step(1))), null, approvals = listOf(asking)).none { it is Row.Note })
     }
 
     @Test fun `the timer starts from the person's last message when nobody said when the run began`() {

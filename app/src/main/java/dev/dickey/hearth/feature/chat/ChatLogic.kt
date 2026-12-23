@@ -134,7 +134,8 @@ object ChatLogic {
             val userAfter = lastWork >= 0 && out.drop(lastWork + 1).any { it is Row.Message && it.item is UserItem }
             // The run is live: its newest card says so.
             if (t.running && lastWork >= 0 && !userAfter) out[lastWork] = (out[lastWork] as Row.Working).copy(state = WorkState.Live)
-            if (!t.running && items.isNotEmpty()) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
+            // A question still waiting for Allow or Deny is not an ending.
+            if (!t.running && items.isNotEmpty() && approvals.none { it.status == dev.dickey.hearth.model.ApprovalStatus.Pending }) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
         }
         if (queue) t.queueTexts().forEachIndexed { n, q -> out += Row.Queued(n, q) }
         return out
