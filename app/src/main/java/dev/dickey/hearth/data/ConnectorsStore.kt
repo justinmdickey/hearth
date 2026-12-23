@@ -68,11 +68,124 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
     private fun of(profile: String) = _state.value[profile] ?: ConnectorsState()
     private fun edit(profile: String, f: (ConnectorsState) -> ConnectorsState) = _state.update { it + (profile to f(it[profile] ?: ConnectorsState())) }
 
-    suspend fun load(profile: String, refresh: Boolean = false) { val l = api.connectors(profile, refresh); edit(profile) { it.copy(list = l, live = true) } }
-    suspend fun open(profile: String, id: String) { val c = api.connector(profile, id); edit(profile) { it.copy(details = it.details + (id to c)) } }
-    suspend fun set(profile: String, id: String, on: Boolean): Boolean? = api.setConnector(profile, id, on).nextMessage
-    suspend fun signIn(profile: String, id: String): String? = api.connectorSignIn(profile, id)
-    suspend fun check(profile: String, id: String): String? = api.checkConnector(profile, id).second
-    suspend fun always(profile: String, id: String, tool: String, allow: Boolean): Boolean { api.setAlways(profile, id, tool, allow); return true }
-    suspend fun allow(profile: String) { api.allowConnectors(profile) }
+    /** Counts loads and changes, so an answer that was on its way before a change never puts the old state back. */
+    private val clock = AtomicLong()
+    private val changed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val shown = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun touch(profile: String, id: String) { changed["$profile\n$id"] = clock.incrementAndGet() }
+
+    suspend fun load(profile: String, refresh: Boolean = false) {
+        if (of(profile).list == null) saved(profile)
+        val began = clock.incrementAndGet()
+        edit(profile) { it.copy(loading = true) }
+        try {
+            val l = api.connectors(profile, refresh)
+            if (began < (shown[profile] ?: 0L)) return
+            shown[profile] = began
+            edit(profile) { st ->
+                fun late(id: String) = (changed["$profile\n$id"] ?: 0L) > began || id in st.moving
+                val held = st.list?.connectors.orEmpty().associateBy(ConnectorLogic::key)
+                val rows = l.connectors.map { c -> held[ConnectorLogic.key(c)]?.takeIf { late(c.id) } ?: c }
+                // The page of one connector follows the list; its tools are read when it is opened.
+                val details = st.details.mapNotNull { (id, d) -> rows.firstOrNull { it.id == id && it.name == d.name }?.let { id to it.copy(tools = d.tools) } }.toMap()
+                st.copy(list = l.copy(connectors = rows), live = true, offline = false, problem = null, details = details)
+            }
+            keep(profile)
+        } catch (e: Exception) { failed(profile, "Couldn\u2019t load the connectors", e) }
+        finally { edit(profile) { it.copy(loading = false) } }
+    }
+
+    /** One connector with its tools. */
+    suspend fun open(profile: String, id: String) {
+        if (of(profile).list == null) saved(profile)
+        val began = clock.incrementAndGet()
+        edit(profile) { it.copy(loading = true) }
+        try {
+            val c = api.connector(profile, id)
+            if ((changed["$profile\n$id"] ?: 0L) < began && id !in of(profile).moving) apply(profile, c)
+            edit(profile) { it.copy(live = true, offline = false, problem = null) }
+        } catch (e: Exception) { failed(profile, "Couldn\u2019t load this connector", e) }
+        finally { edit(profile) { it.copy(loading = false) } }
+    }
+
+    /** Move one switch. True = it counts from the next message, false = at once, null = nothing changed ([ConnectorsState.problem] says why). */
+    suspend fun set(profile: String, id: String, on: Boolean): Boolean? {
+        val st = of(profile)
+        if (!st.live || id in st.moving) return null
+        edit(profile) { it.copy(moving = it.moving + (id to on), problem = null) }
+        return try {
+            val r = api.setConnector(profile, id, on)
+            touch(profile, id)
+            apply(profile, r.connector)
+            on && r.nextMessage
+        } catch (e: Exception) { failed(profile, "Couldn\u2019t change the switch", e); null }
+        finally { edit(profile) { it.copy(moving = it.moving - id) } }
+    }
+
+    /** The address to sign in at, already checked, or null: then [ConnectorsState.problem] says why nothing opens. */
+    suspend fun signIn(profile: String, id: String): String? = step(profile, id, "Couldn\u2019t start the sign-in") {
+        ConnectorLogic.signInUrl(api.connectorSignIn(profile, id)) ?: run { edit(profile) { it.copy(problem = ConnectorLogic.NOT_OPENED) }; null }
+    }
+
+    /** Ask the connector again. Returns what came of it, in the server's sentence. */
+    suspend fun check(profile: String, id: String): String? = step(profile, id, "Couldn\u2019t check it") {
+        val (c, said) = api.checkConnector(profile, id)
+        touch(profile, id); apply(profile, c)
+        said?.takeIf { it.isNotBlank() } ?: (ConnectorLogic.name(c.name) + ": " + ConnectorLogic.state(c, c.on).first)
+    }
+
+    /** Let one tool run without a question, or ask again. True when the server took it. */
+    suspend fun always(profile: String, id: String, tool: String, allow: Boolean): Boolean = step(profile, id, "Couldn\u2019t change that") {
+        val c = api.setAlways(profile, id, tool, allow)
+        touch(profile, id); apply(profile, c); true
+    } == true
+
+    /** Turn the account's connectors on for this profile, then read them. */
+    suspend fun allow(profile: String) {
+        if (!of(profile).live) return
+        edit(profile) { it.copy(loading = true, problem = null) }
+        try { api.allowConnectors(profile) } catch (e: Exception) { edit(profile) { it.copy(loading = false) }; failed(profile, "Couldn\u2019t turn them on", e); return }
+        load(profile)
+    }
+
+    private suspend fun <T> step(profile: String, id: String, what: String, f: suspend () -> T?): T? {
+        val st = of(profile)
+        if (!st.live || id in st.busy) return null
+        edit(profile) { it.copy(busy = it.busy + id, problem = null) }
+        return try { f() } catch (e: Exception) { failed(profile, what, e); null } finally { edit(profile) { it.copy(busy = it.busy - id) } }
+    }
+
+    private suspend fun apply(profile: String, c: AccountConnector) {
+        edit(profile) { st ->
+            val rows = st.list?.connectors.orEmpty().map { r ->
+                when {
+                    r.id != c.id -> r
+                    r.name == c.name -> c.copy(tools = null)
+                    // Two that share an id share the switch.
+                    else -> r.copy(on = c.on, state = if (!c.on) ConnectorState.Off else if (r.state == ConnectorState.Off) c.state else r.state)
+                }
+            }
+            st.copy(list = st.list?.copy(connectors = rows), details = st.details + (c.id to c.copy(tools = c.tools ?: st.details[c.id]?.tools)))
+        }
+        keep(profile)
+    }
+
+    private fun failed(profile: String, what: String, e: Exception) {
+        if (e is CancellationException) throw e
+        val ex = e as? ProjectsException
+        val off = ex == null || ex.offline
+        edit(profile) { it.copy(problem = ConnectorLogic.failed(what, off, ex?.message), offline = off, live = it.live && !off) }
+    }
+
+    private suspend fun saved(profile: String) {
+        val at = server() ?: return
+        val (l, d) = withContext(Dispatchers.IO) { cache?.load(at, profile) } ?: return
+        edit(profile) { if (it.list == null) it.copy(list = l, details = d) else it }
+    }
+
+    private suspend fun keep(profile: String) {
+        val at = server() ?: return
+        val st = of(profile); val l = st.list ?: return
+        withContext(Dispatchers.IO) { cache?.save(at, profile, l, st.details.values) }
+    }
 }

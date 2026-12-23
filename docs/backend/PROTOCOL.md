@@ -264,6 +264,7 @@ Rules:
    - Additive fields on the request, also on `GET /api/brain/approvals`: `truncated` (boolean; true = `message`/`detail` is NOT the whole thing) and `detailLength` (characters of the whole thing), plus `tool` and `risk` on the `confirm`. Older clients ignore them. A server that sends neither is an older one.
    - **Client rule: no Allow when `truncated` is true**, and no Allow until the whole `message` has been reachable on screen. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
    - `title` is a headline only ("Hearth wants to: …", cut at 300 characters with a visible "…"). Never show it as if it were the command.
+   - Additive: `connector` when a connector of the Claude account asks (see "Connectors"). Its tool can have any name, `bash` too: never draw it as the shell.
    - The ntfy push for an approval says only that one is waiting. It never carries the title or the message.
 
 ---
@@ -1016,3 +1017,57 @@ Fake: `FakeInbox` (JVM tests); tests under `app/src/test/.../inbox/`.
   A 404 on the answer shows "Expired" until the next list; it is not sent again.
 - Settle and snooze are sent when the Undo bar has gone (4 s) or the screen is left; Undo sends nothing. Nothing is queued while offline.
 - A run that ends in `error` notifies as "Failed" when the chat turns `needs_you`/`failed`; a chat that is `snoozed` does not notify for a finished run.
+
+## Connectors
+
+The connectors of the server's claude.ai account (mail, a calendar, ...) in Claude Code chats. There is one Claude account
+per server, so every profile sees the same ones; each profile has its own switches and its own "always allow".
+`GET /api/server-info` has `features.connectors: 1`. Absent: nothing of this shows anywhere in the app.
+
+### Calls
+
+| Call | Meaning |
+|---|---|
+| `GET /api/profiles/:id/connectors` | The list, from what the server knows. The very first call and `?refresh=1` ask Claude and take 1 to 25 s. |
+| `GET /api/profiles/:id/connectors/:connector` | `{"connector": Connector}` with `tools`. |
+| `PATCH /api/profiles/:id/connectors/:connector` | `{"on": bool}` answers `{"connector", "applies"}`. Off counts at once (`now`), on from the next message (`next_message`). |
+| `POST .../:connector/sign-in` | `{}` answers `{"url", "message"}`. No link: 502 `no_link`. |
+| `POST .../:connector/check` | `{}` tries it again and answers `{"connector", "message"}`; the message is shown. |
+| `PUT .../:connector/always` | `{"tool", "allow"}` answers `{"connector"}`. 409 for a tool that only reads or that deletes. |
+| `PATCH /api/profiles/:id/access` | `{"accountConnectors": true}` lets the profile's Claude chats use connectors at all. |
+
+```json
+{ "profile": "work", "available": true, "reason": null, "message": null, "checkedAt": 1790000000000, "checking": false,
+  "connectors": [
+    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "toolCount": 12, "canSignIn": false,
+      "tools": [ { "name": "send", "readOnly": false, "destructive": false, "asks": true, "alwaysAllowed": false, "canAlwaysAllow": true } ] } ] }
+```
+
+- `state`: `ready`, `needs_sign_in`, `connecting`, `not_answering`, `blocked` (by the organization), `off` (in this profile).
+  An unknown one is never drawn as ready. `message` is a sentence to show as it is, or null.
+- `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; it acts only on
+  `account_connectors_off`, where it offers to turn them on. An unknown `reason` is like the others.
+- With `available: true` a top-level `message` says that the list is from before.
+- Names that differ only in signs can share an `id`; they then share the switch.
+- Changes, sign-in and "always allow" need a person: from inside a run they answer 403 `forbidden`.
+
+### The question
+
+A tool marked as read-only runs. Every other one asks with the approvals of section 6, with an extra field on the
+`confirm` request, on `GET /api/brain/approvals` and in the Inbox:
+
+```json
+{ "tool": "send", "risk": "connector", "connector": { "id": "Example_Mail", "name": "Example Mail", "tool": "send", "canAlwaysAllow": true } }
+```
+
+`detail` begins with `Connector: <name>` and `Tool: <tool>`, a line each, then everything the tool gets. `risk` is
+`connector_destructive` for a tool marked as deleting or overwriting.
+
+### In the app
+
+- Allow follows section 6. "Always allow" stands beside it under the same rule, only when `canAlwaysAllow` is true and the
+  tool does not delete. It calls `PUT .../always` first and answers the approval only when that was taken.
+- A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it shows the
+  whole `detail`, the detail names the connector and the tool, and the tool does not delete.
+- Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
+- Offline the last list shows and nothing can be changed.

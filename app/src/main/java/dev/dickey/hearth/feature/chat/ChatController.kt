@@ -473,6 +473,16 @@ class ChatController(
 
     /** "Always allow" for a connector's tool: the server is told first, then the question is answered. True when the server took the first; when it refused, nothing is answered. */
     suspend fun alwaysAllow(id: String): Boolean {
+        val card = _state.value.approvals.firstOrNull { it.id == id } ?: return false
+        val ask = card.connector ?: return false
+        val tell = always ?: return false
+        if (card.status != ApprovalStatus.Pending || card.busy || !ApprovalText.mayAlways(card) || !telling.add(id)) return false
+        busy(id, true)
+        try { tell(ask) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _state.update { it.copy(error = dev.dickey.hearth.feature.profiles.ConnectorLogic.failed("Not always allowed, and not answered", (e as? dev.dickey.hearth.net.ProjectsException)?.offline == true, e.message)) }
+            return false
+        } finally { busy(id, false); telling.remove(id) }
         answerApproval(id, true)
         return true
     }

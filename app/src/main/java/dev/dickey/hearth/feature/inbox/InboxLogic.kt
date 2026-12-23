@@ -135,7 +135,7 @@ object InboxLogic {
 
     /** "Shell · delete 3 files": the tool in a word, then the server's own line about it. One line, nothing hidden in it. */
     fun approvalLine(a: InboxApproval): String =
-        listOf(toolLabel(a.tool), ApprovalText.visible(a.summary).replace('\n', ' ').trim()).filter { it.isNotEmpty() }.joinToString(" · ")
+        a.connector?.takeIf { it.whole }?.let { c -> listOf("Connector", ConnectorLogic.name(c.name), ConnectorLogic.words(c.tool)).joinToString(" · ") } ?: listOf(if (a.connector != null) "Connector" else toolLabel(a.tool), ApprovalText.visible(a.summary).replace('\n', ' ').trim()).filter { it.isNotEmpty() }.joinToString(" · ")
 
     fun toolLabel(tool: String?): String = when (val t = tool.orEmpty().trim()) {
         "" -> ""
@@ -153,6 +153,8 @@ object InboxLogic {
      */
     fun offer(a: InboxApproval, lines: Int?, fits: Boolean = true): Offer = when {
         !fits -> Offer.Part
+        // The card says more about a connector than a row can: here Allow needs a text that itself names who asks, and nothing that deletes.
+        a.connector != null && (!a.connector.whole || a.connector.destructive || !ConnectorLogic.namesItself(a.detail)) -> Offer.Part
         a.truncated || a.detail.isEmpty() -> Offer.Part
         (a.detailLength ?: 0) > a.detail.length -> Offer.Part
         shown(a).count { it == '\n' } + 1 > WHOLE_LINES -> Offer.Part

@@ -66,6 +66,7 @@ object ApprovalText {
             truncated = said ?: (detail.length >= OLD_SERVER_CUT),
             detailLength = r.long("detailLength")?.toInt(),
             tool = r.str("tool"),
+            connector = ConnectorParse.ask(r),
         )
     }
 
@@ -73,11 +74,11 @@ object ApprovalText {
     fun headline(title: String): String = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
 
     /** The words over the title. A connector says so in words the app writes itself, so no name of one can pass for the shell. */
-    fun heading(card: ApprovalCard) = "Hearth wants to"
-    fun title(card: ApprovalCard): String = visible(card.summary).replaceFirstChar { it.uppercase() }
+    fun heading(card: ApprovalCard) = if (card.connector != null) "Hearth wants to use a connector" else "Hearth wants to"
+    fun title(card: ApprovalCard): String = (card.connector?.let(ConnectorLogic::askTitle) ?: visible(card.summary)).replaceFirstChar { it.uppercase() }
 
     /** "Always allow" stands under the rule of Allow, only for a connector's tool the server says it may be, and never for one that deletes. */
-    fun mayAlways(card: ApprovalCard) = card.connector != null
+    fun mayAlways(card: ApprovalCard) = card.connector.let { it != null && it.whole && it.canAlways && !it.destructive } && !card.truncated
 
     /** Allow may be offered once the whole text has been on screen, and never for text that is not whole. */
     fun mayAllow(card: ApprovalCard, endSeen: Boolean) = !card.truncated && endSeen
