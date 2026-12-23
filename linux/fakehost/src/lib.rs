@@ -190,6 +190,7 @@ impl FakeHost {
             .route("/api/server-info", get(server_info))
             .route("/api/profiles", get(profiles))
             .route("/api/chats", get(chats).post(create_chat))
+            .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .with_state((inner.clone(), wake.clone()));
@@ -466,6 +467,42 @@ async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Qu
     ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
     let list: Vec<Value> = ids.into_iter().map(|id| g.chat_view(id)).collect();
     Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
+}
+
+/// Titles first, then messages, newest first; the match is marked in UTF-16 units.
+async fn search(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    let needle = q.get("q").map(|s| s.trim().to_lowercase()).unwrap_or_default();
+    let mut results: Vec<Value> = Vec::new();
+    if needle.is_empty() {
+        return Json(json!({"results": results, "nextBefore": null})).into_response();
+    }
+    let range = |text: &str| -> Option<Value> {
+        let at = text.to_lowercase().find(&needle)?;
+        let start = text.get(..at)?.encode_utf16().count();
+        Some(json!([[start, start + needle.encode_utf16().count()]]))
+    };
+    let mut ids: Vec<&String> = g.order.iter().filter(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true)).collect();
+    ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
+    for id in &ids {
+        let s = &g.sessions[*id];
+        if let Some(r) = range(&s.title) {
+            results.push(json!({"chatId": id, "chatTitle": s.title, "kind": "chat", "snippet": s.title, "ranges": r, "ts": s.updated, "match": "title"}));
+        }
+    }
+    for id in &ids {
+        let s = &g.sessions[*id];
+        for e in s.entries.iter().rev() {
+            let text = e.pointer("/message/content/0/text").and_then(Value::as_str).unwrap_or("");
+            if let Some(r) = range(text) {
+                results.push(json!({"chatId": id, "chatTitle": s.title, "kind": "chat", "snippet": text, "ranges": r, "ts": e.pointer("/message/timestamp"), "messageId": e["id"], "match": "message"}));
+            }
+        }
+    }
+    Json(json!({"results": results, "nextBefore": null})).into_response()
 }
 
 async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {

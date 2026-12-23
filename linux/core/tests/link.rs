@@ -154,3 +154,16 @@ async fn the_rest_calls_list_chats_and_check_the_token() {
     let nowhere = Api::new(ServerUrl::normalize("http://127.0.0.1:9").unwrap(), TOKEN.to_owned());
     assert_eq!(nowhere.check().await, Err(ApiError::Unreachable));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_finds_titles_and_messages_of_one_profile() {
+    let host = FakeHost::start().await;
+    let api = Api::new(ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned());
+    let hits = api.search("personal", "LENS").await.unwrap();
+    assert!(hits.len() >= 2, "the title and at least one message: {hits:?}");
+    assert!(hits[0].title_match && hits[0].chat_id == "chat-lens");
+    assert_eq!(hits[0].snippet_markup(), "Camera <b>lens</b> research");
+    assert!(hits.iter().any(|h| !h.title_match && h.snippet_markup().contains("<b>lens</b>")));
+    assert!(api.search("work", "lens").await.unwrap().is_empty(), "another profile's chats are not searched");
+    assert!(api.search("personal", "zzzz").await.unwrap().is_empty());
+}

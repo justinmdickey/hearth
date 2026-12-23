@@ -88,6 +88,8 @@ pub struct App {
     pub session: RefCell<Option<Session>>,
     /// Counts sessions, so tasks of an old one stop.
     generation: Cell<u64>,
+    /// Counts searches, so only the newest answer is drawn.
+    search_serial: Cell<u64>,
     /// Dev only: a server and token from the environment (a pretend server); the keyring and
     /// the saved-copy folder are left alone.
     pub dev: Option<(String, String)>,
@@ -116,7 +118,7 @@ pub fn activate(application: &adw::Application) {
     stack.add_named(&connect.root, Some("connect"));
     stack.add_named(&shell.root, Some("shell"));
 
-    let app = Rc::new(App { window: window.clone(), stack, connect, shell, session: RefCell::new(None), generation: Cell::new(0), dev: dev_server() });
+    let app = Rc::new(App { window: window.clone(), stack, connect, shell, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), dev: dev_server() });
     connect::wire(&app);
     shell::wire(&app);
     shortcuts(&app);
@@ -140,6 +142,8 @@ fn shortcuts(app: &Rc<App>) {
         match key {
             gdk::Key::n if ctrl => app2.new_chat(),
             gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
+            gdk::Key::k if ctrl => app2.toggle_search(),
+            gdk::Key::Escape if app2.shell.searching() => app2.end_search(),
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape if app2.shell.pane.is_running() => app2.shell.pane.stop(),
             _ => return glib::Propagation::Proceed,
@@ -276,6 +280,8 @@ impl App {
     /// Closes the open chat and the connection.
     pub fn end_session(&self) {
         self.generation.set(self.generation.get() + 1);
+        self.search_serial.set(self.search_serial.get() + 1);
+        self.shell.close_search();
         self.shell.pane.set_chat(None, "");
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
@@ -362,6 +368,7 @@ impl App {
             self.load_models(id);
         }
         if by_hand {
+            self.end_search();
             self.shell.close_drawer();
             self.shell.pane.focus();
         }
@@ -426,8 +433,60 @@ impl App {
         });
     }
 
+    /// Ctrl+K: opens the search, or puts it away when it is open.
+    pub fn toggle_search(self: &Rc<Self>) {
+        if self.session.borrow().is_none() {
+            return;
+        }
+        if self.shell.searching() {
+            self.end_search();
+        } else {
+            self.shell.open_search();
+        }
+    }
+
+    /// Closes the search and shows the chats again.
+    pub fn end_search(&self) {
+        if self.shell.searching() {
+            self.search_serial.set(self.search_serial.get() + 1);
+            self.shell.close_search();
+            self.show_chats();
+            self.shell.pane.focus();
+        }
+    }
+
+    /// Looks for `query` in this profile's chats. Only the newest question's answer is drawn.
+    pub fn search_for(self: &Rc<Self>, query: &str) {
+        if !self.shell.searching() {
+            return;
+        }
+        let serial = self.search_serial.get() + 1;
+        self.search_serial.set(serial);
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return self.shell.set_results(&[], "");
+        }
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        let app = self.clone();
+        glib::spawn_future_local(async move {
+            let asked = query.clone();
+            let found = rt::net(async move { api.search(&profile, &asked).await }).await;
+            if app.search_serial.get() != serial || !app.shell.searching() {
+                return;
+            }
+            match found {
+                Ok(hits) => app.shell.set_results(&hits, &query),
+                Err(e) => {
+                    app.shell.set_results(&[], &query);
+                    app.shell.pane.show_notice(&e.plain());
+                }
+            }
+        });
+    }
+
     /// Shows another profile: its chats, and new chats go into it.
     pub fn switch_profile(self: &Rc<Self>, id: &str) {
+        self.end_search();
         {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };

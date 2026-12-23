@@ -1,13 +1,13 @@
 //! The shell: the chat list beside the conversation. Under 720 wide the list becomes a drawer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
 
-use hearth_core::api::{ChatSummary, Profile};
+use hearth_core::api::{ChatSummary, Profile, SearchHit};
 use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
 
@@ -21,6 +21,11 @@ pub struct Shell {
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Option<String>>>,
     new_button: gtk::Button,
+    /// Search (Ctrl+K): a box above the list; while it is open the list shows what was found.
+    pub search: gtk::SearchEntry,
+    search_button: gtk::Button,
+    /// How many results are listed, while searching.
+    results: Cell<usize>,
     /// The profile's name at the top of the list; opens the profiles.
     profile_button: gtk::MenuButton,
     profile_label: gtk::Label,
@@ -66,6 +71,10 @@ impl Shell {
         let header = adw::HeaderBar::builder().show_title(false).show_end_title_buttons(false).build();
         header.pack_start(&title);
         header.pack_end(&new_button);
+        let search_button = gtk::Button::builder().icon_name("system-search-symbolic").tooltip_text("Search (Ctrl+K)").build();
+        search_button.add_css_class("icon");
+        header.pack_end(&search_button);
+        let search = gtk::SearchEntry::builder().placeholder_text("Search chats").margin_start(12).margin_end(12).margin_bottom(6).visible(false).build();
 
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("chats");
@@ -85,7 +94,10 @@ impl Shell {
 
         let side = adw::ToolbarView::new();
         side.add_top_bar(&header);
-        side.set_content(Some(&scroller));
+        let side_body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        side_body.append(&search);
+        side_body.append(&scroller);
+        side.set_content(Some(&side_body));
         side.add_bottom_bar(&footer_wrap);
 
         let root = adw::OverlaySplitView::builder().sidebar(&side).content(&pane.root).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
@@ -97,12 +109,16 @@ impl Shell {
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
-        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
+        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, search, search_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
     }
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
     /// newest status heard for each chat.
     pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>) {
+        // While searching, the list belongs to the results.
+        if self.searching() {
+            return;
+        }
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
@@ -192,6 +208,79 @@ impl Shell {
         self.profile_button.set_sensitive(profiles.len() > 1);
     }
 
+    /// True while the search box is open.
+    pub fn searching(&self) -> bool {
+        self.search.is_visible()
+    }
+
+    /// Opens the search box (and the drawer, in a narrow window).
+    pub fn open_search(&self) {
+        if self.root.is_collapsed() {
+            self.root.set_show_sidebar(true);
+        }
+        self.search.set_visible(true);
+        self.search.grab_focus();
+        self.set_results(&[], "");
+    }
+
+    /// Puts the search box away. The caller draws the chats again.
+    pub fn close_search(&self) {
+        self.search.set_visible(false);
+        self.search.set_text("");
+        self.results.set(0);
+    }
+
+    /// How many results are listed.
+    pub fn result_count(&self) -> usize {
+        self.results.get()
+    }
+
+    /// The chat of the first result.
+    pub fn first_result(&self) -> Option<String> {
+        self.ids.borrow().iter().flatten().next().cloned()
+    }
+
+    /// Draws what a search found, for the words `query`.
+    pub fn set_results(&self, hits: &[SearchHit], query: &str) {
+        while let Some(row) = self.list.first_child() {
+            self.list.remove(&row);
+        }
+        let mut ids = Vec::new();
+        let (now, offset) = clock();
+        for hit in hits {
+            let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let time = gtk::Label::new(Some(&chat_list::when_label(hit.at, now, offset)));
+            time.add_css_class("chat-time");
+            let top = gtk::Box::builder().spacing(8).build();
+            top.append(&title);
+            top.append(&time);
+            let cell = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+            cell.append(&top);
+            if hit.title_match {
+                title.set_markup(&hit.snippet_markup());
+            } else {
+                title.set_label(if hit.chat_title.is_empty() { "New chat" } else { &hit.chat_title });
+                let words = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build();
+                words.set_markup(&hit.snippet_markup());
+                words.add_css_class("small");
+                words.add_css_class("dim");
+                cell.append(&words);
+            }
+            self.list.append(&gtk::ListBoxRow::builder().child(&cell).build());
+            ids.push(Some(hit.chat_id.clone()));
+        }
+        if hits.is_empty() {
+            let line = gtk::Label::builder().label(if query.trim().is_empty() { "Titles and messages of this profile" } else { "Nothing found" }).xalign(0.0).wrap(true).build();
+            line.add_css_class("small");
+            line.add_css_class("dim");
+            let row = gtk::ListBoxRow::builder().child(&line).selectable(false).activatable(false).can_focus(false).build();
+            self.list.append(&row);
+            ids.push(None);
+        }
+        self.results.set(hits.len());
+        self.ids.replace(ids);
+    }
+
     /// What the footer says about the connection.
     pub fn state_text(&self) -> String {
         self.state.label().to_string()
@@ -227,6 +316,18 @@ pub fn wire(app: &Rc<App>) {
             app2.switch_profile(&id);
         }
     });
+    let app2 = app.clone();
+    shell.search_button.connect_clicked(move |_| app2.toggle_search());
+    let app2 = app.clone();
+    shell.search.connect_search_changed(move |entry| app2.search_for(entry.text().as_str()));
+    let app2 = app.clone();
+    shell.search.connect_activate(move |_| {
+        if let Some(id) = app2.shell.first_result() {
+            app2.open_chat(&id, true);
+        }
+    });
+    let app2 = app.clone();
+    shell.search.connect_stop_search(move |_| app2.end_search());
     let app2 = app.clone();
     shell.pane.connect_model_picked(move |model| app2.pick_model(model));
     let app2 = app.clone();

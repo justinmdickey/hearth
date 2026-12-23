@@ -196,6 +196,65 @@ pub fn effort_label(level: &str) -> String {
     }
 }
 
+/// One search result: a chat, and the words that matched.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SearchHit {
+    pub chat_id: String,
+    pub chat_title: String,
+    /// A line of the message (or the title) around the match.
+    pub snippet: String,
+    /// The matched parts of `snippet`, as start and end in UTF-16 units (what the server counts in).
+    pub ranges: Vec<(usize, usize)>,
+    /// When the matched message was written, ms since 1970.
+    pub at: i64,
+    /// True when the title matched, not a message.
+    pub title_match: bool,
+}
+
+impl SearchHit {
+    pub fn from_json(v: &Value) -> Option<SearchHit> {
+        let ranges = v
+            .arr_at("ranges")
+            .iter()
+            .filter_map(|r| {
+                let r = r.as_array()?;
+                let (start, end) = (r.first()?.as_u64()? as usize, r.get(1)?.as_u64()? as usize);
+                (r.len() == 2 && start < end).then_some((start, end))
+            })
+            .collect();
+        Some(SearchHit {
+            chat_id: v.str_at("chatId")?.to_owned(),
+            chat_title: v.str_at("chatTitle").unwrap_or("").to_owned(),
+            snippet: v.str_at("snippet").unwrap_or("").to_owned(),
+            ranges,
+            at: v.i64_at("ts").unwrap_or(0),
+            title_match: v.str_at("match") == Some("title"),
+        })
+    }
+
+    /// The snippet as Pango markup, on one line, the matched parts bold. Ranges that overlap,
+    /// run past the end or fall inside a character are cut to fit or left out.
+    pub fn snippet_markup(&self) -> String {
+        let units: Vec<u16> = self.snippet.encode_utf16().collect();
+        let mut ranges: Vec<(usize, usize)> = self.ranges.iter().map(|&(a, b)| (a.min(units.len()), b.min(units.len()))).filter(|(a, b)| a < b).collect();
+        ranges.sort();
+        let piece = |a: usize, b: usize| crate::markdown::escape(&String::from_utf16_lossy(&units[a..b]).replace(['\n', '\r'], " "));
+        let (mut out, mut at) = (String::new(), 0);
+        for (a, b) in ranges {
+            if a < at {
+                continue;
+            }
+            out.push_str(&piece(at, a));
+            out.push_str("<b>");
+            out.push_str(&piece(a, b));
+            out.push_str("</b>");
+            at = b;
+        }
+        out.push_str(&piece(at, units.len()));
+        out
+    }
+}
+
 /// One profile.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Profile {
@@ -282,6 +341,16 @@ impl Api {
         v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
     }
 
+    /// Searches the titles and messages of `profile`'s chats.
+    pub async fn search(&self, profile: &str, query: &str) -> Result<Vec<SearchHit>, ApiError> {
+        let mut params = vec![("q", query), ("limit", "30")];
+        if !profile.is_empty() {
+            params.push(("profile", profile));
+        }
+        let v = self.get("/api/chats/search", &params).await?;
+        Ok(v.arr_at("results").iter().filter_map(SearchHit::from_json).collect())
+    }
+
     /// The models the chat's profile may use.
     pub async fn models_for_chat(&self, chat: &str) -> Result<Vec<ModelInfo>, ApiError> {
         let v = self.get("/api/models", &[("chat", chat), ("allowed", "1")]).await?;
@@ -359,6 +428,16 @@ mod model_tests {
         assert_eq!(pick_profile(&list, "gone", "personal"), "personal");
         assert_eq!(pick_profile(&list, "", "archived"), "personal");
         assert_eq!(pick_profile(&[], "", "x"), "x");
+    }
+
+    #[test]
+    fn a_search_hit_marks_what_matched() {
+        let hit = SearchHit::from_json(&json!({"chatId":"c1","chatTitle":"Lenses","snippet":"a 14mm <wide>\nlens 😀 for stars","ranges":[[2,6],[22,25],[4,9],[90,99],[5,5]],"ts":5,"match":"message"})).unwrap();
+        assert_eq!(hit.snippet_markup(), "a <b>14mm</b> &lt;wide&gt; lens 😀 <b>for</b> stars");
+        assert!(!hit.title_match);
+        assert!(SearchHit::from_json(&json!({"snippet":"no chat"})).is_none());
+        let plain = SearchHit::from_json(&json!({"chatId":"c1","snippet":"R&D","match":"title"})).unwrap();
+        assert_eq!((plain.snippet_markup().as_str(), plain.title_match), ("R&amp;D", true));
     }
 
     #[test]

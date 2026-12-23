@@ -304,6 +304,22 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the server saw it", || last_answer(&app).is_some_and(|(t, _, _)| t.contains("[1 picture]"))).await;
     shot(&app, &dir, "09e-picture-sent").await;
 
+    // Search: Ctrl+K, words typed, the title and the messages that match; Enter opens the first.
+    app.toggle_search();
+    app.shell.search.set_text("lens");
+    until("search finds the title and messages", || app.shell.result_count() >= 2 && app.shell.first_result().as_deref() == Some("chat-lens")).await;
+    shot(&app, &dir, "09f-search").await;
+    app.shell.search.set_text("no such words anywhere");
+    until("nothing found says so", || app.shell.result_count() == 0).await;
+    app.shell.search.set_text("lens");
+    until("the results come back", || app.shell.result_count() >= 2).await;
+    app.shell.search.emit_activate();
+    until("Enter opens the first match and the chats return", || {
+        !app.shell.searching() && app.shell.heading_count() >= 3 && app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some("chat-lens"))
+    })
+    .await;
+    until("that chat is on the page", || idle(&app) && last_answer(&app).is_some()).await;
+
     // The list: in a narrow window it is a drawer.
     if !wide {
         app.shell.root.set_show_sidebar(true);
