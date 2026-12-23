@@ -388,9 +388,10 @@ class InboxDataTest {
         until("the second settle") { fake.changing().any { "c5/settle" in it } }
         // The server refused the first: its row must come back.
         val end = System.currentTimeMillis() + 5_000
-        while (r.state.value.items.none { it.id == "c2" } && System.currentTimeMillis() < end) Thread.sleep(20)
+        // The second call was seen by the server, but its answer may still be on the way: its row stays hidden until then.
+        while ((r.state.value.items.none { it.id == "c2" } || r.state.value.hidden.isNotEmpty()) && System.currentTimeMillis() < end) Thread.sleep(20)
         assertTrue("the refused row is back in the list", r.state.value.items.any { it.id == "c2" })
-        assertTrue(r.state.value.hidden.isEmpty())
+        assertEquals("nothing is hidden for good", emptySet<String>(), r.state.value.hidden)
     }
 
     @Test fun `an approval of a chat that was just settled still shows and counts`() = runBlocking {
