@@ -1,6 +1,7 @@
 //! What the cards in replies remember on this computer: a form half filled in, the step a guide
 //! is on, and the layouts that took the app down. Small files beside the saved chats.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,6 +21,8 @@ pub struct RichStore {
     dir: Option<PathBuf>,
     server: String,
     guard: Mutex<Guard>,
+    /// What was kept during this run: right also where nothing can be written.
+    run: Mutex<HashMap<String, Value>>,
 }
 
 #[derive(Debug, Default)]
@@ -46,7 +49,7 @@ impl RichStore {
     /// The files in `dir`, for one server. `None` keeps nothing past this run. A layout that was
     /// being drawn when the app last ended without finishing it is counted as broken from now on.
     pub fn open(dir: Option<PathBuf>, server: &str) -> RichStore {
-        let store = RichStore { dir, server: server.to_owned(), guard: Mutex::new(Guard::default()) };
+        let store = RichStore { dir, server: server.to_owned(), guard: Mutex::new(Guard::default()), run: Mutex::default() };
         let read = store.guard_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| crate::json::parse_object(&t));
         if let Some(v) = read {
             let mut bad: Vec<String> = v["bad"].as_array().into_iter().flatten().filter_map(|b| b.as_str().map(str::to_owned)).collect();
@@ -98,12 +101,17 @@ impl RichStore {
         }
     }
 
+    fn run(&self) -> std::sync::MutexGuard<'_, HashMap<String, Value>> {
+        self.run.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn file(&self, key: &str) -> Option<PathBuf> {
         Some(self.dir.as_ref()?.join(format!("rich-{}.json", hex(&[&self.server, key]))))
     }
 
     /// Keeps `value` for `key` (`form:<id>`, `steps:<id>`).
     pub fn set(&self, key: &str, value: &Value) {
+        self.run().insert(key.to_owned(), value.clone());
         if let (Some(dir), Some(file)) = (&self.dir, self.file(key)) {
             if !file.exists() {
                 prune(dir);
@@ -114,12 +122,16 @@ impl RichStore {
 
     /// What was kept for `key`.
     pub fn get(&self, key: &str) -> Option<Value> {
+        if let Some(v) = self.run().get(key) {
+            return Some(v.clone());
+        }
         let mut v = crate::json::parse_object(&std::fs::read_to_string(self.file(key)?).ok()?)?;
         (v["key"].as_str() == Some(key)).then(|| v["value"].take())
     }
 
     /// Forgets `key`.
     pub fn remove(&self, key: &str) {
+        self.run().remove(key);
         if let Some(file) = self.file(key) {
             let _ = std::fs::remove_file(file);
         }
@@ -154,7 +166,7 @@ mod tests {
     use super::*;
 
     fn ui(text: &str) -> Ui {
-        crate::rich_ui::parse("", &format!(r#"{{"type":"notice","text":"{text}"}}"#)).expect("a layout")
+        crate::rich_ui::parse("", &format!(r#"{{"type":"notice","level":"info","text":"{text}"}}"#)).expect("a layout")
     }
 
     #[test]
@@ -203,11 +215,14 @@ mod tests {
     }
 
     #[test]
-    fn without_a_folder_nothing_is_kept_and_nothing_breaks() {
+    fn without_a_folder_things_are_kept_for_this_run_only() {
         let s = RichStore::open(None, "s");
-        s.set("a", &json!(1));
+        s.set("steps:a", &json!(1));
         s.drawing("k");
-        s.drawn("k");
-        assert_eq!(s.get("a"), None);
+        assert_eq!(s.get("steps:a"), Some(json!(1)));
+        s.remove("steps:a");
+        assert_eq!(s.get("steps:a"), None);
+        s.set("steps:a", &json!(1));
+        assert_eq!(RichStore::open(None, "s").get("steps:a"), None);
     }
 }

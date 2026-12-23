@@ -229,3 +229,64 @@ pub fn save_beside(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<Path
     }
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
+
+/// The ticks of one session's checklists as they are shown, with the changes the server has not
+/// taken yet. A change that fails stays queued and wins over what the server says.
+#[derive(Clone, Debug, Default)]
+pub struct Ticks {
+    shown: HashMap<String, Vec<bool>>,
+    queue: Vec<Tick>,
+}
+
+/// One changed line of a checklist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tick {
+    pub entry: String,
+    pub list: usize,
+    pub index: usize,
+    pub checked: bool,
+}
+
+impl Ticks {
+    /// Whether a line is ticked; `written` is what the reply said.
+    pub fn is_on(&self, entry: &str, list: usize, index: usize, written: bool) -> bool {
+        self.shown.get(&format!("{entry}:{list}")).and_then(|m| m.get(index)).copied().unwrap_or(written)
+    }
+
+    /// Changes a line of a list that was written as `written`, and queues it for the server.
+    pub fn set(&mut self, tick: Tick, written: &[bool]) {
+        let marks = self.shown.entry(format!("{}:{}", tick.entry, tick.list)).or_default();
+        let have = marks.len();
+        marks.extend(written.iter().skip(have));
+        put(marks, &tick);
+        self.queue.retain(|q| (&q.entry, q.list, q.index) != (&tick.entry, tick.list, tick.index));
+        self.queue.push(tick);
+    }
+
+    /// The server's ticks arrived.
+    pub fn read(&mut self, server: HashMap<String, Vec<bool>>) {
+        let before = std::mem::replace(&mut self.shown, server);
+        for tick in &self.queue {
+            let key = format!("{}:{}", tick.entry, tick.list);
+            let marks = self.shown.entry(key.clone()).or_insert_with(|| before.get(&key).cloned().unwrap_or_default());
+            put(marks, tick);
+        }
+    }
+
+    /// The change to send next.
+    pub fn next(&self) -> Option<Tick> {
+        self.queue.first().cloned()
+    }
+
+    /// The server took `tick`. One changed again since stays queued.
+    pub fn taken(&mut self, tick: &Tick) {
+        self.queue.retain(|q| q != tick);
+    }
+}
+
+fn put(marks: &mut Vec<bool>, tick: &Tick) {
+    if marks.len() <= tick.index {
+        marks.resize(tick.index + 1, false);
+    }
+    marks[tick.index] = tick.checked;
+}

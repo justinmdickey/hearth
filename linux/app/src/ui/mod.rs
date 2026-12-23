@@ -11,6 +11,12 @@ mod devshot;
 mod notes;
 mod picture;
 mod projects;
+mod rich;
+mod rich_act;
+mod rich_chart;
+mod rich_draw;
+mod rich_layout;
+mod rich_media;
 pub mod scale;
 mod settings_page;
 mod shell;
@@ -31,6 +37,7 @@ use hearth_core::hub::Hub;
 use hearth_core::json::JsonExt;
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
 use hearth_core::projects::{Features, Projects, Pushed, ShipRun};
+use hearth_core::rich_store::RichStore;
 use hearth_core::secrets::{self, KeyringProblem};
 use hearth_core::wire::Push;
 use hearth_core::ServerUrl;
@@ -63,6 +70,7 @@ fn apply_theme(settings: &Settings) {
     let dark = settings.dark(sm.is_dark());
     scale::set(settings.size);
     STYLE.with(|p| p.load_from_string(&style::css(dark, &settings.accent, scale::factor())));
+    rich_draw::recolor(dark, &settings.accent);
 }
 
 fn current_settings() -> Settings {
@@ -478,6 +486,7 @@ impl App {
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
         // Drafts too: what is typed outlives the connection and the app.
         self.shell.pane.set_store(server.as_str(), cache.clone().map(|c| Drafts::new(c, server.as_str())));
+        self.shell.pane.rich.start(self.rich_store(server.as_str()));
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
         *self.session.borrow_mut() = Some(Session {
             server,
@@ -595,6 +604,12 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Where the cards keep what is typed in them: beside the saved chats, or nowhere (dev).
+    fn rich_store(&self, server: &str) -> RichStore {
+        let dir = if self.dev.is_some() { None } else { Some(glib::user_cache_dir().join("hearth")) };
+        RichStore::open(dir, server)
     }
 
     /// Closes the open chat and the connection.
@@ -1043,6 +1058,7 @@ impl App {
                 // A chat whose engine changed goes on in another session than the one it began in.
                 let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
+                self.shell.pane.rich.open(s.api.clone(), &session_id, !s.profile.eq_ignore_ascii_case("work"));
                 s.open_id = Some(id.to_owned());
                 s.open_session = Some(session_id);
                 Some((chat, title, model))

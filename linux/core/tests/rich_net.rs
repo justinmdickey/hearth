@@ -110,3 +110,20 @@ fn a_saved_file_never_replaces_another_or_leaves_the_folder() {
     assert_eq!(name(save_beside(dir.path(), "../../x/.hidden", b"3").unwrap()), "hidden");
     assert_eq!(name(save_beside(dir.path(), "..", b"3").unwrap()), "file");
 }
+
+#[test]
+fn a_tick_that_did_not_reach_the_server_is_kept_and_wins() {
+    let tick = |index, checked| Tick { entry: "e2".into(), list: 0, index, checked };
+    let mut t = Ticks::default();
+    assert!(t.is_on("e2", 0, 0, true) && !t.is_on("e2", 0, 1, false));
+    t.set(tick(1, true), &[true, false, false]);
+    assert_eq!([0, 1, 2].map(|i| t.is_on("e2", 0, i, false)), [true, true, false], "the lines written as done stay done");
+    t.read([("e2:0".to_owned(), vec![false, false, true])].into());
+    assert_eq!([0, 1, 2].map(|i| t.is_on("e2", 0, i, false)), [false, true, true]);
+    let first = t.next().unwrap();
+    t.set(tick(1, false), &[true, false, false]);
+    t.taken(&first);
+    assert_eq!(t.next(), Some(tick(1, false)), "changed again while it was on its way");
+    t.taken(&tick(1, false));
+    assert_eq!(t.next(), None);
+}

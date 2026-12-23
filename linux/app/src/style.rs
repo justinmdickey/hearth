@@ -15,6 +15,8 @@ pub struct Palette {
     pub error: &'static str,
     pub success: &'static str,
     pub warning: &'static str,
+    /// Neutral news, and the second colour of a chart.
+    pub info: &'static str,
     /// The accent as a fill (Send, Connect, the live caret).
     pub accent: &'static str,
     /// The accent as text on the ground.
@@ -37,6 +39,7 @@ pub const DARK: Palette = Palette {
     error: "#CF6679",
     success: "#22C55E",
     warning: "#F59E0B",
+    info: "#3B82F6",
     accent: "#E9B949",
     accent_text: "#E9B949",
     on_accent: "#161616",
@@ -55,6 +58,7 @@ pub const LIGHT: Palette = Palette {
     error: "#B3261E",
     success: "#157A3C",
     warning: "#A3530A",
+    info: "#1F5FCC",
     accent: "#E9B949",
     accent_text: "#8A6100",
     on_accent: "#161616",
@@ -97,7 +101,7 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
         Some(&(_, fill, light_text)) => (fill, if dark { fill } else { light_text }),
         None => (p.accent, p.accent_text),
     };
-    let mut css = include_str!("../assets/style.css").to_owned();
+    let mut css = concat!(include_str!("../assets/style.css"), include_str!("../assets/rich.css")).to_owned();
     // One class per accent for the swatches in Settings.
     for (name, fill, _) in ACCENTS {
         css.push_str(&format!("button.swatch.{} {{ background: {fill}; }}\n", name.to_lowercase()));
@@ -114,6 +118,7 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
         ("error", p.error),
         ("success", p.success),
         ("warning", p.warning),
+        ("info", p.info),
         ("accent_text", accent_text),
         ("on_accent", p.on_accent),
         ("accent", fill),

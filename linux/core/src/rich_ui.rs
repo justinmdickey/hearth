@@ -104,7 +104,8 @@ impl Node {
     /// Label, value and whether it is the total, for `pairs`.
     pub fn pairs(&self) -> Vec<(String, String, bool)> {
         let word = |v: &Value, k: &str| v.get(k).filter(|v| !v.is_null()).and_then(content).unwrap_or_default();
-        self.arr("items").map(|a| a.iter().map(|v| (word(v, "label"), word(v, "value"), word(v, "total") == "true")).collect()).unwrap_or_default()
+        let items = self.arr("items").into_iter().flatten().map(|v| (v, false));
+        items.chain(self.props.get("total").map(|v| (v, true))).filter(|(v, _)| v.is_object()).map(|(v, total)| (word(v, "label"), word(v, "value"), total)).collect()
     }
 
     /// A leaf's `body`, or its props written the way the standalone block is.

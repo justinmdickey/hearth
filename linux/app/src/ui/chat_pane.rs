@@ -70,6 +70,8 @@ const MORE: usize = 200;
 const NEAR_TOP: f64 = 600.0;
 
 pub struct ChatPane {
+    /// What the cards in the answers work with.
+    pub rich: Rc<super::rich::Env>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
@@ -167,7 +169,7 @@ impl ChatPane {
         header.pack_start(&menu_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).child(&page).valign(gtk::Align::Start).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::rich::PAGE_WIDTH + 40).child(&page).valign(gtk::Align::Start).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
 
         let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
@@ -261,6 +263,7 @@ impl ChatPane {
         root.set_content(Some(&body));
 
         let pane = Rc::new(ChatPane {
+            rich: super::rich::Env::new(),
             root,
             menu_button,
             project_bar,
@@ -909,6 +912,19 @@ impl ChatPane {
         self.follow.set(true);
     }
 
+    /// Sends what a button in an answer says, as the person's message. False when it could not go.
+    pub fn send_words(self: &Rc<Self>, text: &str) -> bool {
+        let Some(chat) = self.chat.borrow().clone() else { return false };
+        if !chat.send_with(text, Vec::new()) {
+            self.show_notice("The chat is changing its model. Send again in a moment.");
+            return false;
+        }
+        self.own_notice.replace(None);
+        self.follow.set(true);
+        self.draw_status();
+        true
+    }
+
     fn update_send(&self) {
         let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
@@ -1316,15 +1332,8 @@ impl ChatPane {
             if let Some(row) = rows.get_mut(i) {
                 if row.spec != spec {
                     // An answer whose words changed keeps its widgets and changes its last block.
-                    let text = match (&spec, row.answer.is_some()) {
-                        (RowSpec::Item(item), true) => match &item.block {
-                            Block::Text { text, ending } => Some((text, *ending)),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    match (text, row.answer.as_mut()) {
-                        (Some((text, ending)), Some(answer)) => answer.update(text, ending),
+                    match (&spec, row.answer.as_mut()) {
+                        (RowSpec::Item(item), Some(answer)) if matches!(item.block, Block::Text { .. }) => answer.update(item),
                         _ => {
                             while let Some(child) = row.holder.first_child() {
                                 row.holder.remove(&child);
@@ -1340,6 +1349,21 @@ impl ChatPane {
                 let row = self.new_row(spec);
                 self.page.append(&row.holder);
                 rows.push(row);
+            }
+        }
+        // Each answer hears what was said after it: a question in it is then answered.
+        let mut later: Vec<String> = Vec::new();
+        for row in rows.iter().rev() {
+            match (&row.spec, &row.answer) {
+                (_, Some(answer)) if answer.ctx.is_watched() => answer.ctx.set_later(&later.iter().rev().cloned().collect::<Vec<_>>()),
+                (_, Some(_)) => {}
+                (RowSpec::Item(item), _) => later.extend(match &item.block {
+                    Block::User { text, .. } => Some(text.clone()),
+                    _ => None,
+                }),
+                (RowSpec::Out(o), _) => later.push(o.text.clone()),
+                (RowSpec::Queued(text), _) => later.push(text.clone()),
+                _ => {}
             }
         }
         drop(rows);

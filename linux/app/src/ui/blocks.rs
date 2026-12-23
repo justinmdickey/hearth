@@ -9,7 +9,8 @@ use gtk::pango;
 
 use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
-use hearth_core::markdown::{self, MdBlock};
+use hearth_core::markdown::MdBlock;
+use hearth_core::rich as read;
 use hearth_core::steps;
 use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
 
@@ -17,6 +18,7 @@ use hearth_core::pictures::Picture;
 
 use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
+use super::rich::{self, Ctx, Env};
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
 pub fn send_arrow() -> gtk::DrawingArea {
@@ -39,10 +41,8 @@ pub fn send_arrow() -> gtk::DrawingArea {
     area
 }
 
-fn text_label(markup: &str) -> gtk::Label {
-    let l = gtk::Label::builder().use_markup(true).label(markup).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
-    l.add_css_class("answer");
-    l
+fn text_label(env: &Rc<Env>, markup: &str) -> gtk::Label {
+    rich::marked(env, markup, &["answer"])
 }
 
 fn plain_label(text: &str, class: &str) -> gtk::Label {
@@ -55,7 +55,7 @@ fn column(spacing: i32) -> gtk::Box {
     gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(spacing).build()
 }
 
-fn code_block(lang: &str, text: &str) -> gtk::Widget {
+pub fn code_block(lang: &str, text: &str) -> gtk::Widget {
     let name = gtk::Label::builder().label(lang).xalign(0.0).hexpand(true).build();
     name.add_css_class("code-lang");
     let copy = gtk::Button::with_label("Copy");
@@ -79,7 +79,7 @@ fn code_block(lang: &str, text: &str) -> gtk::Widget {
     block.upcast()
 }
 
-fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
+fn table(env: &Rc<Env>, head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     let grid = gtk::Grid::builder().column_spacing(24).build();
     for (c, cell) in head.iter().enumerate() {
         let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).build();
@@ -88,8 +88,8 @@ fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     }
     for (r, row) in rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
-            let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).selectable(true).build();
-            l.add_css_class("td");
+            let l = rich::marked(env, cell, &["td"]);
+            l.set_wrap(false);
             grid.attach(&l, c as i32, r as i32 + 1, 1, 1);
         }
     }
@@ -100,7 +100,7 @@ fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     frame.upcast()
 }
 
-fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
+fn list(env: &Rc<Env>, start: Option<u64>, items: &[String]) -> gtk::Widget {
     let out = column(6);
     for (i, item) in items.iter().enumerate() {
         let mark = match start {
@@ -112,7 +112,7 @@ fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
         mark.add_css_class("answer");
         let line = gtk::Box::builder().spacing(8).build();
         line.append(&mark);
-        let text = text_label(item);
+        let text = text_label(env, item);
         text.set_hexpand(true);
         line.append(&text);
         out.append(&line);
@@ -120,11 +120,11 @@ fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
     out.upcast()
 }
 
-fn md_block(block: &MdBlock) -> gtk::Widget {
+pub fn md_block(env: &Rc<Env>, block: &MdBlock) -> gtk::Widget {
     match block {
-        MdBlock::Para(m) => text_label(m).upcast(),
+        MdBlock::Para(m) => text_label(env, m).upcast(),
         MdBlock::Heading(level, m) => {
-            let l = text_label(m);
+            let l = text_label(env, m);
             l.add_css_class(match level {
                 1 => "h1",
                 2 => "h2",
@@ -133,10 +133,10 @@ fn md_block(block: &MdBlock) -> gtk::Widget {
             l.upcast()
         }
         MdBlock::Code { lang, text } => code_block(lang, text),
-        MdBlock::List { start, items } => list(*start, items),
-        MdBlock::Table { head, rows } => table(head, rows),
+        MdBlock::List { start, items } => list(env, *start, items),
+        MdBlock::Table { head, rows } => table(env, head, rows),
         MdBlock::Quote(m) => {
-            let l = text_label(m);
+            let l = text_label(env, m);
             l.add_css_class("quote");
             l.upcast()
         }
@@ -144,58 +144,70 @@ fn md_block(block: &MdBlock) -> gtk::Widget {
     }
 }
 
-/// An answer: markdown as native widgets, one per block. While it streams, only the blocks
-/// that changed are touched: the ones above the newest words stay as they are, and a
-/// paragraph that grew keeps its label and gets the new words.
+/// An answer as native widgets, one per block. While it streams, only the blocks that changed
+/// are touched: the ones above the newest words stay as they are, and a paragraph that grew
+/// keeps its label and gets the new words.
 pub struct AnswerRow {
     root: gtk::Box,
-    blocks: Vec<MdBlock>,
+    pub ctx: Rc<Ctx>,
+    /// The text that is drawn, and whether it was still growing.
+    text: Option<(String, bool)>,
+    blocks: Vec<read::Block>,
     widgets: Vec<gtk::Widget>,
     note: Option<gtk::Widget>,
 }
 
 impl AnswerRow {
-    pub fn new(text: &str, ending: Ending) -> AnswerRow {
-        let mut row = AnswerRow { root: column(10), blocks: Vec::new(), widgets: Vec::new(), note: None };
-        row.update(text, ending);
+    fn new(pane: &Rc<ChatPane>, item: &Item) -> AnswerRow {
+        let mut row = AnswerRow { root: column(10), ctx: Ctx::new(pane, &item.key), text: None, blocks: Vec::new(), widgets: Vec::new(), note: None };
+        row.update(item);
         row
     }
 
-    pub fn widget(&self) -> gtk::Widget {
-        self.root.clone().upcast()
-    }
-
-    pub fn update(&mut self, text: &str, ending: Ending) {
-        let blocks = markdown::parse(text);
-        let same = self.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
+    pub fn update(&mut self, item: &Item) {
+        let Block::Text { text, ending } = &item.block else { return };
+        self.ctx.set(&item.entry, *ending == Ending::Open);
+        let now = (text.clone(), item.live);
+        if self.text.as_ref() != Some(&now) {
+            self.draw(if item.live { read::visible(text) } else { text });
+            self.text = Some(now);
+        }
         if let Some(note) = self.note.take() {
             self.root.remove(&note);
         }
-        let mut from = same;
-        if let (Some(MdBlock::Para(_)), Some(MdBlock::Para(markup))) = (self.blocks.get(same), blocks.get(same)) {
-            if let Some(label) = self.widgets[same].downcast_ref::<gtk::Label>() {
-                label.set_markup(markup);
-                from = same + 1;
-            }
-        }
-        for old in self.widgets.drain(from..) {
-            self.root.remove(&old);
-        }
-        for block in &blocks[from..] {
-            let w = md_block(block);
-            self.root.append(&w);
-            self.widgets.push(w);
-        }
-        self.blocks = blocks;
         let note = match ending {
             Ending::Stopped => Some(plain_label("Stopped", "note")),
             Ending::Failed => Some(plain_label("Did not finish", "note")),
             Ending::Open | Ending::End => None,
         };
         if let Some(note) = note {
+            let note = rich::narrow(&note);
             self.root.append(&note);
-            self.note = Some(note.upcast());
+            self.note = Some(note);
         }
+    }
+
+    fn draw(&mut self, text: &str) {
+        let blocks = read::parse(text);
+        let same = self.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
+        let mut from = same;
+        if let (Some(read::Block::Md(MdBlock::Para(_))), Some(read::Block::Md(MdBlock::Para(markup)))) = (self.blocks.get(same), blocks.get(same)) {
+            if let Some(label) = self.widgets[same].downcast_ref::<adw::Clamp>().and_then(|c| c.child()).and_downcast::<gtk::Label>() {
+                label.set_markup(&rich::with_targets(markup));
+                from = same + 1;
+            }
+        }
+        for old in self.widgets.drain(from..) {
+            self.root.remove(&old);
+        }
+        for (i, block) in blocks.iter().enumerate().skip(from) {
+            let w = rich::block(&self.ctx, block, &self.ctx.id(i));
+            let w = if rich::wide(block) { w } else { rich::narrow(&w) };
+            // Above a note that is still there.
+            self.root.insert_child_after(&w, self.widgets.last());
+            self.widgets.push(w);
+        }
+        self.blocks = blocks;
     }
 }
 
@@ -267,7 +279,7 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
             Some(line.upcast())
         }
     };
-    bubble(&o.text, &o.images, caption)
+    bubble(&hearth_core::rich_blocks::shown_text(&o.text), &o.images, caption)
 }
 
 /// The tallest an approval's text is drawn before it scrolls in its own area.
@@ -419,8 +431,9 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
 
 fn item(i: &Item) -> gtk::Widget {
     match &i.block {
-        Block::User { text, images } => bubble(text, images, None),
-        Block::Text { text, ending } => AnswerRow::new(text, *ending).widget(),
+        Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
+        // An answer is made in `build`.
+        Block::Text { text, .. } => plain_label(text, "answer").upcast(),
         Block::Step(step) => {
             let out = column(2);
             let line = plain_label(&steps::step_line(step), "step");
@@ -443,15 +456,15 @@ fn item(i: &Item) -> gtk::Widget {
 pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<AnswerRow>) {
     let widget = match spec {
         RowSpec::Item(i) => {
-            if let Block::Text { text, ending } = &i.block {
-                let answer = AnswerRow::new(text, *ending);
-                return (answer.widget(), Some(answer));
+            if let Block::Text { .. } = &i.block {
+                let answer = AnswerRow::new(pane, i);
+                return (answer.root.clone().upcast(), Some(answer));
             }
             item(i)
         }
         RowSpec::Out(o) => outgoing(pane, o),
-        RowSpec::Queued(text) => bubble(text, &[], Some(plain_label("Waiting", "outstate").upcast())),
+        RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     };
-    (widget, None)
+    (rich::narrow(&widget), None)
 }
