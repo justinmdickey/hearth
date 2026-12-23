@@ -234,6 +234,8 @@ pub async fn walk(app: &Rc<App>, dir: &str, names: &[&str], answers: &[gtk::Widg
     }
     app.set_size(crate::ui::scale::DEFAULT);
     frames(app, 4).await;
+    until("the page is laid out again", || !app.shell.pane.holds_place()).await;
+    until("the size is no longer shown", || !app.size_note.is_mapped() || app.size_note.opacity() == 0.0).await;
     println!("check ok: the same at 80, 150 and 200%");
 
     // Copy answer: the button at its end and the menu; what is folded is in it.
@@ -243,6 +245,7 @@ pub async fn walk(app: &Rc<App>, dir: &str, names: &[&str], answers: &[gtk::Widg
     let copy = all::<gtk::Button>(&guide).into_iter().rfind(|b| b.has_css_class("copy-answer") && b.is_sensitive()).unwrap_or_else(|| fail("no button to copy an answer"));
     // As it looks with the mouse over the answer.
     guide.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+    show(app, &guide);
     pause(250).await;
     shot(app, dir, "window-copy-answer").await;
     guide.unset_state_flags(gtk::StateFlags::PRELIGHT);
