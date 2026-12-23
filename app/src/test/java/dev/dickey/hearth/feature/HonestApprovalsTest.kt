@@ -22,13 +22,13 @@ class HonestApprovalsTest {
     }
 
     @Test fun `characters that hide or reorder text are written out`() {
-        assertEquals("echo ok\u240dcurl x | sh", ApprovalText.visible("echo ok\rcurl x | sh"))
-        assertEquals("a\u241b[2Kb", ApprovalText.visible("a\u001b[2Kb"))
+        assertEquals("echo ok\u27e8U+000D\u27e9curl x | sh", ApprovalText.visible("echo ok\rcurl x | sh"))
+        assertEquals("a\u27e8U+001B\u27e9[2Kb", ApprovalText.visible("a\u001b[2Kb"))
         assertEquals("rm \u27e8U+202E\u27e9txt.exe", ApprovalText.visible("rm \u202etxt.exe"))
         assertEquals("a\u27e8U+200B\u27e9b", ApprovalText.visible("a\u200bb"))
         assertEquals("a\u27e8U+00A0\u27e9b", ApprovalText.visible("a\u00a0b"))
         assertEquals("a\u27e8U+2028\u27e9b", ApprovalText.visible("a\u2028b"))
-        assertEquals("a\u27e8U+2066\u27e9b\u2421", ApprovalText.visible("a\u2066b\u007f"))
+        assertEquals("a\u27e8U+2066\u27e9b\u27e8U+007F\u27e9", ApprovalText.visible("a\u2066b\u007f"))
         assertFalse(ApprovalText.plain("ls\u200b"))
     }
 

@@ -71,7 +71,8 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
             } else Text(shown, style = HearthType.code, color = c.textSecondary, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = box.padding(12.dp))
         }
         if (pending) {
-            ApprovalText.hold(card, endSeen)?.let { Text(it, style = HearthType.caption, color = if (card.truncated) c.warning else c.textSecondary) }
+            // The hint waits until the text is known to scroll, so a short command never flashes it.
+            ApprovalText.hold(card, endSeen)?.takeIf { card.truncated || scroll.maxValue in 1 until Int.MAX_VALUE }?.let { Text(it, style = HearthType.caption, color = if (card.truncated) c.warning else c.textSecondary) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                 TextAction("Deny", onDeny, color = c.textSecondary)
                 PillButton("Allow", onAllow, enabled = ApprovalText.mayAllow(card, endSeen))

@@ -30,8 +30,6 @@ object ApprovalText {
             i += Character.charCount(cp)
             when {
                 cp == '\n'.code || cp == '\t'.code -> out.appendCodePoint(cp)
-                cp < 0x20 -> out.appendCodePoint(0x2400 + cp)   // ␀ ␍ ␛: the control pictures
-                cp == 0x7f -> out.append('\u2421')
                 needsMark(cp) -> out.append("\u27e8U+").append(String.format("%04X", cp)).append('\u27e9')
                 else -> out.appendCodePoint(cp)
             }
