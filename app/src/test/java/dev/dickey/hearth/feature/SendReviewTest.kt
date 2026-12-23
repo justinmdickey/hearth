@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -207,7 +208,11 @@ class SendReviewTest {
     @Test fun `a message that went out long ago is still asked about - only the resend has an age`() = runBlocking {
         host.storePrompts = true; host.silentPrompts = true
         val c = open(SendLedger(dir)); c.sendTimeoutMs = 300
-        assertFalse(c.send("taken long ago", id = "m-1"))
+        val first = scope.async { c.send("taken long ago", id = "m-1") }
+        eventually(what = "the server's copy of it") { c.state.value.transcript.items.any { it is UserItem && it.text == "taken long ago" && !it.key.startsWith("u:local:") } }
+        assertFalse(first.await())
+        // The app is closed while the second one is still on its way, however slow the machine is.
+        c.sendTimeoutMs = 60_000
         host.silentPrompts = false; host.dropPrompts = true
         scope.launch { c.send("lost long ago", id = "m-2") }
         eventually(what = "both went out") { prompts().size == 2 && onDisk().count { it.tried } == 2 }

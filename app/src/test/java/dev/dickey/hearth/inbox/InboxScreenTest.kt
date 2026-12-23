@@ -120,7 +120,7 @@ class InboxScreenTest {
         return InboxRepository(
             ChatsApi(http, { "personal" }) { cfg }, hasInbox = { info.serverInfo().features.inbox }, profile = { "personal" }, others = { listOf("personal", "work") },
             answerApproval = { id, allow -> brain.answerApproval(id, allow) }, isGone = { (it as? BrainException)?.status == 404 },
-            server = { cfg.address }, cache = null, frames = MutableSharedFlow<Frame>(), connected = MutableSharedFlow<Int>(), scope = scope, holdMs = holdMs,
+            server = { cfg.address }, cache = null, frames = MutableSharedFlow<Frame>(), connected = MutableSharedFlow<Int>(), scope = scope, holdMs = holdMs, clock = { now },
         )
     }
     @After fun tearDown() { scope.cancel(); runCatching { server.close() } }
@@ -139,13 +139,16 @@ class InboxScreenTest {
     private fun state(rows: List<JsonObject>, offline: Boolean = false, expired: Set<String> = emptySet()) =
         InboxState(available = true, profile = "personal", list = InboxParse.list(FakeInbox().also { it.items["personal"] = rows }.list("personal"), "personal"), offline = offline, asked = true, expired = expired)
 
+    /** A chat of this phone with a message that did not go. */
+    private val unsent = listOf(ChatSummary("s1", "Paint colours", profileId = "personal", lastAt = ago(30)))
+
     private var theme by mutableStateOf(ThemeChoice.Dark)
     private var up = 0L
-    private fun show(state: () -> InboxState, connected: Boolean = true, a: InboxActions = InboxActions(), snoozing: Boolean = false, notSent: Set<String> = emptySet()) {
+    private fun show(state: () -> InboxState, connected: Boolean = true, a: InboxActions = InboxActions(), snoozing: Boolean = false, notSent: List<ChatSummary> = emptyList(), covered: () -> Boolean = { false }) {
         rule.setContent {
             HearthTheme(theme, AccentChoice.Gold) {
                 Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background).testTag("shot")) {
-                    InboxScreen(state(), connected, notSent, now, a, zone = zone, uptime = { up })
+                    InboxScreen(state(), connected, notSent, now, a, zone = zone, uptime = { up }, covered = covered())
                     if (snoozing) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Hearth.colors.raised).padding(top = 20.dp)) {
                         SnoozeChoices(InboxLogic.snoozeChoices(now, zone)) {}
                     }
@@ -168,7 +171,7 @@ class InboxScreenTest {
         runBlocking { r.refresh() }
         rule.setContent {
             val st by r.state.collectAsState()
-            HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(st, true, emptySet(), now, inboxActions(r, onOpen = { onOpen(it.chat.id) }), zone = zone, uptime = { up }) } }
+            HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(st, true, emptyList(), now, inboxActions(r, onOpen = { onOpen(it.chat.id) }), zone = zone, uptime = { up }) } }
         }
         rule.waitForIdle()
         up = 10_000
@@ -434,6 +437,60 @@ class InboxScreenTest {
         assertEquals(listOf("p1"), allowed)
     }
 
+    @Test fun `what comes out from under the drawer ignores a tap at first`() {
+        var over by mutableStateOf(true)
+        val allowed = ArrayList<String>()
+        show({ state(asking()) }, a = InboxActions(onAllow = { allowed += it.id }), covered = { over })
+        over = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals("the second tap of a double tap on the drawer", emptyList<String>(), allowed)
+        up += 400
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(listOf("p1"), allowed)
+    }
+
+    @Test fun `a larger font moves the rows, and they ignore a tap at first`() {
+        var scale by mutableStateOf(1f)
+        val allowed = ArrayList<String>()
+        rule.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
+                HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(state(asking()), true, emptyList(), now, InboxActions(onAllow = { allowed += it.id }), zone = zone, uptime = { up }) } }
+            }
+        }
+        rule.waitForIdle(); up = 10_000
+        scale = 1.3f
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(emptyList<String>(), allowed)
+        up += 400
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(listOf("p1"), allowed)
+    }
+
+    @Test fun `a Not sent row opens its chat, without a connection too, and has no swipe`() {
+        val opened = ArrayList<String>()
+        val done = ArrayList<String>()
+        show({ state(personal(), offline = true) }, notSent = unsent, a = InboxActions(onOpen = { opened += it.chat.id }, onSettle = { done += it.id }, onSnooze = { i, _ -> done += i.id }))
+        rule.onNodeWithTag("inbox-row-not-sent:s1").performTouchInput { swipeRight() }
+        settled()
+        rule.onNodeWithTag("inbox-row-not-sent:s1").performClick()
+        assertEquals(listOf("s1"), opened)
+        assertEquals(emptyList<String>(), done)
+    }
+
+    @Test fun `with another profile on screen nothing of the last one is drawn, not even under a finger`() {
+        var st by mutableStateOf(state(personal()))
+        show({ st })
+        rule.onNodeWithTag("inbox").performTouchInput { down(Offset(centerX, height - 20f)) }
+        st = st.of("work")
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText("Seed order").fetchSemanticsNodes().size)
+        assertEquals("nor counted in the drawer", 0, drawerInbox(st, false) {}!!.needsYou)
+        assertEquals("before the server says which profile is on, this phone's copy shows", 2, state(personal()).of(null).needsYou)
+    }
+
     @Test fun `nothing waiting, not loading, and not reached`() {
         var st by mutableStateOf(InboxState(available = true, profile = "personal"))
         var retried = 0
@@ -463,6 +520,7 @@ class InboxScreenTest {
         rule.onNodeWithText("Inbox").assertIsDisplayed()
         assertEquals("no number at zero", 0, rule.onAllNodesWithTag("inbox-count", useUnmergedTree = true).fetchSemanticsNodes().size)
         st = state(personal())
+        assertEquals("this phone's own rows are added", 3, drawerInbox(st, false, notSent = 1) {}!!.needsYou)
         rule.waitForIdle()
         rule.onNodeWithTag("inbox-count", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
@@ -474,7 +532,8 @@ class InboxScreenTest {
 
     @Test fun shotEmpty() { show({ state(emptyList()) }); rule.onNodeWithText("Nothing waiting").assertIsDisplayed(); shot("empty") }
     @Test fun shotOne() { show({ state(personal().take(1)) }); rule.onNodeWithTag("allow-a1").assertIsDisplayed(); shot("one") }
-    @Test fun shotMany() { show({ state(personal()) }, notSent = setOf("c4")); rule.onNodeWithText("Not sent").assertIsDisplayed(); shot("many") }
+    @Test fun shotMany() { show({ state(personal()) }); shot("many") }
+    @Test fun shotNotSent() { show({ state(personal()) }, notSent = unsent); rule.onNodeWithText("Not sent").assertIsDisplayed(); shot("not-sent") }
     @Test fun shotLongCommand() {
         val seven = (1..7).joinToString("\n") { "mv photos/roll-$it photos/sorted/" }
         show({ state(listOf(approvalRow(shed, "a1", seven, summary = "Move 7 folders", created = ago(3))) + personal().drop(1)) })

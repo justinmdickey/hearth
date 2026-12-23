@@ -73,6 +73,11 @@ interface ChatIndex {
     suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef? = null, thinking: String? = null, perChatModel: Boolean = false): CreatedChat = create(text, profile, model, null, thinking)
     /** 1.29: a plain chat whose [model] is its own, whatever the profile's engine is. The default is an ordinary chat (fakes; old servers never get here). */
     suspend fun createOwnModel(text: String?, profile: String?, model: ModelRef?, thinking: String? = null): CreatedChat = create(text, profile, model, null, thinking)
+    /**
+     * What `chats.changed` said of chats of other profiles, by chat id: where they belong and their Inbox mark, for a notification.
+     * No title and no text, and nothing of it is ever listed.
+     */
+    val elsewhere: StateFlow<Map<String, ChatSummary>> get() = NOWHERE
     /** 1.29: a chat object the app got from another call (a model switch, a new project): put it in the list. */
     fun accept(chat: ChatSummary) {}
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
@@ -85,6 +90,8 @@ interface ChatIndex {
     suspend fun search(query: String, limit: Int = 30): List<SearchHit>
     suspend fun approvals(): List<ApprovalEntry>
 }
+
+private val NOWHERE = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
 
 /** The drawer's sections. Pure, so it is tested without a screen. */
 object ChatGroups {
@@ -146,6 +153,8 @@ class ServerChatIndex(
     override val unreadCount: StateFlow<Int> = _unread.asStateFlow()
     private val _problem = MutableStateFlow<String?>(null)
     override val problem: StateFlow<String?> = _problem.asStateFlow()
+    private val _elsewhere = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
+    override val elsewhere: StateFlow<Map<String, ChatSummary>> = _elsewhere.asStateFlow()
 
     init {
         // Listening before this returns: a connection that completes right now is not missed.
@@ -165,19 +174,26 @@ class ServerChatIndex(
         when {
             change == "purged" && id != null -> _chats.update { l -> l.filter { it.id != id } }
             chat == null -> scope.launch { refresh() }
+            !mine(chat) -> _elsewhere.update { it + (chat.id to ChatSummary(chat.id, "", profileId = chat.profileId, sessionId = chat.sessionId, inbox = chat.inbox)) }
             chat.deletedAt != null || change == "deleted" -> _chats.update { l -> l.filter { it.id != chat.id } }
             else -> upsert(chat)
         }
         recount()
     }
 
-    private fun upsert(c0: ChatSummary) = _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    /** The server sends every connection the changes of every profile: a chat of another one never enters this list. */
+    private fun mine(c: ChatSummary): Boolean = api.activeProfile().let { p -> p == null || c.profileId == null || c.profileId == p }
+
+    private fun upsert(c0: ChatSummary) = if (!mine(c0)) Unit else _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
 
     override suspend fun reload(): Boolean { _chats.value = emptyList(); _unread.value = 0; return refresh() }
 
     override suspend fun refresh(): Boolean = try {
+        val asked = api.activeProfile()
         val p = api.list(limit = 200)
+        // The profile was switched while the answer was on its way: it is not this list.
+        if (asked != null && api.activeProfile() != asked) return false
         _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 

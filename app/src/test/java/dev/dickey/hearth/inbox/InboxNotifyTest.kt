@@ -12,6 +12,7 @@ import dev.dickey.hearth.feature.Recorder
 import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.net.Backoff
 import dev.dickey.hearth.net.PiHostClient
+import dev.dickey.hearth.net.parseObject
 import dev.dickey.hearth.notify.NotifyLogic
 import dev.dickey.hearth.notify.RunWatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ class InboxNotifyTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val alerts = Recorder()
     private lateinit var client: PiHostClient
+    private lateinit var settings: SettingsStore
     /** What the server says of the chat; null = a server without the Inbox. */
     @Volatile private var mark: InboxMark? = null
     @Volatile private var failed = false
@@ -48,7 +50,7 @@ class InboxNotifyTest {
         host.start()
         host.session("s1", "Bins")
         host.entries["s1"] = host.fixture("entries-search.json").toMutableList()
-        val settings = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("p.preferences_pb").also { it.delete() } }, PlainSecretBox())
+        settings = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("p.preferences_pb").also { it.delete() } }, PlainSecretBox())
         client = PiHostClient(OkHttpClient(), scope, Backoff(10, 50), sleep = { delay(20) })
         runBlocking { settings.setCurrentSession("s1") }
         val sessions = SessionsRepository(client, settings, scope)
@@ -98,5 +100,21 @@ class InboxNotifyTest {
         status("streaming"); delay(100); status("idle")
         eventually(what = "the notification") { alerts.done.size == 1 }
         assertFalse(alerts.done.single().endsWith("|Failed"))
+    }
+
+    @Test fun `a failed automation is an automation notice, held back with the others`() = runBlocking {
+        host.entries["s1"] = mutableListOf(
+            parseObject("""{"type":"message","id":"u1","message":{"role":"user","timestamp":1,"automation":"Morning weather","content":"Check the weather"}}""")!!,
+            parseObject("""{"type":"message","id":"a1","message":{"role":"assistant","timestamp":2,"content":[{"type":"text","text":"Looking"}]}}""")!!,
+        )
+        failed = true; mark = InboxMark(InboxMark.NEEDS, "failed", 1, null)
+        // "Finished" is off, automations are on: this one is an automation.
+        settings.setNotifyDone(false)
+        status("streaming"); delay(100); status("error")
+        eventually(what = "the notification") { alerts.automations.size == 1 }
+        assertEquals("Morning weather|Failed", alerts.automations.single())
+        settings.setNotifyDone(true); settings.setNotifyAutomation(false)
+        status("streaming"); delay(100); status("error"); delay(800)
+        assertEquals(1, alerts.automations.size); assertTrue(alerts.done.isEmpty())
     }
 }

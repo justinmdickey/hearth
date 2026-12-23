@@ -1,5 +1,8 @@
 package dev.dickey.hearth.inbox
 
+import dev.dickey.hearth.feature.inbox.TapGuard
+import dev.dickey.hearth.data.InboxState
+import dev.dickey.hearth.data.InboxList
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.InboxApproval
 import dev.dickey.hearth.data.InboxCounts
@@ -36,7 +39,7 @@ class InboxLogicTest {
         InboxApproval("a1", "c1", "bash", "shell", "Run a command", detail, truncated, length ?: detail.length, now - 1000, now + 3_600_000)
     private fun approvalRow(id: String, chatId: String, detail: String = "ls", index: Int = 1, count: Int = 1) =
         InboxItem(id, chat(chatId, InboxMark.NEEDS, "approval"), approval = approval(detail).copy(id = id), index = index, count = count)
-    private fun rows(items: List<InboxItem>, profile: String? = "personal", expired: Set<String> = emptySet()) = InboxLogic.rows(items, profile, expired, emptySet(), now, zone)
+    private fun rows(items: List<InboxItem>, profile: String? = "personal", expired: Set<String> = emptySet()) = InboxLogic.rows(items, profile, expired, emptyList(), now, zone)
 
     @Test fun `rows come in four sections, each in the server's order`() {
         val r = rows(listOf(row("s1", InboxMark.SNOOZED, until = now + 3_600_000), row("d1", InboxMark.UNSEEN), row("w1", InboxMark.WORKING), row("f1", InboxMark.NEEDS, "failed"), approvalRow("a1", "c1"), row("d2", InboxMark.UNSEEN)))
@@ -126,13 +129,35 @@ class InboxLogicTest {
     @Test fun `an approval that ran out, or answered not found, shows as expired`() {
         val gone = rows(listOf(approvalRow("a1", "c1"), approvalRow("a2", "c2")), expired = setOf("a2"))
         assertEquals(listOf(false, true), gone.map { it.expired })
-        val late = InboxLogic.rows(listOf(approvalRow("a1", "c1")), "personal", emptySet(), emptySet(), now + 4_000_000, zone)
+        val late = InboxLogic.rows(listOf(approvalRow("a1", "c1")), "personal", emptySet(), emptyList(), now + 4_000_000, zone)
         assertTrue(late.single().expired)
     }
 
-    @Test fun `a chat with a message that was not sent keeps its mark`() {
-        val r = InboxLogic.rows(listOf(row("d1", InboxMark.UNSEEN), row("d2", InboxMark.UNSEEN)), "personal", emptySet(), setOf("d2"), now, zone)
-        assertEquals(listOf(false, true), r.map { it.notSent })
+    @Test fun `a phone whose clock is ahead does not call a fresh approval expired`() {
+        val fast = now + 10 * 3_600_000L
+        val items = listOf(approvalRow("a1", "c1"))
+        assertTrue("by the phone's clock alone it would be", InboxLogic.rows(items, "personal", emptySet(), emptyList(), fast, zone).single().expired)
+        assertFalse(InboxLogic.rows(items, "personal", emptySet(), emptyList(), fast, zone, skew = now - fast).single().expired)
+        assertTrue("it still runs out", InboxLogic.rows(items, "personal", emptySet(), emptyList(), fast + 3_700_000, zone, skew = now - fast).single().expired)
+    }
+
+    @Test fun `a chat with a message that was not sent has a row before everything but approvals`() {
+        val waiting = listOf(chat("s1", null, title = "Shed plans"), chat("s2", null, profile = "work"))
+        val r = InboxLogic.rows(listOf(approvalRow("a1", "c1"), row("f1", InboxMark.NEEDS, "failed"), row("w1", InboxMark.WORKING)), "personal", emptySet(), waiting, now, zone)
+        assertEquals(listOf(RowKind.Approval, RowKind.NotSent, RowKind.Failed, RowKind.Working), r.map { it.kind })
+        val mine = r[1]
+        assertEquals("Shed plans", mine.title); assertEquals("Not sent", mine.second); assertEquals("s1", mine.item.chat.id)
+        assertEquals(InboxSection.Needs, mine.section)
+        assertNull(mine.swipeLeft); assertNull(mine.swipeRight)
+        assertEquals("Needs you · 3", (InboxLogic.entries(r, InboxCounts(needsYou = 2), false).first() as InboxEntry.Header).text)
+        assertEquals("alone it is the whole Inbox", listOf(RowKind.NotSent), InboxLogic.rows(emptyList(), "personal", emptySet(), waiting, now, zone).map { it.kind })
+    }
+
+    @Test fun `only a chat this phone knows in this profile gets a Not sent row`() {
+        val listed = listOf(chat("s1", null), chat("s2", null, profile = "work"), chat("s3", null))
+        val st = InboxState(available = true, profile = "personal", list = InboxList(now, listOf(row("i1", InboxMark.UNSEEN), row("s1", InboxMark.UNSEEN)), InboxCounts()))
+        assertEquals("once each; Work's and an unknown one are left out", listOf("s1", "i1"), InboxLogic.notSent(setOf("s1", "s2", "i1", "gone"), listed, st).map { it.id })
+        assertTrue(InboxLogic.notSent(setOf("s1"), listed, InboxState(profile = "personal")).isEmpty())
     }
 
     private fun entries(vararg keys: String) = InboxLogic.entries(rows(keys.map { row(it, InboxMark.UNSEEN) }), InboxCounts(), false)
@@ -140,25 +165,36 @@ class InboxLogicTest {
     @Test fun `rows do not move while a finger is down`() {
         val k = RowKeeper()
         val first = entries("a", "b", "c")
-        assertEquals(first, k.show(first, touching = false, now = 0))
+        assertEquals(first, k.show(first, touching = false))
         val next = entries("b", "c")
-        assertEquals("the old list stays under the finger", first, k.show(next, touching = true, now = 100))
-        assertEquals(first, k.show(entries("c"), touching = true, now = 200))
-        assertEquals("the newest list when the finger lifts", entries("c"), k.show(entries("c"), touching = false, now = 300))
+        assertEquals("the old list stays under the finger", first, k.show(next, touching = true))
+        assertEquals(first, k.show(entries("c"), touching = true))
+        assertEquals("the newest list when the finger lifts", entries("c"), k.show(entries("c"), touching = false))
     }
 
-    @Test fun `a row that just moved ignores taps for 400 ms`() {
-        val k = RowKeeper()
-        k.show(entries("a", "b", "c"), false, 0)
-        assertTrue("a first list is not a move the person saw", k.mayTap("b", 500))
-        k.show(entries("b", "c"), false, 1000)   // a left: b and c moved up
-        assertFalse(k.mayTap("b", 1000)); assertFalse(k.mayTap("c", 1399))
-        assertTrue(k.mayTap("b", 1400)); assertTrue(k.mayTap("c", 1400))
-        k.show(entries("b", "c", "d"), false, 2000)   // d is new at the end: b and c did not move
-        assertTrue(k.mayTap("b", 2001)); assertFalse(k.mayTap("d", 2001)); assertTrue(k.mayTap("d", 2400))
-        // The same list again moves nothing.
-        k.show(entries("b", "c", "d"), false, 3000)
-        assertTrue(k.mayTap("d", 3001))
+    private fun tap(g: TapGuard<String>, down: Long, up: Long = down, between: () -> Unit = {}): String? { g.down(down); between(); return g.tapped(up).also { g.up() } }
+
+    @Test fun `a tap acts on what had been in its place for 400 ms`() {
+        val g = TapGuard<String>()
+        g.shown("rm a", 1000); g.place(10, 1000)
+        assertNull(tap(g, 1399)); assertEquals("rm a", tap(g, 1400))
+        g.shown("rm a", 2000); g.place(10, 2000)
+        assertEquals("the same thing in the same place starts nothing", "rm a", tap(g, 2001))
+        g.place(20, 3000)
+        assertNull("it moved, for whatever reason", tap(g, 3399)); assertEquals("rm a", tap(g, 3400))
+        g.shown("rm b", 4000)
+        assertNull("another text in the same place", tap(g, 4399)); assertEquals("rm b", tap(g, 4400))
+    }
+
+    @Test fun `the finger's way down decides, not its way up`() {
+        val g = TapGuard<String>()
+        g.shown("rm a", 0); g.place(10, 0)
+        assertNull("too early, however long it stays down", tap(g, down = 100, up = 5000))
+        assertNull("the text changed under the finger", tap(g, down = 1000, up = 5000) { g.shown("rm b", 1100) })
+        assertEquals("rm b", tap(g, down = 6000, up = 6100) { g.place(11, 6050) })
+        // Without a finger (a screen reader): the same moment of stillness.
+        g.shown("rm c", 7000)
+        assertNull(g.tapped(7399)); assertEquals("rm c", g.tapped(7400))
     }
 
     @Test fun `snooze choices at ten past five`() {

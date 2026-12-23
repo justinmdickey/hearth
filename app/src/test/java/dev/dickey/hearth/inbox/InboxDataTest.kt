@@ -294,6 +294,7 @@ class InboxDataTest {
         r.put(r.state.value.items.first { it.id == "c2" }, null, "Settled")
         profile = "work"
         r.reload()
+        until("the held settle") { fake.changing().isNotEmpty() }
         assertEquals(listOf("POST /api/chats/c2/settle?profile=personal"), fake.changing())
         assertNull(r.state.value.held); assertTrue(r.state.value.hidden.isEmpty())
     }
@@ -438,5 +439,59 @@ class InboxDataTest {
         changed(chat("c8", "Gutter repair", "personal", "working"))
         until("Personal's own news") { index.chats.value.any { it.id == "c8" } }
         assertEquals(before.toSet() + "c8", index.chats.value.map { it.id }.toSet())
+    }
+
+    @Test fun `a reply that lands while the bar is up drops the settle, a snooze still goes`() = runBlocking {
+        seed()
+        val r = repo(holdMs = 700)
+        r.refresh()
+        val done = r.state.value.items.first { it.id == "c2" }
+        r.put(done, null, "Settled")
+        // A new reply: the row is about something else now.
+        fun news(since: Long) { fake.items["personal"] = fake.items["personal"]!!.map { if (it["id"].toString() == "\"c2\"") row(chat("c2", "Seed order", "personal", "unseen", since = since, preview = "One packet is missing")) else it } }
+        news(T0 + 60_000)
+        r.refresh()
+        assertNull("the bar goes", r.state.value.held)
+        assertTrue("the row is back", r.state.value.items.any { it.id == "c2" })
+        Thread.sleep(1_000)
+        assertEquals("nobody read that reply", emptyList<String>(), fake.changing())
+        // The push alone is enough: it comes before the list is read again.
+        val again = repo(holdMs = 60_000)
+        again.refresh()
+        again.put(again.state.value.items.first { it.id == "c2" }, null, "Settled")
+        frames.tryEmit(Frame("chats.changed", null, null, buildJsonObject { put("type", "chats.changed"); put("chat", chat("c2", "Seed order", "personal", "unseen", since = T0 + 120_000)) }))
+        until("the settle to be dropped") { again.state.value.held == null }
+        // A snooze is about the time, not about what was read.
+        r.refresh()
+        r.put(r.state.value.items.first { it.id == "c2" }, T0 + 7_200_000, "Snoozed until 6 PM")
+        news(T0 + 180_000)
+        r.refresh()
+        assertNotNull(r.state.value.held)
+        r.flush()
+        assertEquals(1, fake.changing().size)
+    }
+
+    @Test fun `a server that is ill keeps the Inbox and its copy`() = runBlocking {
+        seed()
+        repo().refresh()
+        for (code in listOf(401, 500, 503)) {
+            fake.refuse["/api/inbox"] = code
+            val r = repo()
+            r.restore()
+            assertFalse(r.refresh())
+            assertTrue(r.state.value.available); assertTrue(r.state.value.offline)
+            assertNotNull(InboxCache(dir).load(up.address, "personal"))
+        }
+    }
+
+    @Test fun `what is said of another profile's chat is known by its id only, without a title`() = runBlocking {
+        seed()
+        val index = dev.dickey.hearth.data.ServerChatIndex(api, frames, connected, scope)
+        until("the index to listen") { frames.subscriptionCount.value > 0 }
+        frames.tryEmit(Frame("chats.changed", null, null, buildJsonObject { put("type", "chats.changed"); put("chat", chat("w1", "Quarter numbers", "work", "needs_you", "failed", preview = "Numbers")) }))
+        until("the mark") { index.elsewhere.value["w1"]?.inbox?.failed == true }
+        val c = index.elsewhere.value["w1"]!!
+        assertEquals("work", c.profileId); assertEquals("", c.title); assertEquals("", c.preview)
+        assertTrue(index.chats.value.isEmpty())
     }
 }

@@ -40,6 +40,8 @@ data class CreatedChat(val chat: ChatSummary, val draft: Boolean)
 /** The 1.13 REST routes (hearth-113-contract.md): the chat index, create-on-first-send, search, the approvals log. Open so tests can stand in for the network. */
 open class ChatsApi(private val http: OkHttpClient, private val profile: () -> String? = { null }, private val server: suspend () -> ServerConfig?) {
     private val json = "application/json".toMediaType()
+    /** The profile the lists are asked for now. Null = not known yet, or a server that lists only one. */
+    fun activeProfile(): String? = profile()
 
     private suspend fun call(method: String, vararg path: String, query: Map<String, String?> = emptyMap(), body: JsonObject? = null): JsonObject {
         val cfg = server() ?: throw ChatsException("No server set")

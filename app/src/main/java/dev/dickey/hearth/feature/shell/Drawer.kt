@@ -199,7 +199,7 @@ private fun InboxNavRow(inbox: DrawerInbox) {
     val n = dev.dickey.hearth.feature.inbox.InboxLogic.badge(inbox.needsYou)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (inbox.current) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = inbox.onOpen).padding(horizontal = 16.dp).semantics(mergeDescendants = true) { if (n != null) contentDescription = "Inbox, $n need you" },
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = inbox.onOpen).padding(horizontal = 16.dp).testTag("drawer-inbox").semantics(mergeDescendants = true) { if (n != null) contentDescription = "Inbox, $n need you" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         HIcon(HIcons.Inbox, null, c.textSecondary, size = 22.dp)

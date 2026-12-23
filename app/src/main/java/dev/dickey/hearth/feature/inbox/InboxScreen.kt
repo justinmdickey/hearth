@@ -38,7 +38,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,6 +63,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.InboxItem
+import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.InboxState
 import dev.dickey.hearth.ui.components.ConnectionLine
 import dev.dickey.hearth.ui.components.Dot
@@ -80,8 +87,11 @@ class InboxActions(
 
 /** The Inbox with the app's own wiring: the list of the profile on screen, kept current while it is open. */
 @Composable
-fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String) -> Unit) {
-    val state by container.inbox.state.collectAsState()
+fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String) -> Unit, covered: Boolean = false) {
+    val latest by container.inbox.state.collectAsState()
+    val profiles by container.profiles.state.collectAsState()
+    val state = latest.of(profiles.active)
+    val chats by container.chatIndex.chats.collectAsState()
     val link by container.client.state.collectAsState()
     val sendChanges by container.sendLedger.changes.collectAsState()
     val notSent = remember(sendChanges, link) { container.sendLedger.notSentChats(container.client.address) }
@@ -93,14 +103,14 @@ fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String)
     // Leaving the screen ends the wait of a held settle or snooze: it goes to the server now.
     DisposableEffect(Unit) { onDispose { container.scope.launch { container.inbox.flush() } } }
     InboxScreen(
-        state, connected = link == dev.dickey.hearth.net.LinkState.Connected, notSent = notSent, now = now,
+        state, connected = link == dev.dickey.hearth.net.LinkState.Connected, notSent = InboxLogic.notSent(notSent, chats, state), now = now, covered = covered,
         a = inboxActions(container.inbox, onMenu = onMenu, onOpen = { onOpenChat(it.chat.id) }, onMore = onMenu),
     )
 }
 
-/** The drawer's Inbox row. Null on a server without the Inbox: the drawer is then exactly the one from before. */
-fun drawerInbox(state: InboxState, current: Boolean, onOpen: () -> Unit): dev.dickey.hearth.feature.shell.DrawerInbox? =
-    if (state.available) dev.dickey.hearth.feature.shell.DrawerInbox(state.needsYou, current, onOpen) else null
+/** The drawer's Inbox row. Null on a server without the Inbox: the drawer is then exactly the one from before. [notSent] = this phone's own rows, which the server does not count. */
+fun drawerInbox(state: InboxState, current: Boolean, notSent: Int = 0, onOpen: () -> Unit): dev.dickey.hearth.feature.shell.DrawerInbox? =
+    if (state.available) dev.dickey.hearth.feature.shell.DrawerInbox(state.needsYou + notSent, current, onOpen) else null
 
 /** What the rows do, on the app's own Inbox. The one place a tap or swipe becomes a call. */
 fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Unit = {}, onOpen: (InboxItem) -> Unit = {}, onMore: () -> Unit = {}, clock: () -> Long = { System.currentTimeMillis() }) = InboxActions(
@@ -114,21 +124,31 @@ fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Un
 
 /**
  * One list of the chats that want something from the person, for one profile. Nothing here decides: [InboxLogic] does.
- * [snoozing] opens the snooze sheet for that row at once (screenshots).
+ * [snoozing] opens the snooze sheet for that row at once (screenshots). [covered] = something of the app lies over the page
+ * (the drawer): what comes out from under it is new to the person, like a row that moved.
  */
 @Composable
 fun InboxScreen(
-    state: InboxState, connected: Boolean, notSent: Set<String>, now: Long, a: InboxActions,
-    zone: ZoneId = ZoneId.systemDefault(), uptime: () -> Long = { android.os.SystemClock.uptimeMillis() }, snoozing: String? = null,
+    state: InboxState, connected: Boolean, notSent: List<ChatSummary>, now: Long, a: InboxActions,
+    zone: ZoneId = ZoneId.systemDefault(), uptime: () -> Long = { android.os.SystemClock.uptimeMillis() }, snoozing: String? = null, covered: Boolean = false,
 ) {
+    // Another profile is another page: no row, finger or sheet of the one before is carried over.
+    androidx.compose.runtime.key(state.profile) { InboxPage(state, connected, notSent, now, a, zone, uptime, snoozing, covered) }
+}
+
+@Composable
+private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatSummary>, now: Long, a: InboxActions, zone: ZoneId, uptime: () -> Long, snoozing: String?, covered: Boolean) {
     val c = Hearth.colors
     val offline = state.offline || !connected
-    val rows = remember(state.items, state.profile, state.expired, notSent, now, zone) { InboxLogic.rows(state.items, state.profile, state.expired, notSent, now, zone) }
+    val rows = remember(state.items, state.profile, state.expired, notSent, now, zone, state.skew) { InboxLogic.rows(state.items, state.profile, state.expired, notSent, now, zone, state.skew) }
     val latest = remember(rows, state.list?.counts, state.list?.more) { InboxLogic.entries(rows, state.list?.counts ?: dev.dickey.hearth.data.InboxCounts(), state.list?.more == true) }
     val keeper = remember { RowKeeper() }
     var touching by remember { mutableStateOf(false) }
-    val entries = keeper.show(latest, touching, uptime())
+    val entries = keeper.show(latest, touching)
     var snoozeFor by remember { mutableStateOf(snoozing) }
+    val window = LocalWindowInfo.current
+    // What lies over the rows: the drawer, a sheet, another window.
+    val taps = Taps(uptime) { Triple(covered, snoozeFor != null, window.isWindowFocused) }
     Column(Modifier.fillMaxSize().background(c.background).testTag("inbox")) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(HIcons.Menu, "Menu", c.text, a.onMenu)
@@ -155,11 +175,10 @@ fun InboxScreen(
                             }
                             is InboxEntry.Line -> {
                                 val row = e.row
-                                fun guarded(act: () -> Unit): () -> Unit = { if (keeper.mayTap(row.key, uptime())) act() }
                                 SwipeRow(row, enabled = !offline, onSwipe = { s ->
                                     when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
                                 }) {
-                                    RowView(row, online = !offline, busy = row.key in state.answering, onOpen = guarded { a.onOpen(row.item) }, onAllow = guarded { a.onAllow(row.item) }, onDeny = guarded { a.onDeny(row.item) })
+                                    RowView(row, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
                                 }
                             }
                         }
@@ -255,16 +274,44 @@ private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, 
     }
 }
 
+/** What the [TapGuard]s of the page share: the clock, and what lies over the rows now. */
+private class Taps(val uptime: () -> Long, val over: () -> Any)
+
+/** A tap target of a row: [modifier] goes before its `clickable`, [onClick] into it. */
+private class Target(val modifier: Modifier, val onClick: () -> Unit)
+
+/** [act] gets the item that was drawn under the finger when it went down, if that had been there for a moment; else nothing happens. */
 @Composable
-private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit) {
+private fun Taps.target(item: InboxItem, act: (InboxItem) -> Unit): Target {
+    val guard = remember { TapGuard<Pair<InboxItem, Any>>() }
+    // Looked at when it is drawn and again when a finger comes down: what lies over the rows can go in between.
+    val look by rememberUpdatedState({ guard.shown(item to over(), uptime()) })
+    look()
+    val time by rememberUpdatedState(uptime)
+    val modifier = Modifier.onGloballyPositioned { guard.place(it.positionInWindow() to it.boundsInWindow(), time()) }.pointerInput(guard) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                if (e.changes.any { it.changedToDownIgnoreConsumed() }) { look(); guard.down(time()) }
+                // The click itself comes between the two passes.
+                if (e.changes.none { it.pressed }) { awaitPointerEvent(PointerEventPass.Final); guard.up() }
+            }
+        }
+    }
+    return Target(modifier) { guard.tapped(time())?.let { act(it.first) } }
+}
+
+@Composable
+private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
+    val open = taps.target(row.item, a.onOpen)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open", onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).then(open.modifier).clickable(onClickLabel = "Open", onClick = open.onClick).padding(horizontal = 12.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
             when (row.kind) {
-                RowKind.Approval, RowKind.Unknown -> Dot(c.warning)
+                RowKind.Approval, RowKind.NotSent, RowKind.Unknown -> Dot(c.warning)
                 RowKind.Failed -> Dot(c.error)
                 RowKind.Working -> CircularProgressIndicator(Modifier.size(12.dp), color = c.accentText, trackColor = c.track, strokeWidth = 2.dp)
                 RowKind.Done -> Dot(c.accentText)
@@ -274,13 +321,11 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () ->
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(row.title, style = HearthType.rowTitle.copy(fontWeight = if (row.strong) FontWeight.SemiBold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                // A message of the person's waits in this chat: the same quiet mark the chat list carries.
-                if (row.notSent) Text("Not sent", style = HearthType.caption, color = c.textSecondary, maxLines = 1)
                 if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
             }
             if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, onOpen, onAllow, onDeny)
-            if (row.kind == RowKind.Unknown) Buttons { Pill("Open", filled = false, enabled = true, onClick = onOpen, modifier = Modifier.weight(1f).testTag("open-" + row.key)); Spacer(Modifier.weight(1f)) }
+            if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, taps, a)
+            if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -290,17 +335,17 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () ->
  * it is measured at the row's own width and font size, and a text that would be cut gets Open instead.
  */
 @Composable
-private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit) {
+private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
-    val a = row.item.approval ?: return
-    val shown = remember(a.detail) { InboxLogic.shown(a) }
+    val approval = row.item.approval ?: return
+    val shown = remember(approval.detail) { InboxLogic.shown(approval) }
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         val inner = (constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }).coerceAtLeast(1)
         val lines = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)).lineCount }
         // What was drawn has the last word: text that did not fit after all is never beside Allow.
         var cut by remember(shown, inner) { mutableStateOf(false) }
-        val offer = if (cut) Offer.Part else InboxLogic.offer(a, lines)
+        val offer = if (cut) Offer.Part else InboxLogic.offer(approval, lines)
         Column(Modifier.fillMaxWidth()) {
             if (shown.isNotEmpty()) Text(
                 shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = TextOverflow.Ellipsis,
@@ -310,9 +355,10 @@ private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, onOpen: 
             if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (row.expired) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("Expired", style = HearthType.label, color = c.textSecondary) }
             else Buttons {
-                Pill("Deny", filled = false, enabled = online && !busy, onClick = onDeny, modifier = Modifier.weight(1f).testTag("deny-" + row.key))
-                if (offer == Offer.Whole) Pill("Allow", filled = true, enabled = online && !busy, onClick = onAllow, modifier = Modifier.weight(1f).testTag("allow-" + row.key))
-                else Pill("Open", filled = false, enabled = true, onClick = onOpen, modifier = Modifier.weight(1f).testTag("open-" + row.key))
+                val deny = taps.target(row.item, a.onDeny)
+                Pill("Deny", filled = false, enabled = online && !busy, onClick = deny.onClick, modifier = Modifier.weight(1f).testTag("deny-" + row.key).then(deny.modifier))
+                if (offer == Offer.Whole) { val t = taps.target(row.item, a.onAllow); Pill("Allow", filled = true, enabled = online && !busy, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
+                else { val t = taps.target(row.item, a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
             }
         }
     }

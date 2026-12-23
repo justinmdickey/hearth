@@ -3,6 +3,7 @@ package dev.dickey.hearth.inbox
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.data.InboxCache
 import dev.dickey.hearth.data.PlainSecretBox
 import dev.dickey.hearth.feature.inbox.InboxLogic
 import dev.dickey.hearth.feature.inbox.drawerInbox
@@ -124,5 +125,44 @@ class InboxAppTest {
         } finally { gate.countDown() }
         runBlocking { switch.join() }
         assertEquals(listOf("a1", "c2"), container.inbox.state.value.items.map { it.id })
+    }
+
+    @Test fun `a server that answers with an error has not lost its Inbox`() {
+        // This phone kept a copy the last time.
+        val cache = InboxCache(java.io.File(container.app.filesDir, "inbox"))
+        val here = server.url("/").toString().trimEnd('/')
+        for (code in listOf(401, 503)) {
+            cache.save(here, "personal", fake.list("personal"))
+            fake.refuse["/api/server-info"] = code
+            open()
+            val st = container.inbox.state.value
+            assertTrue("$code: the Inbox is still there", st.available); assertTrue(st.offline)
+            assertEquals(listOf("a1", "c2"), st.items.map { it.id })
+            assertNotNull("$code: and so is the copy", cache.load(here, "personal"))
+        }
+        fake.refuse.clear()
+        assertTrue(runBlocking { container.inbox.refresh() })
+        assertFalse(container.inbox.state.value.offline)
+    }
+
+    @Test fun `a notification names the profile only where there is an Inbox`() {
+        open()
+        until("the chat list") { container.chatIndex.chats.value.any { it.id == "c1" } }
+        assertEquals("Personal", container.notifier.profileOf("c1"))
+        assertNull("a chat nobody has heard of", container.notifier.profileOf("w9"))
+    }
+
+    @Test fun `on a server from before the Inbox a notification names no profile`() {
+        fake.enabled = false
+        open()
+        until("the chat list") { container.chatIndex.chats.value.any { it.id == "c1" } }
+        assertNull(container.notifier.profileOf("c1"))
+    }
+
+    @Test fun `the chat of a notification is taken from it once`() {
+        val i = android.content.Intent().putExtra(dev.dickey.hearth.notify.Notifier.EXTRA_SESSION, "w1")
+        assertEquals("w1", dev.dickey.hearth.notify.Notifier.takeSession(i))
+        assertNull("a rotation finds nothing to open", dev.dickey.hearth.notify.Notifier.takeSession(i))
+        assertNull(dev.dickey.hearth.notify.Notifier.takeSession(null))
     }
 }

@@ -154,7 +154,11 @@ class RunWatcher(
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
         if (held(id)) return
         // Inbox: a failed run says so, on the same channel as a finished one.
-        if (status == "error" && failed(id)) { if (settings.notifyDone.first()) alerts.done(id, NotifyLogic.failedTitle(project(id)?.name), NotifyLogic.FAILED); return }
+        if (status == "error" && failed(id)) {
+            if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.FAILED) }
+            else if (settings.notifyDone.first()) alerts.done(id, NotifyLogic.failedTitle(project(id)?.name), NotifyLogic.FAILED)
+            return
+        }
         // Inbox: a snoozed chat stays quiet when a run in it finishes (a failure or an approval ends the snooze on the server).
         if (inbox(id)?.snoozed == true) return
         if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.summary(reply.text)) }

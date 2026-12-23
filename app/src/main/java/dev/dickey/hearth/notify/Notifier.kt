@@ -113,6 +113,8 @@ class Notifier(private val ctx: Context) : Alerts {
         const val EXTRA_SESSION = "session"
         const val ACTION_STOP = "dev.dickey.hearth.STOP"
         const val ACTION_END_LIVE = "dev.dickey.hearth.END_LIVE"
+        /** The chat a notification was tapped for, once: a rotation after that must not open it again. */
+        fun takeSession(i: Intent?): String? = i?.getStringExtra(EXTRA_SESSION)?.also { i.removeExtra(EXTRA_SESSION) }
     }
 
     /** The name of the profile a chat belongs to, shown small beside the app's name. Null = say nothing (one profile, or unknown). */

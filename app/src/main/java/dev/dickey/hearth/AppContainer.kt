@@ -104,7 +104,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The Inbox of the active profile. On a server without it its state says "not available" and no Inbox shows anywhere. */
     val inbox = dev.dickey.hearth.data.InboxRepository(
         chatsApi,
-        hasInbox = { try { profilesApi.serverInfo().features.inbox } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.offline) throw e else false } },
+        hasInbox = { try { profilesApi.serverInfo().features.inbox } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
         profile = activeProfile,
         others = { profiles.state.value.profiles.filter { !it.archived }.map { it.id } },
         answerApproval = { id, allow -> brainApi.answerApproval(id, allow) },
@@ -171,6 +171,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         if (p == scopedFor) return@withLock
         val first = scopedFor == null
         scopedFor = p
+        // First, before anything is asked: no row of the profile just left may stay on screen.
+        inbox.turn()
         library.switchProfile(p)
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
@@ -206,10 +208,15 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** Reload everything the Brain screens show. */
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
 
+    /** A chat by its id or its session's, whichever profile it is in (of another one only its profile and Inbox mark are known). */
+    private fun chatNamed(sid: String, mine: List<dev.dickey.hearth.data.ChatSummary> = chatIndex.chats.value, others: Map<String, dev.dickey.hearth.data.ChatSummary> = chatIndex.elsewhere.value) =
+        mine.firstOrNull { it.id == sid || it.sessionId == sid } ?: others[sid] ?: others.values.firstOrNull { it.sessionId == sid }
+
     val notifier by lazy {
         Notifier(app).also { n ->
             // With more than one profile a notification names the one it belongs to. A chat this phone cannot place is not named.
-            n.profileOf = { sid -> profiles.state.value.takeIf { st -> st.profiles.count { !it.archived } > 1 }?.let { sid?.let { s -> chatIndex.chats.value.firstOrNull { it.id == s || it.sessionId == s } }?.let { c -> profileOf(c.id) }?.name } }
+            // It came with the Inbox: on a server without it notifications are as they were.
+            n.profileOf = { sid -> profiles.state.value.takeIf { st -> inbox.state.value.available && st.profiles.count { !it.archived } > 1 }?.let { st -> sid?.let(::chatNamed)?.let { c -> if (c.profileId == null) st.current else st.profiles.firstOrNull { it.id == c.profileId } }?.name } }
         }
     }
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
@@ -220,11 +227,11 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     },
-        inbox = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.inbox },
+        inbox = { sid -> chatNamed(sid)?.inbox },
         failed = { sid ->
             // The run ended in an error. The server says separately whether that was a failure (a person's Stop is not): wait a moment for it.
             if (!inbox.state.value.available) false
-            else kotlinx.coroutines.withTimeoutOrNull(1500) { chatIndex.chats.map { l -> l.firstOrNull { it.id == sid || it.sessionId == sid }?.inbox }.first { it?.failed == true } } != null
+            else kotlinx.coroutines.withTimeoutOrNull(1500) { combine(chatIndex.chats, chatIndex.elsewhere) { l, o -> chatNamed(sid, l, o)?.inbox }.first { it?.failed == true } } != null
         }) }
     /** 1.29: Ship, checks and downloads that end while the person is elsewhere. */
     val projectWatcher by lazy { dev.dickey.hearth.notify.ProjectWatcher(projects.state, notifier,

@@ -141,10 +141,13 @@ class FakePiHost(val token: String = "test-token") {
     /** Runs right after an attach answer went out, on the same thread: what it pushes follows the answer on the wire with nothing between. */
     @Volatile var afterAttach: ((sessionId: String) -> Unit)? = null
 
+    /** Another fake's REST routes on this server, asked first (null = not one of its own). */
+    @Volatile var rest: (RecordedRequest) -> MockResponse? = { null }
+
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
-                when {
+                rest(request) ?: when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
                     library.owns(request) -> library.handle(request)
                     projects.enabled && projects.owns(request) -> projects.handle(request)

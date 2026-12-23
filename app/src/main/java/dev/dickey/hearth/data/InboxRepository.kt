@@ -1,5 +1,6 @@
 package dev.dickey.hearth.data
 
+import dev.dickey.hearth.net.ChatParse
 import dev.dickey.hearth.net.ChatsApi
 import dev.dickey.hearth.net.ChatsException
 import dev.dickey.hearth.net.Frame
@@ -40,14 +41,15 @@ data class InboxCounts(val needsYou: Int = 0, val working: Int = 0, val unseen: 
 data class InboxList(val at: Long, val items: List<InboxItem>, val counts: InboxCounts, val more: Boolean = false)
 
 /** A settle or snooze that has left the list but not yet gone to the server: the Undo bar is up. [until] null = settle. */
-data class InboxHeld(val itemId: String, val chatId: String, val profile: String, val until: Long?, val label: String)
+data class InboxHeld(val itemId: String, val chatId: String, val profile: String, val until: Long?, val label: String, val since: Long = 0L)
 
 /**
  * What the Inbox screen and the drawer draw.
  * [available] false = the server has no Inbox: nothing of it shows anywhere. [list] null = nothing known yet for [profile].
  * [offline] = the last call could not reach the server; [list] is then the copy this phone kept (or null).
  * [expired] = approvals that answered "not found": they stay where they are, without buttons, until the next list.
- * [hidden] = chats whose row has left because the person settled or snoozed it. [otherNeeds] = other profiles that need the
+ * [hidden] = chats whose row has left because the person settled or snoozed it; never an approval of theirs. [skew] = how far
+ * the server's clock is ahead of the phone's, as of the last list. [otherNeeds] = other profiles that need the
  * person: only that they do, never how much or what.
  */
 data class InboxState(
@@ -57,10 +59,13 @@ data class InboxState(
     /** Approvals the server has just taken an answer for: their rows are gone at once, before the next list says so. */
     val answered: Set<String> = emptySet(),
     val hidden: Set<String> = emptySet(), val held: InboxHeld? = null,
-    val note: String? = null, val otherNeeds: Set<String> = emptySet(),
+    val note: String? = null, val otherNeeds: Set<String> = emptySet(), val skew: Long = 0L,
 ) {
+    /** What may be drawn while [active] is the profile on screen: nothing of another one. Null = not known yet (this phone's copy shows). */
+    fun of(active: String?): InboxState = if (active == null || profile == null || profile == active) this else InboxState(available = available, profile = active)
+
     /** The rows to draw: the server's, without the ones the person just put away. */
-    val items: List<InboxItem> get() = list?.items.orEmpty().filter { it.chat.id !in hidden && it.id !in answered }
+    val items: List<InboxItem> get() = list?.items.orEmpty().filter { (it.approval != null || it.chat.id !in hidden) && it.id !in answered }
     /** The drawer's number: rows that need the person, in this profile only (the server counts the same way: two approvals are two). */
     val needsYou: Int get() = if (!available) 0 else items.count { it.approval != null || it.chat.inbox?.state == InboxMark.NEEDS }
 }
@@ -106,6 +111,7 @@ class InboxRepository(
     connected: Flow<Int>,
     private val scope: CoroutineScope,
     private val holdMs: Long = HOLD_MS,
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     companion object {
         /** How long the Undo bar stays, and so how long a settle or snooze is held back. */
@@ -129,7 +135,7 @@ class InboxRepository(
             when (f.type) {
                 "inbox.changed" -> onInboxChanged(f.raw)
                 // Sent to every connection whatever profile is shown: only this profile's chats matter here.
-                "chats.changed" -> if (_state.value.available) { val p = f.raw.obj("chat")?.str("profile"); if (p == null || p == _state.value.profile) wake.tryEmit(Unit) }
+                "chats.changed" -> if (_state.value.available) { val p = f.raw.obj("chat")?.str("profile"); if (p == null || p == _state.value.profile) { ChatParse.chat(f.raw.obj("chat"))?.let(::news); wake.tryEmit(Unit) } }
             }
         }.launchIn(scope)
         // A burst of pushes is one read.
@@ -154,12 +160,21 @@ class InboxRepository(
         _state.update { if (it.profile == null) InboxState(available = true, profile = p, list = saved) else it }
     }
 
-    /** The profile changed: nothing of the other one may show. A held settle or snooze goes out first, under its own profile. */
-    suspend fun reload(): Boolean {
-        flush()
+    /**
+     * The profile changed: from now on only the new one's copy shows, before anything is asked. A held settle or snooze goes out
+     * in the background, under its own profile.
+     */
+    fun turn() {
+        if (_state.value.profile == profile()) return
+        val held = release()
         val p = profile()
         val saved = p?.let { cache?.load(server(), it) }
-        _state.update { InboxState(available = it.available || saved != null, profile = p, list = saved, otherNeeds = emptySet()) }
+        _state.update { InboxState(available = it.available || saved != null, profile = p, list = saved, skew = it.skew) }
+        held?.let(::send)
+    }
+
+    suspend fun reload(): Boolean {
+        turn()
         val ok = refresh()
         readOthers()
         return ok
@@ -189,12 +204,14 @@ class InboxRepository(
             // The profile was switched while the answer was on its way: it is not this screen's list.
             if (profile() != p) return false
             cache?.save(at, p, raw); cache?.setLast(p)
+            list.items.forEach { news(it.chat) }
+            val skew = if (list.at > 0) list.at - clock() else 0L
             _state.update { old ->
                 val same = old.profile == p
                 // A row that left the server's list needs no hiding any more; one whose call is still held stays hidden.
                 val still = if (same) old.hidden.filter { h -> h == old.held?.chatId || list.items.any { it.chat.id == h } }.toSet() else emptySet()
                 InboxState(available = true, profile = p, list = list, asked = true, hidden = still, held = if (same) old.held else null,
-                    answering = if (same) old.answering else emptySet(), answered = if (same) old.answered else emptySet(), note = if (same) old.note else null, otherNeeds = old.otherNeeds - p)
+                    answering = if (same) old.answering else emptySet(), answered = if (same) old.answered else emptySet(), note = if (same) old.note else null, otherNeeds = old.otherNeeds - p, skew = skew)
             }
             true
         } catch (e: ChatsException) {
@@ -251,12 +268,17 @@ class InboxRepository(
     fun put(item: InboxItem, until: Long?, label: String) {
         val p = _state.value.profile ?: return
         if (_state.value.offline || item.approval != null || item.chat.profileId != p) return
-        val before = synchronized(holdLock) { holdJob?.cancel(); holdJob = null; _state.value.held }
         // One bar at a time: an earlier action is final as soon as the next one is made.
-        if (before != null) scope.launch { commit(before) }
-        val h = InboxHeld(item.id, item.chat.id, p, until, label)
+        release()?.let(::send)
+        val h = InboxHeld(item.id, item.chat.id, p, until, label, item.chat.inbox?.since ?: 0L)
         _state.update { it.copy(held = h, hidden = it.hidden + h.chatId, note = null) }
-        synchronized(holdLock) { holdJob = scope.launch { delay(holdMs); take(h)?.let { commit(it) } } }
+        synchronized(holdLock) { holdJob = scope.launch { delay(holdMs); take(h)?.let(::send) } }
+    }
+
+    /** Something new happened in a chat that is about to be settled: the settle would mark it read unseen, so it is dropped and the row stays. */
+    private fun news(chat: ChatSummary) {
+        val h = _state.value.held ?: return
+        if (h.until == null && h.chatId == chat.id && (chat.inbox?.since ?: 0L) > h.since) undo()
     }
 
     /** Undo: the held action is dropped and the row is back where it was. Nothing was sent. */
@@ -267,9 +289,11 @@ class InboxRepository(
 
     /** The screen is left: what is held goes out now. */
     suspend fun flush() {
-        val h = synchronized(holdLock) { holdJob?.cancel(); holdJob = null; _state.value.held } ?: return
-        take(h)?.let { commit(it) }
+        release()?.let { send(it).join() }
     }
+
+    /** What is held, no longer held: the wait is over and the caller sends it. */
+    private fun release(): InboxHeld? = synchronized(holdLock) { holdJob?.cancel(); holdJob = null; _state.value.held }?.let(::take)
 
     /** [h] if it is still the held action, and with that no longer held (the bar goes). */
     private fun take(h: InboxHeld): InboxHeld? {
@@ -278,12 +302,17 @@ class InboxRepository(
         return if (mine) h else null
     }
 
-    private suspend fun commit(h: InboxHeld) {
-        val failed = try { if (h.until == null) api.settle(h.chatId, h.profile) else api.snooze(h.chatId, h.profile, h.until); null }
-            catch (e: ChatsException) { if (e.offline) OFFLINE else if (h.until == null) "Couldn't settle that" else "Couldn't snooze that" }
-        // The list first, then the row may show again: it never flashes back between the two.
-        if (profile() == h.profile) refresh()
-        _state.update { if (it.profile == h.profile) it.copy(hidden = if (it.held?.chatId == h.chatId) it.hidden else it.hidden - h.chatId, note = failed ?: it.note) else it }
+    /** The call, on its own: nothing that ends the wait of a held action can stop one that is on its way. */
+    private fun send(h: InboxHeld): Job = scope.launch {
+        var failed: String? = null
+        try {
+            try { if (h.until == null) api.settle(h.chatId, h.profile) else api.snooze(h.chatId, h.profile, h.until) }
+            catch (e: ChatsException) { failed = if (e.offline) OFFLINE else if (h.until == null) "Couldn't settle that" else "Couldn't snooze that" }
+            // The list first, then the row may show again: it never flashes back between the two.
+            if (profile() == h.profile) refresh()
+        } finally {
+            _state.update { if (it.profile == h.profile) it.copy(hidden = if (it.held?.chatId == h.chatId) it.hidden else it.hidden - h.chatId, note = failed ?: it.note) else it }
+        }
     }
 
     /** End a snooze now. */

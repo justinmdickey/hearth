@@ -1,10 +1,12 @@
 package dev.dickey.hearth.feature.inbox
 
 import dev.dickey.hearth.data.ChatKind
+import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.InboxApproval
 import dev.dickey.hearth.data.InboxCounts
 import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.InboxMark
+import dev.dickey.hearth.data.InboxState
 import dev.dickey.hearth.feature.chat.ApprovalText
 import dev.dickey.hearth.feature.shell.whenLabel
 import java.time.DayOfWeek
@@ -16,8 +18,8 @@ import java.time.temporal.TemporalAdjusters
 
 enum class InboxSection(val label: String) { Needs("Needs you"), Working("Working"), Done("Done"), Snoozed("Snoozed") }
 
-/** [Unknown] = the server says the chat needs the person for a reason this app does not know: the title and Open, nothing else. */
-enum class RowKind { Approval, Failed, Unknown, Working, Done, Snoozed }
+/** [NotSent] = a message of the person's waits in the chat, on this phone only. [Unknown] = the server says the chat needs the person for a reason this app does not know: the title and Open, nothing else. */
+enum class RowKind { Approval, NotSent, Failed, Unknown, Working, Done, Snoozed }
 
 /** What a swipe does. There is no swipe that answers an approval. */
 enum class Swipe(val label: String) { Settle("Settle"), Snooze("Snooze"), Wake("Wake") }
@@ -31,8 +33,6 @@ data class InboxRow(
     val title: String, val second: String, val time: String,
     /** The approval ran out or was answered elsewhere: no buttons, until the next list. */
     val expired: Boolean = false,
-    /** A message of the person's in this chat is shown as "Not sent" (the same mark the chat list carries). */
-    val notSent: Boolean = false,
 ) {
     val swipeRight: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Snoozed -> Swipe.Settle; else -> null }
     val swipeLeft: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Working -> Swipe.Snooze; RowKind.Snoozed -> Swipe.Wake; else -> null }
@@ -56,6 +56,8 @@ object InboxLogic {
     const val WHOLE_LINES = 6
     /** What a row that cannot show it all shows of it. */
     const val PART_LINES = 2
+    /** The key of a row this phone adds starts with this; the server's are chat and approval ids. */
+    private const val NOT_SENT = "not-sent:"
     const val PART_HINT = "Open to read all of it"
     /** A snooze choice closer than this is left out (the server refuses less than a minute ahead). */
     private const val SOON_MS = 5 * 60_000L
@@ -74,10 +76,20 @@ object InboxLogic {
     }
 
     /**
+     * The chats of the shown profile that hold a message this phone could not send ([ids]). One the phone's lists do not have in
+     * this profile is left out. The server knows nothing of them and does not count them.
+     */
+    fun notSent(ids: Set<String>, chats: List<ChatSummary>, state: InboxState): List<ChatSummary> =
+        if (!state.available || state.profile == null) emptyList()
+        else (chats + state.list?.items.orEmpty().map { it.chat }).filter { it.id in ids && it.profileId == state.profile && it.deletedAt == null }.distinctBy { it.id }
+
+    /**
      * The rows of [profile] in the order drawn: the four sections, each in the order the server gave. An item of another
      * profile, or in a state this app does not know, is not drawn. [expired] are item ids that answered "not found".
+     * [notSent] are this phone's own rows: before everything that needs the person but approvals. [skew] is how far the server's
+     * clock is ahead of [now]: an approval runs out by the server's.
      */
-    fun rows(items: List<InboxItem>, profile: String?, expired: Set<String>, notSent: Set<String>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<InboxRow> {
+    fun rows(items: List<InboxItem>, profile: String?, expired: Set<String>, notSent: List<ChatSummary>, now: Long, zone: ZoneId = ZoneId.systemDefault(), skew: Long = 0L): List<InboxRow> {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val seen = HashSet<String>()
         val all = items.mapNotNull { item ->
@@ -89,6 +101,7 @@ object InboxLogic {
             val title = item.project?.let { "$it · ${item.chat.title}" } ?: item.chat.title
             val second = when (kind) {
                 RowKind.Approval -> approvalLine(a!!)
+                RowKind.NotSent -> "Not sent"
                 RowKind.Failed -> "Failed"
                 RowKind.Unknown -> ""
                 RowKind.Working -> workingFor(mark?.since, now)
@@ -98,9 +111,12 @@ object InboxLogic {
             val at = when (kind) { RowKind.Approval -> a!!.createdAt; RowKind.Working, RowKind.Snoozed -> null; else -> mark?.since }
             val time = listOfNotNull(if (kind == RowKind.Approval && item.count > 1) "${item.index} of ${item.count}" else null, at?.takeIf { it > 0 }?.let { whenLabel(it, today, zone) }).joinToString(" · ")
             InboxRow(item.id, kind, section(item)!!, item, title, second, time,
-                expired = a != null && (item.id in expired || (a.expiresAt in 1..now)), notSent = item.chat.id in notSent)
+                expired = a != null && (item.id in expired || (a.expiresAt in 1..now + skew)))
         }
-        return InboxSection.entries.flatMap { s -> all.filter { it.section == s } }
+        val (needs, rest) = all.partition { it.section == InboxSection.Needs }
+        val waiting = notSent.filter { profile != null && it.profileId == profile }.map { InboxRow(NOT_SENT + it.id, RowKind.NotSent, InboxSection.Needs, InboxItem(NOT_SENT + it.id, it), it.title, "Not sent", "") }
+        val at = needs.indexOfFirst { it.kind != RowKind.Approval }.let { if (it < 0) needs.size else it }
+        return needs.take(at) + waiting + needs.drop(at) + InboxSection.entries.flatMap { s -> rest.filter { it.section == s } }
     }
 
     /** Section labels with their counts, then the rows. A section with nothing is not drawn. Done says how many there are in all. */
@@ -197,26 +213,35 @@ object InboxLogic {
 
 /**
  * Rows do not move under the finger. While a finger is down the list drawn is the one from before the touch; what arrived
- * meanwhile is put in when the touch ends. A row that has just moved (or just appeared) ignores taps on its buttons for
- * [guardMs], so a tap aimed at one row never lands on the row that slid into its place.
+ * meanwhile is put in when the touch ends.
  */
-class RowKeeper(private val guardMs: Long = 400) {
-    private var shown: List<InboxEntry> = emptyList()
-    private var places: Map<String, Int> = emptyMap()
-    private val moved = HashMap<String, Long>()
-    private var started = false
+class RowKeeper {
+    private var shown: List<InboxEntry>? = null
 
-    fun show(latest: List<InboxEntry>, touching: Boolean, now: Long): List<InboxEntry> {
-        if (touching && started) return shown
-        // Where a row sits is decided by everything above it.
-        val next = HashMap<String, Int>(latest.size * 2)
-        var above = 17
-        for (e in latest) { next[e.key] = above; above = above * 31 + e.key.hashCode() }
-        for ((k, v) in next) if (places[k] != v) moved[k] = now
-        moved.keys.retainAll(next.keys)
-        places = next; shown = latest; started = true
-        return shown
-    }
+    fun show(latest: List<InboxEntry>, touching: Boolean): List<InboxEntry> = shown?.takeIf { touching } ?: latest.also { shown = it }
+}
 
-    fun mayTap(key: String, now: Long): Boolean = moved[key]?.let { now - it >= guardMs } ?: true
+/**
+ * One thing on a row that can be tapped. A tap acts on what was under the finger when it went down, and only when exactly
+ * that had been on screen, in that place, for [guardMs]. It does not matter why something moved, appeared or came out from
+ * behind something: a new [place] or a new thing [shown] there starts the time again.
+ */
+class TapGuard<T : Any>(private val guardMs: Long = 400) {
+    private var what: T? = null
+    private var at: Any? = null
+    private var since: Long? = null
+    private var pressed = false
+    private var held: T? = null
+
+    /** [what] is drawn here now. */
+    fun shown(what: T, now: Long) { if (what != this.what) { this.what = what; since = now } }
+    /** Where it is now, and how much of it can be seen. Any value that is equal only for the same place. */
+    fun place(at: Any, now: Long) { if (at != this.at) { this.at = at; since = now } }
+
+    fun down(now: Long) { if (!pressed) { pressed = true; held = still(now) } }
+    fun up() { pressed = false; held = null }
+    /** What the tap may act on, or null. Without a finger (a screen reader, a keyboard) it is what is there now, under the same rule. */
+    fun tapped(now: Long): T? = (if (pressed) held else still(now))?.takeIf { it == what }
+
+    private fun still(now: Long): T? = what?.takeIf { _ -> at != null && since?.let { now - it >= guardMs } == true }
 }
