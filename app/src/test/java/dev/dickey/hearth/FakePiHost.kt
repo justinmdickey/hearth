@@ -81,6 +81,10 @@ class FakePiHost(val token: String = "test-token") {
     val subscriptions = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val tracked = HashSet<String>()
     var attachDelayMs = 60L
+    /** The queue the attach answer carries (null = empty, as before). */
+    @Volatile var attachQueue: JsonObject? = null
+    /** Runs right after an attach answer went out, on the same thread: what it pushes follows the answer on the wire with nothing between. */
+    @Volatile var afterAttach: ((sessionId: String) -> Unit)? = null
 
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
@@ -212,8 +216,9 @@ class FakePiHost(val token: String = "test-token") {
                     val delta = if (replaced || since == null) all else all.drop(idx + 1)
                     reply(webSocket, id, buildJsonObject {
                         put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", attachStatus)
-                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
+                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", attachQueue ?: buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
                     })
+                    sid?.let { afterAttach?.invoke(it) }
                     }
                     Thread { Thread.sleep(attachDelayMs); finish() }.start()
                 }

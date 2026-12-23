@@ -149,7 +149,7 @@ class SettingsUpdateScreensTest {
             }
         }
         rule.onAllNodesWithText("Updates").assertCountEquals(0)
-        rule.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Licenses").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Update").performScrollTo()
         rule.onNodeWithText("Version 1.5.0 is available").assertIsDisplayed()
         rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/settings-update-dark.png", RoborazziOptions())
