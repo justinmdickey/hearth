@@ -138,7 +138,7 @@ class ChatTruthScreensTest {
 
     @Test fun cardStates() = shot("work-card-states", height = 420, check = {
         rule.onNodeWithText("WORKING").assertExists(); rule.onNodeWithText("WORK").assertExists(); rule.onAllNodesWithText("WORK DONE").assertCountEquals(2)
-        rule.onNodeWithText("2 steps").assertExists()   // live: the thought is not a step, and the timer is above the field
+        rule.onAllNodesWithText("2 steps").assertCountEquals(2)   // live: the thought is not a step, and the timer is above the field
         rule.onNodeWithText("1 step · 4s").assertExists(); rule.onNodeWithText("3 steps · 1 error · 12s").assertExists()
     }) {
         val live = listOf<ChatItem>(StepItem("k:1", StepKind.Thought, "thinking", output = "Start with the list.", status = StepStatus.Done), tool(1), tool(2, status = StepStatus.Running))
