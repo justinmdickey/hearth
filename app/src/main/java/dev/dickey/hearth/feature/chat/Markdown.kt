@@ -329,7 +329,11 @@ object Markdown {
         while (i < s.length) {
             val ch = s[i]
             when {
-                ch == '`' -> { val e = s.indexOf('`', i + 1); if (e > i) { flush(); out += Span(s.substring(i + 1, e), code = true); i = e + 1; continue } else buf.append(ch) }
+                // An address in inline code can still be tapped; one in a code block is only copied.
+                ch == '`' -> { val e = s.indexOf('`', i + 1); if (e > i) { flush(); val t = s.substring(i + 1, e); out += Span(t, code = true, link = t.trim().takeIf { Links.bareAt(it, 0) == it }?.let { Links.safe(it) }); i = e + 1; continue } else buf.append(ch) }
+                // A bare address, before emphasis: the underscores and stars inside it are part of it.
+                Links.bareAt(s, i) != null -> { val u = Links.bareAt(s, i)!!; flush(); out += Span(u, link = Links.safe(u)); i += u.length; continue }
+                Links.angledAt(s, i) != null -> { val u = Links.angledAt(s, i)!!; flush(); out += Span(u, link = Links.safe(u)); i += u.length + 2; continue }
                 ch == '$' -> {
                     val e = mathEnd(s, i)
                     val nodes = if (e > 0) TexParser.parse(s.substring(i + 1, e)) else null
@@ -342,8 +346,13 @@ object Markdown {
                 }
                 ch == '[' -> {
                     val close = s.indexOf("](", i)
-                    val end = if (close > i) s.indexOf(')', close) else -1
-                    if (close > i && end > close) { flush(); out += Span(s.substring(i + 1, close), link = s.substring(close + 2, end)); i = end + 1; continue } else buf.append(ch)
+                    val t = if (close > i) Links.target(s, close) else null
+                    if (t != null) {
+                        // Only an address that may open is a link (see Links.safe); anything else keeps its words as plain text.
+                        flush(); val url = Links.safe(t.first)
+                        inline(s.substring(i + 1, close)).forEach { out += if (url != null) it.copy(link = url) else it }
+                        i = t.second; continue
+                    } else buf.append(ch)
                 }
                 else -> buf.append(ch)
             }

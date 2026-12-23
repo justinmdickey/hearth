@@ -16,6 +16,8 @@ import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.data.TranscriptCache
 import dev.dickey.hearth.feature.chat.ChatController
 import dev.dickey.hearth.net.BrainApi
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
 import dev.dickey.hearth.net.PiHostClient
 import dev.dickey.hearth.notify.Notifier
 import dev.dickey.hearth.notify.RunWatcher
@@ -25,6 +27,7 @@ import dev.dickey.hearth.voice.RemoteStt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -43,7 +46,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Hand-built singletons. No DI framework. */
-class AppContainer(val app: Application) {
+class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox = KeystoreSecretBox()) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val visible = MutableStateFlow(false)
     /** The artifact or file open in the viewer. */
@@ -59,8 +62,14 @@ class AppContainer(val app: Application) {
 
     val settings = SettingsStore(
         PreferenceDataStoreFactory.create(scope = scope) { File(app.filesDir, "datastore/settings.preferences_pb") },
-        KeystoreSecretBox(),
+        box,
     )
+    /**
+     * For web requests. [http] never times out a read because the socket to the server stays open for hours; a web request on
+     * it would wait for ever on a server that took the request and went quiet. Here a silent half minute is a failure the
+     * screen can say.
+     */
+    val web: OkHttpClient = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
     val client = PiHostClient(http, scope)
     /** Debug builds have another application id, so a release APK could not update them: the updater is off there. */
     val updates = UpdateManager(
@@ -69,10 +78,10 @@ class AppContainer(val app: Application) {
     )
     /** The profile every list is asked for (1.14): the active one. Null until the server answered = the server's default (Personal). */
     private val activeProfile: () -> String? = { profiles.state.value.active }
-    val brainApi = BrainApi(http, activeProfile) { settings.serverNow() }
-    val files = dev.dickey.hearth.net.FilesApi(http) { settings.serverNow() }
-    val devices = dev.dickey.hearth.net.DevicesApi(http) { settings.serverNow() }
-    val libraryApi = dev.dickey.hearth.net.LibraryApi(http, activeProfile) { settings.serverNow() }
+    val brainApi = BrainApi(web, activeProfile) { settings.serverNow() }
+    val files = dev.dickey.hearth.net.FilesApi(web) { settings.serverNow() }
+    val devices = dev.dickey.hearth.net.DevicesApi(web) { settings.serverNow() }
+    val libraryApi = dev.dickey.hearth.net.LibraryApi(web, activeProfile) { settings.serverNow() }
     val library = dev.dickey.hearth.data.LibraryRepository(libraryApi, scope, File(app.filesDir, "library"), settings)
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
@@ -84,14 +93,49 @@ class AppContainer(val app: Application) {
         { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
     )
     val sessions = SessionsRepository(client, settings, scope)
-    val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
+    val profilesApi = dev.dickey.hearth.net.ProfilesApi(web) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
     /** 1.15: slash commands per profile and the usage/status panels. */
     val commands = dev.dickey.hearth.data.CommandsRepository(profilesApi)
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
-    val chatsApi = dev.dickey.hearth.net.ChatsApi(http, activeProfile) { settings.serverNow() }
+    val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
+    val projectsApi = dev.dickey.hearth.net.ProjectsApi(web) { settings.serverNow() }
+    val projects = dev.dickey.hearth.data.ProjectsRepository(
+        projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
+    )
+    /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
+    val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
+    private val editors = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.DocEditor>()
+    /** The editor of a project's AGENTS.md. One per project for the life of the process, so a rotation keeps its state. */
+    fun agentsEditor(id: String): dev.dickey.hearth.feature.projects.DocEditor = editors.getOrPut("agents-$id") {
+        dev.dickey.hearth.feature.projects.DocEditor("agents-$id", drafts,
+            read = { projectsApi.agents(id).let { dev.dickey.hearth.feature.projects.Doc(it.text, it.version, it.exists) } },
+            write = { t, b -> projectsApi.saveAgents(id, t, b ?: "none").let { dev.dickey.hearth.feature.projects.Doc(t, it.version, true) } },
+            current = { e -> dev.dickey.hearth.model.ProjectParse.agents(e.body?.obj("current"))?.let { dev.dickey.hearth.feature.projects.Doc(it.text, it.version, it.exists) } })
+    }
+    private val works = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.ProjectWork>()
+    /** A project's changed files, checks and Ship sheet. One per project for the life of the process. */
+    fun projectWork(id: String): dev.dickey.hearth.feature.projects.ProjectWork = works.getOrPut(id) { dev.dickey.hearth.feature.projects.ProjectWork(id, projectsApi, projects, scope) }.also { it.start() }
+    /** The editor of a profile's instructions. */
+    fun instructionsEditor(profile: String): dev.dickey.hearth.feature.projects.DocEditor = editors.getOrPut("instructions-$profile") {
+        dev.dickey.hearth.feature.projects.DocEditor("instructions-$profile", drafts,
+            read = { projectsApi.instructions(profile).let { dev.dickey.hearth.feature.projects.Doc(it.first, it.second) } },
+            write = { t, b -> projectsApi.saveInstructions(profile, t, b).let { dev.dickey.hearth.feature.projects.Doc(t, it.second) } },
+            current = { e -> e.body?.obj("current")?.let { o -> o.str("text")?.let { dev.dickey.hearth.feature.projects.Doc(it, o.str("version")) } } })
+    }
+    /** The open "Add a repo" and "Make this a project" sheets, kept here so a rotation does not lose what was typed or found. */
+    @Volatile var addRepo: dev.dickey.hearth.feature.projects.AddRepoController? = null
+    @Volatile var makeProject: dev.dickey.hearth.feature.projects.MakeProjectController? = null
+    /** The project the empty new chat belongs to (set by "New chat" on a project). Forgotten by the next plain New chat or when a chat opens. */
+    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Int>?>(null)
+    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current) { d, n, cur -> d?.takeIf { it.second == n && cur == null }?.first }
+        .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.second == sessions.blanks.value && sessions.current.value == null }?.first
+    suspend fun newProjectChat(projectId: String) { sessions.blank(); draftIn.value = projectId to sessions.blanks.value }
+
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
     /** A line at the bottom of the screen, with an optional Undo. */
@@ -117,6 +161,7 @@ class AppContainer(val app: Application) {
         library.switchProfile(p)
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
+        projects.reload()
     }
 
     /**
@@ -151,10 +196,16 @@ class AppContainer(val app: Application) {
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
-    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge, quiet = { sid ->
+    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge,
+        project = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) } }, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     }) }
+    /** 1.29: Ship, checks and downloads that end while the person is elsewhere. */
+    val projectWatcher by lazy { dev.dickey.hearth.notify.ProjectWatcher(projects.state, notifier,
+        watching = { if (!visible.value) null else sessions.current.value?.let { cur -> chatIndex.chats.value.firstOrNull { it.id == cur }?.projectId } },
+        allowed = { chat -> settings.notifyDone.first() && profiles.state.value.let { st -> (st.profiles.firstOrNull { p -> chat != null && chatIndex.chats.value.firstOrNull { it.id == chat }?.profileId == p.id } ?: st.current)?.notifications?.silentAt(java.time.LocalTime.now()) != true } },
+        scope = scope) }
     /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
     val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
         .stateIn(scope, SharingStarted.Eagerly, false)
@@ -165,15 +216,39 @@ class AppContainer(val app: Application) {
     /** Set by the open live chat so the notification's End button can hang up. */
     @Volatile var liveEnd: (() -> Unit)? = null
 
-    fun chat(id: String) = ChatController(
+    /** 1.29: which providers each profile may use. */
+    val providerAccess = dev.dickey.hearth.data.AccessStore(projectsApi)
+    /** 1.29: the earlier parts and handoffs of chats that changed engine. */
+    val chatParts = dev.dickey.hearth.data.ChatParts(
+        sessions = { projectsApi.sessions(it) },
+        read = { sid ->
+            val data = client.request("sessions.attach", sid)
+            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.open.value == sid } }
+            data["entries"].let { it as? kotlinx.serialization.json.JsonArray }?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
+        },
+        cache = transcripts,
+    )
+    /** How many times each chat's screen let go of a session (an engine switch): a screen never gets a let-go view model back. */
+    val chatTurns = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** What each chat's message box held (typed text, messages waiting for a connection), on disk: it outlives the app being closed. */
+    val composerDisk = dev.dickey.hearth.feature.chat.ComposerDisk(drafts)
+    /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
+    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
+
+    /** The controller of [chatId], attached to [id]: the chat's own id until it changes engine, then the session it runs in now. */
+    fun chat(id: String, chatId: String = id) = ChatController(
         id, client, sessions, transcripts, scope,
         earlier = { before ->
-            if (profiles.state.value.available == null) profiles.refresh()
-            if (profiles.state.value.available == true) profiles.timeline(before) else null
+            val me = chatIndex.chats.value.firstOrNull { it.id == chatId }
+            if (id != chatId || (me?.engineSwitches ?: 0) > 0) (if (before == id) chatParts.earlier(chatId, id) else null)
+            else {
+                if (profiles.state.value.available == null) profiles.refresh()
+                if (profiles.state.value.available == true) profiles.timeline(before) else null
+            }
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
-        engine = { profileOf(id)?.engine },
+        engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
     )
 
     /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */
@@ -187,6 +262,10 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        projectWatcher.start()
+        // The widget names a project that is shipping or ready to ship when no chat is working.
+        projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
+        scope.launch { projects.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         client.connected.onEach { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } }.launchIn(scope)

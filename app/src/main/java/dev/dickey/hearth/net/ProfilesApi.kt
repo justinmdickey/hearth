@@ -64,7 +64,7 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
     }
     open suspend fun engines(): List<EngineInfo> = ProfileParse.engines(call("GET", "api", "profiles", "engines").arr("engines"))
     /** [profile] (1.15) asks for the models valid for that profile's engine; an older server ignores it and answers every model. */
-    open suspend fun models(refresh: Boolean = false, profile: String? = null, chat: String? = null): List<ModelInfo> = call("GET", "api", "models", query = mapOf("refresh" to if (refresh) "1" else null, "profile" to profile, "chat" to chat)).arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
+    open suspend fun models(refresh: Boolean = false, profile: String? = null, chat: String? = null, allowed: Boolean = false): List<ModelInfo> = call("GET", "api", "models", query = mapOf("refresh" to if (refresh) "1" else null, "profile" to profile, "chat" to chat, "allowed" to if (allowed) "1" else null)).arr("models")?.mapNotNull { (it as? JsonObject)?.let(::modelOf) }.orEmpty()
 
     /** 1.15: the slash commands for a profile (and chat). An older server answers 404. */
     open suspend fun commands(profile: String?, chat: String? = null): CommandCatalogue = ClaudeParse.catalogue(call("GET", "api", "commands", query = mapOf("profile" to profile, "chat" to chat)))
@@ -82,8 +82,12 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
         return ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow"), o.arr("input")?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "image" } == true, cin, cout,
             o.arr("thinkingLevels")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty(), o.bool("reasoning") == true,
             available = o.bool("available"), reason = o.str("reason")?.let { ClaudeParse.clean(it, 160) }?.takeIf { it.isNotEmpty() },
-            resolvedModel = o.str("resolvedModel")?.takeIf { it.isNotBlank() }, description = o.str("description")?.let { ClaudeParse.clean(it, 80) }?.takeIf { it.isNotEmpty() })
+            resolvedModel = o.str("resolvedModel")?.takeIf { it.isNotBlank() }, description = o.str("description")?.let { ClaudeParse.clean(it, 80) }?.takeIf { it.isNotEmpty() },
+            versionName = o.str("versionName")?.trim()?.takeIf { VERSION_NAME.matches(it) },
+            engine = o.str("engine"), usable = o.bool("usable"), reasonCode = o.str("reasonCode"))
     }
+    /** "Opus 5.6", "Sonnet 4": a family word and a version, nothing else. */
+    private val VERSION_NAME = Regex("^[A-Z][a-z]{2,11} \\d{1,2}(\\.\\d{1,2})?$")
 
     open suspend fun providers(): List<ProviderInfo> = call("GET", "api", "providers").arr("providers")?.mapNotNull { (it as? JsonObject)?.let(::providerOf) }.orEmpty()
     /** Save a key ("" removes it) and/or the enable switch. The answer carries only the hint of the key. */
@@ -101,6 +105,6 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
     /** Switch the live conversation's model from its next turn. */
     open suspend fun setSessionModel(sessionId: String, provider: String, modelId: String) { call("POST", "api", "sessions", sessionId, "model", body = buildJsonObject { put("provider", provider); put("modelId", modelId) }) }
     open suspend fun serverInfo(): ServerInfo = call("GET", "api", "server-info").let { o ->
-        ServerInfo(o.str("version").orEmpty(), o.str("piVersion"), o.obj("profiles")?.long("count")?.toInt() ?: 0, ProfileParse.engines(o.arr("engines")), o.long("uptimeSeconds"), o.arr("errors")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())
+        ServerInfo(o.str("version").orEmpty(), o.str("piVersion"), o.obj("profiles")?.long("count")?.toInt() ?: 0, ProfileParse.engines(o.arr("engines")), o.long("uptimeSeconds"), o.arr("errors")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(), dev.dickey.hearth.model.ServerFeatures.of(o.obj("features")))
     }
 }

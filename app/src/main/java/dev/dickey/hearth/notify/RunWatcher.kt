@@ -45,6 +45,8 @@ class RunWatcher(
     private val clock: () -> java.time.LocalTime = { java.time.LocalTime.now() },
     /** The home-screen widgets (null = none). Fed from these same events: no timer of its own. */
     private val widgets: dev.dickey.hearth.widget.WidgetSink? = null,
+    /** 1.29: the project a chat belongs to (null = a plain chat, or a server without projects). */
+    private val project: (sessionId: String) -> dev.dickey.hearth.model.Project? = { null },
 ) {
     /** Quiet hours and "off" hold back finished and automation notices only; an approval is urgent and always comes through. */
     private fun held(id: String) = quiet(id)?.silentAt(clock()) == true
@@ -59,7 +61,7 @@ class RunWatcher(
         if (approvalId == null || !settings.notifyApproval.first()) return
         if (!NotifyLogic.mayNotify(session, sessions.current.value, sessions.info(session), automation = false)) return
         if (visible.value && sessions.open.value == session) return
-        if (asked.add(approvalId)) alerts.approval(session, approvalId, NotifyLogic.approvalSummary(title))
+        if (asked.add(approvalId)) project(session)?.name?.takeIf { it.isNotBlank() }?.let { alerts.approvalIn(it, session, approvalId, NotifyLogic.approvalSummary(title)) } ?: alerts.approval(session, approvalId, NotifyLogic.approvalSummary(title))
     }
 
     fun start() {
@@ -100,7 +102,7 @@ class RunWatcher(
         val s = running()
         val started = s?.let { sessions.startedAt.value[it.id] }
         val min = if (started == null) 0 else ((System.currentTimeMillis() - started) / 60_000).toInt()
-        val title = "Hearth"
+        val title = NotifyLogic.runningTitle(s?.id?.let { project(it)?.name })
         return notifier.running(s?.id, title, NotifyLogic.runningText(s?.id?.let { liveStep.value[it] }, min))
     }
 
@@ -130,6 +132,7 @@ class RunWatcher(
     private fun widgetOk(id: String) = widgets != null && NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = sessions.info(id) != null)
 
     private suspend fun onRun(id: String, status: String) {
+        if ((status == "streaming" || status == "needs_input") && widgetOk(id)) widgets?.project(id, project(id)?.name)
         if (status == "streaming") { wasRunning.add(id); if (widgetOk(id)) widgets?.running(id, sessions.startedAt.value[id] ?: System.currentTimeMillis(), false); return }
         if (status == "needs_input") { if (widgetOk(id)) widgets?.running(id, sessions.startedAt.value[id] ?: System.currentTimeMillis(), true); return }
         if (status != "idle" && status != "error") return
@@ -150,7 +153,8 @@ class RunWatcher(
         else if (settings.notifyDone.first()) {
             val text = NotifyLogic.summary(reply?.text)
             val pic = reply?.text?.let { dev.dickey.hearth.reply.ReplySpeech.firstPicture(it) }?.let { p -> files?.bytes(p, maxBytes = 6_000_000) }?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-            if (pic != null) alerts.donePicture(id, "Hearth", text, pic) else alerts.done(id, "Hearth", text)
+            val (title, body) = NotifyLogic.doneNote(project(id), text)
+            if (pic != null) alerts.donePicture(id, title, body, pic) else alerts.done(id, title, body)
         }
     }
 
@@ -164,7 +168,8 @@ class RunWatcher(
             val data = client.request("sessions.attach", id) { if (since != null) put("since", since) }
             val entries = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
             // Detach only if the user is not in that chat.
-            if (sessions.open.value != id) runCatching { client.request("sessions.detach", id) }
+            // The chat may have been opened while this was reading: then its screen holds the session and it stays attached.
+            runCatching { client.detachUnless(id) { sessions.open.value == id } }
             val t = TranscriptReducer.fromEntries(entries)
             Reply((t.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text, (t.items.lastOrNull { it is dev.dickey.hearth.feature.chat.UserItem } as? dev.dickey.hearth.feature.chat.UserItem)?.automation)
         } catch (_: Exception) { null }

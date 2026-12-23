@@ -29,6 +29,8 @@ data class ChatSummary(
     val id: String, val title: String, val kind: ChatKind = ChatKind.Chat, val profileId: String? = null,
     val pinned: Boolean = false, val unread: Boolean = false, val lastAt: Long = 0L, val automationId: String? = null, val running: Boolean = false,
     val preview: String = "", val model: ModelRef? = null, val deletedAt: Long? = null, val messageCount: Int = 0, val titleSource: String = "",
+    /** 1.29: the project this chat belongs to (null = a plain chat), the engine it runs on now, and the session to attach to ([id] until the engine is switched). */
+    val projectId: String? = null, val engine: String? = null, val sessionId: String = id, val engineSwitches: Int = 0,
 )
 
 data class ChatPage(val chats: List<ChatSummary>, val next: String?, val unread: Int)
@@ -55,6 +57,12 @@ interface ChatIndex {
     /** Create a chat. With [text] it is the first message and the server sends it; without, a draft (photos go over the socket). */
     /** [thinking] (1.15): the effort picked with /effort before the first message; null = the profile's. */
     suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null, thinking: String? = null): CreatedChat
+    /** 1.29: a chat inside [project]; [perChatModel] keeps [model] for this chat only. The default falls back to a plain chat (fakes, old servers never get here). */
+    suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef? = null, thinking: String? = null, perChatModel: Boolean = false): CreatedChat = create(text, profile, model, null, thinking)
+    /** 1.29: a plain chat whose [model] is its own, whatever the profile's engine is. The default is an ordinary chat (fakes; old servers never get here). */
+    suspend fun createOwnModel(text: String?, profile: String?, model: ModelRef?, thinking: String? = null): CreatedChat = create(text, profile, model, null, thinking)
+    /** 1.29: a chat object the app got from another call (a model switch, a new project): put it in the list. */
+    fun accept(chat: ChatSummary) {}
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
     suspend fun rename(id: String, title: String?): Boolean
     suspend fun setPinned(id: String, pinned: Boolean)
@@ -97,6 +105,22 @@ object ChatGroups {
     }
 }
 
+/**
+ * 1.29: a chat only moves forward through its sessions. News about it can arrive out of order (a push sent before an engine
+ * switch, a list read before it): the title and marks are taken, but an older answer never moves the chat back to the session
+ * it left. Pure.
+ */
+object ChatOrder {
+    fun settle(old: ChatSummary?, incoming: ChatSummary): ChatSummary =
+        if (old != null && incoming.engineSwitches < old.engineSwitches) incoming.copy(sessionId = old.sessionId, engine = old.engine, engineSwitches = old.engineSwitches, model = old.model) else incoming
+
+    fun settle(old: List<ChatSummary>, incoming: List<ChatSummary>): List<ChatSummary> {
+        if (old.none { it.engineSwitches > 0 }) return incoming
+        val by = old.associateBy { it.id }
+        return incoming.map { settle(by[it.id], it) }
+    }
+}
+
 /** [ChatIndex] on the 1.13 REST API. The list is kept fresh by the `chats.changed` push and a refresh on every (re)connection. */
 class ServerChatIndex(
     private val api: ChatsApi,
@@ -134,14 +158,14 @@ class ServerChatIndex(
         recount()
     }
 
-    private fun upsert(c: ChatSummary) = _chats.update { l -> (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    private fun upsert(c0: ChatSummary) = _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
 
     override suspend fun reload(): Boolean { _chats.value = emptyList(); _unread.value = 0; return refresh() }
 
     override suspend fun refresh(): Boolean = try {
         val p = api.list(limit = 200)
-        _chats.value = p.chats; _unread.value = p.unread; _problem.value = null; true
+        _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 
     override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?, thinking: String?): CreatedChat {
@@ -149,6 +173,18 @@ class ServerChatIndex(
         if (!r.draft) upsert(r.chat)
         return r
     }
+
+    override suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef?, thinking: String?, perChatModel: Boolean): CreatedChat {
+        val r = api.create(text, profile, null, model, thinking, project, perChatModel)
+        if (!r.draft) upsert(r.chat)
+        return r
+    }
+    override suspend fun createOwnModel(text: String?, profile: String?, model: ModelRef?, thinking: String?): CreatedChat {
+        val r = api.create(text, profile, null, model, thinking, null, true)
+        if (!r.draft) upsert(r.chat)
+        return r
+    }
+    override fun accept(chat: ChatSummary) { if (chat.deletedAt == null) { upsert(chat); recount() } }
 
     private suspend inline fun optimistic(id: String, change: (ChatSummary) -> ChatSummary, call: () -> ChatSummary?): Boolean {
         val before = _chats.value

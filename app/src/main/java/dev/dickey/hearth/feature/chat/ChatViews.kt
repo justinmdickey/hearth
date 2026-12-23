@@ -47,7 +47,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -105,7 +113,8 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null) {
             ) {
                 item.images.forEach { ImageThumb(it, Modifier.size(width = 220.dp, height = 165.dp)) }
                 val shown = Blocks18.splitFormAnswer(item.text)?.first ?: Ui18.splitChoiceAnswer(item.text)?.first ?: item.text
-                if (shown.isNotEmpty()) Text(shown, style = HearthType.rowTitle, color = c.text)
+                // The person's own words are not Markdown, but an address in them is still a link.
+                if (shown.isNotEmpty()) LinkText(remember(shown, c) { spansToAnnotated(Links.plain(shown), c) }, style = HearthType.rowTitle, color = c.text)
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
@@ -134,10 +143,70 @@ fun spansToAnnotated(spans: List<Span>, c: HearthColors): AnnotatedString = buil
             fontStyle = if (s.italic) FontStyle.Italic else null,
             fontFamily = if (s.code) FontFamily.Monospace else null,
             background = if (s.code) c.surface else androidx.compose.ui.graphics.Color.Unspecified,
-            color = if (s.link != null) c.accentText else androidx.compose.ui.graphics.Color.Unspecified,
-            textDecoration = if (s.link != null) TextDecoration.Underline else null,
         )
-        withStyle(if (s.math != null) style.copy(fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif) else style) { append(if (s.math != null) dev.dickey.hearth.reply.TexInline.of(s.math) else s.text) }
+        val body: AnnotatedString.Builder.() -> Unit = {
+            withStyle(if (s.math != null) style.copy(fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif) else style) { append(if (s.math != null) dev.dickey.hearth.reply.TexInline.of(s.math) else s.text) }
+        }
+        // A real link, not just link colours: a tap opens it and TalkBack calls it a link. Only addresses Links.safe lets through get here.
+        val url = s.link?.let { Links.safe(it) }
+        if (url != null) withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = c.accentText, textDecoration = TextDecoration.Underline))), body) else body()
+    }
+}
+
+/** The address under [offset] of a text made by [spansToAnnotated], if any. */
+fun AnnotatedString.linkAt(offset: Int): String? =
+    if (offset < 0 || offset >= length) null else getLinkAnnotations(offset, offset + 1).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Url)?.url }
+
+/** The address drawn at [p], if a link's own letters are there (not the empty space after a line that ends in one). */
+fun AnnotatedString.linkUnder(l: androidx.compose.ui.text.TextLayoutResult, p: androidx.compose.ui.geometry.Offset): String? {
+    if (l.lineCount == 0 || p.y < 0f || p.y > l.getLineBottom(l.lineCount - 1)) return null
+    val line = l.getLineForVerticalPosition(p.y)
+    if (p.x < l.getLineLeft(line) || p.x > l.getLineRight(line)) return null
+    val o = l.getOffsetForPosition(p)
+    return linkAt(o) ?: linkAt(o - 1)
+}
+
+/**
+ * Text whose links can be tapped (the link itself does that) and long-pressed for Copy link. The long press is watched on the way
+ * down to the link, so it works although the message around it has its own long-press menu; everywhere off a link nothing is taken
+ * and that menu still opens.
+ */
+@Composable
+fun LinkText(
+    text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null, onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+) {
+    if (!text.hasLinkAnnotations(0, text.length)) { Text(text, style = style, color = color, modifier = modifier, textAlign = textAlign, onTextLayout = onTextLayout); return }
+    val c = Hearth.colors
+    val clip = LocalClipboardManager.current
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    val current by androidx.compose.runtime.rememberUpdatedState(text)
+    var held by remember { mutableStateOf<String?>(null) }
+    Box(
+        modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val url = layout[0]?.let { current.linkUnder(it, down.position) } ?: return@awaitEachGesture
+                var lifted = false
+                withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial); lifted = true }
+                if (lifted) return@awaitEachGesture                 // a tap (the link opens itself) or a scroll
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                held = url
+                // The finger is still down: take the rest of this press so lifting it does not also open the link.
+                do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+            }
+        },
+        propagateMinConstraints = true,
+    ) {
+        Text(text, style = style, color = color, textAlign = textAlign, onTextLayout = { layout[0] = it; onTextLayout(it) })
+        DropdownMenu(held != null, { held = null }, containerColor = c.raised) {
+            val url = held.orEmpty()
+            Text(url.take(120), style = HearthType.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 12.dp, vertical = 6.dp))
+            DropdownMenuItem(text = { Text("Copy link", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(url)); held = null })
+            DropdownMenuItem(text = { Text("Open link", style = HearthType.rowTitle, color = c.text) }, onClick = { held = null; runCatching { uri.openUri(url) } })
+        }
     }
 }
 
@@ -206,14 +275,14 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
     val c = Hearth.colors
     when (b) {
         is MdBlock.Para -> TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
-        is MdBlock.Heading -> Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), color = c.text)
+        is MdBlock.Heading -> LinkText(spansToAnnotated(b.spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), color = c.text)
         is MdBlock.Item -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
             Text(b.marker, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.widthIn(min = 24.dp))
             TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
         }
         is MdBlock.Quote -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
             Box(Modifier.padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
-            Text(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.textSecondary)
+            LinkText(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.textSecondary)
         }
         is MdBlock.Code -> CodeBlockView(b)
         MdBlock.Rule -> HorizontalDivider(color = c.hairline)
@@ -261,9 +330,9 @@ fun Modifier.fadeInOnce(enabled: Boolean): Modifier {
 @Composable
 private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, fade: Boolean) {
     val c = Hearth.colors
-    if (!fade) { Text(text, style = style, color = c.text); return }
+    if (!fade) { LinkText(text, style = style, color = c.text); return }
     val holder = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
-    Text(
+    LinkText(
         text, style = style, color = c.text, onTextLayout = { holder[0] = it },
         modifier = Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
             drawContent()

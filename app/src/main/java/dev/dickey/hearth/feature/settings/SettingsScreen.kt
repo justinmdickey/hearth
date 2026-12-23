@@ -52,7 +52,9 @@ data class NotifyPrefs(val done: Boolean = true, val approval: Boolean = true, v
 /** What Settings shows: this app on this phone. */
 data class SettingsUi(
     val server: ServerConfig?, val serverOk: Boolean?, val stt: SttConfig, val tts: TtsConfig, val notify: NotifyPrefs, val appearance: Appearance,
-    val providers: String? = null, val updateNote: String? = null,
+    val providers: String? = null,
+    /** Where the app update stands: drawn whole in the last section (1.28.1; it used to be a row that opened another page). */
+    val update: dev.dickey.hearth.update.UpdateState = dev.dickey.hearth.update.UpdateState.Idle, val version: String = BuildConfig.VERSION_NAME,
     /** How many profiles there are, as the row's small text; null on a server without profiles (the row is then left out). */
     val profiles: String? = null,
 )
@@ -60,7 +62,8 @@ data class SettingsUi(
 class SettingsActions(
     val onServer: () -> Unit = {}, val onStt: () -> Unit = {}, val onTts: () -> Unit = {},
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
-    val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {}, val onUpdates: () -> Unit = {},
+    val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
+    val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
     val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {},
 )
 
@@ -96,10 +99,10 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
                 AccentRow(ui.appearance.accent, a.onAccent)
             }
             SettingsSection("About") {
-                InfoRow("Version", BuildConfig.VERSION_NAME)
-                OpenRow("Updates", ui.updateNote, onClick = a.onUpdates)
-                OpenRow("Licences", onClick = a.onLicences)
+                OpenRow("Licenses", onClick = a.onLicences)
             }
+            // Last on the page: the installed version and the whole update, in place.
+            UpdateSection(ui.update, ui.version, a.onUpdateCheck, a.onUpdateInstall, a.onUpdateAllow, a.onUpdateConfirm)
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -107,7 +110,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 }
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onUpdates: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -122,14 +125,18 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
     val upd by container.updates.state.collectAsState()
     val ps by container.profiles.state.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) { container.profiles.loadProviders() }
+    // Opening Settings is the ask for an update check (not more often than UpdateLogic allows).
+    val updates = container.updates
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (UpdateLogic.checkOnOpen(updates.state.value, System.currentTimeMillis())) updates.checkNow() }
     val ui = SettingsUi(
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
-        if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, updateSummary(upd),
+        if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, upd,
         profiles = SettingsLogic.profilesNote(ps.available == true, ps.profiles.count { !it.archived }),
     )
     SettingsContent(ui, SettingsActions(
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
-        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences, onUpdates, onModels, onBack, onProfiles,
+        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences,
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles,
     ))
 }

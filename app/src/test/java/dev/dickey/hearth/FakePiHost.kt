@@ -47,6 +47,8 @@ class FakePiHost(val token: String = "test-token") {
 
     val brain = FakeBrain(token)
     val library = FakeLibrary(token)
+    /** 1.29: the projects routes. Off by default: this fake is then a server from before projects, as every older test expects. */
+    val projects = FakeProjects(token).also { it.enabled = false }
     fun libraryChanged(kind: String, change: String, idOrPath: String, from: String? = null) = push(buildJsonObject {
         put("v", 1); put("type", "library.changed"); put("kind", kind); put(if (kind == "artifact") "id" else "path", idOrPath); put("change", change); if (from != null) put("from", from)
     })
@@ -56,8 +58,16 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var statsExtra: JsonObject = JsonObject(emptyMap())
     /** What `clear_queue` answers as its data: the cleared queue (null = no data, like an older server). */
     @Volatile var clearData: JsonObject? = null
+    /** What `abort` answers as its data (a server that sends waiting messages on after Stop says `{"queueKept":n}`; null = an older server, which dropped them). */
+    @Volatile var abortData: JsonObject? = null
+    /** `abort` is answered this much later (a server that stops the run before it answers). */
+    @Volatile var abortDelayMs: Long = 0
     /** True: prompts are taken but never answered, like a server that is too busy to say so. */
     @Volatile var silentPrompts = false
+    /** The next this-many prompts are refused (the server did not take them). */
+    val refusePrompts = java.util.concurrent.atomic.AtomicInteger(0)
+    /** How long a refusal takes to arrive: long enough and the screen has drawn the emptied box first, as on a phone. */
+    @Volatile var refuseDelayMs = 0L
     /** The status the attach answer carries ("streaming" = a run is live). */
     @Volatile var attachStatus = "idle"
     /** 1.15: what `compact` answers as its data (null = no data, like before). */
@@ -75,6 +85,10 @@ class FakePiHost(val token: String = "test-token") {
     val subscriptions = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val tracked = HashSet<String>()
     var attachDelayMs = 60L
+    /** The queue the attach answer carries (null = empty, as before). */
+    @Volatile var attachQueue: JsonObject? = null
+    /** Runs right after an attach answer went out, on the same thread: what it pushes follows the answer on the wire with nothing between. */
+    @Volatile var afterAttach: ((sessionId: String) -> Unit)? = null
 
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
@@ -82,6 +96,7 @@ class FakePiHost(val token: String = "test-token") {
                 when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
                     library.owns(request) -> library.handle(request)
+                    projects.enabled && projects.owns(request) -> projects.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
                     else -> super.dispatch(request)
@@ -205,8 +220,9 @@ class FakePiHost(val token: String = "test-token") {
                     val delta = if (replaced || since == null) all else all.drop(idx + 1)
                     reply(webSocket, id, buildJsonObject {
                         put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", attachStatus)
-                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
+                        put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", attachQueue ?: buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
                     })
+                    sid?.let { afterAttach?.invoke(it) }
                     }
                     Thread { Thread.sleep(attachDelayMs); finish() }.start()
                 }
@@ -216,9 +232,10 @@ class FakePiHost(val token: String = "test-token") {
                         if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
                         if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }
                         if (cmd?.str("type") == "clear_queue") clearData?.let { put("data", it) }
+                        if (cmd?.str("type") == "abort") abortData?.let { put("data", it) }
                     }) }) }
                     val wait = statsDelayMs
-                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
+                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) { if (refuseDelayMs > 0) Thread { Thread.sleep(refuseDelayMs); fail(webSocket, id, "unavailable", "The server is busy. Try again.") }.start() else fail(webSocket, id, "unavailable", "The server is busy. Try again.") } else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

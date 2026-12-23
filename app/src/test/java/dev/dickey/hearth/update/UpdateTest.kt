@@ -263,9 +263,9 @@ class UpdateTest {
         val inst = FakeInstaller(); val m = manager(inst); m.checkNow()
         eventually { m.state.value is UpdateState.Available }
         m.install(); eventually { m.state.value is UpdateState.Installing }
-        m.onInstallStatus(false, "Install cancelled.")
+        m.onInstallStatus(false, "Install canceled.")
         val f = m.state.value as UpdateState.Failed
-        assertEquals("Install cancelled.", f.message); assertEquals("v1.4.0", f.info!!.tag)
+        assertEquals("Install canceled.", f.message); assertEquals("v1.4.0", f.info!!.tag)
     }
 
     @Test fun `debug builds never check`() {

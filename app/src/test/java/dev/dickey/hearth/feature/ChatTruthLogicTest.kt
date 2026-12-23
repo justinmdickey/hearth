@@ -185,6 +185,11 @@ class ChatTruthLogicTest {
         val after = ComposerLogic.afterLateSend(held, "also check the gate")
         assertEquals("", after.text); assertNull(after.notice); assertEquals(ComposerLogic.SENT_AFTER_ALL, after.quiet)
         assertEquals("edited meanwhile: left alone", held.copy(text = "also check the gate and the hedge"), ComposerLogic.afterLateSend(held.copy(text = "also check the gate and the hedge"), "also check the gate"))
+        // More was typed while it was on its way: the message came back above it, and only the message leaves again.
+        val both = ComposerLogic.giveBack(ComposerState(text = "and the hedge"), "also check the gate", emptyList())
+        assertEquals("also check the gate\n\nand the hedge", both.text)
+        assertEquals("and the hedge", ComposerLogic.afterLateSend(both, "also check the gate").text)
+        assertEquals("also check the gate", ComposerLogic.giveBack(ComposerState(), "also check the gate", emptyList()).text)
         assertEquals("also check the gate", TranscriptReducer.userText(ev("""{"type":"message","id":"e7","message":{"role":"user","timestamp":77,"content":[{"type":"text","text":"also check the gate"}]}}""")))
         assertNull(TranscriptReducer.userText(ev("""{"type":"message","id":"e8","message":{"role":"assistant","timestamp":78,"content":[{"type":"text","text":"ok"}]}}""")))
     }
@@ -312,5 +317,22 @@ class ChatTruthLogicTest {
         assertFalse(started.joinedLate)
         val whole = TranscriptReducer.applyEvent(started, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Closed."}}"""))
         assertEquals("Closed.", (whole.items.single() as AssistantItem).text)
+    }
+
+    @Test fun `a chat opened in the middle of an answer that the server sends again from its start is not marked as cut`() {
+        // 1.29 servers: attaching during a run is followed by the answer from its message_start, so nothing is missing.
+        val late = Transcript(running = true, joinedLate = true)
+        val empty = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        assertFalse(empty.joinedLate)
+        val text = TranscriptReducer.applyEvent(empty, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"The shop is closed since noon."}}"""))
+        assertEquals("The shop is closed since noon.", (text.items.single() as AssistantItem).text)
+        // The start that already carries text (Hearth's own engine): the same.
+        val seeded = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":"The shop is "}]}}"""))
+        val more = TranscriptReducer.applyEvent(seeded, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"closed."}}"""))
+        assertEquals("The shop is closed.", (more.items.single() as AssistantItem).text)
+        // Someone else's start (the user's message) says nothing about the answer: an older server still gets the mark.
+        val users = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"go"}]}}"""))
+        val cut = TranscriptReducer.applyEvent(users, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"closed."}}"""))
+        assertEquals("… closed.", (cut.items.single() as AssistantItem).text)
     }
 }

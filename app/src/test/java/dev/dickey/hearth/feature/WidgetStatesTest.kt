@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Issue #4: the live widget names its state in plain English (Working, Waiting on you, Done) and never shows a raw tool name. */
+/** Issue #4: the live widget names its state in plain English (Working, Needs you, Done) and never shows a raw tool name. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WidgetStatesTest {
@@ -53,13 +53,27 @@ class WidgetStatesTest {
             onNode(hasText("Working")).assertExists()
         }
         live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) {
-            onNode(hasText("Waiting on you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists()
+            onNode(hasText("Needs you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists()
         }
         live(WidgetState(WidgetState.Phase.Idle, "s1", replyLine = "Fixed the drawer test.", replyAt = 5)) {
             onNode(hasText("Done")).assertExists(); onNode(hasText("Fixed the drawer test.")).assertExists()
         }
         // nothing has run yet: no chip, no false "Done"
         live(WidgetState()) { onNode(hasText("Tap to open")).assertExists() }
+    }
+
+    @Test fun `a project that is shipping or ready to ship shows when no chat is working`() {
+        val ship = dev.dickey.hearth.widget.WidgetWork("shipping", "Week planner", "Step 2 of 3", "Name it", "c6")
+        live(WidgetState(WidgetState.Phase.Idle, "s1", replyLine = "Fixed the drawer test.", replyAt = 5, profile = "Personal", work = ship)) {
+            onNode(hasText("Shipping")).assertExists(); onNode(hasText("Step 2 of 3")).assertExists(); onNode(hasText("Name it")).assertExists()
+            onNode(hasText("Personal · Week planner")).assertExists(); onNode(hasText("Done")).assertDoesNotExist()
+        }
+        live(WidgetState(profile = "Personal", work = dev.dickey.hearth.widget.WidgetWork("ready", "Soda tracker", "5 files changed", "Checks passed · tap to open"))) {
+            onNode(hasText("Ready to ship")).assertExists(); onNode(hasText("5 files changed")).assertExists(); onNode(hasText("Checks passed · tap to open")).assertExists()
+        }
+        // A chat that is working or asking comes first.
+        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1, work = ship)) { onNode(hasText("Needs you")).assertExists(); onNode(hasText("Shipping")).assertDoesNotExist() }
+        live(WidgetState(WidgetState.Phase.Running, "s1", "Running a command", startedAt = 1, work = ship)) { onNode(hasText("Working")).assertExists(); onNode(hasText("Shipping")).assertDoesNotExist() }
     }
 
     @Test fun `the widget body is the plain step, never the tool id`() {

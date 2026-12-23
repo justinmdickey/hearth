@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,8 +58,43 @@ object ModelFormat {
         else -> usd(m.costIn ?: 0.0) + " / " + usd(m.costOut ?: 0.0) + " per M"
     }
     fun line(m: ModelInfo): String = listOfNotNull(window(m.contextWindow) ?: "—", price(m)).joinToString(" · ")
-    /** 1.15: the small line under the name: the full id the alias ran as when known, else the full name when it differs from the short one. */
-    fun caption(m: ModelInfo): String? = m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id } ?: m.name.takeIf { shortModelName(m.id, m.name) != it }
+    private val FAMILY_FIRST = Regex("^claude-([a-z]{3,12})-(\\d{1,2})(?:[-.](\\d{1,2}))?(?:-\\d{8})?$")
+    private val VERSION_FIRST = Regex("^claude-(\\d{1,2})(?:[-.](\\d{1,2}))?-([a-z]{3,12})(?:-\\d{8})?$")
+    /**
+     * "Opus 5.6" from a full Claude id (claude-opus-5-6, claude-opus-4-1-20250805, claude-3-5-sonnet-20241022, with or without [1m]).
+     * Null for any other shape: an unknown version is never guessed.
+     */
+    fun versionName(fullId: String?): String? {
+        val bare = fullId?.trim()?.removeSuffix("[1m]") ?: return null
+        val (family, major, minor) = FAMILY_FIRST.matchEntire(bare)?.let { Triple(it.groupValues[1], it.groupValues[2], it.groupValues[3]) }
+            ?: VERSION_FIRST.matchEntire(bare)?.let { Triple(it.groupValues[3], it.groupValues[1], it.groupValues[2]) } ?: return null
+        return family.replaceFirstChar { it.uppercase() } + " " + major + (if (minor.isEmpty()) "" else ".$minor")
+    }
+    /** Aliases that stand for two models or for whatever is best: one version would be wrong for them. */
+    private fun oneModel(id: String) = id.removeSuffix("[1m]").lowercase() !in setOf("opusplan", "best")
+    /** The version a Claude Code row is right now: what the server says, else read from the full id it ran as (an older server). Null = not known. */
+    fun version(m: ModelInfo): String? = if (m.provider != "claude-code" || !oneModel(m.id)) null else m.versionName ?: versionName(m.resolvedModel) ?: versionName(m.id)
+    /** The row's name: "Opus 5.6" when the version is known, else the plain name ("Opus", "Opus Plan", "Qwen4-35B-A3B"). */
+    fun title(m: ModelInfo): String = version(m)?.let { it + if (m.id.endsWith("[1m]", ignoreCase = true)) " 1M" else "" } ?: shortModelName(m.id, m.name) ?: m.name
+    /**
+     * The small line under the name. Claude Code rows have none when the version is in the name (the name is not said twice);
+     * a full id of a shape that could not be read is still shown. Other models: the full name when it differs from the short one.
+     */
+    fun caption(m: ModelInfo): String? = when {
+        // Opus Plan and "best" stand for more than one model: one id underneath would be wrong; the description says both.
+        m.provider == "claude-code" -> if (version(m) != null || !oneModel(m.id)) null else m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id }
+        else -> m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id } ?: m.name.takeIf { shortModelName(m.id, m.name) != it }
+    }
+    /**
+     * What a chat calls its model (the bar, the context card, the header). [ran] is the full id that answered in this chat, when the
+     * server said: it wins, so a finished chat names the version that really answered. Else the listed row's name, else [fallbackName].
+     */
+    fun chatLabel(ref: ModelRef?, ran: String?, listed: ModelInfo?, fallbackName: String? = null): String? {
+        val id = ref?.modelId
+        val here = if (id != null && oneModel(id) && ref.provider == "claude-code") versionName(ran) else null
+        val name = here ?: listed?.let(::title) ?: shortModelName(id, listed?.name ?: fallbackName) ?: return null
+        return if (name.length > 18) name.take(17).trimEnd() + "…" else name
+    }
     /** The second line: "Most capable · 200K" for a described model, else the window and price. */
     fun detail(m: ModelInfo): String = if (m.description != null) listOfNotNull(m.description, window(m.contextWindow)).joinToString(" · ") else line(m)
     /** "just now", "12 min ago", "3 h ago", "2 d ago"; "never" when unknown. */
@@ -110,9 +146,10 @@ object ModelFormat {
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
+    allowed: Boolean = false, locked: String? = null, onLogins: (() -> Unit)? = null, onBlocked: ((String) -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
-        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear)
+        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear, allowed, locked, onLogins, onBlocked)
     }
 }
 
@@ -120,11 +157,18 @@ fun ModelSheet(
 fun ModelPickerContent(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
+    /** 1.29: [models] says what this profile may use ([ModelInfo.usable]): both engines are listed, grouped by provider, and what is switched off is left out. */
+    allowed: Boolean = false,
+    /** Why nothing can be picked now (a run is working); the rows are shown muted. */
+    locked: String? = null,
+    onLogins: (() -> Unit)? = null, onBlocked: ((provider: String) -> Unit)? = null,
 ) {
     val c = Hearth.colors
     var q by remember { mutableStateOf("") }
     val shown = remember(models, q) { ModelFormat.search(models, q) }
-    val recents = remember(shown, recent) { if (q.isNotBlank()) emptyList() else recent.mapNotNull { r -> shown.firstOrNull { it.ref == r } } }
+    val recents = remember(shown, recent, allowed) { if (q.isNotBlank()) emptyList() else recent.mapNotNull { r -> shown.firstOrNull { it.ref == r && (!allowed || it.usable != false) } } }
+    val pick = remember(shown, providerNames, allowed) { if (allowed) dev.dickey.hearth.feature.chat.HandoffLogic.groups(shown, providerNames) else emptyList() }
+    val tap: (ModelInfo) -> Unit = if (locked != null) ({}) else onPick
     val groups = remember(shown) { shown.groupBy { it.provider }.entries.sortedBy { (providerNamesKey(it.key)) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (picked != null) {
@@ -144,20 +188,36 @@ fun ModelPickerContent(
             },
         )
         if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Use the server default", onClear) }
+        if (locked != null) Text(locked, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 8.dp))
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, onPick) } }
-            groups.forEach { (prov, list) ->
+        LazyColumn(Modifier.fillMaxWidth().alpha(if (locked != null) 0.5f else 1f)) {
+            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, tap) } }
+            if (allowed) pick.forEach { g ->
+                item("h-${g.provider}") { Header(g.title) }
+                if (g.blocked != null) item("b-${g.provider}") { BlockedRow(g.title.substringBefore(" · "), g.blocked, onBlocked?.let { f -> { f(g.provider) } }) }
+                else items(g.models, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
+            } else groups.forEach { (prov, list) ->
                 item("h-$prov") { Header(providerNames[prov] ?: prov) }
-                items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, onPick) }
+                items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
             }
+            if (onLogins != null) item("logins") { Row(Modifier.fillMaxWidth().padding(top = 8.dp)) { TextAction("Models and logins", onLogins) } }
         }
         }
     }
 }
 
 private fun providerNamesKey(id: String) = id.lowercase()
+
+/** A provider that is on for the profile but cannot answer: one muted row that says why, instead of its models. */
+@Composable
+private fun BlockedRow(name: String, why: String, onClick: (() -> Unit)?) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null) Modifier.clickable(onClickLabel = "Open details", onClick = onClick) else Modifier).padding(horizontal = 8.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+        Text(name, style = HearthType.rowTitle, color = c.textMuted)
+        Text(why, style = HearthType.caption, color = c.textMuted)
+    }
+}
 
 @Composable
 private fun Header(t: String) {
@@ -175,9 +235,9 @@ private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
             .clickable(role = Role.Button, onClickLabel = "Use ${m.name}") { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp)
+        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp, muted = off)
         Column(Modifier.weight(1f)) {
-            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ModelFormat.title(m), style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ModelFormat.caption(m)?.let { Text(it, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (off) Text(m.reason ?: "Didn't work last time", style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else ModelFormat.detail(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }

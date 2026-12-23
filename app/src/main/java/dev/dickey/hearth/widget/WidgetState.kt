@@ -32,6 +32,31 @@ data class WidgetSubagent(val callId: String, val description: String, val state
     }
 }
 
+/** 1.29: a project that is shipping or ready to ship, for the widget. [kind]: "shipping" or "ready". [chatId]: what a tap opens. */
+data class WidgetWork(val kind: String, val project: String, val main: String, val small: String, val chatId: String? = null) {
+    val chip get() = if (kind == "shipping") "Shipping" else "Ready to ship"
+}
+
+/** Which project the widget speaks of when no chat is working or asking: one that is shipping first, then one that is ready to ship. Pure. */
+object WidgetWorkLogic {
+    fun of(projects: List<dev.dickey.hearth.model.Project>): WidgetWork? {
+        val live = projects.filter { !it.archived && it.name.isNotBlank() }
+        live.firstOrNull { it.ship?.running == true }?.let { p ->
+            val steps = p.ship!!.steps
+            val at = steps.indexOfFirst { it.status == "running" }.let { if (it >= 0) it else steps.count { s -> s.status == "done" || s.status == "skipped" }.coerceAtMost(steps.size - 1) }
+            val step = steps.getOrNull(at)
+            return WidgetWork("shipping", p.name, if (step != null) "Step ${at + 1} of ${steps.size}" else "Shipping", step?.title?.takeIf { it.isNotBlank() } ?: "Tap to open", p.lastChatId)
+        }
+        live.firstOrNull { it.state == dev.dickey.hearth.model.ProjectState.ReadyToShip }?.let { p ->
+            val n = p.changes?.files ?: 0
+            // "Checks passed" only when they did: unknown or not run is never shown as passed.
+            return WidgetWork("ready", p.name, if (n == 1) "1 file changed" else if (n > 1) "$n files changed" else "Ready to ship",
+                if (p.checks.status == dev.dickey.hearth.model.CheckStatus.Passed) "Checks passed · tap to open" else "Tap to open", p.lastChatId)
+        }
+        return null
+    }
+}
+
 /** What the live widget shows. Kept on disk so a widget drawn after the process died still has something true to say. */
 data class WidgetState(
     val phase: Phase = Phase.None,
@@ -42,8 +67,12 @@ data class WidgetState(
     val startedAt: Long = 0,
     val replyLine: String? = null, val replyAt: Long = 0,
     val profile: String? = null, val accent: Long = 0xFFE9B949,
+    /** 1.29: the project the chat on the widget belongs to (null = a plain chat). */
+    val project: String? = null,
     /** Live subagents in first-seen order, capped at 4. */
     val subagents: List<WidgetSubagent> = emptyList(),
+    /** 1.29: shown when no chat is working or asking. */
+    val work: WidgetWork? = null,
 ) {
     enum class Phase { None, Running, NeedsInput, Idle }
 }
@@ -57,6 +86,10 @@ interface WidgetSink {
     fun idle(sessionId: String, line: String?, at: Long)
     fun subagent(sessionId: String, event: kotlinx.serialization.json.JsonObject)
     fun profile(name: String?, accent: Long)
+    /** 1.29: the project of the chat that is on the widget now. */
+    fun project(sessionId: String, name: String?) {}
+    /** 1.29: the project that is shipping or ready to ship, or null. */
+    fun work(w: WidgetWork?) {}
 }
 
 class WidgetStore(ctx: Context) {
@@ -67,8 +100,9 @@ class WidgetStore(ctx: Context) {
         phase = runCatching { WidgetState.Phase.valueOf(p.getString("phase", null) ?: "None") }.getOrDefault(WidgetState.Phase.None),
         sessionId = p.getString("session", null), step = p.getString("step", null), stepKind = p.getString("kind", "tool") ?: "tool", tool = p.getString("tool", null),
         startedAt = p.getLong("started", 0), replyLine = p.getString("line", null), replyAt = p.getLong("at", 0),
-        profile = p.getString("profile", null), accent = p.getLong("accent", 0xFFE9B949),
+        profile = p.getString("profile", null), project = p.getString("project", null), accent = p.getLong("accent", 0xFFE9B949),
         subagents = readSubagents(),
+        work = p.getString("workKind", null)?.let { k -> WidgetWork(k, p.getString("workProject", "") ?: "", p.getString("workMain", "") ?: "", p.getString("workSmall", "") ?: "", p.getString("workChat", null)) },
     )
 
     private fun readSubagents(): List<WidgetSubagent> = runCatching {
@@ -109,7 +143,8 @@ class WidgetStore(ctx: Context) {
     fun write(s: WidgetState) {
         live.value = s; seeded = true
         p.edit().putString("phase", s.phase.name).putString("session", s.sessionId).putString("step", s.step).putString("kind", s.stepKind).putString("tool", s.tool)
-            .putLong("started", s.startedAt).putString("line", s.replyLine).putLong("at", s.replyAt).putString("profile", s.profile).putLong("accent", s.accent).putString("subagents", writeSubagents(s)).apply()
+            .putLong("started", s.startedAt).putString("line", s.replyLine).putLong("at", s.replyAt).putString("profile", s.profile).putString("project", s.project).putLong("accent", s.accent).putString("subagents", writeSubagents(s))
+            .putString("workKind", s.work?.kind).putString("workProject", s.work?.project).putString("workMain", s.work?.main).putString("workSmall", s.work?.small).putString("workChat", s.work?.chatId).apply()
     }
 }
 

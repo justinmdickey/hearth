@@ -39,6 +39,28 @@ object NotifyLogic {
     /** "Hearth wants to: run a command" -> "run a command". */
     fun approvalSummary(title: String): String = title.removePrefix("Hearth wants to:").removePrefix("Hearth wants to").trim().ifBlank { title.ifBlank { "do something" } }
 
+    // ---- 1.29: a chat that belongs to a project is named after the project.
+    fun runningTitle(project: String?): String = project?.takeIf { it.isNotBlank() }?.let { "$it is working" } ?: "Hearth"
+    fun approvalTitle(project: String?): String = project?.takeIf { it.isNotBlank() }?.let { "$it needs your OK" } ?: "Hearth needs your OK"
+    /**
+     * Title and text when a run ends. In a project with changed files it says what the checks say, and never calls them passed
+     * unless the server did; anywhere else it is the first sentence of the answer, as before.
+     */
+    fun doneNote(project: dev.dickey.hearth.model.Project?, answer: String): Pair<String, String> {
+        val name = project?.name?.takeIf { it.isNotBlank() } ?: return "Hearth" to answer
+        val n = project.changes?.files ?: 0
+        if (n <= 0) return "$name is done" to answer
+        val files = if (n == 1) "1 file changed." else "$n files changed."
+        return when (project.checks.status) {
+            dev.dickey.hearth.model.CheckStatus.Passed -> "$name is ready to ship" to "$files Checks passed."
+            dev.dickey.hearth.model.CheckStatus.Failed -> "$name: checks failed" to (project.checks.summary?.takeIf { it.isNotBlank() } ?: "$files Checks failed.")
+            dev.dickey.hearth.model.CheckStatus.Running -> "$name is done" to "$files Checks running."
+            dev.dickey.hearth.model.CheckStatus.Unknown -> if (project.checks.source == "none") "$name is ready to ship" to "$files No checks are set up." else "$name is done" to "$files Checks haven’t run yet."
+        }
+    }
+    /** The widget's top line: "Personal · Soda tracker". */
+    fun widgetTop(profile: String?, project: String?): String = listOfNotNull(profile?.takeIf { it.isNotBlank() }, project?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Hearth" }
+
     fun runningText(step: String?, minutes: Int): String = step ?: if (minutes < 1) "Working" else "Working · $minutes min"
 }
 
@@ -49,7 +71,11 @@ interface Alerts {
     fun donePicture(sessionId: String, title: String, text: String, picture: android.graphics.Bitmap) { done(sessionId, title, text) }
     fun automation(sessionId: String, name: String, text: String)
     fun approval(sessionId: String, approvalId: String, summary: String)
+    /** 1.29: the same, titled after the project the chat belongs to. */
+    fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) = approval(sessionId, approvalId, summary)
     fun clearApproval(approvalId: String)
+    /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
+    fun project(key: String, chatId: String?, title: String, text: String) = done(chatId ?: key, title, text)
 }
 
 class Notifier(private val ctx: Context) : Alerts {
@@ -109,18 +135,26 @@ class Notifier(private val ctx: Context) : Alerts {
 
     override fun automation(sessionId: String, name: String, text: String) = done(sessionId, name.ifBlank { "Automation" }, text)
 
-    override fun approval(sessionId: String, approvalId: String, summary: String) {
+    override fun approval(sessionId: String, approvalId: String, summary: String) = approvalIn("", sessionId, approvalId, summary)
+    override fun approvalIn(project: String, sessionId: String, approvalId: String, summary: String) {
         if (!canPost()) return
         fun act(action: String, code: Int) = PendingIntent.getBroadcast(ctx, approvalId.hashCode() + code,
             Intent(ctx, ApprovalReceiver::class.java).setAction(action).putExtra(EXTRA_APPROVAL, approvalId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle("Hearth needs your OK").setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId))
             .addAction(0, "Allow", act(ACTION_ALLOW, 1)).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
         NotificationManagerCompat.from(ctx).notify(approvalId.hashCode(), n)
     }
 
     override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }
+
+    override fun project(key: String, chatId: String?, title: String, text: String) {
+        if (!canPost()) return
+        val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).build()
+        NotificationManagerCompat.from(ctx).notify(("project:$key").hashCode(), n)
+    }
 
     override fun done(sessionId: String, title: String, text: String) {
         if (!canPost()) return

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,6 +57,8 @@ data class ChatState(
     val usage: ContextUsage? = null,
     /** The model this conversation uses now (from the stats), with its display name. */
     val model: dev.dickey.hearth.model.ModelRef? = null, val modelName: String? = null,
+    /** The full model id that answered in this chat (claude-opus-5-6), when the server says. Cleared when the model is switched. */
+    val modelRan: String? = null,
     /** A compaction is running (epoch ms it started), else null. */
     val compactingSince: Long? = null,
     /** Speed of the last finished run, shown under its final reply. Null until a run finishes. */
@@ -120,6 +123,14 @@ class ChatController(
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
     private var entries = ArrayList<JsonObject>()
+    /** Guards [entries]: frames, an attach and a save (which may come from the main thread) all touch it. */
+    private val entriesLock = Any()
+    /** One attach at a time, so the second asks only for what the first did not bring. */
+    private val attachLock = kotlinx.coroutines.sync.Mutex()
+    /** Frames and the attach answer change the transcript one after the other, never interleaved. */
+    private val gate = kotlinx.coroutines.sync.Mutex()
+    /** While an attach waits for its answer, this chat's frames wait here: the server sends them after the answer, so they are applied after it. */
+    private var held: ArrayList<Frame>? = null
     private var local = 0
     /** True once get_session_stats answered: from then on the stats' model (or the profile's engine) says which engine runs this chat. */
     private var statsSeen = false
@@ -180,46 +191,65 @@ class ChatController(
         if (sessions.open.value == sessionId) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { if (sessions.open.value != sessionId) runCatching { client.request("sessions.detach", sessionId) } }
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
     }
 
-    suspend fun attach() {
+    suspend fun attach() = attachLock.withLock {
+        gate.withLock { if (held == null) held = ArrayList() }
         try {
             val since = _state.value.transcript.lastEntryId
             val data = client.request("sessions.attach", sessionId) { if (since != null) put("since", since) }
-            val delta = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
-            val replaced = data.bool("replacedHistory") == true
-            val running = data.str("status").let { it == "streaming" || it == "needs_input" }
-            val before = _state.value.transcript
-            if (replaced) entries.clear()
-            entries.addAll(delta)
-            var t = if (replaced) Transcript() else before
-            delta.forEach { t = TranscriptReducer.applyEntry(t, it) }
-            // Joining a live run: text that is streaming now started before this attach.
-            t = if (running) t.copy(running = true, joinedLate = true) else t.settled()
-            val since0 = if (running) (_state.value.runSince ?: RunClock.fromItems(t.items) ?: System.currentTimeMillis()) else null
-            // Everything that arrived in this delta, while the chat was closed, is "while you were away".
-            val oldKeys = before.items.map { it.key }.toSet()
-            val away = if (!replaced && before.items.isNotEmpty()) t.items.firstOrNull { it.key !in oldKeys && it !is UserItem }?.key else null
-            _state.update { it.copy(transcript = t, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, runSince = since0, runStatus = if (running) it.runStatus else null) }
-            if (!running) stopAsked = false
-            syncApprovals(data.arr("pendingUi"))
+            gate.withLock {
+                applyAttach(data)
+                // What the server sent after its answer comes after it here too, whichever thread saw it first.
+                held?.also { held = null }?.forEach { handle(it) }
+            }
             persist()
             scope.launch { refreshUsage() }
         } catch (e: LinkClosedException) {
             _state.update { it.copy(attached = false) }
         } catch (e: ProtocolException) {
             _state.update { it.copy(attached = false, failed = true, error = e.message, errorCode = e.code) }
+        } finally {
+            // No answer (offline, refused, cancelled): nothing that waited is thrown away.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.withLock { held?.also { held = null }?.forEach { handle(it) } } }
         }
     }
 
-    private fun onFrame(f: Frame) {
+    private fun applyAttach(data: JsonObject) {
+        val delta = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
+        val replaced = data.bool("replacedHistory") == true
+        val running = data.str("status").let { it == "streaming" || it == "needs_input" }
+        val before = _state.value.transcript
+        synchronized(entriesLock) { if (replaced) entries.clear(); entries.addAll(delta) }
+        var t = if (replaced) Transcript() else before
+        delta.forEach { t = TranscriptReducer.applyEntry(t, it) }
+        // A message whose send got no answer may be among what was missed: it was sent.
+        delta.forEach { e -> TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text) } }
+        // What the server holds in its queue right now (a chat opened in the middle of a run shows it at once).
+        data.obj("queue")?.let { q -> t = t.copy(queued = (q.arr("steering").orEmpty() + q.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }) }
+        // Joining a live run: text that is streaming now started before this attach.
+        t = if (running) t.copy(running = true, joinedLate = true) else t.settled()
+        val since0 = if (running) (_state.value.runSince ?: RunClock.fromItems(t.items) ?: System.currentTimeMillis()) else null
+        // Everything that arrived in this delta, while the chat was closed, is "while you were away".
+        val oldKeys = before.items.map { it.key }.toSet()
+        val away = if (!replaced && before.items.isNotEmpty()) t.items.firstOrNull { it.key !in oldKeys && it !is UserItem }?.key else null
+        _state.update { it.copy(transcript = t, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, runSince = since0, runStatus = if (running) it.runStatus else null) }
+        if (!running) stopAsked = false
+        syncApprovals(data.arr("pendingUi"))
+    }
+
+    private suspend fun onFrame(f: Frame) {
         if (f.sessionId != sessionId) return
+        gate.withLock { held?.let { it.add(f); return } ; handle(f) }
+    }
+
+    private fun handle(f: Frame) {
         when (f.type) {
             "pi.event" -> {
                 val ev = f.raw.obj("event") ?: return
                 if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { e ->
-                    entries.add(e); unsaved++
+                    synchronized(entriesLock) { entries.add(e) }; unsaved++
                     TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text) }
                 }
                 _state.update { it.copy(transcript = TranscriptReducer.applyEvent(it.transcript, ev)) }
@@ -308,13 +338,13 @@ class ChatController(
 
     /** Ask for the context numbers. Quiet on failure: the ring just stays as it was (or grey). */
     /** The model was switched: show it at once, then read the numbers again (the window follows the model). */
-    fun modelChanged(ref: dev.dickey.hearth.model.ModelRef, name: String?) { _state.update { it.copy(model = ref, modelName = name) }; scope.launch { refreshUsage() } }
+    fun modelChanged(ref: dev.dickey.hearth.model.ModelRef, name: String?) { _state.update { it.copy(model = ref, modelName = name, modelRan = null) }; scope.launch { refreshUsage() } }
 
     suspend fun refreshUsage() {
         try {
             val seq = thinkSeq.get()
             val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) } }
-            data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
+            data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name"), modelRan = m.str("resolvedModel")?.takeIf { r -> r.length <= 80 }) } } }
             val stats = data.obj("response")?.obj("data")
             if (stats != null) {
                 statsSeen = true
@@ -347,12 +377,24 @@ class ChatController(
     /** Write the copy this phone keeps. Called when a run ends, when the chat closes, and every so often while entries arrive. */
     fun persist() {
         unsaved = 0; savedClock = System.currentTimeMillis()
-        cache.save(sessionId, entries.takeLast(600))
-        if (entries.isNotEmpty()) _state.update { it.copy(savedAt = savedClock) }
+        val copy = synchronized(entriesLock) { entries.takeLast(600) }
+        cache.save(sessionId, copy)
+        if (copy.isNotEmpty()) _state.update { it.copy(savedAt = savedClock) }
     }
 
     /** Send a prompt. While a run is live it is steered into it (the server queues it). */
-    suspend fun send(text: String, images: List<ImageData> = emptyList()): Boolean {
+    /**
+     * [id] is the message's command id. The server runs an id once and answers a repeat as done without running it, so a caller
+     * that sends the same message again because it was never taken passes the id it used before; a new message gets a new one.
+     */
+    suspend fun send(text: String, images: List<ImageData> = emptyList(), id: String = SendIds.newId()): Boolean {
+        // The same text again after a send that got no answer in time: the server may have taken the first one.
+        // Ask what it has before sending a second copy (the catch-up clears the text from [unanswered] when it is there).
+        if (images.isEmpty() && text in unanswered) {
+            attach()
+            if (text !in unanswered) return true
+            if (_state.value.transcript.queued.any { it.trim() == text.trim() }) { unanswered.remove(text); _lateSent.tryEmit(text); return true }
+        }
         // The thinking level is the profile's (or what /effort set for this chat): nothing is forced here.
         runStartedAt = System.currentTimeMillis()
         val busy = _state.value.transcript.running
@@ -360,7 +402,7 @@ class ChatController(
         // While a run is busy the message waits in the queue row, once; otherwise it is echoed in place at once.
         _state.update { it.copy(transcript = if (busy) it.transcript.withWaiting(n, text, images) else it.transcript.withLocalUser(n, text, images), error = null, runSince = if (busy) it.runSince else runStartedAt) }
         return try {
-            withAttach { sendPrompt(n, text, images, busy) }
+            withAttach { sendPrompt(id, text, images, busy) }
             _state.update { it.copy(transcript = it.transcript.copy(running = true), runSince = it.runSince ?: runStartedAt) }
             true
         } catch (e: Exception) {
@@ -372,11 +414,11 @@ class ChatController(
         }
     }
 
-    private suspend fun sendPrompt(n: Int, text: String, images: List<ImageData>, busy: Boolean) {
+    private suspend fun sendPrompt(id: String, text: String, images: List<ImageData>, busy: Boolean) {
         run {
             client.request("pi.command", sessionId, timeoutMs = sendTimeoutMs) {
                 put("command", buildJsonObject {
-                    put("id", "p$n-${System.nanoTime()}")
+                    put("id", id)
                     put("type", "prompt")
                     put("message", text)
                     if (busy) put("streamingBehavior", "steer")
@@ -388,7 +430,45 @@ class ChatController(
         }
     }
 
-    suspend fun stopRun() { stopAsked = true; runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } } }
+    /**
+     * Stop the run. Messages sent from here that still wait are not lost and never drawn as sent before they are: the server sends
+     * them on as the next turn and says so (`queueKept` in its answer); an older server dropped them, and they then show "Not sent" with Retry.
+     */
+    suspend fun stopRun() {
+        stopAsked = true
+        val mine = _state.value.transcript.waiting.map { it.n }.toSet()
+        // Until the server has answered, a settle must not turn them into ordinary sent messages.
+        if (mine.isNotEmpty()) _state.update { it.copy(transcript = it.transcript.copy(held = true)) }
+        val answer = runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } }
+        if (mine.isEmpty()) return
+        val reply = answer.getOrNull()
+        val kept = (reply?.obj("response")?.obj("data") ?: reply?.obj("data"))?.long("queueKept")
+        // Answered, but nothing about the queue: a server from before this, which emptied it. Refused: the same, for what has not arrived.
+        val dropped = if (reply != null) kept == null || reply.obj("response")?.bool("success") == false
+            else (answer.exceptionOrNull() as? ProtocolException)?.let { it.code != "timeout" } == true
+        _state.update { s ->
+            val t = s.transcript.copy(held = false)
+            s.copy(transcript = when {
+                dropped -> t.copy(waiting = t.waiting.filterNot { it.n in mine }, unsent = t.unsent + t.waiting.filter { it.n in mine })
+                // The server sends them on: they stay in the queue row until their entries arrive.
+                kept != null -> t
+                // No answer (offline, too slow): not known. As before, a run that has ended shows them as sent echoes until the entries say otherwise.
+                else -> if (t.running) t else t.settled()
+            })
+        }
+    }
+
+    /**
+     * Retry on a message a Stop left unsent: it is sent as a new message, with its pictures, under a new id. The server took
+     * it once and then dropped it, so its old id would be answered as done and nothing would run.
+     */
+    suspend fun resendUnsent(n: Int): Boolean {
+        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return false
+        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+        val ok = send(w.text, w.images)
+        if (!ok) _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent + w)) }
+        return ok
+    }
 
     /**
      * Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can
