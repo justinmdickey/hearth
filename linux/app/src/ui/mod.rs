@@ -9,6 +9,7 @@ mod chat_pane;
 mod connect;
 mod devshot;
 mod picture;
+mod settings_page;
 mod shell;
 
 use std::cell::{Cell, RefCell};
@@ -37,6 +38,12 @@ fn theme_override() -> Option<String> {
     std::env::var("HEARTH_THEME").ok().filter(|t| !t.is_empty())
 }
 
+thread_local! {
+    /// With a pretend server (dev) nothing is read from or written to the person's own settings
+    /// file: the settings live here for the run.
+    static DEV_SETTINGS: RefCell<Option<Settings>> = const { RefCell::new(None) };
+}
+
 fn apply_theme(settings: &Settings) {
     let sm = adw::StyleManager::default();
     sm.set_color_scheme(match settings.theme.as_str() {
@@ -45,10 +52,13 @@ fn apply_theme(settings: &Settings) {
         _ => adw::ColorScheme::ForceDark,
     });
     let dark = settings.dark(sm.is_dark());
-    STYLE.with(|p| p.load_from_string(&style::css(dark)));
+    STYLE.with(|p| p.load_from_string(&style::css(dark, &settings.accent)));
 }
 
 fn current_settings() -> Settings {
+    if let Some(s) = DEV_SETTINGS.with(|d| d.borrow().clone()) {
+        return s;
+    }
     let mut s = Settings::load();
     if let Some(t) = theme_override() {
         s.theme = t;
@@ -85,6 +95,7 @@ pub struct App {
     stack: gtk::Stack,
     pub connect: connect::ConnectPage,
     pub shell: shell::Shell,
+    pub settings: settings_page::SettingsPage,
     pub session: RefCell<Option<Session>>,
     /// Counts sessions, so tasks of an old one stop.
     generation: Cell<u64>,
@@ -115,12 +126,18 @@ pub fn activate(application: &adw::Application) {
 
     let connect = connect::ConnectPage::new();
     let shell = shell::Shell::new(&window);
+    let settings = settings_page::SettingsPage::new();
     stack.add_named(&connect.root, Some("connect"));
     stack.add_named(&shell.root, Some("shell"));
+    stack.add_named(&settings.root, Some("settings"));
 
-    let app = Rc::new(App { window: window.clone(), stack, connect, shell, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), dev: dev_server() });
+    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), dev: dev_server() });
     connect::wire(&app);
     shell::wire(&app);
+    settings_page::wire(&app);
+    if app.dev.is_some() {
+        DEV_SETTINGS.with(|d| d.replace(Some(current_settings())));
+    }
     shortcuts(&app);
 
     app.show_connect(None);
@@ -139,7 +156,21 @@ fn shortcuts(app: &Rc<App>) {
     let app2 = app.clone();
     keys.connect_key_pressed(move |_, key, _, mods| {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+        if app2.settings_open() {
+            return match key {
+                gdk::Key::Escape => {
+                    app2.close_settings();
+                    glib::Propagation::Stop
+                }
+                gdk::Key::q if ctrl => {
+                    app2.window.close();
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            };
+        }
         match key {
+            gdk::Key::comma if ctrl => app2.open_settings(),
             gdk::Key::n if ctrl => app2.new_chat(),
             gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
             gdk::Key::k if ctrl => app2.toggle_search(),
@@ -431,6 +462,73 @@ impl App {
                 }
             }
         });
+    }
+
+    /// True while the Settings page is up.
+    pub fn settings_open(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("settings")
+    }
+
+    /// The theme in use: `system`, `dark` or `light`.
+    pub fn settings_theme(&self) -> String {
+        current_settings().theme_name().to_owned()
+    }
+
+    /// Ctrl+comma, or the gear under the chat list. Only with a server connected.
+    pub fn open_settings(&self) {
+        let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
+        self.settings.show(&current_settings(), &server);
+        self.stack.set_visible_child_name("settings");
+    }
+
+    /// Back to the chats.
+    pub fn close_settings(&self) {
+        if self.settings_open() {
+            self.stack.set_visible_child_name("shell");
+            self.shell.pane.focus();
+        }
+    }
+
+    /// Changes the saved settings and draws the app with them.
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let settings = if self.dev.is_some() {
+            let mut s = current_settings();
+            change(&mut s);
+            DEV_SETTINGS.with(|d| d.replace(Some(s.clone())));
+            s
+        } else {
+            let mut s = Settings::load();
+            change(&mut s);
+            s.save();
+            current_settings()
+        };
+        apply_theme(&settings);
+        if self.settings_open() {
+            let server = self.settings.server_text();
+            self.settings.show(&settings, &server);
+        }
+    }
+
+    /// `system`, `dark` or `light`.
+    pub fn set_theme(&self, theme: &str) {
+        self.change_settings(|s| s.theme = theme.to_owned());
+    }
+
+    /// One of `style::ACCENTS` by name.
+    pub fn set_accent(&self, accent: &str) {
+        self.change_settings(|s| s.accent = accent.to_owned());
+    }
+
+    /// Leaves the server: the connection ends, its token is taken out of the keyring and the
+    /// first screen comes back with the address filled in. Saved chats and waiting messages stay.
+    pub fn disconnect(self: &Rc<Self>) {
+        let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
+        self.end_session();
+        self.connect.set_address(&server);
+        self.show_connect(None);
+        if self.dev.is_none() {
+            rt::handle().spawn(async move { secrets::delete_token(&server).await });
+        }
     }
 
     /// Ctrl+K: opens the search, or puts it away when it is open.

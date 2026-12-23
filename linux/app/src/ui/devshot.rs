@@ -320,6 +320,20 @@ async fn walk(app: Rc<App>, dir: String) {
     .await;
     until("that chat is on the page", || idle(&app) && last_answer(&app).is_some()).await;
 
+    // Settings: theme and accent change the app at once; Update is the last section.
+    let theme = app.settings_theme();
+    app.open_settings();
+    until("Settings shows the theme, Gold and the server", || app.settings_open() && app.settings.shown() == (theme.clone(), "Gold".to_owned()) && app.settings.server_text().starts_with("http://127.0.0.1")).await;
+    shot(&app, &dir, "10-settings").await;
+    app.set_accent("Teal");
+    app.set_theme(if theme == "light" { "dark" } else { "light" });
+    until("another accent and theme are marked", || app.settings.shown().1 == "Teal" && app.settings.shown().0 != theme).await;
+    shot(&app, &dir, "10b-settings-teal").await;
+    app.set_accent("Gold");
+    app.set_theme(&theme);
+    app.close_settings();
+    until("back on the chats, as before", || !app.settings_open() && app.settings.shown() == (theme.clone(), "Gold".to_owned())).await;
+
     // The list: in a narrow window it is a drawer.
     if !wide {
         app.shell.root.set_show_sidebar(true);

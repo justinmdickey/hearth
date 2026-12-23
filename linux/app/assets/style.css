@@ -122,3 +122,10 @@ flowbox.thumbs { padding: 0; }
 flowbox.thumbs > flowboxchild { padding: 0; }
 button.thumb-remove { min-width: 20px; min-height: 20px; padding: 0; margin: 3px; border-radius: 999px; background: alpha(black, .65); color: white; box-shadow: none; -gtk-icon-size: 12px; }
 button.tool.round { padding: 0; min-width: 30px; }
+
+/* Settings */
+.card { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; }
+.card > .setting { padding: 12px 16px; min-height: 30px; }
+.card > .setting + .setting { border-top: 1px solid {{hairline}}; }
+button.swatch { min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; box-shadow: none; border: 2px solid transparent; background-clip: padding-box; }
+button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }

@@ -61,15 +61,42 @@ pub const LIGHT: Palette = Palette {
     bubble: "#FFFFFF",
 };
 
+/// An accent color: its name, its fill, and its darker form for text on the light ground.
+/// The same eight as the phone app.
+pub const ACCENTS: [(&str, &str, &str); 8] = [
+    ("Gold", "#E9B949", "#8A6100"),
+    ("Orange", "#F08A4B", "#AC5002"),
+    ("Red", "#E5646E", "#C53046"),
+    ("Pink", "#E883B5", "#B0417D"),
+    ("Purple", "#A98BFF", "#7950D2"),
+    ("Blue", "#5B9BF5", "#1A68CC"),
+    ("Teal", "#3CC4B5", "#03776D"),
+    ("Green", "#6CC56F", "#017C1C"),
+];
+
+/// The name of the accent in use: `name` when it is one of the eight, else Gold.
+pub fn accent_name(name: &str) -> &'static str {
+    ACCENTS.iter().find(|a| a.0 == name).unwrap_or(&ACCENTS[0]).0
+}
+
 /// The palette for a theme.
 pub fn palette(dark: bool) -> &'static Palette {
     if dark { &DARK } else { &LIGHT }
 }
 
-/// The stylesheet for a theme.
-pub fn css(dark: bool) -> String {
+/// The stylesheet for a theme and an accent.
+pub fn css(dark: bool, accent: &str) -> String {
     let p = palette(dark);
+    // Gold is the palette's own; another accent replaces the fill and the text form.
+    let (fill, accent_text) = match ACCENTS.iter().skip(1).find(|a| a.0 == accent) {
+        Some(&(_, fill, light_text)) => (fill, if dark { fill } else { light_text }),
+        None => (p.accent, p.accent_text),
+    };
     let mut css = include_str!("../assets/style.css").to_owned();
+    // One class per accent for the swatches in Settings.
+    for (name, fill, _) in ACCENTS {
+        css.push_str(&format!("button.swatch.{} {{ background: {fill}; }}\n", name.to_lowercase()));
+    }
     for (key, value) in [
         ("bg", p.bg),
         ("surface", p.surface),
@@ -82,9 +109,9 @@ pub fn css(dark: bool) -> String {
         ("error", p.error),
         ("success", p.success),
         ("warning", p.warning),
-        ("accent_text", p.accent_text),
+        ("accent_text", accent_text),
         ("on_accent", p.on_accent),
-        ("accent", p.accent),
+        ("accent", fill),
         ("bubble", p.bubble),
     ] {
         css = css.replace(&format!("{{{{{key}}}}}"), value);
@@ -99,9 +126,18 @@ mod tests {
     #[test]
     fn every_placeholder_is_filled_in_both_themes() {
         for dark in [true, false] {
-            let css = css(dark);
+            let css = css(dark, "");
             assert!(!css.contains("{{"), "an unfilled placeholder is left: {}", css.split("{{").nth(1).unwrap_or("").chars().take(30).collect::<String>());
         }
+    }
+
+    #[test]
+    fn an_accent_colors_fills_and_text() {
+        assert_eq!((accent_name("nonsense"), accent_name("Blue")), ("Gold", "Blue"));
+        assert!(css(true, "").contains("background: #E9B949") && css(false, "").contains("color: #8A6100"));
+        let (dark, light) = (css(true, "Teal"), css(false, "Teal"));
+        assert!(dark.contains(".accent-text { color: #3CC4B5; }") && light.contains(".accent-text { color: #03776D; }"));
+        assert!(!dark.replace("button.swatch.gold { background: #E9B949; }", "").contains("#E9B949"), "no gold is left under another accent");
     }
 
     #[test]

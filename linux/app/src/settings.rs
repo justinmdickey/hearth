@@ -13,6 +13,8 @@ pub struct Settings {
     pub theme: String,
     /// The profile shown last. Empty = the server's active one.
     pub profile: String,
+    /// The accent color's name (`style::ACCENTS`). Empty or unknown = Gold.
+    pub accent: String,
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -29,7 +31,7 @@ impl Settings {
     pub fn load_from(path: &std::path::Path) -> Settings {
         let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        Settings { server: text("server"), theme: text("theme"), profile: text("profile") }
+        Settings { server: text("server"), theme: text("theme"), profile: text("profile"), accent: text("accent") }
     }
 
     /// Writes the settings to the usual place. Failures are silent.
@@ -44,7 +46,16 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile}).to_string());
+        let _ = std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent}).to_string());
+    }
+
+    /// The theme's name, with the default spelled out.
+    pub fn theme_name(&self) -> &str {
+        match self.theme.as_str() {
+            "light" => "light",
+            "system" => "system",
+            _ => "dark",
+        }
     }
 
     /// True when the app should be dark, given what the desktop prefers.
@@ -66,7 +77,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deep").join("config.json");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        let s = Settings { server: "https://hearth.example.com".into(), theme: "light".into(), profile: "work".into() };
+        let s = Settings { server: "https://hearth.example.com".into(), theme: "light".into(), profile: "work".into(), accent: "Teal".into() };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
         std::fs::write(&path, "not json").unwrap();

@@ -24,6 +24,7 @@ pub struct Shell {
     /// Search (Ctrl+K): a box above the list; while it is open the list shows what was found.
     pub search: gtk::SearchEntry,
     search_button: gtk::Button,
+    settings_button: gtk::Button,
     /// How many results are listed, while searching.
     results: Cell<usize>,
     /// The profile's name at the top of the list; opens the profiles.
@@ -85,9 +86,13 @@ impl Shell {
         let state = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         state.add_css_class("small");
         state.add_css_class("dim");
-        let footer = gtk::Box::builder().spacing(8).margin_start(16).margin_end(16).margin_top(10).margin_bottom(10).build();
+        let footer = gtk::Box::builder().spacing(8).margin_start(16).margin_end(8).margin_top(4).margin_bottom(4).build();
         footer.append(&dot);
         footer.append(&state);
+        state.set_hexpand(true);
+        let settings_button = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Settings (Ctrl+,)").build();
+        settings_button.add_css_class("icon");
+        footer.append(&settings_button);
         let footer_wrap = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         footer_wrap.add_css_class("footer");
         footer_wrap.append(&footer);
@@ -109,7 +114,7 @@ impl Shell {
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
-        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, search, search_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
+        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, search, search_button, settings_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
     }
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
@@ -316,6 +321,8 @@ pub fn wire(app: &Rc<App>) {
             app2.switch_profile(&id);
         }
     });
+    let app2 = app.clone();
+    shell.settings_button.connect_clicked(move |_| app2.open_settings());
     let app2 = app.clone();
     shell.search_button.connect_clicked(move |_| app2.toggle_search());
     let app2 = app.clone();
