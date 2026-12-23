@@ -285,14 +285,17 @@ pub async fn bench(app: Rc<App>) {
             let (n, all, longest) = DRAWS.get();
             let late = gaps.borrow().iter().filter(|g| **g > 25.0).count();
             let count = busy.borrow().len();
+            // Which frames were slow says whether it is the start or the work itself.
+            let slow: Vec<String> = busy.borrow().iter().enumerate().filter(|(_, t)| **t > 16.0).take(12).map(|(i, t)| format!("{i}:{t:.0}")).collect();
             println!(
-                "bench stream {speed:.0} words/s, {}: {} frames, time in a frame {}; between frames {}; {late} frames late; {n} draws of the answer, {:.2} ms each, longest {:.1} ms",
+                "bench stream {speed:.0} words/s, {}: {} frames, time in a frame {}; between frames {}; {late} frames late; {n} draws of the answer, {:.2} ms each, longest {:.1} ms; slow frames [{}]",
                 if hard { "before" } else { "soft" },
                 count,
                 spread(busy.take()),
                 spread(gaps.take()),
                 all.as_secs_f64() * 1000.0 / f64::from(n.max(1)),
-                longest.as_secs_f64() * 1000.0
+                longest.as_secs_f64() * 1000.0,
+                slow.join(" ")
             );
             pane_clear(&app, &base).await;
         }
