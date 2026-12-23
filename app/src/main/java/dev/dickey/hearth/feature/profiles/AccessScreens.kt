@@ -88,7 +88,8 @@ fun AccessSections(st: AccessState, profile: String, defaultModel: String, think
     var login by remember { mutableStateOf<AccessLogin?>(null) }
     val access = st.access
     SettingsSection("Models and logins") {
-        OpenRow("New chats start with", defaultModel, onClick = a.onDefault)
+        // The model sits under the title, so neither is cut short at a large font.
+        OpenRow("New chats start with", second = defaultModel, onClick = a.onDefault)
         if (access?.defaultModelBlocked == true) Text(AccessLogic.blockedDefault(defaultModel.takeIf { it != "Server default" }), style = HearthType.body, color = c.error, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         if (thinking != null && a.onThinking != null) OpenRow("Thinking", thinking, onClick = a.onThinking)
         when {
@@ -129,7 +130,7 @@ fun ClaudeAccountContent(p: AccessProvider, on: Boolean, profile: String, now: L
     val c = Hearth.colors
     val acct = p.account
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SettingsSection(null) { ToggleRow("Use in $profile", on, onSwitch, enabled = p.status != "unavailable" || on, second = "Opus, Sonnet and Haiku appear in its chats") }
+        SettingsSection(null) { ToggleRow("Use in $profile", on, onSwitch, enabled = p.status != "unavailable" || on, second = "Claude models show in its chats") }
         problem?.let { Notice(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         SettingsSection("Account") {
             when {
