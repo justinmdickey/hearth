@@ -241,6 +241,11 @@ pub async fn walk(app: &Rc<App>, dir: &str, names: &[&str], answers: &[gtk::Widg
     show(app, &guide);
     frames(app, 3).await;
     let copy = all::<gtk::Button>(&guide).into_iter().rfind(|b| b.has_css_class("copy-answer") && b.is_sensitive()).unwrap_or_else(|| fail("no button to copy an answer"));
+    // As it looks with the mouse over the answer.
+    guide.set_state_flags(gtk::StateFlags::PRELIGHT, false);
+    pause(250).await;
+    shot(app, dir, "window-copy-answer").await;
+    guide.unset_state_flags(gtk::StateFlags::PRELIGHT);
     copy.emit_clicked();
     let whole = app.window.clipboard().read_text_future().await.ok().flatten().unwrap_or_default();
     if !whole.starts_with("The hut opens in **May**") || !whole.contains("Tip\nBook the bunk") || !whole.contains("What to bring\nLess than you think:\n\n- Food for two days\n  - Bread and cheese") || !whole.ends_with("a little before.") {
