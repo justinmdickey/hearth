@@ -181,10 +181,16 @@ async fn walk(app: Rc<App>, dir: String) {
     frames(&app, 2).await;
     until("the page followed down to the question", || at_end(&app)).await;
     shot(&app, &dir, "07-approval").await;
-    if !click(app.window.upcast_ref(), "Yes") {
-        fail("no Yes button to press");
+    if !click(app.window.upcast_ref(), "Allow") {
+        fail("no Allow button to press");
     }
-    until("Yes lets the run finish", || idle(&app)).await;
+    until("Allow lets the run finish", || idle(&app)).await;
+    until("the work stays above the answer that followed it", || {
+        let view = app.shell.pane.current();
+        let items = view.as_ref().map(|v| v.items.as_slice()).unwrap_or(&[]);
+        let n = items.len();
+        n >= 2 && matches!(items[n - 2].block, Block::Step(_)) && matches!(items[n - 1].block, Block::Text { .. })
+    }).await;
     shot(&app, &dir, "08-approved").await;
 
     // A refused message comes back into the box, above what was typed since.

@@ -14,6 +14,27 @@ use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
 
 use super::chat_pane::{ChatPane, RowSpec};
 
+/// The Send arrow: a stem with a head, drawn in the button's own text colour.
+pub fn send_arrow() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder().content_width(16).content_height(16).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    area.set_draw_func(|area, cr, width, height| {
+        let c = area.color();
+        let s = width.min(height) as f64 / 24.0;
+        cr.scale(s, s);
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        cr.set_line_width(2.2);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.move_to(12.0, 19.0);
+        cr.line_to(12.0, 5.0);
+        cr.move_to(6.0, 11.0);
+        cr.line_to(12.0, 5.0);
+        cr.line_to(18.0, 11.0);
+        let _ = cr.stroke();
+    });
+    area
+}
+
 fn text_label(markup: &str) -> gtk::Label {
     let l = gtk::Label::builder().use_markup(true).label(markup).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
     l.add_css_class("answer");
@@ -198,7 +219,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     };
     match a.method.as_str() {
         "confirm" => {
-            let (no, yes) = (pill("No", false), pill("Yes", true));
+            let (no, yes) = (pill("Deny", false), pill("Allow", true));
             answer_with(&no, Answer::Confirm(false));
             answer_with(&yes, Answer::Confirm(true));
             buttons.append(&no);

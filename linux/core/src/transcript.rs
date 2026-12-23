@@ -174,8 +174,9 @@ pub struct Transcript {
     /// Messages that finished streaming and are not stored entries yet.
     settled: Vec<Value>,
     live: Option<LiveMessage>,
-    /// Tool runs seen on the stream, in order: call id, name, args.
-    tool_events: Vec<(String, String, Value)>,
+    /// Tool runs seen on the stream, in order: call id, name, args, and the key of the message
+    /// that was the newest when the run began (a run no message names is drawn right after it).
+    tool_events: Vec<(String, String, Value, Option<String>)>,
     /// What the stream said about a tool call: its state and result so far.
     tool_state: HashMap<String, (StepState, String)>,
     status: Status,
@@ -418,8 +419,10 @@ impl Transcript {
             }
             "tool_execution_start" => {
                 if let Some(id) = event.str_at("toolCallId") {
-                    if !self.tool_events.iter().any(|(c, _, _)| c == id) {
-                        self.tool_events.push((id.to_owned(), event.str_at("toolName").unwrap_or("").to_owned(), event.get("args").cloned().unwrap_or(Value::Null)));
+                    if !self.tool_events.iter().any(|(c, _, _, _)| c == id) {
+                        let newest = self.settled.last().or_else(|| self.entries.iter().rev().find_map(|e| e.get("message")));
+                        let anchor = newest.and_then(identity).map(|(role, ts)| format!("{role}:{ts}"));
+                        self.tool_events.push((id.to_owned(), event.str_at("toolName").unwrap_or("").to_owned(), event.get("args").cloned().unwrap_or(Value::Null), anchor));
                     }
                     self.tool_state.insert(id.to_owned(), (StepState::Running, String::new()));
                 }
@@ -532,11 +535,41 @@ impl Transcript {
             Some((role, ts)) => format!("{role}:{ts}"),
             None => fallback.to_owned(),
         };
+        // Tool runs that no message names (stored, settled or being written) are drawn where they
+        // happened: right after the message that was the newest when they began.
+        let mut named: HashSet<String> = HashSet::new();
+        let stored_and_settled = self.entries.iter().filter_map(|e| e.get("message")).chain(self.settled.iter());
+        for m in stored_and_settled {
+            for p in m.arr_at("content") {
+                if p.str_at("type") == Some("toolCall") {
+                    named.insert(p.str_at("id").unwrap_or("").to_owned());
+                }
+            }
+        }
+        if let Some(live) = &self.live {
+            for (_, part) in &live.parts {
+                if let LivePart::Tool(call) = part {
+                    named.insert(call.str_at("id").unwrap_or("").to_owned());
+                }
+            }
+        }
+        let orphans_after = |out: &mut Vec<Item>, key: &str, shown: &mut HashSet<String>| {
+            for (id, name, args, anchor) in &self.tool_events {
+                if anchor.as_deref() == Some(key) && !named.contains(id) && shown.insert(id.clone()) {
+                    let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
+                    out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
+                }
+            }
+        };
         for (e, m) in stored_messages {
-            emit(&mut out, key_of(m, e.str_at("id").unwrap_or("entry")), m, &mut shown_calls);
+            let key = key_of(m, e.str_at("id").unwrap_or("entry"));
+            emit(&mut out, key.clone(), m, &mut shown_calls);
+            orphans_after(&mut out, &key, &mut shown_calls);
         }
         for (n, m) in self.settled.iter().enumerate() {
-            emit(&mut out, key_of(m, &format!("settled{n}")), m, &mut shown_calls);
+            let key = key_of(m, &format!("settled{n}"));
+            emit(&mut out, key.clone(), m, &mut shown_calls);
+            orphans_after(&mut out, &key, &mut shown_calls);
         }
         // The message being written, and tool runs no message has named yet.
         let mut live_items = Vec::new();
@@ -564,8 +597,8 @@ impl Transcript {
                 }
             }
         }
-        for (id, name, args) in &self.tool_events {
-            if shown_calls.insert(id.clone()) {
+        for (id, name, args, _) in &self.tool_events {
+            if !named.contains(id) && shown_calls.insert(id.clone()) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
                 out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
             }
@@ -595,6 +628,37 @@ mod tests {
                 Block::Note(n) => format!("N:{n}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_step_no_message_names_stays_where_it_happened() {
+        // Some servers send only the tool events. The step must not sink below the answer
+        // that came after it once that answer is stored.
+        let mut t = Transcript::from_entries(vec![entry("e1", "user", 1000, "delete the old draft")]);
+        t.apply_event(&json!({"type":"agent_start"}));
+        t.apply_event(&json!({"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"ls"}}));
+        assert_eq!(texts(&t), ["U:delete the old draft", "S:bash:Running"]);
+        t.apply_event(&json!({"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","isError":false,"result":{"content":[{"type":"text","text":"ok"}]}}));
+        t.apply_event(&json!({"type":"message_start","message":{"role":"assistant","timestamp":2000,"content":[]}}));
+        t.apply_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}));
+        t.apply_event(&delta("Done."));
+        assert_eq!(texts(&t), ["U:delete the old draft", "S:bash:Done", "A:Done."]);
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":2000,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}}));
+        assert_eq!(texts(&t), ["U:delete the old draft", "S:bash:Done", "A:Done."]);
+        t.apply_event(&json!({"type":"entry_appended","entry":{"type":"message","id":"e2","message":{"role":"assistant","timestamp":2000,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}}}));
+        t.apply_event(&json!({"type":"agent_settled"}));
+        assert_eq!(texts(&t), ["U:delete the old draft", "S:bash:Done", "A:Done."]);
+    }
+
+    #[test]
+    fn a_step_a_message_names_is_drawn_once_in_that_message() {
+        let mut t = Transcript::from_entries(vec![entry("e1", "user", 1000, "tidy up")]);
+        t.apply_event(&json!({"type":"agent_start"}));
+        t.apply_event(&json!({"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{}}));
+        let call = json!({"role":"assistant","timestamp":1500,"stopReason":"toolUse","content":[{"type":"text","text":"Let me look."},{"type":"toolCall","id":"c1","name":"bash","arguments":{}}]});
+        t.apply_event(&json!({"type":"entry_appended","entry":{"type":"message","id":"e2","message":call}}));
+        t.apply_event(&json!({"type":"entry_appended","entry":{"type":"message","id":"e3","message":{"role":"assistant","timestamp":2000,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}}}));
+        assert_eq!(texts(&t), ["U:tidy up", "A:Let me look.", "S:bash:Running", "A:Done."]);
     }
 
     fn delta(text: &str) -> Value {

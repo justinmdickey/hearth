@@ -111,6 +111,16 @@ impl Inner {
         s.updated = ts;
         entry
     }
+    /// Stores `message` as the next entry of a chat.
+    fn store(&mut self, sid: &str, ts: i64, message: Value) -> Value {
+        let s = self.sessions.entry(sid.to_owned()).or_default();
+        let parent = s.entries.last().and_then(|e| e.get("id").cloned()).unwrap_or(Value::Null);
+        let id = format!("{sid}-e{}", s.entries.len() + 1);
+        let entry = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),"message":message});
+        s.entries.push(entry.clone());
+        s.updated = ts;
+        entry
+    }
     fn chat_view(&self, id: &str) -> Value {
         let s = &self.sessions[id];
         let last = s.entries.last();
@@ -612,7 +622,7 @@ fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &
     tokio::spawn(async move { run_turn(st, wake, sid, text, ts).await });
 }
 
-async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, ts: i64) {
+async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut ts: i64) {
     let chunk_ms = {
         let mut g = st.lock().unwrap();
         g.status(&sid, "streaming");
@@ -628,6 +638,13 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, ts: 
         let rid = format!("ask-{ts}");
         {
             let mut g = st.lock().unwrap();
+            // As a real server does: the assistant message that names the call is stored first.
+            let message = json!({"role":"assistant","timestamp":ts,"stopReason":"toolUse",
+                "content":[{"type":"toolCall","id":call,"name":"bash","arguments":{"command":"rm notes/old-draft.txt"}}]});
+            g.event(&sid, json!({"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[]}}));
+            g.event(&sid, json!({"type":"message_end","message":message}));
+            let entry = g.store(&sid, ts, message);
+            g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
             g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":"rm notes/old-draft.txt"}}));
             ask_locked(&mut g, &sid, &rid, "Run this command?", "rm notes/old-draft.txt");
         }
@@ -645,9 +662,17 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, ts: 
             }
             waiting.await;
         }
-        let g = st.lock().unwrap();
-        g.event(&sid, json!({"type":"tool_execution_end","toolCallId":call,"toolName":"bash","isError":verdict != Some(true),
-            "result":{"content":[{"type":"text","text": if verdict == Some(true) { "removed" } else { "not run" }}]}}));
+        let mut g = st.lock().unwrap();
+        let result = json!([{"type":"text","text": if verdict == Some(true) { "removed" } else { "not run" }}]);
+        g.event(&sid, json!({"type":"tool_execution_end","toolCallId":call,"toolName":"bash","isError":verdict != Some(true),"result":{"content":result}}));
+        let rts = g.tick();
+        let entry = g.store(&sid, rts, json!({"role":"toolResult","toolCallId":call,"toolName":"bash","timestamp":rts,"isError":verdict != Some(true),"content":result}));
+        g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+        // The answer after the step is a message of its own.
+        ts = g.tick();
+        if let Some(r) = g.sessions.get_mut(&sid).and_then(|s| s.run.as_mut()) {
+            r.ts = ts;
+        }
     }
 
     let full = match verdict {

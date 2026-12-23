@@ -97,7 +97,7 @@ impl ChatPane {
         let input_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(180).hexpand(true).child(&input).build();
         let overlay = gtk::Overlay::builder().child(&input_scroll).hexpand(true).build();
         overlay.add_overlay(&placeholder);
-        let send_button = gtk::Button::builder().icon_name("go-up-symbolic").tooltip_text("Send (Enter)").valign(gtk::Align::End).sensitive(false).build();
+        let send_button = gtk::Button::builder().child(&blocks::send_arrow()).tooltip_text("Send (Enter)").valign(gtk::Align::End).sensitive(false).build();
         send_button.add_css_class("send");
         let composer = gtk::Box::builder().spacing(8).build();
         composer.add_css_class("composer");

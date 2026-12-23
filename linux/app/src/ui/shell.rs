@@ -43,7 +43,7 @@ impl Shell {
     pub fn new(window: &adw::ApplicationWindow) -> Shell {
         let pane = ChatPane::new();
 
-        let title = gtk::Label::builder().label("Hearth").xalign(0.0).build();
+        let title = gtk::Label::builder().label("Hearth").xalign(0.0).margin_start(10).build();
         title.add_css_class("sidebar-title");
         let new_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New chat (Ctrl+N)").build();
         new_button.add_css_class("icon");
