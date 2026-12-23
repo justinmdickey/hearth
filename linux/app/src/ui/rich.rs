@@ -502,6 +502,7 @@ pub fn failed(source: &str) -> gtk::Widget {
     p.append(&words("This layout could not be drawn", &["dim"]));
     let show = action("Show source");
     show.set_halign(gtk::Align::Start);
+    show.add_css_class("lead");
     show.set_margin_start(-8);
     p.append(&show);
     let src = text(source, &["mono", "muted"]);
@@ -1097,6 +1098,7 @@ pub fn subagent(s: &Subagent, retry: impl Fn() -> bool + 'static) -> gtk::Widget
             if let Some(result) = &s.result {
                 let show = action("Show result");
                 show.set_halign(gtk::Align::Start);
+                show.add_css_class("lead");
                 let said = text(result, &["small", "dim"]);
                 said.set_visible(false);
                 let weak = said.downgrade();
@@ -1113,6 +1115,7 @@ pub fn subagent(s: &Subagent, retry: impl Fn() -> bool + 'static) -> gtk::Widget
             under.append(&words(s.error.as_deref().unwrap_or("The subagent failed."), &["error-text"]));
             let again = action("Retry");
             again.set_halign(gtk::Align::Start);
+            again.add_css_class("lead");
             again.connect_clicked(move |b| {
                 b.set_sensitive(!retry());
             });

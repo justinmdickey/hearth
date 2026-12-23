@@ -43,6 +43,8 @@ opening a window (GTK's Broadway backend), in dark and light, wide and narrow, c
 and saves a picture of it. CI runs it on every push and keeps the pictures as the artifact
 `linux-screens`.
 
+`scripts/shots-rich.sh` (run by it, or alone) draws and presses everything a reply can hold:
+cards, charts, forms, devices, layouts. `HEARTH_FAKE_RICH=1` gives the pretend server that chat.
 The walk also runs at 1600 wide inside a headless Weston when `weston` is installed.
 
 ## Sizes

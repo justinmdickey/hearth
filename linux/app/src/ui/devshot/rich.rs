@@ -75,6 +75,12 @@ fn button(root: &gtk::Widget, words: &str) -> gtk::Button {
     all::<gtk::Button>(root).into_iter().find(has).unwrap_or_else(|| fail(&format!("no button \"{words}\"")))
 }
 
+/// What cards remember, on disk: against the pretend server it is otherwise kept in memory only.
+fn kept(dir: &str, app: &App) -> hearth_core::rich_store::RichStore {
+    let server = app.dev.as_ref().map(|d| d.0.clone()).unwrap_or_default();
+    hearth_core::rich_store::RichStore::open(Some(std::path::Path::new(dir).join("kept")), &server)
+}
+
 async fn ask(app: &App, name: &str) -> gtk::Widget {
     let before = app.shell.pane.answers().len();
     say(app, &format!("Show {name}"));
@@ -90,6 +96,7 @@ fn newest(app: &App) -> gtk::Widget {
 pub async fn walk(app: Rc<App>, dir: String) {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
     let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(format!("{dir}/kept"));
     let saved = std::path::PathBuf::from(&dir).join("saved");
     let _ = std::fs::create_dir_all(&saved);
     let env = app.shell.pane.rich.clone();
@@ -98,6 +105,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
     app.connect.fill(&server, &token);
     app.connect_with(server, token).await;
     until("the list arrives", || app.session.borrow().as_ref().is_some_and(|s| s.chats.iter().any(|c| c.id == "chat-rich"))).await;
+    app.new_chat();
+    until("an empty chat", || idle(&app) && app.shell.pane.answers().is_empty()).await;
+    env.start(kept(&dir, &app));
     app.open_chat("chat-rich", true);
     until("every reply is drawn", || idle(&app) && app.shell.pane.answers().len() == NAMES.len()).await;
     let answers = app.shell.pane.answers();
@@ -185,8 +195,13 @@ pub async fn walk(app: Rc<App>, dir: String) {
     wrong("150%");
     app.set_size(crate::ui::scale::DEFAULT);
     frames(&app, 3).await;
+    until("the size is no longer shown", || !app.size_note.is_mapped() || app.size_note.opacity() == 0.0).await;
     for name in ["dashboard", "bars", "device", "form"] {
-        show(&app, &of(name));
+        // Twice: rows above get their height once they have been near.
+        for _ in 0..2 {
+            show(&app, &of(name));
+            frames(&app, 2).await;
+        }
         shot(&app, &dir, &format!("window-{name}")).await;
     }
 
@@ -218,6 +233,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     all::<gtk::Switch>(&f)[0].set_active(true);
     // What is typed is still there after another chat.
     let here = app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).unwrap_or_default();
+    let _ = std::fs::write(format!("{dir}/kept/chat"), &here);
     let again = |id: String| {
         let app = app.clone();
         async move {
@@ -305,5 +321,35 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("no devices for the Work profile", || has_text(&devices, "Devices aren't available")).await;
     card(&app, &dir, "device-none", &devices).await;
     println!("the walk is done");
+    std::process::exit(0);
+}
+
+/// After `walk`, in a new process with the same folders and server: what was answered still
+/// looks answered, with what was sent.
+pub async fn again(app: Rc<App>, dir: String) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    app.shell.pane.set_window(100);
+    app.connect.fill(&server, &token);
+    app.connect_with(server, token).await;
+    let id = std::fs::read_to_string(format!("{dir}/kept/chat")).unwrap_or_else(|_| fail("the first walk has not run"));
+    until("the list arrives", || app.session.borrow().as_ref().is_some_and(|s| s.chats.iter().any(|c| c.id == id))).await;
+    app.new_chat();
+    until("an empty chat", || idle(&app) && app.shell.pane.answers().is_empty()).await;
+    app.shell.pane.rich.start(kept(&dir, &app));
+    app.open_chat(&id, true);
+    until("the answered chat opens", || idle(&app) && app.shell.pane.answers().len() >= 8).await;
+    frames(&app, 3).await;
+    let root: &gtk::Widget = app.window.upcast_ref();
+    let on = |words: &str| button(root, words).has_css_class("on") && !button(root, words).is_sensitive();
+    if !on("Ridge walk") || !on("Small") || !on("Fast") || !on("Breakfast") || on("Bikes") {
+        fail("an answer is forgotten after a restart");
+    }
+    let form = app.shell.pane.answers().into_iter().find(|a| !all::<gtk::Entry>(a).is_empty()).unwrap_or_else(|| fail("no form"));
+    let name = all::<gtk::Entry>(&form)[0].clone();
+    if name.text() != "Lake \"weekend\"" || name.is_sensitive() || !has_text(&form, "Sent") || exists(&form, "Plan it") {
+        fail("a sent form is forgotten after a restart");
+    }
+    card(&app, &dir, "form-after-restart", &form).await;
+    println!("check ok: answers are still there after a restart");
     std::process::exit(0);
 }

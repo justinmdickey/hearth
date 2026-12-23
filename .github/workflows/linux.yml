@@ -75,6 +75,9 @@ jobs:
             shots/light-narrow
             shots/dark-xwide
             shots/light-xwide
+            shots/rich-*-*
+            !shots/rich-*-*/saved
+            !shots/rich-*-*/kept
           if-no-files-found: warn
 
   # The same build the release job does (linux-release.yml), without a release: the package is

@@ -1256,6 +1256,8 @@ pub fn start(app: &Rc<App>) -> bool {
         let which = std::env::var("HEARTH_WALK").unwrap_or_default();
         if which == "rich" {
             rich::walk(app, dir).await;
+        } else if which == "rich-again" {
+            rich::again(app, dir).await;
         } else if which == "sizes" {
             sizes::walk(app, dir).await;
         } else {

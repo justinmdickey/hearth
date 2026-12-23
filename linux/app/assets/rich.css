@@ -27,6 +27,7 @@ button.fold-line { background: transparent; box-shadow: none; border-radius: 10p
 button.fold-line:hover { background: {{raised}}; }
 button.link { background: transparent; box-shadow: none; padding: 2px 8px; min-height: 26px; border-radius: 8px; color: {{accent_text}}; font-size: 13px; font-weight: 500; }
 button.link > label { text-decoration: none; }
+button.link.lead { margin-left: -8px; }
 button.link:hover { background: {{raised}}; }
 button.link:disabled { opacity: .5; }
 button.round-step { min-width: 32px; min-height: 32px; padding: 0; border-radius: 999px; box-shadow: none; background: {{raised}}; border: 1px solid {{track}}; color: {{text}}; }
