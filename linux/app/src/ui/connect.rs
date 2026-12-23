@@ -5,6 +5,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+use hearth_core::secrets::KeyringProblem;
 use hearth_core::ServerUrl;
 
 use super::App;
@@ -23,6 +24,9 @@ pub struct ConnectPage {
 
 /// What the connect screen says when the system has no keyring.
 const NO_KEYRING: &str = "This system has no keyring, so the token cannot be saved safely. You can connect for this session and enter it again next time.";
+
+/// The same when there is one, but it stayed locked.
+const LOCKED: &str = "Your keyring is locked, so the token cannot be saved. Unlock it and connect again, or connect for this session and enter the token again next time.";
 
 fn field_label(text: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).build();
@@ -96,6 +100,15 @@ impl ConnectPage {
         self.no_keyring.set_visible(on);
         self.session_only.set_visible(on);
         self.button.set_visible(!on);
+    }
+
+    /// Offers the way on without saving the token, with the reason it cannot be saved.
+    pub fn offer_session_because(&self, why: KeyringProblem) {
+        self.no_keyring.set_label(match why {
+            KeyringProblem::Locked => LOCKED,
+            KeyringProblem::Unavailable => NO_KEYRING,
+        });
+        self.offer_session_only(true);
     }
 
     /// True while the way on without a keyring is offered.

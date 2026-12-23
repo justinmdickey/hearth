@@ -5,7 +5,7 @@
 use crate::transcript::Approval;
 use icu_properties::props::GeneralCategory;
 use icu_properties::CodePointMapData;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A server from before it said so cut the text here without a word. Text this long from one
 /// is treated as cut.
@@ -112,16 +112,56 @@ pub fn hold(a: &Approval, end_seen: bool) -> Option<String> {
 }
 
 /// A notification offers Allow only for a whole command that it shows whole: one short plain
-/// line. Only the shell: its text is the command itself, while another tool's text does not
+/// line, without a character that some desktops read as markup (such text could be drawn as
+/// something else than it is). Only the shell: its text is the command itself, while another tool's text does not
 /// say on its own what will be done with it.
 pub fn note_may_allow(a: &Approval) -> bool {
     let d = a.message.as_str();
-    a.tool.as_deref() == Some("bash") && !a.truncated && !d.trim().is_empty() && length(d) <= NOTE_ALLOW_MAX && !d.contains('\n') && !d.contains('\t') && plain(d) && d == d.trim()
+    a.tool.as_deref() == Some("bash") && !a.truncated && !d.trim().is_empty() && length(d) <= NOTE_ALLOW_MAX && !d.contains('\n') && !d.contains('\t') && !d.contains(['<', '>', '&']) && plain(d) && d == d.trim()
 }
 
 /// Whether a question that appeared `shown_for` ago takes presses yet.
 pub fn awake(shown_for: Duration) -> bool {
     shown_for >= GUARD
+}
+
+/// Whether the buttons of one question take presses. Not for a moment after they appear or
+/// after they moved (the page can grow under the pointer), and not while an answer is out.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    since: Instant,
+    at: Option<f32>,
+    answered: bool,
+}
+
+impl Hold {
+    pub fn new(now: Instant) -> Hold {
+        Hold { since: now, at: None, answered: false }
+    }
+
+    /// The buttons lie at height `y` now. True when that is another place than before.
+    pub fn lies_at(&mut self, y: f32, now: Instant) -> bool {
+        let moved = self.at.is_none_or(|before| (before - y).abs() >= 1.0);
+        if moved {
+            self.at = Some(y);
+            self.since = now;
+        }
+        moved
+    }
+
+    /// One was pressed.
+    pub fn answered(&mut self) {
+        self.answered = true;
+    }
+
+    /// The answer did not reach the server: it can be given again.
+    pub fn failed(&mut self) {
+        self.answered = false;
+    }
+
+    pub fn takes_presses(&self, now: Instant) -> bool {
+        !self.answered && awake(now.saturating_duration_since(self.since))
+    }
 }
 
 fn grouped(n: usize) -> String {
@@ -213,6 +253,29 @@ mod tests {
     }
 
     #[test]
+    fn buttons_that_move_take_no_presses_for_a_moment_again() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut hold = Hold::new(t);
+        assert!(!hold.takes_presses(at(100)));
+        assert!(hold.lies_at(200.0, at(16)));
+        assert!(hold.takes_presses(at(420)));
+        // The same place, a hair off: nothing happened.
+        assert!(!hold.lies_at(200.4, at(500)));
+        assert!(hold.takes_presses(at(501)));
+        // Pushed down by something above.
+        assert!(hold.lies_at(260.0, at(600)));
+        assert!(!hold.takes_presses(at(900)));
+        assert!(hold.takes_presses(at(1000)));
+        // Answered: quiet, wherever it goes, until the answer failed.
+        hold.answered();
+        hold.lies_at(300.0, at(1100));
+        assert!(!hold.takes_presses(at(2000)));
+        hold.failed();
+        assert!(hold.takes_presses(at(2000)));
+    }
+
+    #[test]
     fn a_notification_offers_allow_only_beside_a_whole_one_line_shell_command() {
         let ok = asked(json!({"message": "ls notes", "truncated": false, "tool": "bash"}));
         assert!(note_may_allow(&ok));
@@ -223,5 +286,12 @@ mod tests {
         assert!(!note_may_allow(&asked(json!({"message": "x".repeat(61), "truncated": false, "tool": "bash"}))));
         assert!(!note_may_allow(&asked(json!({"message": "ls \u{202e}notes", "truncated": false, "tool": "bash"}))));
         assert!(!note_may_allow(&asked(json!({"message": " ls notes", "truncated": false, "tool": "bash"}))));
+    }
+
+    #[test]
+    fn a_notification_never_offers_allow_for_text_a_desktop_may_read_as_markup() {
+        for command in ["ls <span size='1'>; rm -r notes</span>", "ls &lt;", "true && rm x", "echo hi > notes.txt"] {
+            assert!(!note_may_allow(&asked(json!({"message": command, "truncated": false, "tool": "bash"}))), "{command}");
+        }
     }
 }

@@ -29,6 +29,14 @@ pub struct Note {
     pub approval: String,
 }
 
+impl Note {
+    /// The body as the desktop gets it. Many read it as markup, so what markup is made of is
+    /// written out: an answer or a headline is drawn as it is, never as tags.
+    pub fn for_desktop(&self) -> String {
+        self.body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+}
+
 /// "Recipe box needs your OK", or the app's name for a chat outside a project.
 pub fn approval_title(project: Option<&str>) -> String {
     match project.map(str::trim).filter(|p| !p.is_empty()) {

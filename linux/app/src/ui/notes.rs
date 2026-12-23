@@ -36,8 +36,9 @@ impl App {
         shown && !self.settings_open() && self.pretend_active.get().unwrap_or_else(|| self.window.is_active())
     }
 
-    /// `session` asks something: say so, unless its chat is being looked at.
-    pub(super) fn note_question(self: &Rc<Self>, session: &str) {
+    /// `session` asks something: say so, unless its chat is being looked at. `request` is the
+    /// question just told of, when that is known.
+    pub(super) fn note_question(self: &Rc<Self>, session: &str, request: Option<String>) {
         if self.looking_at(session) {
             return;
         }
@@ -64,7 +65,7 @@ impl App {
                     }
                 }
                 let chat = chat?;
-                let asked = hub.pending(&asked_for).await.ok()?;
+                let asked = hub.pending_with(&asked_for, request.as_deref()).await.ok()?;
                 Some((chat, asked))
             })
             .await;
@@ -134,7 +135,7 @@ impl App {
 
     fn show_done(&self, note: Note) {
         let n = gio::Notification::new(&note.title);
-        n.set_body(Some(&note.body));
+        n.set_body(Some(&note.for_desktop()));
         let target = notify::target(&note).to_variant();
         n.set_default_action_and_target_value(&format!("app.{OPEN}"), Some(&target));
         if !self.quiet_notes {
@@ -160,7 +161,7 @@ impl App {
 
     fn show_note(&self, note: Note, deny: bool) {
         let n = gio::Notification::new(&note.title);
-        n.set_body(Some(&note.body));
+        n.set_body(Some(&note.for_desktop()));
         n.set_priority(gio::NotificationPriority::Urgent);
         let target = notify::target(&note).to_variant();
         n.set_default_action_and_target_value(&format!("app.{OPEN}"), Some(&target));
@@ -188,6 +189,18 @@ impl App {
         }
     }
 
+    /// What `session` still asks, as the server lists it: the notifications of the other
+    /// questions (answered elsewhere) come down, one that is new is said.
+    pub(super) fn notes_of(self: &Rc<Self>, session: &str, asked: &[String]) {
+        let gone: Vec<String> = self.notes.borrow().iter().filter(|(n, _)| n.session == session && n.key.starts_with("approval:") && !asked.contains(&n.approval)).map(|(n, _)| n.key.clone()).collect();
+        for key in gone {
+            self.take_down(&key);
+        }
+        if let Some(newest) = asked.last() {
+            self.note_question(session, Some(newest.clone()));
+        }
+    }
+
     fn take_down(&self, key: &str) {
         let before = self.notes.borrow().len();
         self.notes.borrow_mut().retain(|(n, _)| n.key != key);
@@ -210,7 +223,7 @@ impl App {
                 }
                 self.window.present();
                 self.close_settings();
-                self.go_to_chat(&profile, &chat);
+                self.go_to_chat(&profile, &chat, &session);
             }
             DENY | ALLOW => {
                 let yes = action == ALLOW;
@@ -227,7 +240,7 @@ impl App {
                     // Not answered (offline, or answered elsewhere): the chat shows how it stands.
                     if sent.is_err() && app.generation.get() == generation {
                         app.window.present();
-                        app.go_to_chat(&profile, &chat);
+                        app.go_to_chat(&profile, &chat, &session);
                     }
                 });
             }
@@ -235,18 +248,15 @@ impl App {
         }
     }
 
-    /// Opens `chat`, switching to its profile first when it lives in another.
-    pub fn go_to_chat(self: &Rc<Self>, profile: &str, chat: &str) {
+    /// Opens `chat`, switching to its profile first when it lives in another. It opens at once,
+    /// by its id and session: its profile's list may still be on its way, or not have it.
+    pub fn go_to_chat(self: &Rc<Self>, profile: &str, chat: &str, session: &str) {
         let here = self.session.borrow().as_ref().map(|s| s.profile.clone());
         let Some(here) = here else { return };
-        if here == profile {
-            return self.open_chat(chat, true);
+        if here != profile {
+            self.switch_profile(profile);
         }
-        self.switch_profile(profile);
-        if let Some(s) = self.session.borrow_mut().as_mut() {
-            // Its list is on its way; the chat opens when it is here.
-            s.open_after = Some(chat.to_owned());
-        }
+        self.open_chat_in(chat, Some(session).filter(|s| !s.is_empty()), true);
     }
 
     /// The notifications that are up (dev walk).

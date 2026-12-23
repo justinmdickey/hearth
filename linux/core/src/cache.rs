@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::draft::Draft;
 use crate::json::JsonExt;
 use crate::pictures::Picture;
 
@@ -185,8 +186,46 @@ impl Cache {
         let _ = std::fs::remove_file(self.queue_file(server, from));
     }
 
-    /// Removes one chat's saved copy and its waiting messages.
+    fn draft_file(&self, server: &str, chat: &str) -> PathBuf {
+        self.file(server, chat).with_extension("draft")
+    }
+
+    /// Keeps what is in a chat's message box. Nothing in it removes the files. The pictures have
+    /// a file of their own, written only when `pictures` says they changed: they are large, and
+    /// the words change with every key. `clear` leaves both alone, as it does unsent messages.
+    pub fn save_draft(&self, server: &str, chat: &str, draft: &Draft, pictures: bool) {
+        let path = self.draft_file(server, chat);
+        let beside = path.with_extension("draftpics");
+        if pictures && !draft.pictures.is_empty() {
+            let list: Vec<Value> = draft.pictures.iter().map(Picture::to_json).collect();
+            let _ = write_private(&self.dir, &beside, json!({"format": FORMAT, "pictures": list}).to_string().as_bytes());
+        }
+        if draft.is_empty() {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            let back: Vec<Value> = draft.came_back.iter().map(|(text, id)| json!({"text": text, "id": id})).collect();
+            let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "text": draft.text, "cameBack": back}).to_string().as_bytes());
+        }
+        if draft.pictures.is_empty() {
+            let _ = std::fs::remove_file(beside);
+        }
+    }
+
+    /// What was in a chat's message box. Empty when nothing was, or nothing readable.
+    pub fn load_draft(&self, server: &str, chat: &str) -> Draft {
+        let read = |path: PathBuf| std::fs::read_to_string(path).ok().and_then(|t| crate::json::parse_object(&t)).filter(|v| v.i64_at("format") == Some(FORMAT));
+        let path = self.draft_file(server, chat);
+        let Some(v) = read(path.clone()) else { return Draft::default() };
+        Draft {
+            text: v.str_at("text").unwrap_or("").to_owned(),
+            pictures: read(path.with_extension("draftpics")).map(|p| p.arr_at("pictures").iter().filter_map(Picture::from_json).collect()).unwrap_or_default(),
+            came_back: v.arr_at("cameBack").iter().filter_map(|b| Some((b.str_at("text")?.to_owned(), b.str_at("id")?.to_owned()))).collect(),
+        }
+    }
+
+    /// Removes one chat's saved copy, its waiting messages and its draft.
     pub fn forget(&self, server: &str, chat: &str) {
+        self.save_draft(server, chat, &Draft::default(), true);
         let _ = std::fs::remove_file(self.file(server, chat));
         let _ = std::fs::remove_file(self.queue_file(server, chat));
     }
@@ -208,7 +247,10 @@ fn write_private(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     // Write beside the file and rename, so a crash never leaves half a chat.
-    let tmp = path.with_extension("tmp");
+    // Named after the whole file name: a chat's copy, queue and draft are written side by side.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;

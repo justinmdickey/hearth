@@ -2,7 +2,7 @@
 //! The same rules as the phone (1.29): an unknown field is ignored, a missing one takes a
 //! quiet default, and an unknown value of a status never becomes "passed" or "done".
 
-use crate::api::{ChatSummary, ModelRef};
+use crate::api::{ApiError, ChatSummary, ModelRef};
 use crate::chat_list::{clock_label, day_word};
 use crate::json::JsonExt;
 use serde_json::Value;
@@ -515,6 +515,16 @@ pub fn ship_next(run: &ShipRun) -> Option<&'static str> {
     }
 }
 
+/// True when a request to ship failed in a way that does not say whether it started: no
+/// answer, one that cannot be read, or an error from something in between.
+pub fn ship_unclear(e: &ApiError) -> bool {
+    match e {
+        ApiError::Unreachable | ApiError::NotHearth => true,
+        ApiError::Server { status, .. } => *status >= 500,
+        ApiError::Unauthorized => false,
+    }
+}
+
 /// Why a plan was refused at the last moment; `None`: not one of those.
 pub fn stale_reason(code: &str) -> Option<&'static str> {
     match code {
@@ -866,8 +876,12 @@ impl Projects {
     }
 
     /// Puts `p` in the list. One older than the one held (by `updatedAt`) is dropped: a late
-    /// answer never undoes a newer state.
+    /// answer never undoes a newer state. One of another profile is dropped too: an answer
+    /// asked for before the person switched does not belong in this list.
     pub fn apply(&mut self, mut p: Project) -> bool {
+        if !self.profile.is_empty() && p.profile.as_deref().is_some_and(|other| !other.is_empty() && other != self.profile) {
+            return false;
+        }
         let held = self.list.iter().position(|h| h.id == p.id);
         if let Some(i) = held {
             let h = &self.list[i];
@@ -989,6 +1003,25 @@ mod tests {
         ];
         order(&mut list);
         assert_eq!(list.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["needs", "ready", "working", "idle", "older"]);
+    }
+
+    #[test]
+    fn an_answer_for_another_profiles_project_stays_out_of_the_list() {
+        let mut held = Projects::new("work", vec![]);
+        // Renamed or restored under Personal, answered after the switch to Work.
+        assert!(!held.apply(project(json!({"profile": "personal"}))));
+        assert!(held.list.is_empty());
+        assert!(held.apply(project(json!({"id": "p2", "profile": "work"}))));
+        // A server that does not say the profile: taken, as before.
+        assert!(held.apply(Project { id: "p3".into(), ..Project::default() }));
+        assert_eq!(held.list.len(), 2);
+    }
+
+    #[test]
+    fn only_a_clear_no_says_that_nothing_shipped() {
+        let server = |status| ApiError::Server { status, message: String::new(), code: String::new() };
+        assert!(ship_unclear(&ApiError::Unreachable) && ship_unclear(&ApiError::NotHearth) && ship_unclear(&server(504)));
+        assert!(!ship_unclear(&server(409)) && !ship_unclear(&ApiError::Unauthorized));
     }
 
     #[test]

@@ -25,11 +25,14 @@ use gtk::{gdk, glib};
 use hearth_core::api::{apply_chat_change, Api, ChatSummary, ModelInfo, Profile};
 use hearth_core::cache::Cache;
 use hearth_core::chat::ChatOptions;
+use hearth_core::draft::Drafts;
 use hearth_core::hub::Hub;
+use hearth_core::json::JsonExt;
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
 use hearth_core::projects::{Features, Projects, Pushed, ShipRun};
+use hearth_core::secrets::{self, KeyringProblem};
 use hearth_core::wire::Push;
-use hearth_core::{secrets, ServerUrl};
+use hearth_core::ServerUrl;
 
 use crate::settings::Settings;
 use crate::{rt, style};
@@ -110,8 +113,6 @@ pub struct Session {
     side_shown: Vec<String>,
     /// The questions a notification was shown for.
     said: hearth_core::notify::Said,
-    /// A chat to open once the profile just switched to has its list (from a notification).
-    open_after: Option<String>,
 }
 
 /// What the content beside the list shows.
@@ -231,6 +232,14 @@ pub fn activate(application: &adw::Application) {
     }
     shortcuts(&app);
 
+    let weak = Rc::downgrade(&app);
+    window.connect_close_request(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.shell.pane.keep_now(true);
+        }
+        glib::Propagation::Proceed
+    });
+
     app.show_connect(None);
     app.start_quiet_checks();
     window.present();
@@ -330,8 +339,16 @@ impl App {
         let Some(server) = ServerUrl::normalize(&saved) else { return };
         self.connect.set_address(server.as_str());
         let key = server.as_str().to_owned();
-        if let Some(token) = rt::net(async move { secrets::load_token(&key).await }).await {
-            self.start_session(server, token);
+        let found = rt::net(async move { secrets::load_token(&key).await }).await;
+        // The desktop may have asked for the keyring's password: by now the person may have
+        // connected by hand.
+        if self.session.borrow().is_some() {
+            return;
+        }
+        match found {
+            Ok(Some(token)) => self.start_session(server, token),
+            Ok(None) => {}
+            Err(why) => self.connect.set_error(Some(why.plain())),
         }
     }
 
@@ -358,18 +375,18 @@ impl App {
         }
         if remember {
             let stored = if self.no_keyring.get() {
-                Err(())
+                Err(KeyringProblem::Unavailable)
             } else if self.dev.is_some() {
                 Ok(())
             } else {
                 let (key, secret) = (server.as_str().to_owned(), token.clone());
-                rt::net(async move { secrets::store_token(&key, &secret).await }).await.map_err(|_| ())
+                rt::net(async move { secrets::store_token(&key, &secret).await }).await
             };
             // No keyring: the server and token were right, so say what is wrong and offer to
             // go on without saving. The token stays in its field for that.
-            if stored.is_err() {
+            if let Err(why) = stored {
                 self.show_connect(None);
-                self.connect.offer_session_only(true);
+                self.connect.offer_session_because(why);
                 return;
             }
         }
@@ -391,6 +408,8 @@ impl App {
         let mut pushes = link.subscribe();
         // A pretend server (dev) leaves the person's saved copies and kept messages alone.
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
+        // Drafts too: what is typed outlives the connection and the app.
+        self.shell.pane.set_store(server.as_str(), cache.clone().map(|c| Drafts::new(c, server.as_str())));
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
         *self.session.borrow_mut() = Some(Session {
             server,
@@ -410,7 +429,6 @@ impl App {
             archived: None,
             side_shown: Vec::new(),
             said: Default::default(),
-            open_after: None,
         });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
@@ -479,7 +497,7 @@ impl App {
                         }
                         app.show_chats();
                         if status == "needs_input" {
-                            app.note_question(&session);
+                            app.note_question(&session, None);
                         } else {
                             app.notes_settled(&session);
                         }
@@ -490,6 +508,17 @@ impl App {
                         } else if (status == "idle" || status == "error") && app.was_running.borrow_mut().remove(&session) {
                             app.note_finished(&session);
                         }
+                    }
+                    // A chat that asks already can ask a second thing: its status says nothing new
+                    // then. (Told only for chats this app is attached to.)
+                    Ok(Push::UiRequest { session, request }) => {
+                        if let Some(id) = request.str_at("id") {
+                            app.note_question(&session, Some(id.to_owned()));
+                        }
+                    }
+                    Ok(Push::PendingUi { session, pending }) => {
+                        let asked: Vec<String> = pending.iter().filter_map(|r| r.str_at("id").map(str::to_owned)).collect();
+                        app.notes_of(&session, &asked);
                     }
                     // Asked for, not awaited here: pushes keep being read, and a burst of these is one fetch.
                     Ok(Push::Lost) | Err(RecvError::Lagged(_)) => app.request_refresh(generation),
@@ -506,7 +535,6 @@ impl App {
         self.search_serial.set(self.search_serial.get() + 1);
         self.shell.close_search();
         self.shell.pane.set_chat(None, "", "");
-        self.shell.pane.forget_drafts();
         self.was_running.borrow_mut().clear();
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
@@ -575,9 +603,6 @@ impl App {
         };
         // A project's chats are found under their project, not in the list.
         let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
-        // A notification asked for a chat of this profile: that one opens, not the first.
-        let wanted = self.session.borrow_mut().as_mut().and_then(|s| s.open_after.take()).filter(|id| chats.iter().any(|c| c.id == *id));
-        let first = wanted.clone().or(first);
         let nothing_open = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -604,6 +629,7 @@ impl App {
         };
         self.show_chats();
         self.follow_move();
+        self.tell_model();
         // A wide window opens on the newest chat; a narrow one stays on the list it shows.
         if nothing_open {
             if let Some(id) = first {
@@ -774,16 +800,29 @@ impl App {
         });
     }
 
+    fn shows_profile(&self, profile: &str) -> bool {
+        self.session.borrow().as_ref().is_some_and(|s| s.profile == profile)
+    }
+
+    /// A project as the server just answered it, ahead of the push.
+    pub fn project_news(self: &Rc<Self>, project: hearth_core::projects::Project) {
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            s.projects.apply(project);
+        }
+        self.show_chats();
+    }
+
     /// Renames a project. A refusal is said under the name box.
     pub fn rename_project(self: &Rc<Self>, id: &str, name: &str) {
-        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
         if let Some(problem) = hearth_core::projects::name_problem(name) {
             return self.shell.project_page.say(Some(problem));
         }
         let (app, generation, id, name) = (self.clone(), self.generation.get(), id.to_owned(), name.to_owned());
         glib::spawn_future_local(async move {
             let done = rt::net(async move { api.rename_project(&id, &name).await }).await;
-            if app.generation.get() != generation {
+            // Another profile is shown by now: this answer is not about anything on screen.
+            if app.generation.get() != generation || !app.shows_profile(&profile) {
                 return;
             }
             match done {
@@ -801,11 +840,11 @@ impl App {
 
     /// Archives a project (it leaves the lists, and is found under Archived), or restores it.
     pub fn archive_project(self: &Rc<Self>, id: &str, archived: bool) {
-        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
         let (app, generation, id) = (self.clone(), self.generation.get(), id.to_owned());
         glib::spawn_future_local(async move {
             let done = rt::net(async move { api.set_project_archived(&id, archived).await }).await;
-            if app.generation.get() != generation {
+            if app.generation.get() != generation || !app.shows_profile(&profile) {
                 return;
             }
             match done {
@@ -904,8 +943,26 @@ impl App {
         self.show_chats();
     }
 
+    /// A chat that was opened before its list was here learns its model from the list.
+    fn tell_model(&self) {
+        if self.shell.pane.shown_model().is_some() {
+            return;
+        }
+        let model = self.session.borrow().as_ref().and_then(|s| s.chats.iter().find(|c| s.open_id.as_deref() == Some(c.id.as_str())).and_then(|c| c.model.clone()));
+        if let Some(model) = model {
+            self.shell.pane.with_chat(|c| c.know_model(model));
+        }
+    }
+
     /// Opens a chat in the conversation pane. `by_hand` is true when the person picked it.
     pub fn open_chat(self: &Rc<Self>, id: &str, by_hand: bool) {
+        self.open_chat_in(id, None, by_hand)
+    }
+
+    /// The same for a chat that may not be in the list (it is still on its way, or the chat is
+    /// not listed): `session` is where it was heard of. If it moved since, the list says so and
+    /// [`follow_move`](Self::follow_move) goes after it.
+    pub fn open_chat_in(self: &Rc<Self>, id: &str, session_hint: Option<&str>, by_hand: bool) {
         let opened = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -913,10 +970,10 @@ impl App {
                 None
             } else {
                 let summary = s.chats.iter().find(|c| c.id == id);
-                let title = summary.map(|c| c.display_title()).unwrap_or_default();
+                let title = summary.map(|c| c.display_title()).unwrap_or_else(|| "Chat".to_owned());
                 let model = summary.and_then(|c| c.model.clone());
                 // A chat whose engine changed goes on in another session than the one it began in.
-                let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| id.to_owned());
+                let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
                 s.open_id = Some(id.to_owned());
                 s.open_session = Some(session_id);

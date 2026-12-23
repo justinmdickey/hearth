@@ -55,7 +55,7 @@ pub fn step_line(step: &Step) -> String {
             if words.is_empty() {
                 pick("Working", "Worked")
             } else {
-                format!("{}{}", words[..1].to_uppercase(), &words[1..])
+                capital(words)
             }
         }
     };
@@ -72,6 +72,12 @@ pub fn step_detail(step: &Step) -> Option<String> {
         "bash" | "shell" | "exec" => arg(&step.args, &["command", "cmd"]).map(|c| short(c, 200)),
         _ => None,
     }
+}
+
+/// `words` with a capital first letter, in any alphabet.
+pub fn capital(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -98,6 +104,8 @@ mod tests {
     fn unknown_tools_get_their_name_as_words_and_failures_say_so() {
         assert_eq!(step_line(&step("calendar_add", json!({}), StepState::Done)), "Calendar add");
         assert_eq!(step_line(&step("", Value::Null, StepState::Running)), "Working");
+        assert_eq!(step_line(&step("éteindre_lampe", json!({}), StepState::Done)), "Éteindre lampe");
+        assert_eq!(step_line(&step("灯", json!({}), StepState::Done)), "灯");
         assert_eq!(step_line(&step("bash", json!({}), StepState::Failed)), "Ran a command · failed");
         assert_eq!(step_line(&step("read", json!({"path": 7}), StepState::Done)), "Read");
     }

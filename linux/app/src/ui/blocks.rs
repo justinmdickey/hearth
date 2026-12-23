@@ -306,7 +306,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         scroll.set_min_content_height((lines * 18 + 20).min(APPROVAL_TEXT_HEIGHT));
         scroll.add_css_class("approval-box");
         card.append(&scroll);
-        let seen = pane.approval_end_seen(&a.id);
+        let seen = pane.approval_end_seen(&a.id, &a.message);
         let hold = plain_label(&rules::hold(a, seen).unwrap_or_default(), "small");
         hold.add_css_class(if a.truncated { "warning-text" } else { "dim" });
         hold.add_css_class("approval-hold");
@@ -326,9 +326,9 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
                     return;
                 }
                 if adj.value() + adj.page_size() >= adj.upper() - 1.0 {
-                    pane.approval_saw_end(&id);
+                    pane.approval_saw_end(&id, &a2.message);
                 }
-                let seen = pane.approval_end_seen(&id);
+                let seen = pane.approval_end_seen(&id, &a2.message);
                 yes.set_sensitive(rules::may_allow(&a2, seen));
                 hold2.set_label(&rules::hold(&a2, seen).unwrap_or_default());
                 hold2.set_visible(!seen);
@@ -348,12 +348,14 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         }
     }
     let buttons = gtk::Box::builder().spacing(8).margin_top(4).build();
+    // Everything that answers: it goes quiet and wakes as one.
+    let live = column(8);
     let answer_with = |button: &gtk::Button, answer: Answer| {
-        let (weak, id, row) = (Rc::downgrade(pane), a.id.clone(), buttons.clone());
+        let (weak, id, row) = (Rc::downgrade(pane), a.id.clone(), live.downgrade());
         button.connect_clicked(move |_| {
             // One answer: the buttons go quiet until the server takes the question away.
-            row.set_sensitive(false);
-            if let Some(pane) = weak.upgrade() {
+            if let (Some(pane), Some(row)) = (weak.upgrade(), row.upgrade()) {
+                pane.approval_answered(&row);
                 pane.with_chat(|chat| chat.answer(&id, answer.clone()));
             }
         });
@@ -372,39 +374,46 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         "select" => {
             let wrap = column(6);
             for option in &a.options {
-                let b = pill(option, false);
+                let b = pill(&rules::visible(option).replace('\n', " "), false);
                 answer_with(&b, Answer::Value(option.clone()));
                 wrap.append(&b);
             }
-            card.append(&wrap);
+            live.append(&wrap);
             let cancel = pill("Cancel", false);
             answer_with(&cancel, Answer::Cancel);
             buttons.append(&cancel);
         }
         _ => {
             // `input` and `editor`: one line of text.
-            let entry = gtk::Entry::builder().hexpand(true).build();
+            let entry = gtk::Entry::builder().hexpand(true).text(pane.answer_text(&a.id)).build();
             entry.add_css_class("field");
             let (cancel, send) = (pill("Cancel", false), pill("Send", true));
             answer_with(&cancel, Answer::Cancel);
-            let (weak, id, row, e) = (Rc::downgrade(pane), a.id.clone(), buttons.clone(), entry.clone());
+            let (weak, id, row, e) = (Rc::downgrade(pane), a.id.clone(), live.downgrade(), entry.downgrade());
             let submit = move || {
-                row.set_sensitive(false);
-                if let Some(pane) = weak.upgrade() {
+                if let (Some(pane), Some(row), Some(e)) = (weak.upgrade(), row.upgrade(), e.upgrade()) {
+                    pane.approval_answered(&row);
                     pane.with_chat(|chat| chat.answer(&id, Answer::Value(e.text().to_string())));
                 }
             };
             let s = submit.clone();
             send.connect_clicked(move |_| s());
             entry.connect_activate(move |_| submit());
+            let (weak, id) = (Rc::downgrade(pane), a.id.clone());
+            entry.connect_changed(move |e| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.keep_answer_text(&id, &e.text());
+                }
+            });
             card.append(&entry);
             buttons.append(&cancel);
             buttons.append(&send);
         }
     }
     buttons.set_halign(gtk::Align::End);
-    pane.hold_approval_row(&buttons);
-    card.append(&buttons);
+    live.append(&buttons);
+    pane.hold_approval_row(&live);
+    card.append(&live);
     card.upcast()
 }
 

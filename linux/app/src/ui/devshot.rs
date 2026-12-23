@@ -541,6 +541,17 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the refused message is back in the box above the newer words", || app.shell.pane.text() == "refuse this message\ntyped since").await;
     until("and nothing of it stays on the page", || app.shell.pane.current().map(|v| v.outbox.is_empty() && v.notice.is_some()).unwrap_or(false)).await;
     shot(&app, &dir, "09-returned").await;
+    // The connection is ended (as by a token the server no longer takes) and made again: what
+    // was in the box is still in it.
+    let here = app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).unwrap_or_default();
+    app.end_session();
+    app.show_connect(Some("The server did not accept the token"));
+    app.connect.fill(&server, &token);
+    app.connect_with(server.clone(), token.clone()).await;
+    until("connected again", || idle(&app)).await;
+    app.open_chat(&here, true);
+    until("what was typed outlives the end of a connection", || app.shell.pane.text() == "refuse this message\ntyped since").await;
+    until("that chat is on the page again", || idle(&app) && last_answer(&app).is_some()).await;
 
     // The connection goes while a message is on its way: it waits in the chat, a second one
     // behind it, one is canceled, the other goes out by itself when the server is back.
@@ -561,8 +572,8 @@ async fn walk(app: Rc<App>, dir: String) {
     shot(&app, &dir, "09c-caught-up").await;
 
     // A picture: a large one is shrunk, shown above the text, sent, and drawn in the bubble.
-    app.shell.pane.add_picture_bytes(Ok(super::picture::sample_png(3000, 1500)));
-    app.shell.pane.add_picture_bytes(Err("Only pictures can be attached".to_owned()));
+    app.shell.pane.add_picture(|| Ok(super::picture::sample_png(3000, 1500)));
+    app.shell.pane.add_picture(|| Err("Only pictures can be attached".to_owned()));
     until("a picked picture waits above the text", || app.shell.pane.pending_pictures() == 1).await;
     app.shell.pane.set_text("What is this?");
     shot(&app, &dir, "09d-picture-picked").await;
@@ -696,6 +707,7 @@ async fn notes_walk(app: &Rc<App>) {
     let status = |session: &str| app.session.borrow().as_ref().and_then(|s| s.statuses.get(session).cloned()).unwrap_or_default();
     // A headless window is never in front: the walk says it is looked at.
     app.pretend_active.set(Some(true));
+    let bike = app.session.borrow().as_ref().and_then(|s| s.chats.iter().find(|c| c.id == "chat-bike").map(|c| c.session_id.clone())).unwrap_or_default();
 
     // A finished answer. Looked at: nothing. Window not in front: said once, by its first
     // sentence. Inside the profile's quiet hours (10 PM to 7 AM in the pretend data): nothing.
@@ -750,6 +762,8 @@ async fn notes_walk(app: &Rc<App>) {
         fail("no notification for the chat being looked at");
     }
     println!("check ok: no notification for the chat being looked at");
+    // Its buttons sleep again whenever the page moves them.
+    until("the question's buttons are awake", || pressable(app.shell.root.upcast_ref(), "Deny")).await;
     click(app.shell.root.upcast_ref(), "Deny");
     until("answered in the chat", || idle(app)).await;
 
@@ -788,11 +802,19 @@ async fn notes_walk(app: &Rc<App>) {
         app.session.borrow().as_ref().is_some_and(|s| s.profile == "work" && s.open_id.as_deref() == Some("chat-work") && s.view == super::View::Chat) && app.shell.pane.current().is_some_and(|v| v.approvals.len() == 1)
     })
     .await;
-    pause(500).await;
+    until("its buttons wake", || pressable(app.shell.root.upcast_ref(), "Deny")).await;
     click(app.shell.root.upcast_ref(), "Deny");
     until("answered there, and the notification is down", || idle(app) && app.notes_up().is_empty()).await;
-    app.switch_profile("personal");
+    // A notification of the other profile is clicked while this profile's list is on its way:
+    // that older answer must not use up the wish, and the chat asked for opens, not the newest.
+    app.request_refresh(app.generation.get());
+    pause(1).await;
+    app.go_to_chat("personal", "chat-bike", &bike);
     until("back in the first profile", || app.session.borrow().as_ref().is_some_and(|s| s.profile == "personal" && s.open_id.is_some()) && idle(app)).await;
+    if app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).as_deref() != Some("chat-bike") {
+        fail("a clicked notification opened another chat than its own");
+    }
+    println!("check ok: a clicked notification opens its own chat, whatever answer comes first");
 }
 
 /// Projects: the side list, a project's page, changes and a diff, checks, and Ship with its
@@ -914,6 +936,12 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
 
     // Ship for real (the pretend server only waits): steps move, Stop is there, then it is shipped.
     page.work.show_tab("Ship");
+    // No answer to a run: it does not say that nothing happened, and asks how things stand.
+    page.work.pretend_unclear();
+    until("a ship without an answer says it may have started", || has_text(&page_root, "The ship may have started. Look before you ship again.") && !exists(&ship_root, "Ship")).await;
+    shot(app, dir, "13c-ship-unclear").await;
+    click(&page_root, "Look again");
+    until("looking shows that nothing ran, and Ship is back", || pressable(&ship_root, "Ship")).await;
     click(&ship_root, "Ship");
     until("a fresh plan", || pressable(&page_root, "Ship 1.1.1")).await;
     click(&page_root, "Ship 1.1.1");

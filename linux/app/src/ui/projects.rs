@@ -85,15 +85,33 @@ fn section(text: &str) -> gtk::Label {
     label(&text.to_uppercase(), &["section"])
 }
 
+/// Puts a button that starts something to sleep for a moment, as with an approval: a press
+/// aimed at whatever was drawn there before does not start it.
+fn asleep_at_first(button: &gtk::Button) {
+    button.set_sensitive(false);
+    let wake = button.downgrade();
+    glib::timeout_add_local_once(rules::GUARD, move || {
+        if let Some(button) = wake.upgrade() {
+            button.set_sensitive(true);
+        }
+    });
+}
+
 /// Where the Ship tab is between "Ship" and anything happening.
 enum ShipUi {
     Idle,
     Loading,
     Plan(ShipPlan),
-    Version { needed: bool },
+    Version {
+        needed: bool,
+    },
     NoPlan(String),
     Stale(&'static str),
     Failed(String),
+    /// The server said no to a run.
+    Refused(String),
+    /// A run was asked for and no answer came: it may be going.
+    Unclear,
 }
 
 const TABS: [&str; 3] = ["Changes", "Checks", "Ship"];
@@ -519,7 +537,11 @@ impl WorkPanel {
             let buttons = gtk::Box::builder().spacing(8).build();
             if c.needs_accept() {
                 let accept = pill("Accept", false);
-                accept.set_sensitive(!self.busy.get());
+                if self.busy.get() {
+                    accept.set_sensitive(false);
+                } else {
+                    asleep_at_first(&accept);
+                }
                 let (me, id, kind, command) = (Rc::downgrade(self), p.id.clone(), c.source.clone(), command.clone());
                 accept.connect_clicked(move |_| {
                     let Some(me) = me.upgrade() else { return };
@@ -605,13 +627,43 @@ impl WorkPanel {
                     app.ship_news(&project, run);
                     me.draw_ship();
                 }
+                Err(e) if projects::ship_unclear(&e) => me.set_ship(ShipUi::Unclear),
                 Err(ApiError::Server { code, message, .. }) => match projects::stale_reason(&code) {
                     Some(why) => me.set_ship(ShipUi::Stale(why)),
-                    None => me.set_ship(ShipUi::Failed(if message.is_empty() { "The server refused to ship".to_owned() } else { message })),
+                    None => me.set_ship(ShipUi::Refused(if message.is_empty() { "The server refused to ship".to_owned() } else { message })),
                 },
-                Err(e) => me.set_ship(ShipUi::Failed(e.plain())),
+                Err(e) => me.set_ship(ShipUi::Refused(e.plain())),
             }
         });
+    }
+
+    /// Nobody knows whether the run started: asks the server how the project stands.
+    pub fn look_again(self: &Rc<Self>) {
+        let Some(id) = self.project_id() else { return };
+        let Some((app, api)) = self.api() else { return };
+        if self.busy.replace(true) {
+            return;
+        }
+        self.draw_ship();
+        let (serial, me) = (self.serial.get(), self.clone());
+        glib::spawn_future_local(async move {
+            let got = rt::net(async move { api.project(&id).await }).await;
+            if me.serial.get() != serial {
+                return;
+            }
+            me.busy.set(false);
+            if let Ok(detail) = got {
+                // What it says now is drawn: the run, or Ship again.
+                *me.ship.borrow_mut() = ShipUi::Idle;
+                app.project_news(detail.project);
+            }
+            me.draw_ship();
+        });
+    }
+
+    /// Shows the "no answer" state, for the walk.
+    pub fn pretend_unclear(self: &Rc<Self>) {
+        self.set_ship(ShipUi::Unclear);
     }
 
     fn steps(b: &gtk::Box, steps: &[projects::ShipStep], run: bool) {
@@ -630,7 +682,7 @@ impl WorkPanel {
                 match &s.command {
                     Some(command) => detail.append(&exact(command)),
                     None if s.kind == "wait" => detail.append(&label("No command: Hearth watches until it ends.", &["small", "muted"])),
-                    None => {}
+                    None => detail.append(&label("The server gave no command for this step.", &["small", "warning-text"])),
                 }
                 if !s.files.is_empty() {
                     let names: Vec<String> = s.files.iter().map(|f| rules::visible(f)).collect();
@@ -657,6 +709,10 @@ impl WorkPanel {
         }
         clear(b);
         let Some(p) = self.project.borrow().clone() else { return };
+        // The run whose answer was lost is there after all.
+        if matches!(*self.ship.borrow(), ShipUi::Unclear) && p.ship.as_ref().is_some_and(ShipRun::running) {
+            *self.ship.borrow_mut() = ShipUi::Idle;
+        }
         let (_, offset) = clock();
         let buttons = gtk::Box::builder().spacing(8).margin_top(4).build();
         let cancel = |text: &str| {
@@ -744,6 +800,25 @@ impl WorkPanel {
                 buttons.append(&ask("Try again", false, true));
                 buttons.append(&cancel("Close"));
             }
+            ShipUi::Refused(why) => {
+                b.append(&label("Couldn’t ship", &["strong"]));
+                b.append(&label(&rules::visible(why), &["error-text"]));
+                buttons.append(&ask("Make a new plan", false, true));
+                buttons.append(&cancel("Close"));
+            }
+            ShipUi::Unclear => {
+                b.append(&label("The server did not answer", &["strong"]));
+                b.append(&label("The ship may have started. Look before you ship again.", &["warning-text"]));
+                let look = pill(if self.busy.get() { "Looking" } else { "Look again" }, false);
+                look.set_sensitive(!self.busy.get());
+                let me = Rc::downgrade(self);
+                look.connect_clicked(move |_| {
+                    if let Some(me) = me.upgrade() {
+                        me.look_again();
+                    }
+                });
+                buttons.append(&look);
+            }
             ShipUi::Version { needed } => {
                 b.append(&label(if *needed { "Which version is this?" } else { "Change version" }, &["strong"]));
                 if *needed {
@@ -784,14 +859,7 @@ impl WorkPanel {
                 if plan.can_ship {
                     b.append(&label("Nothing else is touched. You can stop it between steps.", &["small", "muted"]));
                     let go = pill(&plan.version.as_ref().map(|v| format!("Ship {v}")).unwrap_or_else(|| "Ship".to_owned()), true);
-                    // As with an approval: a press aimed at whatever was here before does not start it.
-                    go.set_sensitive(false);
-                    let wake = go.downgrade();
-                    glib::timeout_add_local_once(rules::GUARD, move || {
-                        if let Some(go) = wake.upgrade() {
-                            go.set_sensitive(true);
-                        }
-                    });
+                    asleep_at_first(&go);
                     let (me, id) = (Rc::downgrade(self), plan.plan_id.clone());
                     go.connect_clicked(move |_| {
                         if let Some(me) = me.upgrade() {

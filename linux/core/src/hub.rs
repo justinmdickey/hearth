@@ -120,11 +120,16 @@ impl Hub {
     /// not) is read from its own task. Any other is attached to just long enough to read the
     /// questions, and let go again unless the screen opened it meanwhile.
     pub async fn pending(&self, session: &str) -> Result<Vec<Approval>, WireError> {
+        self.pending_with(session, None).await
+    }
+
+    /// The same when the question `wanted` was just told of: waits for that one, not for any.
+    pub async fn pending_with(&self, session: &str, wanted: Option<&str>) -> Result<Vec<Approval>, WireError> {
         if let Some(task) = self.task(session) {
             // The question travels beside the status that led here: give it a moment.
             let mut view = task.view();
             for _ in 0..40 {
-                if !view.borrow().approvals.is_empty() {
+                if view.borrow().approvals.iter().any(|a| wanted.is_none_or(|w| a.id == w)) {
                     break;
                 }
                 let _ = tokio::time::timeout(std::time::Duration::from_millis(50), view.changed()).await;

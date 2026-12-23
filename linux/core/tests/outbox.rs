@@ -204,9 +204,13 @@ async fn every_refused_message_comes_back_until_the_screen_has_it() {
     chat.send("Second refused");
     let v = until(&mut view, "both to come back", |v| v.returned.len() == 2).await;
     assert_eq!(v.returned.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec!["First refused", "Second refused"]);
+    // Until the screen says it has them, they are on disk: a crash here loses neither.
+    let kept = || cache.load_queue(&host.url(), &host.session_of("chat-week")).iter().map(|k| (k.text.clone(), k.unsent)).collect::<Vec<_>>();
+    assert_eq!(kept(), vec![("First refused".to_owned(), true), ("Second refused".to_owned(), true)]);
     chat.took_back(v.returned[0].serial);
     let v = until(&mut view, "the first to be taken", |v| v.returned.len() == 1).await;
     assert_eq!(v.returned[0].text, "Second refused");
+    assert_eq!(kept(), vec![("Second refused".to_owned(), true)]);
 }
 
 // A message refused while nobody looks stays in the chat as not sent, and on disk.
@@ -377,4 +381,53 @@ async fn send_again_asks_the_chat_first_and_sends_nothing_the_server_has() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(host.prompts_run().len(), 1, "nothing was sent a second time");
     assert!(cache.load_queue(&host.url(), &session).is_empty());
+}
+
+// The chat leaves its session at the very moment of Send: either Send says no and the words
+// stay in the box, or they are on disk for the session the chat goes to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_sent_as_the_chat_leaves_is_kept_or_refused_never_lost() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let link = link_to(&host, TOKEN);
+    let hub = hub(&link, &host, &cache);
+    let session = host.session_of("chat-week");
+    let chat = hub.open(&session, "chat-week");
+    until(&mut chat.view(), "attached", |v| v.source == Source::Server).await;
+    chat.abandon();
+    let taken = chat.send("Just in time");
+    chat.stopped().await;
+    let kept = cache.load_queue(&host.url(), &session);
+    assert_eq!(kept.iter().map(|k| (k.text.as_str(), k.unsent)).collect::<Vec<_>>(), if taken { vec![("Just in time", false)] } else { vec![] });
+    assert!(!chat.send("Too late"), "a chat that has ended takes nothing");
+    assert!(ran(&host).is_empty());
+}
+
+// Words that came back, sent again after a restart, are the same message to the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_came_back_keeps_its_id_through_a_restart() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let link = link_to(&host, TOKEN);
+    let session = host.session_of("chat-week");
+    let first = hub(&link, &host, &cache);
+    let chat = first.open(&session, "chat-week");
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.refuse_next_prompts(1);
+    chat.send("Try me twice");
+    let back = until(&mut view, "it to come back", |v| v.returned.len() == 1).await.returned[0].clone();
+    assert!(back.same);
+    chat.took_back(back.serial);
+    chat.close();
+    chat.stopped().await;
+    assert!(cache.load_queue(&host.url(), &session).is_empty(), "the box has it now");
+
+    let chat = hub(&link, &host, &cache).open(&session, "chat-week");
+    chat.came_back(&back.text, &back.id);
+    chat.send("Try me twice");
+    eventually("it to run", || host.prompts_run().len() == 1).await;
+    assert_eq!(host.prompts_run()[0].1, back.id);
 }

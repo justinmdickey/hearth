@@ -221,14 +221,20 @@ mod profile_tests {
         assert_eq!(profile_to_list("", Some(&server), "gone").as_deref(), Some("personal"));
         assert_eq!(profile_to_list("work", None, "").as_deref(), Some("work"), "the one shown stays");
     }
+
+    #[test]
+    fn an_effort_level_in_any_alphabet_gets_a_capital() {
+        assert_eq!(effort_label("medium"), "Medium");
+        assert_eq!(effort_label("élevé"), "Élevé");
+        assert_eq!(effort_label(""), "");
+    }
 }
 
 /// An effort level as the picker shows it: "xhigh" is "Extra high", the rest get a capital.
 pub fn effort_label(level: &str) -> String {
     match level {
         "xhigh" => "Extra high".to_owned(),
-        "" => String::new(),
-        l => format!("{}{}", l[..1].to_uppercase(), &l[1..]),
+        l => crate::steps::capital(l),
     }
 }
 

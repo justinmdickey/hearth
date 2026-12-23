@@ -24,6 +24,7 @@ async fn a_question_in_a_chat_that_is_not_open_is_read_and_denied() {
     let note = notify::approval_note("work", &chat, &work, None, &asked[0]);
     assert!(note.allow, "a whole one-line shell command");
     assert_eq!(note.body, "ls -la notes");
+    assert_eq!(notify::Note { body: "a <b> & c".into(), ..note.clone() }.for_desktop(), "a &lt;b&gt; &amp; c");
     assert_eq!(hub.running(), 0, "reading it opened no chat");
 
     hub.answer(&work, "q-1", false).await.unwrap();
@@ -63,4 +64,22 @@ async fn an_open_chat_is_read_from_its_own_task_and_stays_attached() {
     // Still attached: a message goes out as before.
     chat.send("hello");
     eventually("the open chat still works", || host.prompts_run().len() == 1).await;
+}
+
+// The chat asks already, so its status says nothing new when a second question comes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_question_in_the_same_chat_is_waited_for_by_its_id() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = hearth_core::cache::Cache::at(dir.path());
+    let hub = hub(&link, &host, &cache);
+    let week = host.session_of("chat-week");
+    let chat = hub.open(&week, "chat-week");
+    until(&mut chat.view(), "attached", |v| v.source == hearth_core::chat::Source::Server).await;
+    host.ask("chat-week", "q-1", "Hearth wants to: run a command", "ls notes");
+    until(&mut chat.view(), "the first question", |v| v.approvals.len() == 1).await;
+    host.ask("chat-week", "q-2", "Hearth wants to: run a command", "ls plans");
+    let asked = hub.pending_with(&week, Some("q-2")).await.unwrap();
+    assert_eq!(asked.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["q-1", "q-2"]);
 }

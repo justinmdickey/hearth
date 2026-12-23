@@ -7,13 +7,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use hearth_core::api::{self, ModelInfo, ModelRef};
+use hearth_core::approval::Hold;
 use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
-use hearth_core::draft;
+use hearth_core::draft::{self, Draft, Drafts};
 use hearth_core::transcript::{Approval, Block, ItemRef};
 
 use hearth_core::pictures::Picture;
@@ -116,14 +118,24 @@ pub struct ChatPane {
     anchor: Cell<Option<f64>>,
     /// How often the page was drawn, the time that took in all, and the longest one.
     pub draw_stats: Cell<(u32, std::time::Duration, std::time::Duration)>,
-    /// The button rows of the questions on the page, to wake them when an answer failed.
-    approval_rows: RefCell<Vec<glib::WeakRef<gtk::Box>>>,
-    /// Questions whose text has been on screen to its end. A row drawn again keeps that.
-    approval_seen: RefCell<std::collections::HashSet<String>>,
+    /// The buttons of the questions on the page, and whether each takes presses now.
+    approval_rows: RefCell<Vec<(glib::WeakRef<gtk::Box>, Hold)>>,
+    rows_look_queued: Cell<bool>,
+    /// Questions whose text has been on screen to its end, by id and that text. A row drawn
+    /// again keeps that; the same id with another text is another thing to read.
+    approval_seen: RefCell<std::collections::HashSet<(String, String)>>,
+    /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
+    answer_texts: RefCell<HashMap<String, String>>,
     seen_answers_failed: Cell<u64>,
     /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
     /// to its chat: switching away keeps it, coming back brings it back.
-    drafts: RefCell<HashMap<String, (String, Vec<Picture>)>>,
+    drafts: RefCell<HashMap<String, Draft>>,
+    /// The drafts on disk (none with a pretend server), and the server they are for.
+    store: RefCell<Option<Drafts>>,
+    server: RefCell<String>,
+    /// Messages that came back into the box, with their ids.
+    came_back: RefCell<Vec<(String, String)>>,
+    save_queued: Cell<bool>,
     /// The chat id the box belongs to now. Empty when no chat is shown.
     draft_key: RefCell<String>,
     seen_retracted: Cell<u64>,
@@ -279,9 +291,15 @@ impl ChatPane {
             anchor: Cell::new(None),
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
+            rows_look_queued: Cell::new(false),
             approval_seen: RefCell::new(Default::default()),
+            answer_texts: RefCell::new(HashMap::new()),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
+            store: RefCell::new(None),
+            server: RefCell::new(String::new()),
+            came_back: RefCell::new(Vec::new()),
+            save_queued: Cell::new(false),
             draft_key: RefCell::new(String::new()),
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
@@ -330,6 +348,7 @@ impl ChatPane {
             placeholder.set_visible(empty);
             if let Some(pane) = weak.upgrade() {
                 pane.update_send();
+                pane.keep_soon();
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -401,6 +420,7 @@ impl ChatPane {
                 pane.follow.set(false);
             }
             last.set(a.value());
+            pane.look_at_rows_soon();
             if a.value() < NEAR_TOP && !at_end {
                 pane.show_earlier();
             }
@@ -408,6 +428,7 @@ impl ChatPane {
         let weak = Rc::downgrade(&pane);
         adj.connect_changed(move |_| {
             let Some(pane) = weak.upgrade() else { return };
+            pane.look_at_rows_soon();
             // Earlier rows were added above: move down by their height, so nothing jumps.
             if pane.anchor.get().is_some() {
                 let weak = Rc::downgrade(&pane);
@@ -499,14 +520,70 @@ impl ChatPane {
         self.draw_status();
     }
 
-    /// Forgets every draft (the server was left).
-    pub fn forget_drafts(&self) {
-        self.drafts.borrow_mut().clear();
+    /// Where drafts are kept from here on: those of `server`, on disk when there is a `store`.
+    /// Nothing is ever forgotten because a connection ended: a chat opened again has its draft.
+    pub fn set_store(&self, server: &str, store: Option<Drafts>) {
+        if *self.server.borrow() != server {
+            self.server.replace(server.to_owned());
+            self.drafts.borrow_mut().clear();
+        }
+        self.store.replace(store);
     }
 
     /// The draft kept for a chat that is not shown: its words and how many pictures.
     pub fn draft_of(&self, chat_id: &str) -> Option<(String, usize)> {
-        self.drafts.borrow().get(chat_id).map(|(t, p)| (t.clone(), p.len()))
+        self.drafts.borrow().get(chat_id).map(|d| (d.text.clone(), d.pictures.len()))
+    }
+
+    /// What is in the box now.
+    fn in_box(&self) -> Draft {
+        let text = self.text();
+        // A message that came back is one of ours only while its words are in the box.
+        let came_back = self.came_back.borrow().iter().filter(|(words, _)| text.contains(words.as_str())).cloned().collect();
+        Draft { text, pictures: self.pending.borrow().clone(), came_back }
+    }
+
+    /// The box changed: it is written to disk in a moment, once for a burst of keys.
+    fn keep_soon(self: &Rc<Self>) {
+        if self.store.borrow().is_none() || self.save_queued.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.save_queued.set(false);
+                pane.keep_now(false);
+            }
+        });
+    }
+
+    /// Writes the box to disk. With `wait` it is there when this returns.
+    pub fn keep_now(&self, wait: bool) {
+        let key = self.draft_key.borrow();
+        if let Some(store) = self.store.borrow().as_ref() {
+            if !key.is_empty() {
+                store.save(&key, self.in_box());
+            }
+            if wait {
+                store.sync();
+            }
+        }
+    }
+
+    /// The draft of a chat that is not shown, from this run or from disk.
+    fn take_draft(&self, chat_id: &str) -> Draft {
+        let held = self.drafts.borrow_mut().remove(chat_id);
+        held.or_else(|| self.store.borrow().as_ref().filter(|_| !chat_id.is_empty()).map(|s| s.load(chat_id))).unwrap_or_default()
+    }
+
+    /// Keeps the draft of a chat that is not shown.
+    fn put_draft(&self, chat_id: String, draft: Draft) {
+        if let Some(store) = self.store.borrow().as_ref() {
+            store.save(&chat_id, draft.clone());
+        }
+        if !draft.is_empty() {
+            self.drafts.borrow_mut().insert(chat_id, draft);
+        }
     }
 
     /// Shows `chat` (closing the one before), or nothing. `chat_id` names the chat whose draft
@@ -516,14 +593,9 @@ impl ChatPane {
         self.generation.set(generation);
         let left = self.draft_key.replace(chat_id.to_owned());
         if !left.is_empty() {
-            let (text, pictures) = (self.text(), self.pending.borrow().clone());
-            if text.trim().is_empty() && pictures.is_empty() {
-                self.drafts.borrow_mut().remove(&left);
-            } else {
-                self.drafts.borrow_mut().insert(left, (text, pictures));
-            }
+            self.put_draft(left, self.in_box());
         }
-        let (draft_text, draft_pictures) = self.drafts.borrow_mut().remove(chat_id).unwrap_or_default();
+        let kept = self.take_draft(chat_id);
         if let Some(old) = self.chat.borrow_mut().take() {
             old.close();
         }
@@ -536,17 +608,21 @@ impl ChatPane {
         self.approval_seen.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
-        self.pending.replace(draft_pictures);
+        self.pending.replace(kept.pictures);
         self.draw_strip();
         self.pending_model.replace(None);
         self.model_button.popdown();
         self.draw_picker();
         self.follow.set(true);
-        self.set_text(&draft_text);
+        self.set_text(&kept.text);
         self.set_title(title);
         self.composer.set_visible(chat.is_some());
         self.draw_status();
+        self.came_back.replace(kept.came_back);
         let Some(chat) = chat else { return };
+        for (words, id) in self.came_back.borrow().iter() {
+            chat.came_back(words, id);
+        }
         let mut views = chat.view();
         self.chat.replace(Some(chat));
         let pane = self.clone();
@@ -740,13 +816,18 @@ impl ChatPane {
             return;
         }
         let Some(chat) = self.chat.borrow().clone() else { return };
-        let images = self.pending.take();
-        chat.send_with(text.trim(), images);
+        // The chat is moving to another engine right now: the words stay in the box.
+        if !chat.send_with(text.trim(), self.pending.borrow().clone()) {
+            return self.show_notice("The chat is changing its model. Send again in a moment.");
+        }
+        self.pending.take();
+        self.came_back.borrow_mut().retain(|(words, _)| words != text.trim());
         // A line about what could not be attached has had its say.
         self.own_notice.replace(None);
         self.draw_status();
         self.set_text("");
         self.draw_strip();
+        self.keep_now(false);
         self.follow.set(true);
     }
 
@@ -784,6 +865,7 @@ impl ChatPane {
         self.strip.set_visible(!pending.is_empty());
         drop(pending);
         self.update_send();
+        self.keep_soon();
     }
 
     /// Adds picked pictures to the next message, up to the limit; says so when some do not fit.
@@ -796,10 +878,10 @@ impl ChatPane {
         if *self.draft_key.borrow() == key {
             return self.add_pictures(pictures);
         }
-        let mut drafts = self.drafts.borrow_mut();
-        let draft = drafts.entry(key.to_owned()).or_default();
-        let room = hearth_core::pictures::picks_fitting(draft.1.len());
-        draft.1.extend(pictures.into_iter().take(room));
+        let mut draft = self.take_draft(key);
+        let room = hearth_core::pictures::picks_fitting(draft.pictures.len());
+        draft.pictures.extend(pictures.into_iter().take(room));
+        self.put_draft(key.to_owned(), draft);
     }
 
     fn add_pictures(self: &Rc<Self>, pictures: Vec<Picture>) {
@@ -813,14 +895,9 @@ impl ChatPane {
         self.draw_strip();
     }
 
-    /// Reads, shrinks and adds one picture from its bytes (a pasted or dropped one, or a file's).
-    pub fn add_picture_bytes(self: &Rc<Self>, bytes: Result<Vec<u8>, String>) {
-        let key = self.draft_key.borrow().clone();
-        self.add_picture_bytes_for(key, bytes);
-    }
-
-    /// The same for the chat `key`, which was the one shown when the picture was picked.
-    fn add_picture_bytes_for(self: &Rc<Self>, key: String, bytes: Result<Vec<u8>, String>) {
+    /// Gets, shrinks and adds one picture for the chat `key`, which was the one shown when it was
+    /// picked. `bytes` (reading a file, say) runs off the window's thread, as the rest does.
+    fn add_picture_for(self: &Rc<Self>, key: String, bytes: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) {
         if key.is_empty() {
             return;
         }
@@ -828,10 +905,7 @@ impl ChatPane {
         self.update_send();
         let pane = self.clone();
         glib::spawn_future_local(async move {
-            let prepared = match bytes {
-                Ok(bytes) => gtk::gio::spawn_blocking(move || picture::prepare(&bytes)).await.unwrap_or_else(|_| Err("Could not read that picture".to_owned())),
-                Err(why) => Err(why),
-            };
+            let prepared = gtk::gio::spawn_blocking(move || picture::prepare(&bytes()?)).await.unwrap_or_else(|_| Err("Could not read that picture".to_owned()));
             pane.preparing.set(pane.preparing.get().saturating_sub(1));
             match prepared {
                 Ok(p) => pane.add_pictures_for(&key, vec![p]),
@@ -867,7 +941,7 @@ impl ChatPane {
             let pane = self.clone();
             glib::spawn_future_local(async move {
                 match clipboard.read_texture_future().await {
-                    Ok(Some(texture)) => pane.add_picture_bytes_for(key, Ok(texture.save_to_png_bytes().to_vec())),
+                    Ok(Some(texture)) => pane.add_picture_for(key, move || Ok(texture.save_to_png_bytes().to_vec())),
                     _ if *pane.draft_key.borrow() == key => pane.show_notice("Could not read that picture"),
                     _ => {}
                 }
@@ -880,7 +954,7 @@ impl ChatPane {
                 if let Ok(value) = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await {
                     if let Ok(files) = value.get::<gdk::FileList>() {
                         for path in files.files().iter().filter_map(|f| f.path()) {
-                            pane.add_picture_bytes_for(key.clone(), picture::read_file(&path));
+                            pane.add_picture_for(key.clone(), move || picture::read_file(&path));
                         }
                     }
                 }
@@ -890,9 +964,16 @@ impl ChatPane {
         false
     }
 
+    /// Adds a picture for the chat that is shown.
+    pub fn add_picture(self: &Rc<Self>, bytes: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) {
+        let key = self.draft_key.borrow().clone();
+        self.add_picture_for(key, bytes);
+    }
+
     /// Adds the picture in a file.
     pub fn add_picture_file(self: &Rc<Self>, path: &std::path::Path) {
-        self.add_picture_bytes(picture::read_file(path));
+        let path = path.to_owned();
+        self.add_picture(move || picture::read_file(&path));
     }
 
     /// The file window, pictures only.
@@ -904,12 +985,13 @@ impl ChatPane {
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder().title("Attach pictures").filters(&filters).modal(true).build();
         let window = self.root.root().and_downcast::<gtk::Window>();
-        let pane = self.clone();
+        // They are for the chat shown now, whatever is open when the file window closes.
+        let (pane, key) = (self.clone(), self.draft_key.borrow().clone());
         glib::spawn_future_local(async move {
             if let Ok(files) = dialog.open_multiple_future(window.as_ref()).await {
                 for file in files.iter::<gtk::gio::File>().flatten() {
                     if let Some(path) = file.path() {
-                        pane.add_picture_file(&path);
+                        pane.add_picture_for(key.clone(), move || picture::read_file(&path));
                     }
                 }
             }
@@ -992,28 +1074,88 @@ impl ChatPane {
         self.hidden.set(from);
     }
 
-    /// A question's row of buttons. It cannot be pressed for a moment after it appears, so a
-    /// click aimed at something else that the page moved away does not answer it.
-    pub fn approval_end_seen(&self, id: &str) -> bool {
-        self.approval_seen.borrow().contains(id)
+    /// Whether the end of this very text of question `id` has been on screen.
+    pub fn approval_end_seen(&self, id: &str, text: &str) -> bool {
+        self.approval_seen.borrow().contains(&(id.to_owned(), text.to_owned()))
     }
 
     /// The end of a question's text is on screen now.
-    pub fn approval_saw_end(&self, id: &str) {
-        self.approval_seen.borrow_mut().insert(id.to_owned());
+    pub fn approval_saw_end(&self, id: &str, text: &str) {
+        self.approval_seen.borrow_mut().insert((id.to_owned(), text.to_owned()));
     }
 
-    pub fn hold_approval_row(&self, row: &gtk::Box) {
+    /// What was typed in the box of question `id` before its row was drawn again.
+    pub fn answer_text(&self, id: &str) -> String {
+        self.answer_texts.borrow().get(id).cloned().unwrap_or_default()
+    }
+
+    pub fn keep_answer_text(&self, id: &str, text: &str) {
+        self.answer_texts.borrow_mut().insert(id.to_owned(), text.to_owned());
+    }
+
+    /// A question's buttons. They cannot be pressed for a moment after they appear, nor after
+    /// they moved, so a click aimed at something else on the page does not answer it.
+    pub fn hold_approval_row(self: &Rc<Self>, row: &gtk::Box) {
         row.set_sensitive(false);
-        let weak = row.downgrade();
-        glib::timeout_add_local_once(hearth_core::approval::GUARD, move || {
-            if let Some(row) = weak.upgrade() {
-                row.set_sensitive(true);
+        {
+            let mut rows = self.approval_rows.borrow_mut();
+            rows.retain(|(r, _)| r.upgrade().is_some());
+            rows.push((row.downgrade(), Hold::new(Instant::now())));
+        }
+        self.wake_rows_later();
+    }
+
+    /// An answer is on its way: the buttons stay quiet until the question goes or it failed.
+    pub fn approval_answered(&self, row: &gtk::Box) {
+        for (r, hold) in self.approval_rows.borrow_mut().iter_mut() {
+            if r.upgrade().as_ref() == Some(row) {
+                hold.answered();
+            }
+        }
+        self.wake_rows();
+    }
+
+    fn wake_rows(&self) {
+        let now = Instant::now();
+        // Out of the borrow first: what is sensitive can move the keyboard, and that calls back.
+        let rows: Vec<(gtk::Box, bool)> = self.approval_rows.borrow().iter().filter_map(|(r, hold)| Some((r.upgrade()?, hold.takes_presses(now)))).collect();
+        for (row, on) in rows {
+            row.set_sensitive(on);
+        }
+    }
+
+    fn wake_rows_later(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(hearth_core::approval::GUARD + std::time::Duration::from_millis(5), move || {
+            if let Some(pane) = weak.upgrade() {
+                pane.wake_rows();
             }
         });
-        let mut rows = self.approval_rows.borrow_mut();
-        rows.retain(|r| r.upgrade().is_some());
-        rows.push(row.downgrade());
+    }
+
+    /// The page moved or changed its height: once it is laid out, see whether a question's
+    /// buttons now lie somewhere else.
+    fn look_at_rows_soon(self: &Rc<Self>) {
+        if self.approval_rows.borrow().is_empty() || self.rows_look_queued.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(pane) = weak.upgrade() else { return };
+            pane.rows_look_queued.set(false);
+            let now = Instant::now();
+            let mut moved = false;
+            for (row, hold) in pane.approval_rows.borrow_mut().iter_mut() {
+                let Some(row) = row.upgrade() else { continue };
+                if let Some(at) = row.compute_point(&pane.root, &gtk::graphene::Point::new(0.0, 0.0)) {
+                    moved |= hold.lies_at(at.y(), now);
+                }
+            }
+            if moved {
+                pane.wake_rows();
+                pane.wake_rows_later();
+            }
+        });
     }
 
     /// True when the keyboard is in the conversation or the message box.
@@ -1033,9 +1175,10 @@ impl ChatPane {
         // An answer did not reach the server: the questions still open can be answered again.
         if view.answers_failed != self.seen_answers_failed.get() {
             self.seen_answers_failed.set(view.answers_failed);
-            for row in self.approval_rows.borrow().iter().filter_map(|r| r.upgrade()) {
-                row.set_sensitive(true);
+            for (_, hold) in self.approval_rows.borrow_mut().iter_mut() {
+                hold.failed();
             }
+            self.wake_rows();
         }
         // A message that came back goes above anything typed since; one that arrived after all leaves again.
         for back in &view.returned {
@@ -1049,17 +1192,24 @@ impl ChatPane {
                     self.pending.replace(all);
                     self.draw_strip();
                 }
+                if back.same {
+                    self.came_back.borrow_mut().push((back.text.clone(), back.id.clone()));
+                }
                 self.focus();
             }
-            // It is in the box now: the chat can let go of it.
+        }
+        if !view.returned.is_empty() {
+            // They are in the box, and the box is on disk: now the chat can let go of them.
+            self.keep_now(true);
             if let Some(chat) = self.chat.borrow().as_ref() {
-                chat.took_back(back.serial);
+                view.returned.iter().for_each(|back| chat.took_back(back.serial));
             }
         }
         if let Some((serial, text)) = &view.retracted {
             if *serial > self.seen_retracted.get() {
                 self.seen_retracted.set(*serial);
                 self.set_text(&draft::retract_returned(&self.text(), text));
+                self.came_back.borrow_mut().retain(|(words, _)| words != text);
             }
         }
 
