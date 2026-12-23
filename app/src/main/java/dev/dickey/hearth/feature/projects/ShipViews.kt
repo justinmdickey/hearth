@@ -94,6 +94,7 @@ fun ShipPart(run: ShipRun, now: Long, onShip: () -> Unit, onOutput: (String) -> 
         ui.neutral?.let { Text(it, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         if (ui.again) ActionRow("Ship again", onShip, second = "Opens a new plan first; nothing happens yet")
         ui.output?.let { ActionRow("Show output", { onOutput(it) }) }
+        if (!ui.again && ui.output == null) Box(Modifier.size(8.dp))
     }
 }
 
