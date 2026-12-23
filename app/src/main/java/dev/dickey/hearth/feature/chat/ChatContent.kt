@@ -116,6 +116,8 @@ class ChatActions(
     val onOpenMicSettings: () -> Unit = {},
     val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
+    /** "Always allow" for a connector's tool. */
+    val onAlways: (id: String) -> Unit = {},
     /** Send a piece of text as a user message (choices, forms, the subagent card's Retry). */
     val onSendText: (String) -> Unit = {},
     val onMoreEarlier: () -> Unit = {},
@@ -251,8 +253,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Note -> NoteLine(r.text)
-                    is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
-                    is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
+                    is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onAlways = a.onAlways, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
+                    is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)

@@ -65,4 +65,8 @@ data class ApprovalCard(
     val detailLength: Int? = null,
     /** The tool that asks ("bash"), when the server says. */
     val tool: String? = null,
+    /** Set when a connector of the Claude account asks: which one and which of its tools. */
+    val connector: ConnectorAsk? = null,
+    /** An answer that takes more than one step is on its way: no button works until it is through. */
+    val busy: Boolean = false,
 )

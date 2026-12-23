@@ -21,6 +21,7 @@ data class LimitUi(val title: String, val used: String, val fraction: Float?, va
 object AccessLogic {
     const val FOOT = "A provider that is off can\u2019t be used by any chat in this profile. Only you can change these switches; nothing in a chat can."
     const val CLAUDE_FOOT = "One Claude account for the whole server. Its limits and its sign-in are the same in every profile; only the switch at the top is this profile\u2019s own."
+    const val CLAUDE_FOOT_CONNECTORS = "One Claude account for the whole server. Its limits and its sign-in are the same in every profile; the switches are this profile\u2019s own."
     const val NO_SIGN_IN = "Sign in once on the server. It can\u2019t be done from the phone."
 
     private fun plural(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"

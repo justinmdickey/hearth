@@ -114,6 +114,8 @@ class ChatController(
     private val engine: () -> String? = { null },
     /** The copies on the phone's disk of what this chat sent and the server has not answered for. Null: nothing is kept (tests of other things). */
     val sends: ChatSends? = null,
+    /** Lets a connector's tool run without a question from now on, in this chat's profile. Throws on failure. Null: this chat cannot. */
+    private val always: (suspend (dev.dickey.hearth.model.ConnectorAsk) -> Unit)? = null,
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
 ) {
@@ -469,10 +471,28 @@ class ChatController(
         }
     }
 
+    /** "Always allow" for a connector's tool: the server is told first, then the question is answered. True when the server took the first; when it refused, nothing is answered. */
+    suspend fun alwaysAllow(id: String): Boolean {
+        val card = _state.value.approvals.firstOrNull { it.id == id } ?: return false
+        val ask = card.connector ?: return false
+        val tell = always ?: return false
+        if (card.status != ApprovalStatus.Pending || card.busy || !ApprovalText.mayAlways(card) || !telling.add(id)) return false
+        busy(id, true)
+        try { tell(ask) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _state.update { it.copy(error = dev.dickey.hearth.feature.profiles.ConnectorLogic.failed("Not always allowed, and not answered", (e as? dev.dickey.hearth.net.ProjectsException)?.offline == true, e.message)) }
+            return false
+        } finally { busy(id, false); telling.remove(id) }
+        answerApproval(id, true)
+        return true
+    }
+    private val telling = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun busy(id: String, on: Boolean) = _state.update { s -> s.copy(approvals = s.approvals.map { if (it.id == id) it.copy(busy = on) else it }) }
+
     /** Allow or Deny a card. The card settles when the server says it is gone (or at once if the server says it already is). */
     suspend fun answerApproval(id: String, allow: Boolean) {
         val card = _state.value.approvals.firstOrNull { it.id == id }
-        if (card == null || card.status != ApprovalStatus.Pending) return
+        if (card == null || card.status != ApprovalStatus.Pending || card.busy) return
         if (allow && card.truncated) return   // text that is not whole can only be denied, whoever asks
         chosen[id] = allow
         try {

@@ -575,6 +575,10 @@ class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit
     /** 1.29: "Make this a project" was chosen for this chat. */
     val makeProject: (String) -> Unit = {})
 
+/** The profile whose Connectors page a chat leads to, or null: an older server, or a chat that Claude does not answer. */
+internal fun connectorsOf(f: dev.dickey.hearth.model.ServerFeatures, model: dev.dickey.hearth.model.ModelRef?, profile: String?): String? =
+    profile?.takeIf { f.connectors && model?.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE }
+
 /** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
 fun ChatScreen(container: AppContainer, shell: ShellActions) {
@@ -685,6 +689,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         dev.dickey.hearth.feature.profiles.ModelSheet(
             allowed = allowedList != null, locked = if (allowedList != null && !vm.draft && chat.transcript.running) HandoffLogic.BUSY else null,
             onLogins = if (allowedList != null) ps.current?.id?.let { pid -> { vm.sheet.value = null; shell.go("profile/$pid") } } else null,
+            onConnectors = connectorsOf(container.projects.state.collectAsState().value.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id)?.let { pid -> { vm.sheet.value = null; shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
             models = allowedList ?: listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
@@ -815,6 +820,12 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onCompact = vm::compactNow,
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
+        onAlways = { approval -> container.scope.launch {
+            val ask = chat.approvals.firstOrNull { it.id == approval }?.connector
+            if (ask != null && vm.controller.alwaysAllow(approval)) container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.profiles.ConnectorLogic.alwaysSaid(ask), undo = { container.scope.launch {
+                try { container.setAlways(id, ask, false) } catch (e: dev.dickey.hearth.net.ProjectsException) { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Still always allowed. Change it under Connectors.")) }
+            } }))
+        } },
         onClearQueue = { container.scope.launch {
             // The engine hands the cleared text back: it lands in the composer so nothing the person typed is lost.
             val t = vm.controller.clearQueue()

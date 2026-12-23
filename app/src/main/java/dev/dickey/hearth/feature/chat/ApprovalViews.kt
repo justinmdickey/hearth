@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -50,7 +51,7 @@ fun WaitingBanner() {
  * box, and Allow stays grey until the end has been on screen. Text the server cut can only be denied.
  */
 @Composable
-fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit) {
+fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit, onAlways: () -> Unit = {}) {
     val c = Hearth.colors
     val pending = card.status == ApprovalStatus.Pending
     val shown = remember(card.detail) { ApprovalText.visible(card.detail) }
@@ -62,8 +63,9 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).border(1.dp, if (pending) c.accent else c.hairline, RoundedCornerShape(12.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("Hearth wants to", style = HearthType.captionHeading, color = c.textMuted)
-        Text(ApprovalText.visible(card.summary).replaceFirstChar { it.uppercase() }, style = HearthType.title, color = c.text)
+        Text(ApprovalText.heading(card), style = HearthType.captionHeading, color = c.textMuted)
+        Text(ApprovalText.title(card), style = HearthType.title, color = c.text)
+        if (card.connector?.destructive == true) Text(dev.dickey.hearth.feature.profiles.ConnectorLogic.DELETES, style = HearthType.body, color = c.warning)
         if (card.detail.isNotEmpty()) {
             val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.raised)
             if (pending) Box(box.heightIn(max = APPROVAL_TEXT_MAX).testTag("approval-text").verticalScroll(scroll).padding(12.dp)) {
@@ -73,9 +75,12 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
         if (pending) {
             // The hint waits until the text is known to scroll, so a short command never flashes it.
             ApprovalText.hold(card, endSeen)?.takeIf { card.truncated || scroll.maxValue in 1 until Int.MAX_VALUE }?.let { Text(it, style = HearthType.caption, color = if (card.truncated) c.warning else c.textSecondary) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                TextAction("Deny", onDeny, color = c.textSecondary)
-                PillButton("Allow", onAllow, enabled = ApprovalText.mayAllow(card, endSeen))
+            val may = ApprovalText.mayAllow(card, endSeen) && !card.busy
+            // Three buttons go onto a second line in large type.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextAction("Deny", onDeny, color = c.textSecondary, enabled = !card.busy)
+                if (ApprovalText.mayAlways(card)) TextAction("Always allow", onAlways, enabled = may)
+                PillButton("Allow", onAllow, enabled = may)
             }
         } else Text(
             when (card.status) { ApprovalStatus.Allowed -> "Allowed"; ApprovalStatus.Denied -> "Denied, not run"; else -> "Expired, not run" },

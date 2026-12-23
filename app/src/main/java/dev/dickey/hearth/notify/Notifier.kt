@@ -45,6 +45,8 @@ object NotifyLogic {
      */
     fun approvalNote(card: dev.dickey.hearth.model.ApprovalCard): ApprovalNote {
         val t = dev.dickey.hearth.feature.chat.ApprovalText
+        // A connector is named, and always opened first: its text does not fit a notification, whatever its tool is called.
+        card.connector?.let { c -> return ApprovalNote(dev.dickey.hearth.feature.profiles.ConnectorLogic.askTitle(c)?.let { "Use a connector: $it" } ?: ("Use a connector: " + t.visible(card.summary).replace('\n', ' ')), "", false) }
         val whole = t.noteMayAllow(card.detail, card.truncated, card.tool)
         return ApprovalNote(t.visible(card.summary).replace('\n', ' '), if (whole) card.detail else "", whole)
     }

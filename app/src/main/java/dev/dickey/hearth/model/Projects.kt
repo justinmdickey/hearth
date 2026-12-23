@@ -28,13 +28,15 @@ data class ServerFeatures(
     val projectToChats: Boolean = false,
     /** Shipping is agreed in the chat by words, and a project can ship by itself (PROTOCOL.md "Auto ship"). */
     val shipChat: Boolean = false,
+    /** The connectors of the Claude account can be seen and switched per profile (PROTOCOL.md "Connectors"). */
+    val connectors: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"))
         }
     }
 }

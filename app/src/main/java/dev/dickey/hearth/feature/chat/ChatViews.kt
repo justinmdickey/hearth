@@ -429,6 +429,7 @@ fun WorkingCard(
     approvals: List<dev.dickey.hearth.model.ApprovalCard> = emptyList(),
     onToggle: () -> Unit = {},
     onApprove: (String, Boolean) -> Unit = { _, _ -> },
+    onAlways: (String) -> Unit = {},
     onSendText: (String) -> Unit = {},
     onRetry: () -> Unit = {},
     canRetry: Boolean = false,
@@ -473,7 +474,7 @@ fun WorkingCard(
                             is AssistantItem -> Box(Modifier.padding(vertical = 8.dp)) { AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) }) }
                             else -> {}
                         }
-                        approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }) }
+                        approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }, { onAlways(it.id) }) }
                     }
                 }
             }

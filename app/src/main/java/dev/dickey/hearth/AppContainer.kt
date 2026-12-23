@@ -270,6 +270,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
 
     /** 1.29: which providers each profile may use. */
     val providerAccess = dev.dickey.hearth.data.AccessStore(projectsApi)
+    /** The connectors of the Claude account, per profile. */
+    val connectors = dev.dickey.hearth.data.ConnectorsStore(projectsApi, dev.dickey.hearth.data.ConnectorsCache(File(app.filesDir, "connectors"))) { settings.serverNow()?.address }
     /** 1.29: the earlier parts and handoffs of chats that changed engine. */
     val chatParts = dev.dickey.hearth.data.ChatParts(
         sessions = { projectsApi.sessions(it) },
@@ -319,6 +321,11 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
     val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
 
+    /** Let the tool [ask] is about run without a question in the profile of [chatId], or ask again. Throws when the server did not take it. */
+    suspend fun setAlways(chatId: String, ask: dev.dickey.hearth.model.ConnectorAsk, allow: Boolean) {
+        projectsApi.setAlways(profileOf(chatId)?.id ?: throw dev.dickey.hearth.net.ProjectsException("Couldn\u2019t tell which profile this chat is in. Nothing was answered.", 400), ask.id, ask.tool, allow)
+    }
+
     /** The controller of [chatId], attached to [id]: the chat's own id until it changes engine, then the session it runs in now. */
     fun chat(id: String, chatId: String = id) = ChatController(
         id, client, sessions, transcripts, scope,
@@ -331,6 +338,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
             }
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
+        always = { ask -> setAlways(chatId, ask, true) },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },
