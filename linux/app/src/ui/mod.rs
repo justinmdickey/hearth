@@ -17,7 +17,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use hearth_core::api::{apply_chat_change, Api, ChatSummary};
+use hearth_core::api::{apply_chat_change, Api, ChatSummary, ModelInfo, Profile};
 use hearth_core::cache::Cache;
 use hearth_core::chat::{Chat, ChatOptions};
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
@@ -72,6 +72,7 @@ pub struct Session {
     pub api: Api,
     pub link: Link,
     pub profile: String,
+    pub profiles: Vec<Profile>,
     pub chats: Vec<ChatSummary>,
     pub open_id: Option<String>,
     /// The newest status heard for each chat (`sessions.status`).
@@ -137,6 +138,7 @@ fn shortcuts(app: &Rc<App>) {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         match key {
             gdk::Key::n if ctrl => app2.new_chat(),
+            gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape if app2.shell.pane.is_running() => app2.shell.pane.stop(),
             _ => return glib::Propagation::Proceed,
@@ -206,7 +208,7 @@ impl App {
         let link = Link::start(&rt::handle(), server.clone(), token, LinkOptions::default());
         let mut states = link.state();
         let mut pushes = link.subscribe();
-        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), chats: Vec::new(), open_id: None, statuses: HashMap::new() });
+        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, statuses: HashMap::new() });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
         self.shell.set_link_state(&LinkState::Connecting);
@@ -278,27 +280,39 @@ impl App {
             s.link.shutdown();
         }
         self.shell.set_chats(&[], None, &HashMap::new());
+        self.shell.set_profiles(&[], "");
     }
 
     async fn refresh_chats(self: &Rc<Self>, generation: u64) {
         let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
         let known = self.session.borrow().as_ref().map(|s| s.profile.clone()).unwrap_or_default();
+        // The profile used last is remembered; a pretend server (dev) starts from the server's own.
+        let last = if self.dev.is_some() { String::new() } else { Settings::load().profile };
         let result = rt::net(async move {
-            let profile = if known.is_empty() { api.profiles().await.map(|(_, active)| active).unwrap_or_default() } else { known };
-            api.chats(&profile).await.map(|chats| (profile, chats))
+            let (profiles, active) = api.profiles().await.unwrap_or_default();
+            let profile = if known.is_empty() { hearth_core::api::pick_profile(&profiles, &last, &active) } else { known };
+            api.chats(&profile).await.map(|chats| (profiles, profile, chats))
         })
         .await;
         if self.generation.get() != generation {
             return;
         }
-        let Ok((profile, chats)) = result else { return };
+        let Ok((profiles, profile, chats)) = result else { return };
         let first = chats.first().map(|c| c.id.clone());
         let nothing_open = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
+            // Someone switched profile while this was out: that newer request draws the list.
+            if !s.profile.is_empty() && s.profile != profile {
+                return;
+            }
             s.profile = profile;
+            if !profiles.is_empty() {
+                s.profiles = profiles;
+            }
             s.chats = chats;
             s.statuses.clear();
+            self.shell.set_profiles(&s.profiles, &s.profile);
             s.open_id.is_none()
         };
         self.show_chats();
@@ -327,21 +341,113 @@ impl App {
             if s.open_id.as_deref() == Some(id) {
                 None
             } else {
-                let title = s.chats.iter().find(|c| c.id == id).map(|c| c.display_title()).unwrap_or_default();
+                let summary = s.chats.iter().find(|c| c.id == id);
+                let title = summary.map(|c| c.display_title()).unwrap_or_default();
+                let model = summary.and_then(|c| c.model.clone());
+                // A chat whose engine changed goes on in another session than the one it began in.
+                let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| id.to_owned());
                 let cache = if self.dev.is_some() { None } else { Cache::default_location() };
-                let chat = Chat::open(&rt::handle(), s.link.clone(), s.server.as_str(), id, cache, ChatOptions::default());
+                let chat = Chat::open(&rt::handle(), s.link.clone(), s.server.as_str(), &session_id, cache, ChatOptions::default());
                 s.open_id = Some(id.to_owned());
-                Some((chat, title))
+                Some((chat, title, model))
             }
         };
-        if let Some((chat, title)) = opened {
+        if let Some((chat, title, model)) = opened {
+            if let Some(model) = model {
+                chat.know_model(model);
+            }
             self.shell.pane.set_chat(Some(chat), &title);
             self.show_chats();
+            self.load_models(id);
         }
         if by_hand {
             self.shell.close_drawer();
             self.shell.pane.focus();
         }
+    }
+
+    /// Fetches the models the open chat may use, for the picker.
+    fn load_models(self: &Rc<Self>, id: &str) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let (app, id, generation) = (self.clone(), id.to_owned(), self.generation.get());
+        glib::spawn_future_local(async move {
+            let chat = id.clone();
+            let models = rt::net(async move { api.models_for_chat(&chat).await }).await;
+            let still_open = app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(id.as_str()));
+            if app.generation.get() == generation && still_open {
+                app.shell.pane.set_models(models.unwrap_or_default());
+            }
+        });
+    }
+
+    /// Puts the open chat on another model. The pill shows it at once and goes back if the
+    /// server refuses.
+    pub fn pick_model(self: &Rc<Self>, model: ModelInfo) {
+        let Some((api, id)) = self.session.borrow().as_ref().and_then(|s| Some((s.api.clone(), s.open_id.clone()?))) else { return };
+        let wanted = model.model_ref();
+        if self.shell.pane.shown_model().is_some_and(|m| m.same(&wanted)) {
+            return;
+        }
+        self.shell.pane.set_pending_model(Some(wanted.clone()));
+        let (app, generation) = (self.clone(), self.generation.get());
+        glib::spawn_future_local(async move {
+            let chat = id.clone();
+            let result = rt::net(async move { api.set_chat_model(&chat, &wanted).await }).await;
+            let still_open = app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(id.as_str()));
+            if app.generation.get() != generation || !still_open {
+                return;
+            }
+            match result {
+                Ok((summary, moved)) => {
+                    let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
+                    if let Some(s) = app.session.borrow_mut().as_mut() {
+                        if let Some(c) = s.chats.iter_mut().find(|c| c.id == id) {
+                            *c = summary;
+                        }
+                        // It goes on in a new session: open that one in its place.
+                        if moved {
+                            s.open_id = None;
+                        }
+                    }
+                    if moved {
+                        app.open_chat(&id, false);
+                    } else {
+                        app.shell.pane.with_chat(|c| c.know_model(known));
+                    }
+                    // The mark goes when the chat itself says the new model (no flash of the old one).
+                    app.show_chats();
+                }
+                Err(e) => {
+                    app.shell.pane.end_pending_model(&model.model_ref());
+                    app.shell.pane.show_notice(&e.plain());
+                }
+            }
+        });
+    }
+
+    /// Shows another profile: its chats, and new chats go into it.
+    pub fn switch_profile(self: &Rc<Self>, id: &str) {
+        {
+            let mut session = self.session.borrow_mut();
+            let Some(s) = session.as_mut() else { return };
+            if s.profile == id {
+                return;
+            }
+            s.profile = id.to_owned();
+            s.chats.clear();
+            s.statuses.clear();
+            s.open_id = None;
+            self.shell.set_profiles(&s.profiles, id);
+        }
+        self.shell.pane.set_chat(None, "");
+        self.show_chats();
+        if self.dev.is_none() {
+            let mut settings = Settings::load();
+            settings.profile = id.to_owned();
+            settings.save();
+        }
+        let (app, generation) = (self.clone(), self.generation.get());
+        glib::spawn_future_local(async move { app.refresh_chats(generation).await });
     }
 
     /// Starts a new chat and opens it.

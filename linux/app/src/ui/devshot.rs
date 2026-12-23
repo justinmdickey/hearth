@@ -25,7 +25,11 @@ pub fn forced_size() -> Option<(i32, i32)> {
 }
 
 fn save(app: &App, dir: &str, name: &str) -> bool {
-    let w: &gtk::Widget = app.window.upcast_ref();
+    save_widget(app, app.window.upcast_ref(), dir, name)
+}
+
+/// A picture of one widget. A popover is its own surface and is not in the window's picture.
+fn save_widget(app: &App, w: &gtk::Widget, dir: &str, name: &str) -> bool {
     let (width, height) = (w.width(), w.height());
     if width <= 0 || height <= 0 {
         return false;
@@ -155,6 +159,50 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the newest chat opens from the server", || idle(&app)).await;
     until("its words are on the page", || last_answer(&app).is_some()).await;
     shot(&app, &dir, "03-chat").await;
+
+    // The model and effort: the pills say what the chat runs on, one popover changes both.
+    let labels = || app.shell.pane.picker_labels();
+    until("the pills name the model and effort", || labels() == ("Ember Large".to_owned(), "Medium".to_owned())).await;
+    until("the models of this profile are listed", || app.shell.pane.listed_models() == 4).await;
+    app.shell.pane.open_picker();
+    shot(&app, &dir, "04-models").await;
+    if let Some(popover) = app.shell.pane.picker_widget() {
+        pause(400).await;
+        if !save_widget(&app, &popover, &dir, "04-models-popover") {
+            fail("no picture of the model popover");
+        }
+    }
+    app.shell.pane.search_models("small");
+    until("typing narrows the models", || app.shell.pane.listed_models() == 1).await;
+    app.shell.pane.search_models("");
+    if app.shell.pane.pick_listed("spark-pro") {
+        fail("a model this profile cannot use must not be pickable");
+    }
+    if !click(app.window.upcast_ref(), "High") {
+        fail("no High effort chip");
+    }
+    until("the effort pill follows", || labels().1 == "High").await;
+    app.shell.pane.pick_listed("ember-small");
+    until("a model that does not think hides effort", || labels() == ("Ember Small".to_owned(), String::new())).await;
+    app.shell.pane.pick_listed("ember-large");
+    until("back on the first model", || labels().0 == "Ember Large" && !labels().1.is_empty()).await;
+    until("the server agrees", || app.shell.pane.current().and_then(|v| v.model.clone()).is_some_and(|m| m.id == "ember-large")).await;
+
+    // Another profile: its own chats, and back.
+    let open_before = app.session.borrow().as_ref().and_then(|s| s.open_id.clone());
+    app.switch_profile("work");
+    until("the other profile shows its own chats", || {
+        app.shell.profile_name() == "Work" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() == 1 && s.chats[0].profile == "work" && s.open_id.is_some())
+    })
+    .await;
+    until("its chat opens", || idle(&app) && last_answer(&app).is_some()).await;
+    shot(&app, &dir, "04b-profile").await;
+    app.switch_profile("personal");
+    until("back in the first profile", || {
+        app.shell.profile_name() == "Personal" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() >= 3 && s.open_id == open_before)
+    })
+    .await;
+    until("its newest chat is open again", || idle(&app) && last_answer(&app).is_some()).await;
 
     // A new chat; an answer with a table and code streams in.
     app.new_chat();

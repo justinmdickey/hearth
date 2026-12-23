@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
-use hearth_core::api::ChatSummary;
+use hearth_core::api::{ChatSummary, Profile};
 use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
 
@@ -21,6 +21,11 @@ pub struct Shell {
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Option<String>>>,
     new_button: gtk::Button,
+    /// The profile's name at the top of the list; opens the profiles.
+    profile_button: gtk::MenuButton,
+    profile_label: gtk::Label,
+    profile_list: gtk::ListBox,
+    profile_ids: RefCell<Vec<String>>,
     dot: gtk::Box,
     state: gtk::Label,
 }
@@ -43,8 +48,19 @@ impl Shell {
     pub fn new(window: &adw::ApplicationWindow) -> Shell {
         let pane = ChatPane::new();
 
-        let title = gtk::Label::builder().label("Hearth").xalign(0.0).margin_start(10).build();
-        title.add_css_class("sidebar-title");
+        // The name of the profile, in the place of the app's name. One profile: nothing to open.
+        let profile_label = gtk::Label::builder().label("Hearth").xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let profile_arrow = gtk::Image::from_icon_name("pan-down-symbolic");
+        profile_arrow.add_css_class("pill-arrow");
+        let profile_row = gtk::Box::builder().spacing(6).build();
+        profile_row.append(&profile_label);
+        profile_row.append(&profile_arrow);
+        let profile_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        profile_list.add_css_class("models");
+        let profile_pop = gtk::Popover::builder().child(&profile_list).has_arrow(false).build();
+        profile_pop.add_css_class("picker");
+        let title = gtk::MenuButton::builder().child(&profile_row).popover(&profile_pop).tooltip_text("Profile").sensitive(false).build();
+        title.add_css_class("profile");
         let new_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New chat (Ctrl+N)").build();
         new_button.add_css_class("icon");
         let header = adw::HeaderBar::builder().show_title(false).show_end_title_buttons(false).build();
@@ -81,7 +97,7 @@ impl Shell {
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
-        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, dot, state }
+        Shell { root, pane, list, ids: RefCell::new(Vec::new()), new_button, profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
     }
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
@@ -155,6 +171,32 @@ impl Shell {
         self.ids.borrow().iter().filter(|id| id.is_none()).count()
     }
 
+    /// The profiles and which one is shown.
+    pub fn set_profiles(&self, profiles: &[Profile], shown: &str) {
+        while let Some(row) = self.profile_list.first_child() {
+            self.profile_list.remove(&row);
+        }
+        for p in profiles {
+            let line = gtk::Box::builder().spacing(8).width_request(180).build();
+            line.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).build());
+            if p.id == shown {
+                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                check.add_css_class("accent-text");
+                line.append(&check);
+            }
+            self.profile_list.append(&gtk::ListBoxRow::builder().child(&line).build());
+        }
+        self.profile_ids.replace(profiles.iter().map(|p| p.id.clone()).collect());
+        let name = profiles.iter().find(|p| p.id == shown).map(|p| p.name.as_str()).filter(|n| !n.is_empty()).unwrap_or("Hearth");
+        self.profile_label.set_label(name);
+        self.profile_button.set_sensitive(profiles.len() > 1);
+    }
+
+    /// The name at the top of the list.
+    pub fn profile_name(&self) -> String {
+        self.profile_label.label().to_string()
+    }
+
     /// In a narrow window, puts the drawer away.
     pub fn close_drawer(&self) {
         if self.root.is_collapsed() {
@@ -172,6 +214,16 @@ pub fn wire(app: &Rc<App>) {
             app2.open_chat(&id, true);
         }
     });
+    let app2 = app.clone();
+    shell.profile_list.connect_row_activated(move |_, row| {
+        let id = app2.shell.profile_ids.borrow().get(row.index().max(0) as usize).cloned();
+        app2.shell.profile_button.popdown();
+        if let Some(id) = id {
+            app2.switch_profile(&id);
+        }
+    });
+    let app2 = app.clone();
+    shell.pane.connect_model_picked(move |model| app2.pick_model(model));
     let app2 = app.clone();
     shell.new_button.connect_clicked(move |_| app2.new_chat());
     let app2 = app.clone();

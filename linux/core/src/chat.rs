@@ -27,6 +27,7 @@ use crate::cache::{Cache, SavedChat};
 use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
+use crate::api::ModelRef;
 use crate::transcript::{Approval, Item, Status, Transcript};
 use crate::wire::{Push, WireError};
 
@@ -90,6 +91,10 @@ pub struct ChatView {
     pub retracted: Option<(u64, String)>,
     /// More than 0 when the run paused for subagents and goes on by itself.
     pub waiting_subagents: i64,
+    /// The model the chat runs on, once the server said.
+    pub model: Option<ModelRef>,
+    /// The effort level, once the server said. Empty when unknown.
+    pub effort: String,
 }
 
 impl ChatView {
@@ -106,6 +111,8 @@ impl ChatView {
             returned: None,
             retracted: None,
             waiting_subagents: 0,
+            model: None,
+            effort: String::new(),
         }
     }
 }
@@ -140,6 +147,8 @@ enum Cmd {
     Answer(String, Answer),
     Retry(String),
     DismissNotice,
+    SetEffort(String),
+    KnowModel(ModelRef),
     Close,
 }
 
@@ -148,6 +157,7 @@ enum Done {
     Prompt { id: String, text: String, busy: bool, result: Result<Value, WireError> },
     Abort { waiting: Vec<String>, result: Result<Value, WireError> },
     Answer(Result<Value, WireError>),
+    Effort { before: String, result: Result<Value, WireError> },
 }
 
 /// A handle on an open chat. Dropping every handle closes it.
@@ -186,6 +196,8 @@ impl Chat {
             returned: None,
             retracted: None,
             serial: 0,
+            model: None,
+            effort: String::new(),
             rt: rt.clone(),
         };
         rt.spawn(task.run());
@@ -223,6 +235,16 @@ impl Chat {
     }
 
     /// Clears the notice line.
+    /// Sets the effort level. The view shows it at once and goes back if the server refuses.
+    pub fn set_effort(&self, level: &str) {
+        let _ = self.cmd.send(Cmd::SetEffort(level.to_owned()));
+    }
+
+    /// Tells the chat which model it runs on (after a switch, or from the chat list).
+    pub fn know_model(&self, model: ModelRef) {
+        let _ = self.cmd.send(Cmd::KnowModel(model));
+    }
+
     pub fn dismiss_notice(&self) {
         let _ = self.cmd.send(Cmd::DismissNotice);
     }
@@ -256,6 +278,8 @@ struct Task {
     returned: Option<(u64, String)>,
     retracted: Option<(u64, String)>,
     serial: u64,
+    model: Option<ModelRef>,
+    effort: String,
     rt: tokio::runtime::Handle,
 }
 
@@ -335,6 +359,8 @@ impl Task {
             returned: self.returned.clone(),
             retracted: self.retracted.clone(),
             waiting_subagents: self.transcript.waiting_subagents(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
         };
         self.view.send_if_modified(|current| {
             if **current == view {
@@ -462,6 +488,17 @@ impl Task {
                 });
             }
             Cmd::DismissNotice => self.notice = None,
+            Cmd::KnowModel(model) => self.model = Some(model),
+            Cmd::SetEffort(level) => {
+                // Shown at once; put back if the server says no.
+                let before = std::mem::replace(&mut self.effort, level.clone());
+                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
+                self.rt.spawn(async move {
+                    let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
+                    let result = link.command(&chat, command, Duration::from_secs(20)).await;
+                    let _ = done.send(Done::Effort { before, result });
+                });
+            }
             Cmd::Close => {}
         }
     }
@@ -485,6 +522,16 @@ impl Task {
             Done::Attached(serial, _) if serial != self.attach_serial => {}
             Done::Attached(_, Ok(snapshot)) => {
                 let effect = self.transcript.apply_snapshot(&snapshot);
+                // The session's own state names the model and effort it runs with.
+                let state = snapshot.get("state").cloned().unwrap_or(Value::Null);
+                if let Some(model) = state.get("model").and_then(ModelRef::from_json) {
+                    // Keep a nicer name learnt from the list when it is the same model.
+                    let keep = self.model.as_ref().filter(|m| m.same(&model) && !m.name.is_empty()).cloned();
+                    self.model = Some(keep.unwrap_or(model));
+                }
+                if let Some(level) = state.str_at("thinkingLevel") {
+                    self.effort = level.to_owned();
+                }
                 self.attached = true;
                 self.source = Source::Server;
                 self.arrived(effect.user_texts);
@@ -520,6 +567,11 @@ impl Task {
                 }
                 Err(e) => self.notice = Some(format!("Could not stop: {}", e.plain())),
             },
+            Done::Effort { result: Ok(_), .. } => {}
+            Done::Effort { before, result: Err(e) } => {
+                self.effort = before;
+                self.notice = Some(e.plain());
+            }
             Done::Answer(Ok(_)) => {}
             // Someone else answered first: the question goes with the next pending_ui.
             Done::Answer(Err(WireError::Refused { code, .. })) if code == "not_found" => {}

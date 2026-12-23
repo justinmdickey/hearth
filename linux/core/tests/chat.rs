@@ -403,3 +403,48 @@ async fn two_windows_on_one_chat_see_the_same_run() {
     assert_eq!(lines(&done_a), lines(&done_b));
     assert!(done_b.outbox.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_knows_its_model_and_effort_and_can_change_both() {
+    use hearth_core::api::Api;
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let api = Api::new(hearth_core::ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned());
+    let chat = open(&link, &host, "chat-sourdough", None);
+    let mut view = chat.view();
+    let v = until(&mut view, "the server's copy", |v| v.source == Source::Server).await;
+    assert_eq!(v.model.as_ref().map(|m| m.id.as_str()), Some("ember-large"));
+    assert_eq!(v.effort, "medium");
+
+    let models = api.models_for_chat("chat-sourdough").await.unwrap();
+    assert_eq!(models.len(), 4);
+    assert!(models[2].thinking_levels.is_empty(), "a model that does not think offers no levels");
+    assert!(!models[3].usable && !models[3].reason.is_empty());
+
+    chat.set_effort("high");
+    until(&mut view, "the new effort", |v| v.effort == "high").await;
+
+    // The server refuses a model this profile cannot use, in a sentence.
+    let refused = api.set_chat_model("chat-sourdough", &models[3].model_ref()).await;
+    assert!(matches!(refused, Err(hearth_core::api::ApiError::Server { status: 409, ref message }) if message.starts_with("Sign in")));
+
+    let (summary, moved) = api.set_chat_model("chat-sourdough", &models[1].model_ref()).await.unwrap();
+    assert!(!moved);
+    assert_eq!(summary.model.as_ref().map(|m| m.name.as_str()), Some("Ember Medium"));
+    assert_eq!(summary.session_id, "chat-sourdough");
+    chat.know_model(summary.model.unwrap());
+    until(&mut view, "the new model", |v| v.model.as_ref().is_some_and(|m| m.id == "ember-medium")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_effort_the_model_does_not_take_goes_back_with_a_reason() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-sourdough", None);
+    let mut view = chat.view();
+    until(&mut view, "the server's copy", |v| v.source == Source::Server).await;
+    chat.set_effort("max");
+    let v = until(&mut view, "the refusal", |v| v.notice.is_some()).await;
+    assert_eq!(v.effort, "medium");
+    assert_eq!(v.notice.as_deref(), Some("This model does not take that level"));
+}

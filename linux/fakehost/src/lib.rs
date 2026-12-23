@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -52,6 +52,9 @@ struct Sess {
     queue: Vec<(String, String)>,
     updated: i64,
     unread: bool,
+    /// The model id it runs on (empty = the first one) and its effort level (empty = medium).
+    model: String,
+    effort: String,
 }
 
 #[derive(Default)]
@@ -135,7 +138,7 @@ impl Inner {
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
-            "model": {"provider": "example", "modelId": "ember-large"},
+            "model": model_json(&s.model), "sessionId": id,
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
             "status": s.status,
         })
@@ -185,6 +188,7 @@ impl FakeHost {
             .route("/api/profiles", get(profiles))
             .route("/api/chats", get(chats).post(create_chat))
             .route("/api/models", get(models))
+            .route("/api/chats/{id}/model", post(set_chat_model))
             .with_state((inner.clone(), wake.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
@@ -352,6 +356,19 @@ fn seed(g: &mut Inner) {
     }
 }
 
+/// The invented models: id, name, a few words, effort levels, usable.
+const MODELS: [(&str, &str, &str, &[&str], bool); 4] = [
+    ("ember-large", "Ember Large", "Most capable", &["low", "medium", "high", "xhigh"], true),
+    ("ember-medium", "Ember Medium", "Everyday work", &["low", "medium", "high"], true),
+    ("ember-small", "Ember Small", "Fast, does not think", &[], true),
+    ("spark-pro", "Spark Pro", "", &["low", "high"], false),
+];
+
+fn model_json(id: &str) -> Value {
+    let (id, name, ..) = MODELS.iter().find(|m| m.0 == id).copied().unwrap_or(MODELS[0]);
+    json!({"provider": "example", "modelId": id, "name": name})
+}
+
 type AppState = (Shared, Arc<Notify>);
 
 fn authed(headers: &HeaderMap) -> bool {
@@ -394,11 +411,41 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    Json(json!({"models":[
-        {"provider":"example","id":"ember-large","name":"Ember Large","reasoning":true,"thinkingLevels":["low","medium","high"]},
-        {"provider":"example","id":"ember-small","name":"Ember Small","reasoning":false,"thinkingLevels":[]}
-    ]}))
-    .into_response()
+    let list: Vec<Value> = MODELS
+        .iter()
+        .map(|(id, name, description, levels, usable)| {
+            let mut m = json!({"provider":"example","id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":"durable","usable":usable});
+            if !usable {
+                m["reason"] = json!("Sign in to Spark on the server first");
+            }
+            m
+        })
+        .collect();
+    Json(json!({ "models": list })).into_response()
+}
+
+async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let wanted = body.get("modelId").and_then(Value::as_str).unwrap_or("");
+    let Some(model) = MODELS.iter().find(|m| m.0 == wanted) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"No such model"}))).into_response();
+    };
+    if !model.4 {
+        return (StatusCode::CONFLICT, Json(json!({"error":"not_usable","message":"Sign in to Spark on the server first"}))).into_response();
+    }
+    let Some(s) = g.sessions.get_mut(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    };
+    s.model = wanted.to_owned();
+    if !model.3.contains(&s.effort.as_str()) {
+        s.effort = String::new();
+    }
+    let view = g.chat_view(&id);
+    g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
+    Json(json!({"chat": view, "switched": false})).into_response()
 }
 
 async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -507,7 +554,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
             };
             let leaf = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
             let queue: Vec<&String> = s.queue.iter().map(|(_, t)| t).collect();
-            let snapshot = json!({"sessionId":sid,"entries":entries,"leafId":leaf,"state":{},
+            let snapshot = json!({"sessionId":sid,"entries":entries,"leafId":leaf,"state":{"model":model_json(&s.model),"thinkingLevel": if s.effort.is_empty() { "medium" } else { s.effort.as_str() }},
                 "pendingUi":s.pending_ui,"queue":{"steering":queue,"followUp":[]},
                 "status":s.status,"replacedHistory":replaced});
             let partial = s.run.as_ref().map(|r| (r.ts, r.text.clone()));
@@ -588,6 +635,17 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     } else {
                         begin_turn(&mut g, st, wake, &sid, &text);
                     }
+                }
+                "set_thinking_level" => {
+                    let level = c["level"].as_str().unwrap_or("").to_owned();
+                    let model = g.sessions[&sid].model.clone();
+                    let levels = MODELS.iter().find(|m| m.0 == model).unwrap_or(&MODELS[0]).3;
+                    if !levels.contains(&level.as_str()) {
+                        let r = json!({"id":cid,"type":"response","command":ctype,"success":false,"error":"This model does not take that level"});
+                        return ok(tx, &id, json!({"response": r}));
+                    }
+                    g.sessions.get_mut(&sid).unwrap().effort = level;
+                    ok(tx, &id, answer(None));
                 }
                 "abort" => {
                     let kept = g.sessions[&sid].queue.len();

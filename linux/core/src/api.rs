@@ -56,6 +56,10 @@ pub struct ChatSummary {
     pub preview: String,
     /// The project it belongs to, when it has one.
     pub project_id: Option<String>,
+    /// The session it runs in now. A chat moves to a new session when its engine changes.
+    pub session_id: String,
+    /// The model it runs on, when the server said.
+    pub model: Option<ModelRef>,
     /// What it was doing when the list was read: `idle`, `streaming`, `needs_input`, `error`, or empty.
     pub status: String,
 }
@@ -73,6 +77,8 @@ impl ChatSummary {
             updated_at: v.i64_at("updatedAt").unwrap_or(0),
             preview: v.str_at("preview").unwrap_or("").to_owned(),
             status: v.str_at("status").unwrap_or("").to_owned(),
+            session_id: v.str_at("sessionId").or_else(|| v.str_at("id")).unwrap_or("").to_owned(),
+            model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
         })
     }
@@ -87,6 +93,106 @@ impl ChatSummary {
         } else {
             "New chat".to_owned()
         }
+    }
+}
+
+/// Which model: the provider and the id that is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ModelRef {
+    pub provider: String,
+    pub id: String,
+    /// A display name, when the server gave one.
+    pub name: String,
+}
+
+impl ModelRef {
+    /// Reads `{provider, modelId | id, name?}`.
+    pub fn from_json(v: &Value) -> Option<ModelRef> {
+        let id = v.str_at("modelId").or_else(|| v.str_at("id"))?;
+        Some(ModelRef { provider: v.str_at("provider").unwrap_or("").to_owned(), id: id.to_owned(), name: v.str_at("name").unwrap_or("").to_owned() })
+    }
+
+    /// True when both name the same model.
+    pub fn same(&self, other: &ModelRef) -> bool {
+        self.provider == other.provider && self.id == other.id
+    }
+}
+
+/// A model a chat may run on.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ModelInfo {
+    pub provider: String,
+    pub id: String,
+    pub name: String,
+    /// The version an alias stands for right now ("Opus 5.6"), when the server knows.
+    pub version_name: String,
+    /// A few words about it.
+    pub description: String,
+    /// The effort levels it takes, in order. Empty when it does not think or the server did not say.
+    pub thinking_levels: Vec<String>,
+    /// False when this profile cannot use it now; `reason` says why in one sentence.
+    pub usable: bool,
+    pub reason: String,
+}
+
+impl ModelInfo {
+    pub fn from_json(v: &Value) -> Option<ModelInfo> {
+        let id = v.str_at("id").or_else(|| v.str_at("modelId"))?.to_owned();
+        let reasoning = v.bool_at("reasoning").unwrap_or(true);
+        let levels = crate::json::strings(v.arr_at("thinkingLevels"));
+        Some(ModelInfo {
+            provider: v.str_at("provider").unwrap_or("").to_owned(),
+            name: v.str_at("name").unwrap_or(&id).to_owned(),
+            version_name: v.str_at("versionName").unwrap_or("").to_owned(),
+            description: v.str_at("description").unwrap_or("").to_owned(),
+            thinking_levels: if reasoning && levels.len() > 1 { levels } else { Vec::new() },
+            usable: v.bool_at("usable") != Some(false) && v.bool_at("available") != Some(false),
+            reason: v.str_at("reason").unwrap_or("").to_owned(),
+            id,
+        })
+    }
+
+    /// The name to show: the version when known ("Opus 5.6"), else the name.
+    pub fn label(&self) -> &str {
+        if self.version_name.is_empty() { &self.name } else { &self.version_name }
+    }
+
+    pub fn model_ref(&self) -> ModelRef {
+        ModelRef { provider: self.provider.clone(), id: self.id.clone(), name: self.label().to_owned() }
+    }
+}
+
+/// The models whose name, version or id contains every word of `query` (case ignored).
+pub fn filter_models<'a>(models: &'a [ModelInfo], query: &str) -> Vec<&'a ModelInfo> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    models
+        .iter()
+        .filter(|m| {
+            let hay = format!("{} {} {}", m.name, m.version_name, m.id).to_lowercase();
+            words.iter().all(|w| hay.contains(w))
+        })
+        .collect()
+}
+
+/// Which profile to show: the one used last when it still exists, else the server's active
+/// one, else the first.
+pub fn pick_profile(profiles: &[Profile], last: &str, active: &str) -> String {
+    let has = |id: &str| !id.is_empty() && profiles.iter().any(|p| p.id == id);
+    if has(last) {
+        last.to_owned()
+    } else if has(active) || profiles.is_empty() {
+        active.to_owned()
+    } else {
+        profiles[0].id.clone()
+    }
+}
+
+/// An effort level as the picker shows it: "xhigh" is "Extra high", the rest get a capital.
+pub fn effort_label(level: &str) -> String {
+    match level {
+        "xhigh" => "Extra high".to_owned(),
+        "" => String::new(),
+        l => format!("{}{}", l[..1].to_uppercase(), &l[1..]),
     }
 }
 
@@ -176,6 +282,21 @@ impl Api {
         v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
     }
 
+    /// The models the chat's profile may use.
+    pub async fn models_for_chat(&self, chat: &str) -> Result<Vec<ModelInfo>, ApiError> {
+        let v = self.get("/api/models", &[("chat", chat), ("allowed", "1")]).await?;
+        Ok(v.arr_at("models").iter().filter_map(ModelInfo::from_json).collect())
+    }
+
+    /// Puts a chat on another model. The answer is the chat as it is now, and whether it moved
+    /// to a new session (then the conversation goes on in `chat.session_id`).
+    pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<(ChatSummary, bool), ApiError> {
+        let path = format!("/api/chats/{chat}/model");
+        let v = self.send(self.http.post(self.server.rest(&path)).json(&json!({ "provider": model.provider, "modelId": model.id }))).await?;
+        let summary = v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)?;
+        Ok((summary, v.bool_at("switched") == Some(true)))
+    }
+
     /// The profiles and the id of the active one.
     pub async fn profiles(&self) -> Result<(Vec<Profile>, String), ApiError> {
         let v = self.get("/api/profiles", &[]).await?;
@@ -192,6 +313,57 @@ impl Api {
             })
             .collect();
         Ok((list, v.str_at("active").unwrap_or("").to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    #[test]
+    fn models_read_with_what_the_server_gives() {
+        let m = ModelInfo::from_json(&json!({"provider":"claude-code","id":"opus","name":"Opus","versionName":"Opus 5.6","thinkingLevels":["auto","low","high"],"usable":true})).unwrap();
+        assert_eq!((m.label(), m.thinking_levels.len(), m.usable), ("Opus 5.6", 3, true));
+        let plain = ModelInfo::from_json(&json!({"provider":"example","id":"small","reasoning":false,"thinkingLevels":["off"]})).unwrap();
+        assert_eq!((plain.label(), plain.thinking_levels.is_empty(), plain.usable), ("small", true, true));
+        let blocked = ModelInfo::from_json(&json!({"id":"x","usable":false,"reason":"Sign in first"})).unwrap();
+        assert!(!blocked.usable && blocked.reason == "Sign in first");
+        assert!(ModelInfo::from_json(&json!({"name":"no id"})).is_none());
+    }
+
+    #[test]
+    fn a_model_reference_reads_both_spellings_of_its_id() {
+        let a = ModelRef::from_json(&json!({"provider":"p","modelId":"m","name":"M"})).unwrap();
+        let b = ModelRef::from_json(&json!({"provider":"p","id":"m"})).unwrap();
+        assert!(a.same(&b) && a.name == "M");
+    }
+
+    #[test]
+    fn the_picker_search_matches_every_word() {
+        let models: Vec<ModelInfo> = [("ember-large", "Ember Large"), ("ember-small", "Ember Small"), ("spark-pro", "Spark Pro")]
+            .iter()
+            .map(|(id, name)| ModelInfo::from_json(&json!({"id": id, "name": name})).unwrap())
+            .collect();
+        let ids = |q: &str| filter_models(&models, q).iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("").len(), 3);
+        assert_eq!(ids("EMBER sm"), ["ember-small"]);
+        assert_eq!(ids("pro"), ["spark-pro"]);
+        assert!(ids("opal").is_empty());
+    }
+
+    #[test]
+    fn the_profile_used_last_wins_while_it_exists() {
+        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new() };
+        let list = [p("personal"), p("work")];
+        assert_eq!(pick_profile(&list, "work", "personal"), "work");
+        assert_eq!(pick_profile(&list, "gone", "personal"), "personal");
+        assert_eq!(pick_profile(&list, "", "archived"), "personal");
+        assert_eq!(pick_profile(&[], "", "x"), "x");
+    }
+
+    #[test]
+    fn effort_reads_as_words() {
+        assert_eq!([effort_label("high"), effort_label("xhigh"), effort_label("auto"), effort_label("")], ["High", "Extra high", "Auto", ""]);
     }
 }
 
