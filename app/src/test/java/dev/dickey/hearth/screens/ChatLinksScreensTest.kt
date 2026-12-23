@@ -203,9 +203,9 @@ class ChatLinksScreensTest {
                 AssistantBlock(AssistantItem("a1", "Yes: [the garden plan](https://example.com/garden), also www.example.com/beds and `https://example.com/api`.\n\n- [Watering](https://example.com/water)\n\n```\nhttps://example.com/in-a-code-block\n```"), onRetry = {})
             }
         }
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/chat-links-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/chat-links-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/chat-links-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/chat-links-light.png", RoborazziOptions())
     }
 }

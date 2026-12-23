@@ -43,7 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 1.29: the app update at the bottom of Settings, every state, both themes. There is no separate Updates page any more. Invented data only. */
+/** 1.28.1: the app update at the bottom of Settings, every state, both themes. There is no separate Updates page any more. Invented data only. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -60,10 +60,10 @@ class SettingsUpdateScreensTest {
                 Box(Modifier.size(360.dp, height.dp).background(Hearth.colors.background)) { content() }
             }
         }
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/$name-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/$name-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/$name-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/$name-light.png", RoborazziOptions())
     }
     private fun section(name: String, state: UpdateState, height: Int = 330) = shot(name, height) {
         Column { UpdateSection(state, "1.4.0", { checks++ }, { installs++ }, { allows++ }, { confirms++ }) }
@@ -152,10 +152,10 @@ class SettingsUpdateScreensTest {
         rule.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Update").performScrollTo()
         rule.onNodeWithText("Version 1.5.0 is available").assertIsDisplayed()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/settings-update-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/settings-update-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/settings-update-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/settings-update-light.png", RoborazziOptions())
         rule.onNodeWithText("Update").performClick()
         assertEquals(1, installs)
     }

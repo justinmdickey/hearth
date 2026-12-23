@@ -39,11 +39,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 1.29 screens: Claude models named with their version and the Claude logo in its own colour; a message a Stop left unsent. Invented data only. */
+/** 1.28.1 screens: Claude models named with their version and the Claude logo in its own colour; a message a Stop left unsent. Invented data only. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xxhdpi")
-class Screens129Test {
+class Screens1281Test {
     @get:Rule val rule = createComposeRule()
 
     private fun shot(name: String, height: Int = 600, content: @Composable () -> Unit) {
@@ -53,10 +53,10 @@ class Screens129Test {
                 Box(Modifier.size(360.dp, height.dp).background(Hearth.colors.background)) { content() }
             }
         }
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/$name-dark.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/$name-dark.png", RoborazziOptions())
         theme = ThemeChoice.Light
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("../docs/screenshots/1.29.0/$name-light.png", RoborazziOptions())
+        rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/$name-light.png", RoborazziOptions())
     }
 
     @Test fun claudeModelsWithVersions() {

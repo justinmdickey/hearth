@@ -66,7 +66,7 @@ class Release115LogicTest {
     }
 
     @Test fun `the picker row shows the version in its name and the description`() {
-        // 1.29: the version is read from the full id and is the row's name; the id is no longer a second line.
+        // 1.28.1: the version is read from the full id and is the row's name; the id is no longer a second line.
         assertEquals("Opus 5.5", ModelFormat.title(opus))
         assertNull(ModelFormat.caption(opus))
         assertEquals("Most capable · 200K", ModelFormat.detail(opus))

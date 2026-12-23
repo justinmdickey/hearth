@@ -200,7 +200,7 @@ class ScreensTest {
         ), {}, {}, {}, {})
     }
 
-    // The Updates page is gone (1.29): its four states, and the rest, are in SettingsUpdateScreensTest.
+    // The Updates page is gone (1.28.1): its four states, and the rest, are in SettingsUpdateScreensTest.
     @Test fun sttEndpoint() = shot("endpoint-stt") {
         EndpointContent("Speech to text", true, "Connected", "https://speech.example.com/v1", {}, "whisper-1", {}, null, {}, "", {}, true, false, null, {}, {}, {})
     }
