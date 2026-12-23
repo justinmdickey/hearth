@@ -855,8 +855,8 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     println!("check ok: five projects in the side list, their chats not among the plain ones");
     // The width that counts is the one inside: the window's at the size of the interface.
     let roomy = app.shell.roomy.get();
-    if roomy != (f64::from(app.window.width()) / super::scale::drawn() >= 1000.0) {
-        fail("a project's work is beside its chat from 1000 wide, and only then");
+    if roomy != (f64::from(app.window.width()) / super::scale::drawn() >= f64::from(super::ROOMY)) {
+        fail("a project's work is beside its chat from 920 wide, and only then");
     }
     println!("window: {} wide, work beside the chat: {roomy}", app.window.width());
 
@@ -919,9 +919,16 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     if roomy {
         let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
         until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
+        let least = app.shell.pane.root.measure(gtk::Orientation::Horizontal, -1).0;
+        if least > super::ROOMY - 260 - 320 {
+            fail(&format!("the chat fits beside the list and the work: it needs {least}"));
+        }
+        println!("check ok: the chat fits beside the list and the work (it needs {least})");
     } else {
         // Nothing about changes or "Ready to ship" in the chat; the line is for a running ship only.
-        until("a narrow project chat has no line about changes", || !app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && !has_text(&root, "Ready to ship")).await;
+        // The side list, which a window of middle width shows, does say it.
+        let chat: gtk::Widget = app.shell.pane.root.clone().upcast();
+        until("a narrow project chat has no line about changes", || !app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && !has_text(&chat, "Ready to ship")).await;
     }
     if !app.shell.rows().contains(&Row::Project("proj-recipes".to_owned())) {
         fail("the project stays in the side list");

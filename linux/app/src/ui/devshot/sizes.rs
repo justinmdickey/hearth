@@ -3,7 +3,7 @@
 //! something that scrolls to it), and the rule for Allow must hold.
 
 use super::*;
-use crate::ui::scale;
+use crate::ui::{scale, LEAST};
 
 const AT: [u32; 4] = [80, 100, 150, 200];
 
@@ -86,10 +86,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     println!("check ok: the saved size is in use from the start");
     for name in ["connect", "shell", "settings"] {
         if let Some(p) = app.stack.child_by_name(name) {
-            let least = p.measure(gtk::Orientation::Horizontal, -1).0;
-            println!("least width of {name}: {least}");
-            if least > 360 && app.window.width() < 720 {
-                fail("a page needs more than the narrowest window has");
+            // The least a page is ever given is `LEAST`; a page may not need more.
+            let least = (p.measure(gtk::Orientation::Horizontal, -1).0, p.measure(gtk::Orientation::Vertical, LEAST.0).0);
+            println!("least size of {name}: {}x{}", least.0, least.1);
+            if (least.0 > LEAST.0 && app.window.width() < 720) || least.1 > LEAST.1 {
+                fail("a page needs more than the smallest window has");
             }
         }
     }
@@ -146,10 +147,20 @@ pub async fn walk(app: Rc<App>, dir: String) {
     let Some(before) = app.shell.pane.top_line() else { fail("no text at the top of the page") };
     for z in [120, 150, 200, 80, 110] {
         sized(&app, z).await;
+        until("the page has settled", || !app.shell.pane.holds_place()).await;
         match app.shell.pane.strayed(&before) {
             Some(off) if off.abs() <= 4.0 => println!("check ok: at {z}% the page is still at its line ({off:.1} off)"),
             off => fail(&format!("at {z}% the page left its line: {off:?}")),
         }
+    }
+    app.open_settings();
+    pause(300).await;
+    sized(&app, 160).await;
+    app.close_settings();
+    until("the page has settled", || !app.shell.pane.holds_place()).await;
+    match app.shell.pane.strayed(&before) {
+        Some(off) if off.abs() <= 4.0 => println!("check ok: nor does it move when the size changes in Settings"),
+        off => fail(&format!("after Settings the page left its line: {off:?}")),
     }
     // At its end it stays at its end.
     let (_, view, all) = app.shell.pane.scroll_position();
@@ -177,6 +188,10 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("Allow wakes at the end of the text", || pressable(root, "Allow")).await;
     until("the page shows the buttons", || at_end(&app)).await;
     page(&app, &dir, "approval-end-200").await;
+    until("the buttons are awake where they now lie", || pressable(root, "Allow") && pressable(root, "Deny")).await;
+    // The pretend server fails the first answer; the second counts.
+    click(root, "Deny");
+    until("the failed answer can be given again", || app.shell.pane.current().is_some_and(|v| v.answers_failed == 1) && pressable(root, "Deny")).await;
     click(root, "Deny");
     until("Deny lets the run finish", || idle(&app)).await;
 

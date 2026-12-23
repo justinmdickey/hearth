@@ -715,7 +715,8 @@ impl WorkPanel {
             *self.ship.borrow_mut() = ShipUi::Idle;
         }
         let (_, offset) = clock();
-        let buttons = gtk::Box::builder().spacing(8).margin_top(4).build();
+        // Three buttons are wider than the column at its least width: they wrap.
+        let buttons = adw::WrapBox::builder().child_spacing(8).line_spacing(8).margin_top(4).build();
         let cancel = |text: &str| {
             let c = pill(text, false);
             let me = Rc::downgrade(self);

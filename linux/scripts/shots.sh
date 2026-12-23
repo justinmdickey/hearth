@@ -45,25 +45,6 @@ for theme in dark light; do
     HOST=
   done
 done
-# The sizes of the interface. The settings file says 150%: the app has to start with that.
-for size in wide:1024x720:dark narrow:420x760:light; do
-  IFS=: read -r name window theme <<<"$size"
-  "$BIN/hearth-fakehost" "$PORT" 10 >/dev/null 2>&1 &
-  HOST=$!
-  sleep 0.5
-  mkdir -p "$OUT/sizes-$name" "$OUT/.config-sizes/hearth"
-  printf '{"size":150}' >"$OUT/.config-sizes/hearth/config.json"
-  if ! GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO" GSK_RENDERER=cairo XDG_CONFIG_HOME="$OUT/.config-sizes" \
-    HEARTH_WALK=sizes HEARTH_SHOTS="$OUT/sizes-$name" HEARTH_THEME=$theme HEARTH_WINDOW=$window \
-    HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
-    timeout 420 "$BIN/hearth"; then
-    echo "walk failed: sizes $name"
-    status=1
-  fi
-  kill "$HOST" 2>/dev/null || true
-  wait "$HOST" 2>/dev/null || true
-  HOST=
-done
 # A window wider than the Broadway screen (1024): the same walk at 1600x900 inside a headless
 # Weston, which draws to memory only. Skipped where Weston is not installed.
 if command -v weston >/dev/null 2>&1; then
@@ -89,8 +70,27 @@ if command -v weston >/dev/null 2>&1; then
     wait "$HOST" 2>/dev/null || true
     HOST=
   done
+  # The sizes of the interface. The settings file says 150%: the app has to start with that.
+  for size in wide:1600x900:dark narrow:420x760:light; do
+    IFS=: read -r name window theme <<<"$size"
+    "$BIN/hearth-fakehost" "$PORT" 10 >/dev/null 2>&1 &
+    HOST=$!
+    sleep 0.5
+    mkdir -p "$OUT/sizes-$name" "$OUT/.config-sizes/hearth"
+    printf '{"size":150}' >"$OUT/.config-sizes/hearth/config.json"
+    if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo XDG_CONFIG_HOME="$OUT/.config-sizes" \
+      HEARTH_WALK=sizes HEARTH_SHOTS="$OUT/sizes-$name" HEARTH_THEME=$theme HEARTH_WINDOW=$window \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
+      timeout 420 "$BIN/hearth"; then
+      echo "walk failed: sizes $name"
+      status=1
+    fi
+    kill "$HOST" 2>/dev/null || true
+    wait "$HOST" 2>/dev/null || true
+    HOST=
+  done
 else
-  echo "no weston: the 1600 wide walk was skipped"
+  echo "no weston: the 1600 wide walk and the walks over the sizes were skipped"
 fi
 # Everything a reply can draw.
 "$(dirname "$0")/shots-rich.sh" "$BIN" "$OUT" || status=1
