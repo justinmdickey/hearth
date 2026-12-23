@@ -32,13 +32,15 @@ data class ServerFeatures(
     val connectors: Boolean = false,
     /** The agent can ask the person a question that waits (PROTOCOL.md "Questions"). */
     val questions: Boolean = false,
+    /** A message can go into a chat over REST, with an id that makes it count once (PROTOCOL.md "Messages over REST"). */
+    val chatMessages: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"))
         }
     }
 }

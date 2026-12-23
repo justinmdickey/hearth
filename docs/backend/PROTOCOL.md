@@ -1112,3 +1112,22 @@ The agent can ask the person something and end its turn; the answer starts the n
 - The notification has the answers as buttons, on an unlocked phone only. Android shows three: with four answers there are the
   first two and Open, and the text lists all four.
 - "Something else" is the message box of the chat.
+
+## Messages over REST
+
+`POST /api/chats/:id/messages?profile=` with `{"text", "requestId"}` answers `{"sent", "again", "queued"}`. `features.chatMessages: 1`.
+For a reply typed in a notification, where the app may have no connection of its own.
+
+- The same `requestId` is the same message, over this call only: the WebSocket does not know these ids. A repeat goes the way
+  the first try went.
+- It never answers an approval. A question that waits in the chat is settled by it as `replied`.
+- 409 with `message`: nothing was sent, and the id can be used again. 404: another profile's chat, or none.
+
+### In the app
+
+- Reply is on the notification of a finished run and of a question with two answers (three buttons are all Android shows). It
+  needs an unlocked phone. No approval has it. Without the feature, or for a chat whose profile is not known, it is not offered.
+- `data/ReplySender.kt` writes the message to the send ledger before the first try, marked `rest` and "not sent". The id comes
+  from the notification and the text, so a second run of the receiver is the same message.
+- When it did not go, the notification says why and shows the text, and the chat has it as "Not sent". Retry there repeats the
+  same call with the same id. Nothing sends it without a tap.

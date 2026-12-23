@@ -253,6 +253,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
 
     val notifier by lazy {
         Notifier(app).also { n ->
+            // A reply needs the chat and its profile; one this phone cannot place gets none, nor does a server that has no such call.
+            n.replyIn = { sid -> chatNamed(sid)?.let { c -> c.profileId?.let { c.id to it } }.takeIf { projects.state.value.features.chatMessages } }
             // With more than one profile a notification names the one it belongs to. A chat this phone cannot place is not named.
             // It came with the Inbox: on a server without it notifications are as they were.
             n.profileOf = { sid -> profiles.state.value.takeIf { st -> inbox.state.value.available && st.profiles.count { !it.archived } > 1 }?.let { st -> sid?.let(::chatNamed)?.let { c -> if (c.profileId == null) st.current else st.profiles.firstOrNull { it.id == c.profileId } }?.name } }
@@ -319,6 +321,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     fun serverAddress(): String? = client.address ?: kotlinx.coroutines.runBlocking { settings.serverNow()?.address }
     /** Every message from Send until the server has answered for it, on disk (see [dev.dickey.hearth.feature.chat.KeptSend]). */
     val sendLedger = dev.dickey.hearth.feature.chat.SendLedger(File(app.filesDir, "outbox"))
+    /** Replies typed in a notification. */
+    val replies = dev.dickey.hearth.data.ReplySender(chatsApi, sendLedger, ::serverAddress, ::sessionOf)
     /** Sends the kept messages of chats nobody has open, when the connection comes back. */
     /** The session a chat runs in now (a chat that changed engine runs in another one). */
     fun sessionOf(chat: String): String = dev.dickey.hearth.feature.chat.ChatSeats.seat(chat, chatIndex.chats.value.firstOrNull { it.id == chat }, null, transcripts.loadMeta(chat)).session
@@ -368,6 +372,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
         always = { ask -> setAlways(chatId, ask, true) },
+        restAgain = { id -> replies.again(id) },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },

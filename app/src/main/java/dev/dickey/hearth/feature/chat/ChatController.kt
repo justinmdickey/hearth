@@ -116,6 +116,8 @@ class ChatController(
     val sends: ChatSends? = null,
     /** Lets a connector's tool run without a question from now on, in this chat's profile. Throws on failure. Null: this chat cannot. */
     private val always: (suspend (dev.dickey.hearth.model.ConnectorAsk) -> Unit)? = null,
+    /** Send a kept message that goes over REST again, under its id. Null: this chat cannot. */
+    private val restAgain: (suspend (id: String) -> dev.dickey.hearth.data.ReplyResult)? = null,
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
 ) {
@@ -706,6 +708,12 @@ class ChatController(
         var copy = s.ledger.get(w.kept)
         // The copy is gone: it was sent after all while this row stood here. Nothing goes again.
         if (copy == null) { dropRow(w.kept); return true }
+        // Typed in a notification: its id counts over REST, so there the same message can go again and never twice.
+        if (copy.rest && copy.server == s.serverNow() && restAgain != null) return when (val r = restAgain.invoke(copy.id)) {
+            is dev.dickey.hearth.data.ReplyResult.NotSent -> { _state.update { it.copy(error = r.message) }; false }
+            dev.dickey.hearth.data.ReplyResult.Busy -> false
+            dev.dickey.hearth.data.ReplyResult.Sent -> { dropRow(copy.id); true }
+        }
         if (copy.server == s.serverNow() && copy.state == KeptSend.FLIGHT) {
             // It was on its way and the server has not been asked yet: ask, so that nothing goes twice.
             if (!attach()) return false
