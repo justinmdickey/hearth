@@ -16,7 +16,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -360,6 +365,73 @@ class InboxScreenTest {
         up += 400
         rule.onNodeWithTag("allow-a9").performClick()
         assertEquals(listOf("a9"), allowed)
+    }
+
+    // ---- a tap only ever allows what was under the finger when it went down, and had been there for a moment
+
+    private val asks = listOf("Shed", "Attic", "Fence", "Gutter", "Porch", "Cellar", "Garage", "Hedge")
+    private fun asking() = asks.mapIndexed { i, n -> approvalRow(chat("q$i", "$n list", "personal", "needs_you", "approval", since = ago(20 - i)), "p$i", "ls ${n.lowercase()}", created = ago(20 - i)) }
+    private fun middleOf(tag: String): Offset = rule.onNodeWithTag(tag).fetchSemanticsNode().let { n -> Offset(n.positionInRoot.x + n.size.width / 2f, n.positionInRoot.y + n.size.height / 2f) }
+    private fun tapAt(p: Offset) { val top = rule.onNodeWithTag("shot").fetchSemanticsNode().positionInRoot; rule.onNodeWithTag("shot").performTouchInput { click(p - top) }; rule.waitForIdle() }
+    private fun allows() = asks.indices.map { "allow-p$it" }.filter { rule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun `at the end of a long list a second tap in the same place allows nothing`() {
+        var st by mutableStateOf(state(asking()))
+        val allowed = ArrayList<String>()
+        show({ st }, a = InboxActions(onAllow = { allowed += it.id }))
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(8)
+        rule.waitForIdle()
+        up += 1_000
+        val finger = middleOf("allow-p7")
+        tapAt(finger)
+        assertEquals(listOf("p7"), allowed)
+        // Its row leaves: the list is at its end, so the rows above slide down under the finger.
+        st = state(asking().dropLast(1))
+        rule.waitForIdle()
+        val under = allows().any { val m = middleOf(it); kotlin.math.abs(m.y - finger.y) < 60f }
+        assertTrue("another Allow is now under the finger", under)
+        tapAt(finger)
+        assertEquals("the second tap allowed something else", listOf("p7"), allowed)
+        up += 400
+        tapAt(finger)
+        assertEquals("a moment later it is an ordinary button again", 2, allowed.size)
+    }
+
+    @Test fun `a button that was behind the bar at the bottom ignores the tap that was meant for the bar`() {
+        val rows = state(asking())
+        var st by mutableStateOf(rows.copy(note = "Couldn't settle that"))
+        val allowed = ArrayList<String>()
+        show({ st }, a = InboxActions(onAllow = { allowed += it.id }))
+        val bar = rule.onNodeWithTag("inbox-bar").fetchSemanticsNode().boundsInRoot
+        // Scroll until an Allow is laid out exactly behind the bar.
+        var behind: Offset? = null
+        for (i in 0 until 40) {
+            behind = allows().map { middleOf(it) }.firstOrNull { it.y > bar.top + 10f && it.y < bar.bottom - 10f }
+            if (behind != null) break
+            rule.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 45f) }
+            rule.waitForIdle()
+        }
+        up += 1_000
+        st = rows
+        rule.waitForIdle()
+        tapAt(behind!!)
+        assertEquals("it was not on screen when the tap was aimed", emptyList<String>(), allowed)
+        up += 400
+        tapAt(behind)
+        assertEquals(1, allowed.size)
+    }
+
+    @Test fun `when the Offline line goes the rows that slid up ignore a tap at first`() {
+        var st by mutableStateOf(state(asking(), offline = true))
+        val allowed = ArrayList<String>()
+        show({ st }, a = InboxActions(onAllow = { allowed += it.id }))
+        st = state(asking())
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(emptyList<String>(), allowed)
+        up += 400
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(listOf("p1"), allowed)
     }
 
     @Test fun `nothing waiting, not loading, and not reached`() {

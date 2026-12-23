@@ -22,6 +22,10 @@ class FakeInbox {
     val calls = CopyOnWriteArrayList<String>()
     val items = java.util.concurrent.ConcurrentHashMap<String, List<JsonObject>>()
     @Volatile var active = "personal"
+    /** Paths whose answer waits until the latch opens (a slow server). The call is written down in [calls] when it arrives. */
+    val slow = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+    /** Paths that answer with this status and an error, whatever was asked. */
+    val refuse = java.util.concurrent.ConcurrentHashMap<String, Int>()
     val profiles = listOf("personal" to "Personal", "work" to "Work")
 
     fun changing(): List<String> = calls.filter { !it.startsWith("GET ") }
@@ -70,6 +74,8 @@ class FakeInbox {
         val body = r.body?.utf8().orEmpty()
         calls += listOf("${r.method} $p$q", body).filter { it.isNotEmpty() && it != "{}" }.joinToString(" ")
         val profile = r.url.queryParameter("profile")
+        slow[p]?.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        refuse[p]?.let { return json(it, buildJsonObject { put("error", "refused"); put("message", "Refused") }) }
         if (p == "/api/server-info") return json(200, buildJsonObject {
             put("version", if (enabled) "0.31.0" else "0.30.0"); put("profiles", buildJsonObject { put("count", 2) }); put("engines", JsonArray(emptyList())); put("errors", JsonArray(emptyList()))
             put("features", buildJsonObject { if (enabled) put("inbox", 1) })

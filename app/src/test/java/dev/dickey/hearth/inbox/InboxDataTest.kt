@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -367,5 +368,75 @@ class InboxDataTest {
         r.refresh()
         assertFalse(r.state.value.available)
         assertNull(InboxCache(dir).load(up.address, "personal"))
+    }
+
+    // ---- found by the review of the Inbox
+
+    @Test fun `a second settle never cancels the first one's call on its way`() = runBlocking {
+        seed()
+        fake.items["personal"] = fake.items["personal"]!! + row(chat("c5", "Fence quote", "personal", "unseen"))
+        val gate = java.util.concurrent.CountDownLatch(1)
+        fake.slow["/api/chats/c2/settle"] = gate; fake.refuse["/api/chats/c2/settle"] = 500
+        val r = repo(holdMs = 100)
+        r.refresh()
+        r.put(r.state.value.items.first { it.id == "c2" }, null, "Settled")
+        until("the first settle to be on its way") { fake.changing().any { "c2/settle" in it } }
+        r.put(r.state.value.items.first { it.id == "c5" }, null, "Settled")
+        Thread.sleep(100)
+        gate.countDown()
+        until("the second settle") { fake.changing().any { "c5/settle" in it } }
+        // The server refused the first: its row must come back.
+        val end = System.currentTimeMillis() + 5_000
+        while (r.state.value.items.none { it.id == "c2" } && System.currentTimeMillis() < end) Thread.sleep(20)
+        assertTrue("the refused row is back in the list", r.state.value.items.any { it.id == "c2" })
+        assertTrue(r.state.value.hidden.isEmpty())
+    }
+
+    @Test fun `an approval of a chat that was just settled still shows and counts`() = runBlocking {
+        seed()
+        val r = repo(holdMs = 60_000)
+        r.refresh()
+        r.put(r.state.value.items.first { it.id == "c2" }, null, "Settled")
+        // The chat goes on and asks for something while its row is put away.
+        fake.items["personal"] = fake.items["personal"]!!.dropLast(2) + approvalRow(chat("c2", "Seed order", "personal", "needs_you", "approval"), "a9", "ls beans")
+        r.refresh()
+        assertEquals(listOf("a1", "a2", "a9"), r.state.value.items.map { it.id })
+        assertEquals(3, r.state.value.needsYou)
+    }
+
+    @Test fun `after a switch the other profile's rows are gone before anything is asked`() = runBlocking {
+        seed()
+        val r = repo(holdMs = 60_000)
+        r.refresh()
+        r.put(r.state.value.items.first { it.id == "c2" }, null, "Settled")
+        // A server that takes its time with the held settle.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        fake.slow["/api/chats/c2/settle"] = gate; fake.slow["/api/inbox"] = gate
+        profile = "work"
+        val job = scope.launch { r.reload() }
+        try {
+            val end = System.currentTimeMillis() + 3_000
+            while (r.state.value.profile != "work" && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertEquals("work", r.state.value.profile)
+            assertTrue("nothing of Personal is left", r.state.value.items.isEmpty())
+            until("the held settle") { fake.changing().isNotEmpty() }
+            assertEquals(listOf("POST /api/chats/c2/settle?profile=personal"), fake.changing())
+        } finally { gate.countDown() }
+        job.join()
+        assertEquals(listOf("w1", "w2"), r.state.value.items.map { it.id })
+    }
+
+    @Test fun `a chat of another profile that changed never enters the chat list`() = runBlocking {
+        seed()
+        val index = dev.dickey.hearth.data.ServerChatIndex(api, frames, connected, scope)
+        until("the index to listen") { frames.subscriptionCount.value > 0 }
+        assertTrue(index.refresh())
+        val before = index.chats.value.map { it.id }
+        fun changed(c: kotlinx.serialization.json.JsonObject) = frames.tryEmit(Frame("chats.changed", null, null, buildJsonObject { put("type", "chats.changed"); put("change", "read"); put("chat", c) }))
+        // The server sends this to every connection: here a settle in Work that lands after the switch to Personal.
+        changed(chat("w2", "Hiring notes", "work", null))
+        changed(chat("c8", "Gutter repair", "personal", "working"))
+        until("Personal's own news") { index.chats.value.any { it.id == "c8" } }
+        assertEquals(before.toSet() + "c8", index.chats.value.map { it.id }.toSet())
     }
 }

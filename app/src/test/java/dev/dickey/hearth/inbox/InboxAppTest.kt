@@ -11,6 +11,7 @@ import dev.dickey.hearth.inbox.FakeInbox.Companion.chat
 import dev.dickey.hearth.inbox.FakeInbox.Companion.row
 import dev.dickey.hearth.model.ServerConfig
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -104,5 +105,24 @@ class InboxAppTest {
         assertFalse(InboxLogic.backToInbox(true, container.inbox.state.value.available))
         assertNotNull(container.chatIndex.chats.value.firstOrNull { it.id == "w1" })
         assertFalse(fake.calls.any { it.contains("/api/inbox") })
+    }
+
+    @Test fun `after a switch nothing of Work is left while Personal is still being asked`() {
+        fake.active = "work"
+        open()
+        until("Work's Inbox") { container.inbox.state.value.items.map { it.id } == listOf("w1", "w2") }
+        // A slow server: the chat list of the new profile does not come.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        fake.slow["/api/chats"] = gate; fake.slow["/api/inbox"] = gate
+        val switch = container.scope.launch { container.switchProfile("personal") }
+        try {
+            until("the switch") { container.profiles.state.value.active == "personal" }
+            val end = System.currentTimeMillis() + 3_000
+            while (container.inbox.state.value.items.isNotEmpty() && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertEquals("no row of Work under Personal", emptyList<String>(), container.inbox.state.value.items.map { it.id })
+            assertEquals("personal", container.inbox.state.value.profile)
+        } finally { gate.countDown() }
+        runBlocking { switch.join() }
+        assertEquals(listOf("a1", "c2"), container.inbox.state.value.items.map { it.id })
     }
 }
