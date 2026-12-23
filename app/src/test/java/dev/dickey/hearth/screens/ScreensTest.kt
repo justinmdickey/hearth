@@ -45,9 +45,6 @@ import dev.dickey.hearth.feature.chat.VoicePhase
 import dev.dickey.hearth.feature.chat.VoiceUi
 import dev.dickey.hearth.feature.server.ServerContent
 import dev.dickey.hearth.feature.settings.SettingsContent
-import dev.dickey.hearth.feature.settings.UpdatesContent
-import dev.dickey.hearth.update.ReleaseInfo
-import dev.dickey.hearth.update.UpdateState
 import dev.dickey.hearth.model.Automation
 import dev.dickey.hearth.model.Fact
 import dev.dickey.hearth.model.ImageData
@@ -203,11 +200,7 @@ class ScreensTest {
         ), {}, {}, {}, {})
     }
 
-    private val rel = ReleaseInfo("v1.4.0", "1.5.0", 5, "hearth-1.4.0.apk", "u", 8_400_000, "s", null, "Faster chat start.\nFixes a crash when the phone rotates.\n\n---\nsha256: abc")
-    @Test fun updatesUpToDate() = shot("updates-current") { UpdatesContent(UpdateState.UpToDate(0), "1.5.0", {}) }
-    @Test fun updatesAvailable() = shot("updates-available") { UpdatesContent(UpdateState.Available(rel), "1.5.0", {}) }
-    @Test fun updatesDownloading() = shot("updates-downloading") { UpdatesContent(UpdateState.Downloading(rel, 3_100_000, 8_400_000), "1.5.0", {}) }
-    @Test fun updatesOffline() = shot("updates-offline") { UpdatesContent(UpdateState.Failed(dev.dickey.hearth.update.GitHubUpdateSource.OFFLINE), "1.5.0", {}) }
+    // The Updates page is gone (1.29): its four states, and the rest, are in SettingsUpdateScreensTest.
     @Test fun sttEndpoint() = shot("endpoint-stt") {
         EndpointContent("Speech to text", true, "Connected", "https://speech.example.com/v1", {}, "whisper-1", {}, null, {}, "", {}, true, false, null, {}, {}, {})
     }
