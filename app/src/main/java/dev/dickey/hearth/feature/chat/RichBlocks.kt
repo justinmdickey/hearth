@@ -223,10 +223,10 @@ fun TableView(b: MdBlock.Table, index: Int) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 (0 until cols).forEach { i ->
                     val spans = r.getOrNull(i).orEmpty()
-                    if (i == 0) Text(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                    if (i == 0) LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(b.header[i].joinToString("") { it.text }, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(0.4f))
-                        Text(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
+                        LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
                     }
                 }
             }
@@ -254,7 +254,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     (0 until cols).forEach { i ->
                         val spans = r.getOrNull(i).orEmpty()
                         val numeric = i > 0 && Markdown.number(spans.joinToString("") { it.text }) != null
-                        Text(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
                     }
                 }
             }
@@ -294,7 +294,7 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
                     Modifier.size(24.dp).clip(CircleShape).then(if (on) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.track, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) { if (on) HIcon(HIcons.Check, null, c.onAccent, size = 16.dp) }
-                Text(spansToAnnotated(item.spans, c), style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).semantics { contentDescription = label })
+                LinkText(spansToAnnotated(item.spans, c), style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).semantics { contentDescription = label })
             }
         }
     }
@@ -314,7 +314,7 @@ fun CalloutView(b: MdBlock.Callout) {
         Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(b.kind.label, style = HearthType.label, color = c.text)
-            Text(spansToAnnotated(b.spans, c), style = HearthType.body, color = c.textSecondary)
+            LinkText(spansToAnnotated(b.spans, c), style = HearthType.body, color = c.textSecondary)
         }
     }
 }
