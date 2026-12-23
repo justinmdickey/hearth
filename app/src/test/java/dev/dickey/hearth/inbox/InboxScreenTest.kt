@@ -496,7 +496,7 @@ class InboxScreenTest {
         val did = ArrayList<String>()
         show({ state(sixes()) }, a = InboxActions(onAllow = { did += "allow " + it.id }, onDeny = { did += "deny " + it.id }))
         val list = rule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
-        val text = rule.onNodeWithTag("approval-text-p1").fetchSemanticsNode()
+        val text = rule.onNodeWithTag("approval-text-p1", useUnmergedTree = true).fetchSemanticsNode()
         rule.onNodeWithTag("allow-p1").assertIsEnabled()
         // The first line is under the top bar: still inside the window, not inside the list.
         val by = text.positionInRoot.y - list.top + 60f
