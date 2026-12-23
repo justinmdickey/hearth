@@ -10,7 +10,7 @@ import dev.dickey.hearth.model.ConnectorTool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** What an empty Connectors page offers. */
-enum class ConnectorFix(val label: String) { TurnOn("Turn on"), Retry("Try again") }
+enum class ConnectorFix(val label: String) { TurnOn("Turn on"), Claude("Open Claude"), Retry("Try again") }
 
 /** The tools of one connector as its page groups them. A tool is in one group only. */
 data class ConnectorTools(val always: List<ConnectorTool>, val asks: List<ConnectorTool>, val runs: List<ConnectorTool>)
@@ -46,13 +46,13 @@ object ConnectorLogic {
         return AccessRow(c.id, name, line, tone, on, canSwitch, "$name. $line. Opens details.", "Use $name in $profile")
     }
 
-    /** The ones that work and are on, then those that need something, then the ones that are off. By name inside each. */
-    fun sorted(l: List<AccountConnector>): List<AccountConnector> = l.sortedWith(compareBy<AccountConnector> { rank(it) }.thenBy { it.name.lowercase() })
-    private fun rank(c: AccountConnector) = when { !c.on -> 3; c.state == ConnectorState.Ready -> 0; c.state == ConnectorState.NeedsSignIn -> 1; else -> 2 }
+    /** Waits for a sign-in, also while it is off: the server hides the state then, but still says that one can be started. */
+    fun waits(c: AccountConnector) = c.state == ConnectorState.NeedsSignIn || !c.on && c.canSignIn
+    fun waiting(n: Int) = if (n == 1) "1 needs a sign-in" else "$n need a sign-in"
 
-    /** Rows keep the places they had in [order] while the page is open, so none moves under the finger. New ones go last. */
+    /** The server's order. Rows keep the places they had in [order] while the page is open, so none moves under the finger; new ones go last. */
     fun placed(l: List<AccountConnector>, order: List<String>): List<AccountConnector> =
-        sorted(l).withIndex().sortedWith(compareBy({ order.indexOf(key(it.value)).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.index })).map { it.value }
+        l.withIndex().sortedWith(compareBy({ order.indexOf(key(it.value)).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.index })).map { it.value }
     /** Two connectors can share an id (names that differ only in signs), never an id and a name. */
     fun key(c: AccountConnector) = c.id + "\n" + c.name
 
@@ -81,7 +81,10 @@ object ConnectorLogic {
     /** The line and the button of a page with no list. */
     fun empty(l: ConnectorList): Pair<String, ConnectorFix> = when {
         l.available -> NONE to ConnectorFix.Retry
-        l.reason == "account_connectors_off" -> (l.message ?: "Connectors are off in this profile.") to ConnectorFix.TurnOn
+        l.reason == "account_connectors_off" -> "Claude connectors are off in this profile." to ConnectorFix.TurnOn
+        // The Claude page of the profile has the switch, and says how to sign in.
+        l.reason == "claude_off" -> (l.message ?: "Claude is off in this profile.") to ConnectorFix.Claude
+        l.reason == "not_signed_in" -> (l.message ?: "Claude isn\u2019t signed in on the server.") to ConnectorFix.Claude
         else -> (l.message ?: "Connectors can\u2019t be used here right now.") to ConnectorFix.Retry
     }
 

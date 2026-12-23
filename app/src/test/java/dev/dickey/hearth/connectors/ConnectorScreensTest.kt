@@ -98,9 +98,36 @@ class ConnectorScreensTest {
         var opened = ""; var switched: Pair<String, Boolean>? = null
         show { ConnectorsContent(st(), "Work", ConnectorListActions(onOpen = { opened = it.name }, onSwitch = { c, v -> switched = c.name to v })) }
         rule.onNodeWithContentDescription("Use Example Files in Work").assertHeightIsAtLeast(48.dp).performClick(); assertEquals("Example Files" to false, switched)
-        rule.onNodeWithContentDescription("Example Calendar. Sign in. Opens details.").performClick(); assertEquals("Example Calendar", opened)
+        rule.onNodeWithText("1 needs a sign-in").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Example Calendar. Sign in. Opens details.").performScrollTo().performClick(); assertEquals("Example Calendar", opened)
         shoot("list")
         rule.onNodeWithContentDescription("Use Sample Wiki in Work").performScrollTo(); shoot("list-end")
+    }
+
+    private fun real() = (1..5).map { c("Example Service $it") } + c("Sample Chat", ConnectorState.NotAnswering) + (6..14).map { c("Example Service $it", ConnectorState.Off) } + c("Sample Analytics and Quarterly Business Reporting Suite", ConnectorState.Off) +
+        (1..16).map { c("Sample Planning and Long Range Forecasting Workspace $it", if (it < 3) ConnectorState.NeedsSignIn else ConnectorState.Off, signIn = true) }
+    private fun who(on: (String) -> Unit = {}): dev.dickey.hearth.feature.profiles.ProfileUi {
+        val l = listOf(Triple("work", "Work", "briefcase"), Triple("personal", "Personal", "home"), Triple("lab", "Homelab", "server")).mapIndexed { i, (id, n, icon) -> dev.dickey.hearth.feature.profiles.ProfileItem(id, n, androidx.compose.ui.graphics.Color(listOf(AccentChoice.Gold, AccentChoice.entries[1], AccentChoice.entries[2])[i].value), 0, icon) }
+        return dev.dickey.hearth.feature.profiles.ProfileUi(l[0], l, onSwitch = on)
+    }
+
+    @Test fun `thirty-two connectors - the profile and its default first, the sign-ins folded`() {
+        var new: Boolean? = null
+        show { ConnectorsContent(st(real()).let { it.copy(list = it.list!!.copy(newOn = false)) }, "Work", ConnectorListActions(onNew = { new = it }), who = who()) }
+        rule.onNodeWithContentDescription("Profile: Work").assertExists(); rule.onNodeWithText("New connectors").performClick(); assertEquals(true, new)
+        gone("Sample Planning and Long Range Forecasting Workspace 1"); shoot("real")
+        rule.onNodeWithText("16 need a sign-in").performScrollTo().assertHeightIsAtLeast(48.dp); shoot("real-folded")
+        rule.onNodeWithText("16 need a sign-in").performClick(); rule.onNodeWithText("Sample Planning and Long Range Forecasting Workspace 3").performScrollTo(); shoot("real-open")
+        rule.onNodeWithText("16 need a sign-in").performScrollTo().performClick(); gone("Sample Planning and Long Range Forecasting Workspace 1")
+    }
+    @Test fun `thirty-two connectors in large type`() {
+        show(font = 2f) { ConnectorsContent(st(real()).let { it.copy(list = it.list!!.copy(newOn = true)) }, "Work", ConnectorListActions(), who = who()) }
+        shoot("real-large"); rule.onNodeWithText("16 need a sign-in").performScrollTo().performClick(); rule.onNodeWithText("Sample Planning and Long Range Forecasting Workspace 1").performScrollTo(); shoot("real-large-open")
+    }
+    @Test fun `another profile is two taps away`() {
+        var went = ""
+        show { dev.dickey.hearth.feature.profiles.ProfileChoiceContent(who { went = it }) {} }
+        shoot("profiles"); rule.onNodeWithText("Personal").performClick(); assertEquals("personal", went)
     }
 
     @Test fun `in large type`() { show(font = 2f) { ConnectorsContent(st(), "Work", ConnectorListActions()) }; rule.onNodeWithText("Blocked by your organization").performScrollTo(); shoot("list-large") }
@@ -122,10 +149,10 @@ class ConnectorScreensTest {
     @Test fun `none - the server's reason, and what helps`() {
         var ui by mutableStateOf(ConnectorsState(loading = true)); var fix: ConnectorFix? = null
         fun none(reason: String?, message: String?) = ConnectorsState(ConnectorList(reason == null, reason, message), live = true)
-        show { ConnectorsContent(ui, "Personal", ConnectorListActions(onFix = { fix = it })) }
+        show { ConnectorsContent(ui, "Personal", ConnectorListActions(onFix = { fix = it }), who = who()) }
         rule.onNodeWithText("Asking Claude…").assertExists(); shoot("empty-asking")
-        ui = none("not_signed_in", "Claude isn\u2019t signed in on the server."); rule.onNodeWithText("Try again").performClick(); assertEquals(ConnectorFix.Retry, fix); shoot("empty-signed-out")
-        ui = none("account_connectors_off", "Connectors are off in this profile."); rule.onNodeWithText("Turn on").performClick(); assertEquals(ConnectorFix.TurnOn, fix); shoot("empty-off")
+        ui = none("not_signed_in", "Claude isn\u2019t signed in on the server."); rule.onNodeWithText("Open Claude").performClick(); assertEquals(ConnectorFix.Claude, fix); shoot("empty-signed-out")
+        ui = none("account_connectors_off", "The Claude account's connectors are switched off for the Personal profile."); rule.onNodeWithText("Turn on").performClick(); assertEquals(ConnectorFix.TurnOn, fix); shoot("empty-off")
         ui = none(null, null); rule.onNodeWithText("No connectors. Add them on claude.ai.").assertExists(); shoot("empty-none")
         ui = ConnectorsState(problem = "Couldn\u2019t load the connectors: no connection.", offline = true); rule.onNodeWithText("Try again").assertIsEnabled(); shoot("empty-offline")
     }

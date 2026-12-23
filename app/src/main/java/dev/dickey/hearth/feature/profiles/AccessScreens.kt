@@ -59,11 +59,11 @@ private fun toneOf(t: Tone) = Hearth.colors.let { c -> when (t) { Tone.Bad -> c.
 
 /** A provider: its name and state open its page, its switch acts in place. Two targets, each at least 48dp. */
 @Composable
-fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, onChange: (Boolean) -> Unit) {
+fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, lines: Int = 1, onChange: (Boolean) -> Unit) {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onOpen).padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp).semantics(mergeDescendants = true) { contentDescription = r.spoken }) {
-            Text(r.title, style = HearthType.rowTitle, color = if (r.on) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(r.title, style = HearthType.rowTitle, color = if (r.on) c.text else c.textSecondary, maxLines = lines, overflow = TextOverflow.Ellipsis)
             if (r.line.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (r.tone != Tone.Quiet) { Box(Modifier.size(8.dp).clip(CircleShape).background(toneOf(r.tone))); Spacer(Modifier.size(6.dp)) }
                 Text(r.line, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)

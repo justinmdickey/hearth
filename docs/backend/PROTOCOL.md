@@ -1029,6 +1029,7 @@ per server, so every profile sees the same ones; each profile has its own switch
 | Call | Meaning |
 |---|---|
 | `GET /api/profiles/:id/connectors` | The list, from what the server knows. The very first call and `?refresh=1` ask Claude and take 1 to 25 s. |
+| `PATCH /api/profiles/:id/connectors` | `{"newConnectors": "on" or "off"}`, the profile's default. Answers the whole list, without asking Claude. |
 | `GET /api/profiles/:id/connectors/:connector` | `{"connector": Connector}` with `tools`. |
 | `PATCH /api/profiles/:id/connectors/:connector` | `{"on": bool}` answers `{"connector", "applies"}`. Off counts at once (`now`), on from the next message (`next_message`). |
 | `POST .../:connector/sign-in` | `{}` answers `{"url", "message"}`. No link: 502 `no_link`. |
@@ -1037,14 +1038,18 @@ per server, so every profile sees the same ones; each profile has its own switch
 | `PATCH /api/profiles/:id/access` | `{"accountConnectors": true}` lets the profile's Claude chats use connectors at all. |
 
 ```json
-{ "profile": "work", "available": true, "reason": null, "message": null, "checkedAt": 1790000000000, "checking": false,
+{ "profile": "work", "available": true, "reason": null, "message": null, "newConnectors": "off", "checkedAt": 1790000000000, "checking": false,
   "connectors": [
-    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "toolCount": 12, "canSignIn": false,
+    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "followsDefault": false, "toolCount": 12, "canSignIn": false,
       "tools": [ { "name": "send", "readOnly": false, "destructive": false, "asks": true, "alwaysAllowed": false, "canAlwaysAllow": true } ] } ] }
 ```
 
 - `state`: `ready`, `needs_sign_in`, `connecting`, `not_answering`, `blocked` (by the organization), `off` (in this profile).
   An unknown one is never drawn as ready. `message` is a sentence to show as it is, or null.
+- `newConnectors` is the profile's default and starts `off` everywhere. It counts for every connector that nobody switched
+  by hand in this profile (`followsDefault: true`), also one that is in the list already. There is no way back from by hand.
+- The list is shown in the order it comes in: on first, then ready, needing a sign-in, the rest, then by name. The app folds
+  those that need a sign-in under one line; for one that is off `canSignIn` says so, as its `state` is hidden.
 - `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; it acts only on
   `account_connectors_off`, where it offers to turn them on. An unknown `reason` is like the others.
 - With `available: true` a top-level `message` says that the list is from before.

@@ -71,19 +71,37 @@ class ConnectorRouteTest {
     }
     @After fun tearDown() { container.client.disconnect(); container.scope.cancel(); host.stop() }
 
-    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { cond() }
+    /** Lets the main looper run too: a condition that only looks at a list would wait for a post that never comes. */
+    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
     private fun onScreen(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
     private fun show(content: @androidx.compose.runtime.Composable () -> Unit) = rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { content() } }
     private fun sent(what: String) = fake.requests.count { it == what }
 
     @Test fun `a switch on the list, off and on again`() {
-        show { ConnectorsScreen(container, "work", {}, {}) }
+        show { ConnectorsScreen(container, "work", {}) { _, _ -> } }
         until { onScreen("Example Mail") }
         val mail = { rule.onNodeWithContentDescription("Use Example Mail in this profile") }
         mail().assertIsOn().performClick(); until { fake.bodies.any { it.toString() == """{"on":false}""" } && onScreen("Off") }
         until { container.connectors.state.value.getValue("work").moving.isEmpty() }   // a tap while the last one is on its way does nothing
         mail().assertIsOff().performClick(); until { fake.bodies.any { it.toString() == """{"on":true}""" } }
         until { runCatching { mail().assertIsOn() }.isSuccess }
+    }
+
+    @Test fun `the profile's main switch is off - one tap turns it on and shows the list`() {
+        fake.connectorsOff["work"] = "account_connectors_off" to "The Claude account's connectors are switched off for the Work profile."
+        show { ConnectorsScreen(container, "work", {}) { _, _ -> } }
+        until { onScreen("Claude connectors are off in this profile.") }
+        rule.onNodeWithText("Turn on").performClick()
+        until { onScreen("Example Mail") }
+        assertEquals(1, fake.bodies.count { it.toString() == """{"accountConnectors":true}""" })
+    }
+
+    @Test fun `Claude itself is off or signed out - the way to its page`() {
+        fake.connectorsOff["work"] = "claude_off" to "Claude is switched off for the Work profile. Connectors only work in Claude chats."
+        var went = ""
+        show { ConnectorsScreen(container, "work", {}, { went = it }) { _, _ -> } }
+        until { onScreen("Claude is switched off for the Work profile. Connectors only work in Claude chats.") }
+        rule.onNodeWithText("Open Claude").performClick(); assertEquals("work", went)
     }
 
     @Test fun `sign in opens the browser, and coming back checks by itself`() {

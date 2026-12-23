@@ -80,6 +80,26 @@ class ConnectorsStoreTest {
         assertFalse(st.isOn(row("Example Mail")))
     }
 
+    @Test fun `the default for new connectors changes every row that follows it, and only those`() = runBlocking {
+        fake.connectors["work"]!! += fake.connector("Example Notes", "off", on = false); fake.connectorsFollow += "work/Example_Notes"
+        store.load("work"); assertEquals(false, st.newOn)
+        assertTrue(store.setNew("work", true)); assertEquals("""{"newConnectors":"on"}""", fake.bodies.last().toString())
+        assertEquals(true, st.newOn); assertNull(st.newMoving); assertTrue(st.isOn(row("Example Notes"))); assertEquals("no second question", 1, fake.requests.count { it == "GET $path" })
+        store.set("work", "Example_Mail", false); fake.connectorsFollow -= "work/Example_Mail"
+        assertFalse(store.setNew("work", false)); assertFalse(st.isOn(row("Example Mail"))); assertFalse(st.isOn(row("Example Notes"))); assertTrue(st.isOn(row("Example Calendar")))
+        assertEquals("kept on the phone too", false, fresh().also { down = true; it.load("work") }.state.value.getValue("work").newOn)
+    }
+    @Test fun `what the page of a connector shows can be used at once`() = runBlocking {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val w = launch(Dispatchers.Unconfined) { store.state.collect { m -> m["work"]?.takeIf { it.one("Example_Calendar") != null }?.let { seen += it.live } } }
+        store.open("work", "Example_Calendar"); w.cancel()
+        assertTrue(seen.isNotEmpty() && seen.all { it })
+    }
+    @Test fun `a refused default goes back and says why`() = runBlocking {
+        store.load("work"); fake.failNext("PATCH $path", 403, "forbidden", "Only a person can do that.")
+        assertFalse(store.setNew("work", true)); assertEquals(false, st.newOn); assertEquals("Only a person can do that.", st.problem); assertTrue(st.live)
+    }
+
     @Test fun `offline shows the last list and changes nothing`() = runBlocking {
         store.load("work"); store.open("work", "Example_Mail"); val sent = fake.requests.size
         down = true; store = fresh(); store.load("work")

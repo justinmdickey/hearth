@@ -158,6 +158,9 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun connector(profile: String, id: String): AccountConnector = one(call("GET", "api", "profiles", profile, "connectors", id, timeoutSec = CLAUDE_SECONDS))
     open suspend fun setConnector(profile: String, id: String, on: Boolean): ConnectorChange =
         call("PATCH", "api", "profiles", profile, "connectors", id, body = buildJsonObject { put("on", on) }).let { ConnectorChange(one(it), it.str("applies") == "next_message") }
+    /** The profile's default for connectors nobody switched by hand. Gives the whole list after it: several rows can have changed. */
+    open suspend fun setNewConnectors(profile: String, on: Boolean): ConnectorList =
+        ConnectorParse.list(call("PATCH", "api", "profiles", profile, "connectors", body = buildJsonObject { put("newConnectors", if (on) "on" else "off") }))
     /** The address to sign in at. It is not checked here: see ConnectorLogic.signInUrl. */
     open suspend fun connectorSignIn(profile: String, id: String): String? = call("POST", "api", "profiles", profile, "connectors", id, "sign-in", timeoutSec = CLAUDE_SECONDS).str("url")
     open suspend fun checkConnector(profile: String, id: String): Pair<AccountConnector, String?> =

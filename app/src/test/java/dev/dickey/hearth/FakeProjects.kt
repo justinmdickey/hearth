@@ -214,14 +214,22 @@ class FakeProjects(private val token: String = "test-token") {
         put("readOnlyToolCount", tools.count { it.bool("readOnly") == true }); put("lastSeenAt", 1790000000000); put("canSignIn", canSignIn)
         put("alwaysAllowed", JsonArray(tools.filter { it.bool("alwaysAllowed") == true }.map { it["name"]!! })); put("tools", JsonArray(tools))
     }
+    /** The default of each profile; the connectors in [connectorsFollow] ("profile/id") follow it. */
+    val connectorsNew = java.util.concurrent.ConcurrentHashMap<String, String>()
+    val connectorsFollow: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     fun connectorList(profile: String): JsonObject = buildJsonObject {
         val off = connectorsOff[profile]
         put("profile", profile); put("available", off == null); put("reason", off?.first?.let(::JsonPrimitive) ?: JsonNull); put("message", off?.second?.let(::JsonPrimitive) ?: JsonNull)
-        put("newConnectors", "off"); put("checkedAt", connectorsCheckedAt?.let(::JsonPrimitive) ?: JsonNull); put("checking", false)
-        put("connectors", JsonArray(if (off != null) emptyList() else connectors[profile].orEmpty().map { JsonObject(it - "tools") }))
+        put("newConnectors", connectorsNew[profile] ?: "off"); put("checkedAt", connectorsCheckedAt?.let(::JsonPrimitive) ?: JsonNull); put("checking", false)
+        put("connectors", JsonArray(if (off != null) emptyList() else connectors[profile].orEmpty().map { JsonObject(it - "tools" + ("followsDefault" to JsonPrimitive("$profile/${it.str("id")}" in connectorsFollow))) }))
     }
     private fun connectorRoutes(profile: String, parts: List<String>, r: RecordedRequest, body: JsonObject?): MockResponse {
         if ((features["connectors"] ?: 0) == 0) return MockResponse.Builder().code(404).build()
+        if (parts.isEmpty() && r.method == "PATCH") {
+            val v = body?.str("newConnectors")?.takeIf { it == "on" || it == "off" } ?: return err(400, "bad_request", "Send newConnectors: on or off.")
+            connectorsNew[profile] = v
+            connectors[profile]?.replaceAll { if ("$profile/${it.str("id")}" in connectorsFollow) JsonObject(it + mapOf("on" to JsonPrimitive(v == "on"), "state" to JsonPrimitive(if (v == "on") "ready" else "off"))) else it }
+        }
         if (parts.isEmpty()) return ok(connectorList(profile))
         val all = connectors[profile] ?: return err(404, "not_found", "No such connector.")
         val i = all.indexOfFirst { it.str("id") == parts[0] }

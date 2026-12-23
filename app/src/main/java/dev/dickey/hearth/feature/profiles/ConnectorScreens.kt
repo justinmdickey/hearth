@@ -4,6 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.stateDescription
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,7 +72,7 @@ import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class ConnectorListActions(val onOpen: (AccountConnector) -> Unit = {}, val onSwitch: (AccountConnector, Boolean) -> Unit = { _, _ -> }, val onFix: (ConnectorFix) -> Unit = {}, val onRefresh: () -> Unit = {})
+class ConnectorListActions(val onOpen: (AccountConnector) -> Unit = {}, val onSwitch: (AccountConnector, Boolean) -> Unit = { _, _ -> }, val onFix: (ConnectorFix) -> Unit = {}, val onRefresh: () -> Unit = {}, val onNew: (Boolean) -> Unit = {})
 
 /** What is wrong or old, over the list or the connector. Offline says so once, not twice. */
 @Composable
@@ -76,26 +86,76 @@ private fun Notes(st: ConnectorsState, more: String? = null) {
 /** The connectors of the Claude account in one profile: a row each, with its state and its switch. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActions, order: List<String> = emptyList(), pulled: Boolean = false) {
+fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActions, order: List<String> = emptyList(), pulled: Boolean = false, who: ProfileUi? = null) {
     val list = st.list
+    var choosing by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (choosing && who != null) ProfileChoice(who) { choosing = false }
     PullToRefreshBox(isRefreshing = pulled, onRefresh = a.onRefresh, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            val new = st.newOn?.takeIf { list?.available == true }
+            if (who != null || new != null) SettingsSection(null) {
+                who?.let { ProfileRow(it) { choosing = true } }
+                new?.let { ToggleRow("New connectors", it, a.onNew, enabled = st.live, second = "Connectors you haven\u2019t switched yourself follow this", secondLines = 5) }
+            }
             when {
                 list == null && st.loading -> Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = Hearth.colors.accentText, trackColor = Hearth.colors.track, strokeWidth = 2.dp)
                     Text("Asking Claude…", style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(start = 12.dp))
                 }
                 list == null -> Empty(st.problem ?: "Nothing loaded yet", ConnectorFix.Retry, true, a.onFix)
-                list.connectors.isEmpty() -> { Notes(st); ConnectorLogic.empty(list).let { (line, fix) -> Empty(line, fix, !st.loading && (st.live || fix == ConnectorFix.Retry), a.onFix) } }
+                list.connectors.isEmpty() -> { Notes(st); ConnectorLogic.empty(list).let { (line, fix) -> Empty(line, fix, !st.loading && (st.live || fix != ConnectorFix.TurnOn), a.onFix) } }
                 else -> {
                     Notes(st, list.message)
-                    SettingsSection(null) {
-                        ConnectorLogic.placed(list.connectors, order).forEach { c -> ProviderSwitchRow(ConnectorLogic.row(c, st.isOn(c), profile, st.live), { a.onOpen(c) }) { v -> a.onSwitch(c, v) } }
-                    }
+                    val (waits, rest) = ConnectorLogic.placed(list.connectors, order).partition(ConnectorLogic::waits)
+                    @Composable fun rows(l: List<AccountConnector>) = l.forEach { c -> androidx.compose.runtime.key(ConnectorLogic.key(c)) { ProviderSwitchRow(ConnectorLogic.row(c, st.isOn(c), profile, st.live), { a.onOpen(c) }, lines = 4) { v -> a.onSwitch(c, v) } } }
+                    if (rest.isNotEmpty()) SettingsSection(null) { rows(rest) }
+                    if (waits.isNotEmpty()) SettingsSection(null) { FoldRow(ConnectorLogic.waiting(waits.size), open) { open = !open }; if (open) rows(waits) }
                     Text("Add and remove connectors on claude.ai.", style = HearthType.caption, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Whose switches these are. Tap to see another profile's. */
+@Composable
+private fun ProfileRow(who: ProfileUi, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Choose another profile", onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(who.active.name, who.active.accent, 28, who.active.icon) }
+    Text(who.active.name, style = HearthType.title, color = Hearth.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { contentDescription = "Profile: ${who.active.name}" })
+    HIcon(HIcons.ChevronDown, null, Hearth.colors.textMuted, size = 18.dp)
+}
+
+@Composable
+private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).semantics { stateDescription = if (open) "Open" else "Closed" }.padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(text, style = HearthType.rowTitle, color = Hearth.colors.text, modifier = Modifier.weight(1f))
+    HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, Hearth.colors.textMuted, size = 18.dp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileChoice(who: ProfileUi, onDismiss: () -> Unit) = ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { ProfileChoiceContent(who, onDismiss) }
+
+/** The profiles, to look at the connectors of. It does not change the profile you chat in. */
+@Composable
+fun ProfileChoiceContent(who: ProfileUi, onDismiss: () -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val c = Hearth.colors
+    who.items.forEach { p ->
+        val on = p.id == who.active.id
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface).selectable(on, role = Role.RadioButton) { onDismiss(); if (!on) who.onSwitch(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(p.name, p.accent, 28, p.icon) }
+            Text(p.name, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText, modifier = Modifier.clearAndSetSemantics { })
         }
     }
 }
@@ -167,7 +227,14 @@ private fun AppContainer.switchConnector(profile: String, c: AccountConnector, o
 }
 
 @Composable
-fun ConnectorsScreen(container: AppContainer, id: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
+fun ConnectorsScreen(container: AppContainer, profile: String, onBack: () -> Unit, onClaude: (profile: String) -> Unit = {}, onOpen: (profile: String, connector: String) -> Unit) {
+    // Another profile's switches are looked at here, on the same page: Back leaves it.
+    var at by rememberSaveable { mutableStateOf(profile) }
+    androidx.compose.runtime.key(at) { ConnectorsOf(container, at, { at = it }, onBack, { onClaude(at) }, { onOpen(at, it) }) }
+}
+
+@Composable
+private fun ConnectorsOf(container: AppContainer, id: String, onProfile: (String) -> Unit, onBack: () -> Unit, onClaude: () -> Unit, onOpen: (String) -> Unit) {
     val all by container.connectors.state.collectAsState()
     val profiles by container.profiles.state.collectAsState()
     val st = all[id] ?: ConnectorsState(loading = true)
@@ -176,7 +243,7 @@ fun ConnectorsScreen(container: AppContainer, id: String, onBack: () -> Unit, on
     var order by remember { mutableStateOf<List<String>?>(null) }
     var pulled by remember { mutableStateOf(false) }
     val rows = st.list?.connectors.orEmpty()
-    LaunchedEffect(st.live, rows.isEmpty(), order == null) { if (order == null && st.live && rows.isNotEmpty()) order = ConnectorLogic.sorted(rows).map(ConnectorLogic::key) }
+    LaunchedEffect(st.live, rows.isEmpty(), order == null) { if (order == null && st.live && rows.isNotEmpty()) order = rows.map(ConnectorLogic::key) }
     fun again() { scope.launch { pulled = true; try { container.connectors.load(id, refresh = true); order = null } finally { pulled = false } } }
     LaunchedEffect(id) {
         container.connectors.load(id)
@@ -186,12 +253,16 @@ fun ConnectorsScreen(container: AppContainer, id: String, onBack: () -> Unit, on
         repeat(5) { if (now()?.let { l -> l.checking || l.connectors.any { it.on && it.state == ConnectorState.Connecting } } != true) return@LaunchedEffect; delay(4000); container.connectors.load(id) }
     }
     LaunchedEffect(id) { container.client.connected.collect { container.connectors.load(id) } }
+    val accents by container.profiles.accents.collectAsState()
+    val appWide = container.settings.appearance.collectAsState(dev.dickey.hearth.data.Appearance()).value.accent
+    val items = profiles.profiles.filter { !it.archived }.map { p -> ProfileItem(p.id, p.name, androidx.compose.ui.graphics.Color((accents[p.id] ?: dev.dickey.hearth.data.ProfileAccents.defaultFor(p, appWide)).value), p.topicCount, p.icon) }
+    val who = items.firstOrNull { it.id == id }?.let { ProfileUi(it, items, onSwitch = onProfile) }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Connectors", onBack = onBack)
         ConnectorsContent(st, profiles.profiles.firstOrNull { it.id == id }?.name ?: "this profile", ConnectorListActions(
-            onOpen = { onOpen(it.id) }, onSwitch = { c, v -> container.switchConnector(id, c, v) }, onRefresh = ::again,
-            onFix = { f -> when (f) { ConnectorFix.TurnOn -> container.scope.launch { container.connectors.allow(id) }; ConnectorFix.Retry -> again() } },
-        ), order.orEmpty(), pulled)
+            onOpen = { onOpen(it.id) }, onSwitch = { c, v -> container.switchConnector(id, c, v) }, onRefresh = ::again, onNew = { v -> container.scope.launch { if (container.connectors.setNew(id, v)) container.snacks.tryEmit(Snack(ConnectorLogic.NEXT_MESSAGE)) } },
+            onFix = { f -> when (f) { ConnectorFix.TurnOn -> container.scope.launch { container.connectors.allow(id) }; ConnectorFix.Claude -> onClaude(); ConnectorFix.Retry -> again() } },
+        ), order.orEmpty(), pulled, who)
     }
 }
 

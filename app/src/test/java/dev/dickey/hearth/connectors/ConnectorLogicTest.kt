@@ -57,15 +57,18 @@ class ConnectorLogicTest {
         assertEquals("Not known" to Tone.Quiet, s(ConnectorState.Unknown))
     }
 
-    @Test fun `the ones that work come first, then those that need something, then the ones that are off`() {
-        val l = listOf(c("Off One", ConnectorState.Off, false), c("Stuck", ConnectorState.NotAnswering), c("beta"), c("Calendar", ConnectorState.NeedsSignIn), c("Alpha"))
-        assertEquals(listOf("Alpha", "beta", "Calendar", "Stuck", "Off One"), ConnectorLogic.sorted(l).map { it.name })
+    @Test fun `the server's order is kept, a row stays where it is when it is switched, and a new one goes last`() {
+        val first = listOf(c("Beta"), c("Alpha"), c("Off One", ConnectorState.Off, false))
+        assertEquals(first, ConnectorLogic.placed(first, emptyList()))
+        val now = listOf(c("Aaa"), c("Alpha"), c("Beta", ConnectorState.Off, false))
+        assertEquals(listOf("Beta", "Alpha", "Aaa"), ConnectorLogic.placed(now, first.map(ConnectorLogic::key)).map { it.name })
     }
 
-    @Test fun `a row stays where it is when it is switched, and a new one goes last`() {
-        val order = ConnectorLogic.sorted(listOf(c("Alpha"), c("Beta"))).map(ConnectorLogic::key)
-        val now = listOf(c("Aaa"), c("Beta"), c("Alpha", ConnectorState.Off, false))
-        assertEquals(listOf("Alpha", "Beta", "Aaa"), ConnectorLogic.placed(now, order).map { it.name })
+    @Test fun `waiting for a sign-in counts also while it is off`() {
+        assertTrue(ConnectorLogic.waits(c("Calendar", ConnectorState.NeedsSignIn)))
+        assertTrue(ConnectorLogic.waits(c("Calendar", ConnectorState.Off, false).copy(canSignIn = true)))
+        assertFalse(ConnectorLogic.waits(c("Notes", ConnectorState.Off, false))); assertFalse("it is on and says what is wrong itself", ConnectorLogic.waits(c("Chat", ConnectorState.NotAnswering).copy(canSignIn = true)))
+        assertEquals("1 needs a sign-in", ConnectorLogic.waiting(1)); assertEquals("16 need a sign-in", ConnectorLogic.waiting(16))
     }
 
     // ---- one connector
@@ -88,8 +91,9 @@ class ConnectorLogicTest {
     // ---- empty
 
     @Test fun `an empty page says the server's reason and offers what helps`() {
-        assertEquals("Sign in to Claude on the server." to ConnectorFix.Retry, ConnectorLogic.empty(ConnectorList(false, "not_signed_in", "Sign in to Claude on the server.")))
-        assertEquals("They are off here." to ConnectorFix.TurnOn, ConnectorLogic.empty(ConnectorList(false, "account_connectors_off", "They are off here.")))
+        assertEquals("Sign in to Claude on the server." to ConnectorFix.Claude, ConnectorLogic.empty(ConnectorList(false, "not_signed_in", "Sign in to Claude on the server.")))
+        assertEquals("Off for this one." to ConnectorFix.Claude, ConnectorLogic.empty(ConnectorList(false, "claude_off", "Off for this one.")))
+        assertEquals("Claude connectors are off in this profile." to ConnectorFix.TurnOn, ConnectorLogic.empty(ConnectorList(false, "account_connectors_off", "They are off here.")))
         assertEquals("Something new." to ConnectorFix.Retry, ConnectorLogic.empty(ConnectorList(false, "a_new_reason", "Something new.")))
         assertEquals("No connectors. Add them on claude.ai." to ConnectorFix.Retry, ConnectorLogic.empty(ConnectorList(true)))
     }

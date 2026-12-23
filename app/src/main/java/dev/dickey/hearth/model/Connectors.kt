@@ -34,6 +34,8 @@ data class AccountConnector(
 data class ConnectorList(
     val available: Boolean, val reason: String? = null, val message: String? = null, val checkedAt: Long? = null, val checking: Boolean = false,
     val connectors: List<AccountConnector> = emptyList(),
+    /** The profile's default: what a connector nobody switched by hand here is. Null = the server did not say. */
+    val newOn: Boolean? = null,
 )
 
 /** What a switch did. [nextMessage] = it counts from the next message, not in a run that is going on. */
@@ -64,6 +66,7 @@ object ConnectorParse {
     fun list(o: JsonObject): ConnectorList = ConnectorList(
         o.bool("available") == true, o.str("reason"), o.str("message")?.takeIf { it.isNotBlank() }, o.long("checkedAt"), o.bool("checking") == true,
         o.arr("connectors")?.mapNotNull { connector(it as? JsonObject) }.orEmpty(),
+        when (o.str("newConnectors")) { "on" -> true; "off" -> false; else -> null },
     )
 
     /** The connector an approval is about: from its `connector` object, or from a `risk` that says so. Null = not a connector's. */
@@ -78,6 +81,7 @@ object ConnectorParse {
     // ---- the copy on this phone, in the server's own words so that [list] and [connector] read it back
     fun write(l: ConnectorList): JsonObject = buildJsonObject {
         put("available", l.available); put("reason", text(l.reason)); put("message", text(l.message)); put("checkedAt", l.checkedAt?.let(::JsonPrimitive) ?: JsonNull)
+        put("newConnectors", text(l.newOn?.let { if (it) "on" else "off" }))
         put("connectors", JsonArray(l.connectors.map(::write)))
     }
     fun write(c: AccountConnector): JsonObject = buildJsonObject {

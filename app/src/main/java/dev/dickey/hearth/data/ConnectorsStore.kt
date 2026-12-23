@@ -36,7 +36,11 @@ data class ConnectorsState(
     val details: Map<String, AccountConnector> = emptyMap(),
     /** Connectors with a sign-in, a check or an "Always allow" on its way. */
     val busy: Set<String> = emptySet(),
+    /** The profile's default on its way, with where it is going. */
+    val newMoving: Boolean? = null,
 ) {
+    val newOn: Boolean? get() = newMoving ?: list?.newOn
+
     fun isOn(c: AccountConnector): Boolean = moving[c.id] ?: c.on
     /** The connector for its own page: the list's word on how it is, with the tools when they are known. */
     fun one(id: String): AccountConnector? = details[id] ?: list?.connectors?.firstOrNull { it.id == id }
@@ -82,17 +86,36 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
             val l = api.connectors(profile, refresh)
             if (began < (shown[profile] ?: 0L)) return
             shown[profile] = began
-            edit(profile) { st ->
-                fun late(id: String) = (changed["$profile\n$id"] ?: 0L) > began || id in st.moving
-                val held = st.list?.connectors.orEmpty().associateBy(ConnectorLogic::key)
-                val rows = l.connectors.map { c -> held[ConnectorLogic.key(c)]?.takeIf { late(c.id) } ?: c }
-                // The page of one connector follows the list; its tools are read when it is opened.
-                val details = st.details.mapNotNull { (id, d) -> rows.firstOrNull { it.id == id && it.name == d.name }?.let { id to it.copy(tools = d.tools) } }.toMap()
-                st.copy(list = l.copy(connectors = rows), live = true, offline = false, problem = null, details = details)
-            }
-            keep(profile)
+            show(profile, l, began)
         } catch (e: Exception) { failed(profile, "Couldn\u2019t load the connectors", e) }
         finally { edit(profile) { it.copy(loading = false) } }
+    }
+
+    /** Put [l], asked for at [began], on the page: a row that was switched since then keeps what the switch said. */
+    private suspend fun show(profile: String, l: ConnectorList, began: Long) {
+        edit(profile) { st ->
+            fun late(id: String) = (changed["$profile\n$id"] ?: 0L) > began || id in st.moving
+            val held = st.list?.connectors.orEmpty().associateBy(ConnectorLogic::key)
+            val rows = l.connectors.map { c -> held[ConnectorLogic.key(c)]?.takeIf { late(c.id) } ?: c }
+            // The page of one connector follows the list; its tools are read when it is opened.
+            val details = st.details.mapNotNull { (id, d) -> rows.firstOrNull { it.id == id && it.name == d.name }?.let { id to it.copy(tools = d.tools) } }.toMap()
+            st.copy(list = l.copy(connectors = rows), live = true, offline = false, problem = null, details = details)
+        }
+        keep(profile)
+    }
+
+    /** The profile's default for connectors nobody switched by hand. The answer is the whole list. True when it is on from the next message. */
+    suspend fun setNew(profile: String, on: Boolean): Boolean {
+        val st = of(profile)
+        if (!st.live || st.newMoving != null) return false
+        val began = clock.incrementAndGet()
+        edit(profile) { it.copy(newMoving = on, problem = null) }
+        return try {
+            val l = api.setNewConnectors(profile, on)
+            shown[profile] = clock.incrementAndGet()          // a list asked for before this answer may still have the old default
+            show(profile, l, began); on
+        } catch (e: Exception) { failed(profile, "Couldn\u2019t change the switch", e); false }
+        finally { edit(profile) { it.copy(newMoving = null) } }
     }
 
     /** One connector with its tools. */
@@ -102,8 +125,9 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
         edit(profile) { it.copy(loading = true) }
         try {
             val c = api.connector(profile, id)
-            if ((changed["$profile\n$id"] ?: 0L) < began && id !in of(profile).moving) apply(profile, c)
+            // First that the server answers, then what it said: a button that shows can be pressed.
             edit(profile) { it.copy(live = true, offline = false, problem = null) }
+            if ((changed["$profile\n$id"] ?: 0L) < began && id !in of(profile).moving) apply(profile, c)
         } catch (e: Exception) { failed(profile, "Couldn\u2019t load this connector", e) }
         finally { edit(profile) { it.copy(loading = false) } }
     }
