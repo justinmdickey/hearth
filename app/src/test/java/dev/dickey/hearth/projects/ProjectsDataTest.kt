@@ -48,7 +48,10 @@ class ProjectsDataTest {
     private val connected = MutableSharedFlow<Int>(extraBufferCapacity = 8)
     private val dir = File(System.getProperty("java.io.tmpdir"), "hearth-projects-test-${System.nanoTime()}")
     @Volatile private var profile: String? = "personal"
-    private fun repo(cache: ProjectsCache? = ProjectsCache(dir)) = ProjectsRepository(api, { info.serverInfo().features }, { profile }, cache, frames, connected, scope)
+    private fun repo(cache: ProjectsCache? = ProjectsCache(dir)) = ProjectsRepository(api, { info.serverInfo().features }, { profile }, cache, frames, connected, scope).also { listening() }
+
+    /** The repository listens from another thread: a push or a connect sent before it listens would be lost, as no real one is. */
+    private fun listening() { val end = System.currentTimeMillis() + 5_000; while ((frames.subscriptionCount.value == 0 || connected.subscriptionCount.value == 0) && System.currentTimeMillis() < end) Thread.sleep(5) }
 
     @After fun tearDown() { scope.cancel(); runCatching { server.close() }; dir.deleteRecursively() }
 
@@ -156,8 +159,7 @@ class ProjectsDataTest {
         fake.project("p_1", "Soda tracker"); fake.project("p_3", "Old idea", archived = true)
         val r = repo()
         connected.emit(1)
-        eventually(what = "the list") { r.state.value.projects.size == 1 }
-        assertTrue(r.state.value.available); assertFalse(r.state.value.saved)
+        eventually(what = "the list, from the server") { r.state.value.let { it.projects.size == 1 && it.available && !it.saved } }
         push("created", fake.project("p_2", "Weather wall", state = "cloning", clonePercent = 10, files = null))
         // The order of the held list is not promised (a re-read gives the server's); the screens sort it themselves.
         eventually(what = "the new project") { r.state.value.projects.map { it.id }.toSet() == setOf("p_2", "p_1") }

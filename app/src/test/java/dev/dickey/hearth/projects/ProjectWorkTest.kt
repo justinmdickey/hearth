@@ -42,7 +42,8 @@ class ProjectWorkTest {
 
     @After fun tearDown() { scope.cancel(); runCatching { server.close() } }
 
-    private fun push(change: String, project: JsonObject) = frames.tryEmit(Frame("projects.changed", null, null, buildJsonObject {
+    private fun listening() { val end = System.currentTimeMillis() + 5_000; while (frames.subscriptionCount.value == 0 && System.currentTimeMillis() < end) Thread.sleep(5) }
+    private fun push(change: String, project: JsonObject) = listening().let { frames.tryEmit(Frame("projects.changed", null, null, buildJsonObject {
         put("v", 1); put("type", "projects.changed"); put("change", change); put("projectId", project["id"]!!); put("profile", project["profile"]!!); put("project", project)
     }))
     private fun work(): ProjectWork = runBlocking {
