@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -315,9 +316,9 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
             }
         }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
-        if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ChatLogic.queueLine(queued), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text("Clear", style = HearthType.label, color = c.accentText, modifier = Modifier.heightIn(min = 40.dp).clickable { a.onClearQueue() }.padding(horizontal = 8.dp))
+            Text("Clear", style = HearthType.label, color = c.accentText, modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { a.onClearQueue() }.heightIn(min = 40.dp).padding(horizontal = 8.dp).wrapContentHeight(Alignment.CenterVertically))
         }
         // Two rows in one rounded box. Row 1: the field, full width. Row 2: Plus and the context ring at the left, mic, wave and Send at the right.
         // Nothing here ever appears, leaves, moves or changes meaning.
@@ -417,7 +418,7 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
         // How hard the model thinks, one tap away: the same sheet /effort opens.
         if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
             Text("Effort", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {

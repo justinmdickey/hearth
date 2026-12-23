@@ -170,7 +170,7 @@ class ChatTruthScreensTest {
         Box(Modifier.padding(16.dp)) { WorkingCard(Row.Working("working:l", (1..200).map { tool(it) }, expanded = true, state = WorkState.Done), now = 0L) }
     }
 
-    @Test fun stopped() = shot("stopped", check = { rule.onNodeWithText("Stopped").assertExists(); rule.onNodeWithText("Ended without a reply").assertDoesNotExist() }) {
+    @Test fun stopped() = shot("stopped", check = { rule.onNodeWithText("Stopped").assertExists(); rule.onNodeWithText("WORK").assertExists(); rule.onNodeWithText("Ended without a reply").assertDoesNotExist() }) {
         ChatContent(null, ChatState(attached = true, transcript = Transcript(items = listOf(question, tool(1), tool(2), AssistantItem("a:local:stop:1", "", stop = "aborted")))), 0L, ComposerState(dictationAvailable = true), ChatActions(header = header, modelName = "Opus"))
     }
 

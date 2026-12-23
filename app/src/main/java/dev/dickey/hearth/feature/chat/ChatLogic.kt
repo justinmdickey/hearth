@@ -110,7 +110,8 @@ object ChatLogic {
                 val run = items.subList(i, j)
                 val groupKey = "working:${run.first().key}"
                 // A saved copy cannot say whether work that reaches its end, or was still going, has finished.
-                val state = if (stale && (j == items.size || run.any { s -> s is StepItem && s.status == StepStatus.Running })) WorkState.Unknown else WorkState.Done
+                // Nor is work that was cut off "done".
+                val state = if (run.any { s -> s is StepItem && s.status == StepStatus.Stopped } || (stale && (j == items.size || run.any { s -> s is StepItem && s.status == StepStatus.Running }))) WorkState.Unknown else WorkState.Done
                 // Expanded is one card row: the card renders the header and the steps inside it, so it can be tapped to collapse again.
                 if (groupKey in expanded) out += Row.Working(groupKey, run, expanded = true, state = state)
                 else {
@@ -128,6 +129,11 @@ object ChatLogic {
             } else out += Row.Message(it)
             cards(it.key)
             i++
+        }
+        // The card right before a "Stopped" line was stopped, not finished.
+        out.indices.filter { (out[it] as? Row.Note)?.text == STOPPED }.forEach { n ->
+            val w = (n - 1 downTo 0).firstOrNull { out[it] is Row.Working || (out[it] as? Row.Message)?.item is UserItem }
+            if (w != null) (out[w] as? Row.Working)?.let { out[w] = it.copy(state = WorkState.Unknown) }
         }
         if (queue && !stale) {
             val lastWork = out.indexOfLast { it is Row.Working }

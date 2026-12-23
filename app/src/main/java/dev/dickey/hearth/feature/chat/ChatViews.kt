@@ -398,7 +398,8 @@ fun WorkingCard(
                                 val sub = subagentStatuses[item.key.removePrefix("t:")]
                                 if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { onSendText(sub.description) }) else StepRowView(item, now, frozen = group.state == WorkState.Unknown)
                             }
-                            is AssistantItem -> AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) })
+                            // A note between steps: readable as text, with room around it.
+                            is AssistantItem -> Box(Modifier.padding(vertical = 8.dp)) { AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) }) }
                             else -> {}
                         }
                         approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }) }

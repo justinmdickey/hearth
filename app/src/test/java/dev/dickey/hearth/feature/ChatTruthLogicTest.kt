@@ -255,6 +255,8 @@ class ChatTruthLogicTest {
         val rows = ChatLogic.rows(t.withItem(AssistantItem("a:local:stop:1", "", stop = "aborted")), null)
         assertEquals(listOf("Stopped"), rows.filterIsInstance<Row.Note>().map { it.text })
         assertTrue("the mark is not drawn as an empty reply", rows.none { it is Row.Message && it.item is AssistantItem })
+        assertEquals("the stopped card does not say Work done", "Work", ChatLogic.workingLabel(rows.filterIsInstance<Row.Working>().single().state))
+        assertEquals(WorkState.Unknown, rowsOf(UserItem("u:1", "go"), step(1, StepStatus.Stopped)).filterIsInstance<Row.Working>().single().state)
         // A step cut off with nothing after it reads as stopped too.
         assertEquals("Stopped", ChatLogic.tailNote(listOf(UserItem("u:1", "go"), step(1, StepStatus.Stopped))))
     }
