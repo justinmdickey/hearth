@@ -62,7 +62,11 @@ pub struct ChatPane {
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
-    pub project_bar: gtk::Button,
+    /// The line above the message box while the chat's project ships.
+    pub project_bar: gtk::Box,
+    /// Its words: opens the project.
+    pub project_open: gtk::Button,
+    pub project_stop: gtk::Button,
     title: gtk::Label,
     scroller: gtk::ScrolledWindow,
     page: gtk::Box,
@@ -214,8 +218,13 @@ impl ChatPane {
         let bottom_clamp = adw::Clamp::builder().maximum_size(784).child(&bottom).build();
 
         // In a window too narrow for the project's work beside the chat: one line that opens it.
-        let project_bar = gtk::Button::builder().visible(false).margin_start(12).margin_end(12).margin_top(4).build();
-        project_bar.add_css_class("project-bar");
+        let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(12).margin_end(12).margin_top(4).build();
+        let project_open = gtk::Button::builder().hexpand(true).tooltip_text("Open the project").build();
+        project_open.add_css_class("project-bar");
+        let project_stop = gtk::Button::builder().label("Stop").valign(gtk::Align::Center).build();
+        project_stop.add_css_class("pill");
+        project_bar.append(&project_open);
+        project_bar.append(&project_stop);
         let bar_clamp = adw::Clamp::builder().maximum_size(784).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
@@ -231,6 +240,8 @@ impl ChatPane {
             root,
             menu_button,
             project_bar,
+            project_open,
+            project_stop,
             title,
             scroller,
             page,
@@ -447,10 +458,10 @@ impl ChatPane {
         self.input.grab_focus();
     }
 
-    /// The line about the chat's project, or none.
-    pub fn set_project_bar(&self, line: Option<(&str, &str)>) {
+    /// The line while the chat's project ships (its name, the step, whether Stop was pressed), or none.
+    pub fn set_project_bar(&self, line: Option<(&str, &str, bool)>) {
         self.project_bar.set_visible(line.is_some());
-        if let Some((name, state)) = line {
+        if let Some((name, state, stopping)) = line {
             let row = gtk::Box::builder().spacing(8).build();
             let name = gtk::Label::builder().label(name).ellipsize(gtk::pango::EllipsizeMode::End).build();
             name.add_css_class("strong");
@@ -458,8 +469,9 @@ impl ChatPane {
             let state = gtk::Label::builder().label(state).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
             state.add_css_class("dim");
             row.append(&state);
-            row.append(&gtk::Image::from_icon_name("go-next-symbolic"));
-            self.project_bar.set_child(Some(&row));
+            self.project_open.set_child(Some(&row));
+            self.project_stop.set_label(if stopping { "Stopping" } else { "Stop" });
+            self.project_stop.set_sensitive(!stopping);
         }
     }
 

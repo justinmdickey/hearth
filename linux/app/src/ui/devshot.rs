@@ -879,7 +879,8 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
         until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
     } else {
-        until("the project is one line under its chat", || app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && has_text(&root, "Recipe box") && has_text(&root, "5 files changed · Ready to ship")).await;
+        // Nothing about changes or "Ready to ship" in the chat; the line is for a running ship only.
+        until("a narrow project chat has no line about changes", || !app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && !has_text(&root, "Ready to ship")).await;
     }
     if !app.shell.rows().contains(&Row::Project("proj-recipes".to_owned())) {
         fail("the project stays in the side list");
@@ -923,6 +924,14 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     }
     println!("check ok: the open project keeps its row in the side list");
     shot(app, dir, "14-shipping").await;
+    if !roomy {
+        // In the project's chat, narrow: the one line, with Stop, while it ships.
+        app.open_chat("chat-shopping", true);
+        until("a ship that runs is one line above the message box, with Stop", || app.shell.pane.project_bar.is_visible() && has_text(&root, "Shipping") && pressable(&root, "Stop")).await;
+        shot(app, dir, "14a-shipping-line").await;
+        app.open_project("proj-recipes");
+        until("back on the project's page", || has_text(&page_root, "Shipping 1.1.1") || has_text(&page_root, "Shipped 1.1.1")).await;
+    }
     same_columns("while it ships");
     for _ in 0..4 {
         if has_text(&page_root, "Shipped 1.1.1") {

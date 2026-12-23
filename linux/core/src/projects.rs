@@ -415,23 +415,16 @@ pub fn changes_line(t: Option<&Totals>) -> String {
     }
 }
 
-/// The one quiet line above the message box of a project's chat (the phone's words): "3 files
-/// changed", then "· Checks running", "· Checks failed" or "· Ready to ship". None for a
-/// project that offers no Ship. While it ships, the line says so instead.
+/// The one line above the message box of a project's chat, in a window too narrow for the work
+/// beside it: only while the project ships ("Shipping · step 2 of 5", with Stop beside it).
+/// Changes, checks and "Ready to ship" are not said in the chat.
 pub fn chat_line(p: &Project, now: i64, offset: i64) -> Option<String> {
-    if !offers_ship(p) {
-        return None;
-    }
-    if p.shipping() {
-        return Some(state_line(p, now, offset).0);
-    }
-    let more = match p.checks.status {
-        CheckStatus::Running => " · Checks running",
-        CheckStatus::Failed => " · Checks failed",
-        _ if p.state == State::ReadyToShip => " · Ready to ship",
-        _ => "",
-    };
-    Some(format!("{}{more}", changes_line(p.changes.as_ref())))
+    p.shipping().then(|| state_line(p, now, offset).0)
+}
+
+/// Whether the ship run held was asked to stop.
+pub fn stopping(p: &Project) -> bool {
+    p.ship.as_ref().is_some_and(|s| s.stop_requested)
 }
 
 /// The checks row. Unknown is said as unknown; it is never the passed line.
@@ -1166,15 +1159,19 @@ mod tests {
     }
 
     #[test]
-    fn the_line_above_the_message_box_uses_the_phones_words() {
+    fn the_line_above_the_message_box_is_only_there_while_shipping() {
         let line = |v: Value| chat_line(&project(v), 0, 0);
-        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "running", "source": "command"}})).as_deref(), Some("3 files changed · Checks running"));
-        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "failed", "source": "command"}, "state": "needs_you"})).as_deref(), Some("3 files changed · Checks failed"));
-        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "passed", "source": "command"}, "state": "ready_to_ship"})).as_deref(), Some("3 files changed · Ready to ship"));
-        assert_eq!(line(json!({"changes": {"files": 1}, "checks": {"status": "unknown", "source": "command"}})).as_deref(), Some("1 file changed"));
-        assert_eq!(line(json!({"checks": {"status": "unknown", "source": "command"}})).as_deref(), Some("Changes not read yet"));
-        // A plain folder: no line at all.
-        assert_eq!(line(json!({"changes": {"files": 3}, "state": "ready_to_ship"})), None);
+        let checks = json!({"status": "passed", "source": "command"});
+        // Changes, checks and "Ready to ship" are not said in the chat.
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "running", "source": "command"}})), None);
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "failed", "source": "command"}, "state": "needs_you"})), None);
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": checks, "state": "ready_to_ship"})), None);
+        // A run that ended is not shipping.
+        assert_eq!(line(json!({"state": "needs_you", "checks": checks, "ship": {"id": "s1", "status": "failed", "steps": []}})), None);
+        let running = json!({"state": "working", "checks": checks, "ship": {"id": "s1", "status": "running", "steps": [{"id": "a", "status": "done"}, {"id": "b", "status": "running"}, {"id": "c", "status": "pending"}]}});
+        assert_eq!(line(running.clone()).as_deref(), Some("Shipping · step 2 of 3"));
+        assert!(!stopping(&project(running)));
+        assert!(stopping(&project(json!({"state": "working", "ship": {"id": "s1", "status": "running", "stopRequested": true, "steps": []}}))));
     }
 
     #[test]

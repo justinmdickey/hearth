@@ -564,10 +564,18 @@ pub fn wire(app: &Rc<App>) {
     let app2 = app.clone();
     shell.all_projects.menu_button.connect_clicked(move |_| app2.shell.root.set_show_sidebar(true));
     let app2 = app.clone();
-    shell.pane.project_bar.connect_clicked(move |_| {
+    shell.pane.project_open.connect_clicked(move |_| {
         let id = app2.shell.chat_work.project_id();
         if let Some(id) = id {
             app2.open_project(&id);
+        }
+    });
+    let app2 = app.clone();
+    shell.pane.project_stop.connect_clicked(move |b| {
+        let id = app2.shell.chat_work.project_id();
+        if let Some(id) = id {
+            b.set_sensitive(false);
+            app2.stop_ship(&id);
         }
     });
     shell.chat_work.bind(app);

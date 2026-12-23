@@ -649,9 +649,9 @@ impl App {
         let roomy = self.shell.roomy.get();
         self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());
         let (now, offset) = shell::clock();
-        // One quiet line above the message box: the changes on their way out. A plain folder has none.
-        let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line)));
-        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state)| (name.as_str(), state.as_str())));
+        // Above the message box, in a narrow window: only a ship that is running, with Stop.
+        let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line, hearth_core::projects::stopping(p))));
+        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state, stopping)| (name.as_str(), state.as_str(), *stopping)));
         self.shell.chat_work.set_project(chat_project);
         match view {
             View::Project(_) => match page {
@@ -754,6 +754,22 @@ impl App {
             };
             if changed {
                 app.show_chats();
+            }
+        });
+    }
+
+    /// Stop, on the line above the message box: the ship run stops between steps.
+    pub fn stop_ship(self: &Rc<Self>, id: &str) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let (app, generation, id) = (self.clone(), self.generation.get(), id.to_owned());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.ship_stop(&id).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            if let Err(e) = done {
+                app.shell.pane.show_notice(&e.plain());
+                app.shell.pane.project_stop.set_sensitive(true);
             }
         });
     }
