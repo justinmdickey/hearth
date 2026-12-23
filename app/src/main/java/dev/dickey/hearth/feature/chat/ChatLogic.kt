@@ -47,6 +47,8 @@ object ChatLogic {
     /** How many rows of an opened Work card are drawn at once. */
     const val CARD_PAGE = 40
     const val STOPPED = "Stopped"
+    /** Queue rows from this index up are messages a Stop left unsent ([Transcript.unsent], index minus this = its number); below 1000 they wait, from 1000 they are the offline outbox. */
+    const val UNSENT_ROW = 2000
     const val NO_REPLY = "Ended without a reply"
 
     fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false, stale: Boolean = false): List<Row> =
@@ -144,6 +146,7 @@ object ChatLogic {
             if (!t.running && items.isNotEmpty() && approvals.none { it.status == dev.dickey.hearth.model.ApprovalStatus.Pending }) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
         }
         if (queue) t.queueTexts().forEachIndexed { n, q -> out += Row.Queued(n, q) }
+        if (queue) t.unsent.forEach { out += Row.Queued(UNSENT_ROW + it.n, it.text) }
         return out
     }
 

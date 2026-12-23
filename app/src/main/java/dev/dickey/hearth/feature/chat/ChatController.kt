@@ -388,7 +388,42 @@ class ChatController(
         }
     }
 
-    suspend fun stopRun() { stopAsked = true; runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } } }
+    /**
+     * Stop the run. Messages sent from here that still wait are not lost and never drawn as sent before they are: the server sends
+     * them on as the next turn and says so (`queueKept` in its answer); an older server dropped them, and they then show "Not sent" with Retry.
+     */
+    suspend fun stopRun() {
+        stopAsked = true
+        val mine = _state.value.transcript.waiting.map { it.n }.toSet()
+        // Until the server has answered, a settle must not turn them into ordinary sent messages.
+        if (mine.isNotEmpty()) _state.update { it.copy(transcript = it.transcript.copy(held = true)) }
+        val answer = runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "abort-${System.nanoTime()}"); put("type", "abort") }) } } }
+        if (mine.isEmpty()) return
+        val reply = answer.getOrNull()
+        val kept = (reply?.obj("response")?.obj("data") ?: reply?.obj("data"))?.long("queueKept")
+        // Answered, but nothing about the queue: a server from before this, which emptied it. Refused: the same, for what has not arrived.
+        val dropped = if (reply != null) kept == null || reply.obj("response")?.bool("success") == false
+            else (answer.exceptionOrNull() as? ProtocolException)?.let { it.code != "timeout" } == true
+        _state.update { s ->
+            val t = s.transcript.copy(held = false)
+            s.copy(transcript = when {
+                dropped -> t.copy(waiting = t.waiting.filterNot { it.n in mine }, unsent = t.unsent + t.waiting.filter { it.n in mine })
+                // The server sends them on: they stay in the queue row until their entries arrive.
+                kept != null -> t
+                // No answer (offline, too slow): not known. As before, a run that has ended shows them as sent echoes until the entries say otherwise.
+                else -> if (t.running) t else t.settled()
+            })
+        }
+    }
+
+    /** Retry on a message a Stop left unsent: it is sent as a new message, with its pictures. */
+    suspend fun resendUnsent(n: Int): Boolean {
+        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return false
+        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+        val ok = send(w.text, w.images)
+        if (!ok) _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent + w)) }
+        return ok
+    }
 
     /**
      * Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can

@@ -84,6 +84,10 @@ data class Transcript(
     val joinedLate: Boolean = false,
     /** The run paused while this many subagents still work in the background (Claude Code's `agent_settled.subagentsRunning`); it starts again by itself. */
     val subagentsLeft: Int = 0,
+    /** Sent from here while a run was busy, then dropped by the server when the person pressed Stop (an older server): drawn "Not sent" with Retry, never as sent. */
+    val unsent: List<WaitingSend> = emptyList(),
+    /** Stop was pressed while messages waited and the server has not yet said what became of them: a settle keeps them in the queue row meanwhile. */
+    val held: Boolean = false,
 ) {
     /**
      * What the queue row shows: the server's queue, plus what was sent from here and the server has not listed yet.
@@ -115,8 +119,8 @@ data class Transcript(
         running = false, joinedLate = false,
         // A message still waiting when the run ends was not lost: it becomes an ordinary echo until its entry arrives.
         items = items.map { if (it is StepItem && it.status == StepStatus.Running) it.copy(status = StepStatus.Stopped) else if (it is AssistantItem && it.streaming) it.copy(streaming = false) else it } +
-            (if (queued.isEmpty()) waiting.map { UserItem("u:local:${it.n}", it.text, it.images) } else emptyList()),
-        waiting = if (queued.isEmpty()) emptyList() else waiting,
+            (if (queued.isEmpty() && !held) waiting.map { UserItem("u:local:${it.n}", it.text, it.images) } else emptyList()),
+        waiting = if (queued.isEmpty() && !held) emptyList() else waiting,
     )
 
     /** Optimistic echo of what the user just sent; replaced by the real entry when it arrives. */
@@ -176,6 +180,8 @@ object TranscriptReducer {
                 t = if (wait != null) t.withoutWaiting(wait.n).withItem(if (images.isEmpty()) item.copy(images = wait.images) else item)
                 else if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
                 else t.withItem(item)
+                // Marked "Not sent" and here after all: it was sent.
+                t.unsent.firstOrNull { it.text.trim() == text.trim() }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
             }
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)

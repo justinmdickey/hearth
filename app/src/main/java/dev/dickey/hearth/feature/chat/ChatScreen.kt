@@ -263,6 +263,9 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
     fun stopRun() { container.scope.launch { controller.stopRun() } }
 
+    /** A message that a Stop left unsent, and the person taps Retry on. */
+    fun resendUnsent(n: Int) { container.scope.launch { controller.resendUnsent(n) } }
+
     /** An outbox message (typed offline) that the person taps Retry on. */
     fun resendOutbox(i: Int) {
         val t = _composer.value.outbox.getOrNull(i) ?: return
@@ -478,7 +481,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     })
 
     val actions = ChatActions(
-        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,
+        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
             if (speaking == key) { speakJob?.cancel(); speaking = null } else {
