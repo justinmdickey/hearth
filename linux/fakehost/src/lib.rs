@@ -55,6 +55,9 @@ struct Sess {
     /// The model id it runs on (empty = the first one) and its effort level (empty = medium).
     model: String,
     effort: String,
+    /// The session the chat lives in now, as named on the socket. Never the chat's own id;
+    /// empty = its first session.
+    session: String,
 }
 
 #[derive(Default)]
@@ -75,6 +78,11 @@ struct Inner {
     chunk_ms: u64,
     clock: i64,
     hello_count: u32,
+    /// The next attaches of an idle chat answer as if taken a moment before a run ended:
+    /// the snapshot says streaming, and the end of the run follows at once.
+    stale_snapshots: u32,
+    /// Sessions that chats have left (a model on another engine was picked), and their chat.
+    left: HashMap<String, String>,
     attach_log: Vec<(String, Option<String>)>,
 }
 
@@ -83,7 +91,39 @@ impl Inner {
         self.clock += 1000;
         self.clock
     }
+    /// The socket's name for the session a chat lives in.
+    fn wire_id(&self, chat: &str) -> String {
+        match self.sessions.get(chat) {
+            Some(s) if !s.session.is_empty() => s.session.clone(),
+            _ => format!("s-{chat}"),
+        }
+    }
+    /// The chat that lives in a session.
+    fn chat_of(&self, session: &str) -> Option<String> {
+        self.order.iter().find(|chat| self.wire_id(chat) == session).cloned()
+    }
+    /// A frame as it goes out: inside, sessions are named by their chat.
+    fn wired(&self, mut frame: Value) -> Value {
+        if let Some(chat) = frame["sessionId"].as_str().filter(|c| self.sessions.contains_key(*c)).map(str::to_owned) {
+            frame["sessionId"] = json!(self.wire_id(&chat));
+        }
+        frame
+    }
+    /// Moves a chat to a new session, as picking a model on another engine does. Whoever was
+    /// attached to the old one hears nothing more from it.
+    fn move_chat(&mut self, chat: &str) {
+        let old = self.wire_id(chat);
+        self.left.insert(old, chat.to_owned());
+        let n = self.left.values().filter(|c| c.as_str() == chat).count() + 1;
+        if let Some(s) = self.sessions.get_mut(chat) {
+            s.session = format!("s-{chat}-{n}");
+        }
+        for c in &mut self.conns {
+            c.attached.remove(chat);
+        }
+    }
     fn push(&self, sid: &str, frame: Value) {
+        let frame = self.wired(frame);
         for c in &self.conns {
             if c.attached.contains(sid) {
                 let _ = c.tx.send(Out::Frame(frame.clone()));
@@ -91,6 +131,7 @@ impl Inner {
         }
     }
     fn push_all(&self, frame: Value) {
+        let frame = self.wired(frame);
         for c in &self.conns {
             let _ = c.tx.send(Out::Frame(frame.clone()));
         }
@@ -141,7 +182,7 @@ impl Inner {
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
-            "model": model_json(&s.model), "sessionId": id,
+            "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
             "status": s.status,
         })
@@ -287,6 +328,31 @@ impl FakeHost {
         self.inner.lock().unwrap().attach_log.clone()
     }
 
+    /// The socket's name for the session a chat lives in now (never the chat's id).
+    pub fn session_of(&self, chat: &str) -> String {
+        self.inner.lock().unwrap().wire_id(chat)
+    }
+
+    /// Moves a chat to a new session and tells every client, as another device picking a model
+    /// on another engine does.
+    pub fn move_chat(&self, chat: &str) {
+        let mut g = self.inner.lock().unwrap();
+        g.move_chat(chat);
+        let view = g.chat_view(chat);
+        g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
+    }
+
+    /// The next `n` attaches of an idle chat get a snapshot that still says streaming, with the
+    /// end of that run right behind it.
+    pub fn stale_snapshots(&self, n: u32) {
+        self.inner.lock().unwrap().stale_snapshots = n;
+    }
+
+    /// Forgets which command ids were taken, as a restart of the server does.
+    pub fn forget_command_ids(&self) {
+        self.inner.lock().unwrap().seen_prompt_ids.clear();
+    }
+
     /// How many sockets are open now.
     pub fn open_sockets(&self) -> usize {
         self.inner.lock().unwrap().conns.len()
@@ -367,12 +433,18 @@ fn seed(g: &mut Inner) {
 }
 
 /// The invented models: id, name, a few words, effort levels, usable.
-const MODELS: [(&str, &str, &str, &[&str], bool); 4] = [
+const MODELS: [(&str, &str, &str, &[&str], bool); 5] = [
     ("ember-large", "Ember Large", "Most capable", &["low", "medium", "high", "xhigh"], true),
     ("ember-medium", "Ember Medium", "Everyday work", &["low", "medium", "high"], true),
     ("ember-small", "Ember Small", "Fast, does not think", &[], true),
     ("spark-pro", "Spark Pro", "", &["low", "high"], false),
+    ("kindle-code", "Kindle Code", "Runs on the other engine", &["low", "medium", "high"], true),
 ];
+
+/// The engine a model runs on. A chat that changes engine moves to a new session.
+fn engine_of(model: &str) -> &'static str {
+    if model == "kindle-code" { "other" } else { "durable" }
+}
 
 fn model_json(id: &str) -> Value {
     let (id, name, ..) = MODELS.iter().find(|m| m.0 == id).copied().unwrap_or(MODELS[0]);
@@ -424,7 +496,7 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     let list: Vec<Value> = MODELS
         .iter()
         .map(|(id, name, description, levels, usable)| {
-            let mut m = json!({"provider":"example","id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":"durable","usable":usable});
+            let mut m = json!({"provider":"example","id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
             if !usable {
                 m["reason"] = json!("Sign in to Spark on the server first");
             }
@@ -449,13 +521,17 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
     let Some(s) = g.sessions.get_mut(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
     };
+    let switched = engine_of(&s.model) != engine_of(wanted);
     s.model = wanted.to_owned();
     if !model.3.contains(&s.effort.as_str()) {
         s.effort = String::new();
     }
+    if switched {
+        g.move_chat(&id);
+    }
     let view = g.chat_view(&id);
     g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
-    Json(json!({"chat": view, "switched": false})).into_response()
+    Json(json!({"chat": view, "switched": switched})).into_response()
 }
 
 async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -576,8 +652,21 @@ fn fail(tx: &mpsc::UnboundedSender<Out>, id: &Value, code: &str, message: &str) 
 
 fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedSender<Out>, m: Value) {
     let id = m["id"].clone();
-    let sid = m["sessionId"].as_str().unwrap_or("").to_owned();
+    // On the socket a session has its own name; inside, it is filed under its chat.
+    let wire = m["sessionId"].as_str().unwrap_or("").to_owned();
     let mut g = st.lock().unwrap();
+    let sid = g.chat_of(&wire).unwrap_or_default();
+    if let Some(chat) = g.left.get(&wire).cloned() {
+        // A session its chat has left can still be read, but takes nothing new.
+        return match m["type"].as_str().unwrap_or("") {
+            "sessions.attach" => {
+                g.attach_log.push((wire.clone(), m["since"].as_str().map(str::to_owned)));
+                let entries = g.sessions[&chat].entries.clone();
+                ok(tx, &id, json!({"sessionId":wire,"entries":entries,"leafId":entries.last().map(|e| e["id"].clone()),"state":{},"pendingUi":[],"queue":{"steering":[],"followUp":[]},"status":"idle","replacedHistory":false}))
+            }
+            _ => fail(tx, &id, "unavailable", "This chat has moved on. Open it again."),
+        };
+    }
     match m["type"].as_str().unwrap_or("") {
         "hello" => {
             g.hello_count += 1;
@@ -587,7 +676,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
         }
         "sessions.attach" => {
             let since = m["since"].as_str().map(str::to_owned);
-            g.attach_log.push((sid.clone(), since.clone()));
+            g.attach_log.push((wire.clone(), since.clone()));
             let Some(s) = g.sessions.get(&sid) else {
                 return fail(tx, &id, "not_found", "no such session");
             };
@@ -600,17 +689,25 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
             };
             let leaf = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
             let queue: Vec<&String> = s.queue.iter().map(|(_, t)| t).collect();
-            let snapshot = json!({"sessionId":sid,"entries":entries,"leafId":leaf,"state":{"model":model_json(&s.model),"thinkingLevel": if s.effort.is_empty() { "medium" } else { s.effort.as_str() }},
+            let stale = s.run.is_none() && g.stale_snapshots > 0;
+            let status = if stale { "streaming" } else { s.status.as_str() };
+            let snapshot = json!({"sessionId":wire,"entries":entries,"leafId":leaf,"state":{"model":model_json(&s.model),"thinkingLevel": if s.effort.is_empty() { "medium" } else { s.effort.as_str() }},
                 "pendingUi":s.pending_ui,"queue":{"steering":queue,"followUp":[]},
-                "status":s.status,"replacedHistory":replaced});
+                "status":status,"replacedHistory":replaced});
             let partial = s.run.as_ref().map(|r| (r.ts, r.text.clone()));
             if let Some(c) = g.conns.iter_mut().find(|c| c.id == conn_id) {
                 c.attached.insert(sid.clone());
             }
             ok(tx, &id, snapshot);
-            // 1.29: an attach during a run is followed by the whole answer so far.
+            if stale {
+                g.stale_snapshots -= 1;
+                let _ = tx.send(Out::Frame(json!({"v":1,"type":"pi.event","sessionId":wire,"event":{"type":"agent_settled"}})));
+                let _ = tx.send(Out::Frame(json!({"v":1,"type":"sessions.status","sessionId":wire,"status":"idle","running":true})));
+            }
+            // Since server 1.29 an attach during a run is followed by the answer so far, from its
+            // message_start (hearth-server "Attach mid-answer sends the answer from its start").
             if let Some((ts, text)) = partial {
-                let _ = tx.send(Out::Frame(json!({"v":1,"type":"pi.event","sessionId":sid,
+                let _ = tx.send(Out::Frame(json!({"v":1,"type":"pi.event","sessionId":wire,
                     "event":{"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[{"type":"text","text":text}]}}})));
             }
         }
@@ -618,7 +715,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
             if let Some(c) = g.conns.iter_mut().find(|c| c.id == conn_id) {
                 c.attached.remove(&sid);
             }
-            ok(tx, &id, json!({"sessionId": sid}));
+            ok(tx, &id, json!({"sessionId": wire}));
         }
         "sessions.list" => ok(tx, &id, json!({"sessions": []})),
         "pi.ui_response" => {
@@ -684,9 +781,16 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         }
                     }
                     // One command id runs once; a repeat is answered as done.
-                    if !g.seen_prompt_ids.insert(cid.clone()) {
+                    if g.seen_prompt_ids.contains(&cid) {
                         return ok(tx, &id, answer(None));
                     }
+                    // During a run a prompt must say how it joins (steer or followUp); a bare one
+                    // is refused and its id forgotten, as the real server does.
+                    if g.sessions[&sid].run.is_some() && c.get("streamingBehavior").and_then(Value::as_str).is_none() {
+                        let r = json!({"id":cid,"type":"response","command":ctype,"success":false,"error":"already streaming"});
+                        return ok(tx, &id, json!({"response": r}));
+                    }
+                    g.seen_prompt_ids.insert(cid.clone());
                     let text = c["message"].as_str().unwrap_or("").to_owned();
                     let images = c["images"].as_array().cloned().unwrap_or_default();
                     g.prompts_run.push((sid.clone(), cid.clone(), text.clone()));

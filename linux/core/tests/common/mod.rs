@@ -34,7 +34,7 @@ pub fn open(link: &Link, host: &FakeHost, chat: &str, cache: Option<hearth_core:
 }
 
 pub fn open_with(link: &Link, host: &FakeHost, chat: &str, cache: Option<hearth_core::cache::Cache>, options: ChatOptions) -> Chat {
-    Chat::open(&tokio::runtime::Handle::current(), link.clone(), &host.url(), chat, cache, options)
+    Chat::open(&tokio::runtime::Handle::current(), link.clone(), &host.url(), &host.session_of(chat), cache, options)
 }
 
 /// Waits until the link state satisfies `want`, or panics with what it was.

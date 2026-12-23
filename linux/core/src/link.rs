@@ -96,7 +96,25 @@ impl Default for LinkOptions {
     }
 }
 
-type Reply = oneshot::Sender<Result<Value, WireError>>;
+/// Where a request's answer goes.
+enum Reply {
+    /// To the one who asked, alone.
+    One(oneshot::Sender<Result<Value, WireError>>),
+    /// Into the stream of pushes, in frame order, under a token.
+    Ordered(u64, broadcast::Sender<Push>),
+}
+
+impl Reply {
+    #[allow(clippy::result_unit_err)]
+    fn send(self, result: Result<Value, WireError>) -> Result<(), ()> {
+        match self {
+            Reply::One(tx) => tx.send(result).map_err(|_| ()),
+            Reply::Ordered(token, pushes) => pushes.send(Push::Answer { token, result }).map(|_| ()).map_err(|_| ()),
+        }
+    }
+}
+
+static TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 enum Cmd {
     Request { kind: String, session: Option<String>, extra: Value, timeout: Duration, reply: Reply },
@@ -146,11 +164,29 @@ impl Link {
     /// Like [`request`](Self::request) with its own time limit.
     pub async fn request_within(&self, kind: &str, session: Option<&str>, extra: Value, timeout: Duration) -> Result<Value, WireError> {
         let (reply, answer) = oneshot::channel();
-        let cmd = Cmd::Request { kind: kind.to_owned(), session: session.map(str::to_owned), extra, timeout, reply };
+        let cmd = Cmd::Request { kind: kind.to_owned(), session: session.map(str::to_owned), extra, timeout, reply: Reply::One(reply) };
         if self.cmd.send(cmd).is_err() {
             return Err(WireError::Offline);
         }
         answer.await.unwrap_or(Err(WireError::Offline))
+    }
+
+    /// Sends one request whose answer arrives as [`Push::Answer`] with the returned token, in
+    /// its place among the pushes. For readers that must not see an answer before a push the
+    /// server sent earlier, or after one it sent later. Subscribe before calling.
+    pub fn request_ordered(&self, kind: &str, session: Option<&str>, extra: Value, timeout: Duration) -> u64 {
+        let token = TOKENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let reply = Reply::Ordered(token, self.pushes.clone());
+        let cmd = Cmd::Request { kind: kind.to_owned(), session: session.map(str::to_owned), extra, timeout, reply };
+        if self.cmd.send(cmd).is_err() {
+            let _ = self.pushes.send(Push::Answer { token, result: Err(WireError::Offline) });
+        }
+        token
+    }
+
+    /// The time limit of an ordinary request.
+    pub fn request_timeout(&self) -> Duration {
+        self.request_timeout
     }
 
     /// Sends a pi command to a chat and returns the command's own data (see [`wire::command_outcome`]).

@@ -339,6 +339,14 @@ impl Transcript {
     }
 
     /// Takes a `sessions.status` push.
+    /// The server took a message while nothing ran: a run starts now, before the server says so.
+    pub fn begin_run(&mut self) {
+        self.running = true;
+        if self.status == Status::Idle {
+            self.status = Status::Streaming;
+        }
+    }
+
     pub fn set_status(&mut self, status: &str) {
         self.status = Status::from_wire(status);
         if self.status == Status::Idle || self.status == Status::Error {

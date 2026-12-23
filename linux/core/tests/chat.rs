@@ -268,7 +268,7 @@ async fn waiting_messages_survive_a_restart_with_their_ids() {
     host.set_paused(false);
     until(&mut view, "it to be stored", |v| !v.running && v.outbox.is_empty() && count(v, "U:Remember me") == 1).await;
     assert_eq!(host.prompts_run().iter().map(|p| p.1.clone()).collect::<Vec<_>>(), vec![id]);
-    assert!(cache.load_queue(&host.url(), "chat-week").is_empty(), "nothing waits on disk once it went out");
+    assert!(cache.load_queue(&host.url(), &host.session_of("chat-week")).is_empty(), "nothing waits on disk once it went out");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -341,7 +341,7 @@ async fn after_a_drop_it_catches_up_from_the_last_entry_only() {
     let chat = open(&link, &host, "chat-lens", None);
     let mut view = chat.view();
     until(&mut view, "attached", |v| v.source == Source::Server).await;
-    assert_eq!(host.attach_log(), vec![("chat-lens".to_owned(), None)]);
+    assert_eq!(host.attach_log(), vec![(host.session_of("chat-lens"), None)]);
 
     host.set_paused(true);
     host.close_all(1012);
@@ -417,7 +417,7 @@ async fn the_saved_copy_is_shown_first_and_says_so() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         link.shutdown();
     }
-    let saved = cache.load(&host.url(), "chat-bike").expect("a saved copy");
+    let saved = cache.load(&host.url(), &host.session_of("chat-bike")).expect("a saved copy");
     assert_eq!(saved.entries.len(), 2);
     assert_eq!(saved.last_entry_id.as_deref(), Some("chat-bike-e2"));
 
@@ -483,7 +483,7 @@ async fn a_chat_knows_its_model_and_effort_and_can_change_both() {
     assert_eq!(v.effort, "medium");
 
     let models = api.models_for_chat("chat-sourdough").await.unwrap();
-    assert_eq!(models.len(), 4);
+    assert_eq!(models.len(), 5);
     assert!(models[2].thinking_levels.is_empty(), "a model that does not think offers no levels");
     assert!(!models[3].usable && !models[3].reason.is_empty());
 
@@ -497,7 +497,7 @@ async fn a_chat_knows_its_model_and_effort_and_can_change_both() {
     let (summary, moved) = api.set_chat_model("chat-sourdough", &models[1].model_ref()).await.unwrap();
     assert!(!moved);
     assert_eq!(summary.model.as_ref().map(|m| m.name.as_str()), Some("Ember Medium"));
-    assert_eq!(summary.session_id, "chat-sourdough");
+    assert_eq!(summary.session_id, host.session_of("chat-sourdough"));
     chat.know_model(summary.model.unwrap());
     until(&mut view, "the new model", |v| v.model.as_ref().is_some_and(|m| m.id == "ember-medium")).await;
 }
@@ -552,4 +552,47 @@ async fn a_refused_message_gives_its_pictures_back_too() {
     let v = until(&mut view, "it to come back", |v| v.returned.is_some()).await;
     assert_eq!(v.returned_pictures, vec![Picture::new("image/jpeg", "QUJD")]);
     assert!(v.outbox.is_empty());
+}
+
+// Review finding 4: the server answers a prompt before it says a run began, so the next message
+// must already go as one that joins the run; a bare one is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_quick_messages_both_run_in_order() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(30);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("First of two");
+    chat.send("Second of two");
+    let v = until(&mut view, "both stored and answered", |v| !v.running && v.outbox.is_empty() && count(v, "U:Second of two") == 1 && v.status == Status::Idle).await;
+    assert!(v.returned.is_none() && v.notice.is_none(), "nothing bounced: {:?}", v.notice);
+    let ran: Vec<String> = host.prompts_run().into_iter().map(|p| p.2).collect();
+    assert_eq!(ran, vec!["First of two".to_owned(), "Second of two".to_owned()]);
+}
+
+// Review finding 7: the attach answer and the pushes behind it are applied in the order the
+// server sent them, so a run that ended right after the snapshot was taken reads as ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_ended_right_after_the_snapshot_reads_as_ended() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-lens", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    for round in 0..40 {
+        let before = host.attach_log().len();
+        host.stale_snapshots(1);
+        host.close_all(1012);
+        let end = tokio::time::Instant::now() + WAIT;
+        while host.attach_log().len() == before {
+            assert!(tokio::time::Instant::now() < end, "it should attach again");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let v = view.borrow().clone();
+        assert!(!v.running && v.status == Status::Idle, "round {round}: the chat shows a run that is over ({:?})", v.status);
+    }
 }

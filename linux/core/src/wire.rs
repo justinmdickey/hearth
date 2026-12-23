@@ -56,6 +56,10 @@ pub enum Push {
     SessionsChanged,
     /// One project changed (`projects.changed`) or a ship step moved (`projects.ship`); the whole frame.
     Projects(Value),
+    /// The answer to a request made with `Link::request_ordered`, in its place among the
+    /// frames: whoever reads pushes sees it after everything the server sent before it and
+    /// before everything it sent after.
+    Answer { token: u64, result: Result<Value, WireError> },
     /// Frames were lost on this connection (a gap in `seq`): every open chat must attach again.
     Lost,
     /// Anything else. Ignored.

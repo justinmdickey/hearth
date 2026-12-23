@@ -162,6 +162,15 @@ enum Cmd {
     Close,
 }
 
+/// What a request was for.
+enum Await {
+    Attached(u64),
+    Prompt { id: String, text: String, busy: bool },
+    Abort { waiting: Vec<String> },
+    Answer,
+    Effort { before: String },
+}
+
 enum Done {
     Attached(u64, Result<Value, WireError>),
     Prompt { id: String, text: String, busy: bool, result: Result<Value, WireError> },
@@ -183,7 +192,6 @@ impl Chat {
     pub fn open(rt: &tokio::runtime::Handle, link: Link, server: &str, chat_id: &str, cache: Option<Cache>, options: ChatOptions) -> Chat {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (view_tx, view_rx) = watch::channel(Arc::new(ChatView::empty()));
-        let (done_tx, done_rx) = mpsc::unbounded_channel();
         let task = Task {
             pushes: link.subscribe(),
             link_state: link.state(),
@@ -193,8 +201,7 @@ impl Chat {
             cache,
             options,
             cmd_rx,
-            done_tx,
-            done_rx,
+            awaiting: HashMap::new(),
             view: view_tx,
             transcript: Transcript::new(),
             source: Source::Loading,
@@ -287,8 +294,9 @@ struct Task {
     cache: Option<Cache>,
     options: ChatOptions,
     cmd_rx: mpsc::UnboundedReceiver<Cmd>,
-    done_tx: mpsc::UnboundedSender<Done>,
-    done_rx: mpsc::UnboundedReceiver<Done>,
+    /// Requests whose answer has not come, by the token it will carry. Answers arrive among
+    /// the pushes, in the order the server sent them.
+    awaiting: HashMap<u64, Await>,
     view: watch::Sender<Arc<ChatView>>,
     transcript: Transcript,
     source: Source,
@@ -350,15 +358,17 @@ impl Task {
                 }
                 push = self.pushes.recv() => match push {
                     Ok(push) => self.on_push(push),
-                    // We fell behind and frames were skipped: catch up from the last stored entry.
-                    Err(broadcast::error::RecvError::Lagged(_)) => self.attach(),
+                    // We fell behind and frames were skipped, answers perhaps among them: what was
+                    // asked counts as unanswered, and the chat catches up from the last stored entry.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let tokens: Vec<u64> = self.awaiting.keys().copied().collect();
+                        for token in tokens {
+                            self.on_answer(token, Err(WireError::Offline));
+                        }
+                        self.attach();
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
-                done = self.done_rx.recv() => {
-                    if let Some(done) = done {
-                        self.on_done(done);
-                    }
-                }
             }
             self.publish();
         }
@@ -434,10 +444,29 @@ impl Task {
             Some(since) => json!({ "since": since }),
             None => json!({}),
         };
-        let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
-        self.rt.spawn(async move {
-            let result = link.request("sessions.attach", Some(&chat), extra).await;
-            let _ = done.send(Done::Attached(serial, result));
+        self.ask("sessions.attach", extra, self.link.request_timeout(), Await::Attached(serial));
+    }
+
+    /// Sends a request; its answer comes back through [`on_answer`](Self::on_answer).
+    fn ask(&mut self, kind: &str, extra: Value, timeout: Duration, what: Await) {
+        let token = self.link.request_ordered(kind, Some(&self.chat), extra, timeout);
+        self.awaiting.insert(token, what);
+    }
+
+    /// Sends a pi command.
+    fn command(&mut self, command: Value, timeout: Duration, what: Await) {
+        self.ask("pi.command", json!({ "command": command }), timeout, what);
+    }
+
+    fn on_answer(&mut self, token: u64, result: Result<Value, WireError>) {
+        let Some(what) = self.awaiting.remove(&token) else { return };
+        let command = |r: Result<Value, WireError>| r.and_then(|data| crate::wire::command_outcome(&data));
+        self.on_done(match what {
+            Await::Attached(serial) => Done::Attached(serial, result),
+            Await::Prompt { id, text, busy } => Done::Prompt { id, text, busy, result: command(result) },
+            Await::Abort { waiting } => Done::Abort { waiting, result: command(result) },
+            Await::Answer => Done::Answer(result),
+            Await::Effort { before } => Done::Effort { before, result: command(result) },
         });
     }
 
@@ -481,6 +510,7 @@ impl Task {
             Push::UiRequest { session, request } if session == self.chat => self.transcript.add_request(&request),
             Push::PendingUi { session, pending } if session == self.chat => self.transcript.set_pending(&pending),
             Push::Status { session, status } if session == self.chat => self.transcript.set_status(&status),
+            Push::Answer { token, result } => self.on_answer(token, result),
             Push::Lost => self.attach(),
             _ => {}
         }
@@ -499,7 +529,9 @@ impl Task {
                 let id = if images.is_empty() { self.unanswered.remove(&text) } else { None }.unwrap_or_else(ids::message_id);
                 self.notice = None;
                 // No connection: it waits in the conversation and goes out when there is one.
-                if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| o.state == OutState::Offline) {
+                // The same while an earlier message is still on its way: whether this one starts a
+                // run or joins one is only known once that one is answered.
+                if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending)) {
                     self.outbox.push(Outgoing { id, text, images, state: OutState::Offline });
                     self.flush();
                     return;
@@ -519,11 +551,7 @@ impl Task {
             }
             Cmd::Stop => {
                 let waiting: Vec<String> = self.outbox.iter().filter(|o| o.state == OutState::Waiting).map(|o| o.id.clone()).collect();
-                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
-                self.rt.spawn(async move {
-                    let result = link.command(&chat, json!({"id": ids::command_id("abort"), "type": "abort"}), Duration::from_secs(20)).await;
-                    let _ = done.send(Done::Abort { waiting, result });
-                });
+                self.command(json!({"id": ids::command_id("abort"), "type": "abort"}), Duration::from_secs(20), Await::Abort { waiting });
             }
             Cmd::Answer(request_id, answer) => {
                 let mut response = json!({"type": "extension_ui_response", "id": request_id});
@@ -532,11 +560,7 @@ impl Task {
                     Answer::Value(v) => response["value"] = json!(v),
                     Answer::Cancel => response["cancelled"] = json!(true),
                 }
-                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
-                self.rt.spawn(async move {
-                    let result = link.request("pi.ui_response", Some(&chat), json!({ "response": response })).await;
-                    let _ = done.send(Done::Answer(result));
-                });
+                self.ask("pi.ui_response", json!({ "response": response }), self.link.request_timeout(), Await::Answer);
             }
             Cmd::DismissNotice => self.notice = None,
             Cmd::Cancel(id) => {
@@ -555,12 +579,8 @@ impl Task {
             Cmd::SetEffort(level) => {
                 // Shown at once; put back if the server says no.
                 let before = std::mem::replace(&mut self.effort, level.clone());
-                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
-                self.rt.spawn(async move {
-                    let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
-                    let result = link.command(&chat, command, Duration::from_secs(20)).await;
-                    let _ = done.send(Done::Effort { before, result });
-                });
+                let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
+                self.command(command, Duration::from_secs(20), Await::Effort { before });
             }
             Cmd::Close => {}
         }
@@ -594,11 +614,7 @@ impl Task {
         if busy {
             command["streamingBehavior"] = json!("steer");
         }
-        let (link, chat, done, timeout) = (self.link.clone(), self.chat.clone(), self.done_tx.clone(), self.options.send_timeout);
-        self.rt.spawn(async move {
-            let result = link.command(&chat, command, timeout).await;
-            let _ = done.send(Done::Prompt { id, text, busy, result });
-        });
+        self.command(command, self.options.send_timeout, Await::Prompt { id, text, busy });
     }
 
     fn on_done(&mut self, done: Done) {
@@ -634,6 +650,12 @@ impl Task {
                 // It may already be stored (and gone from the outbox); then there is nothing to mark.
                 if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
                     o.state = if busy { OutState::Waiting } else { OutState::Sent };
+                }
+                // The server answers before it says that a run began (PROTOCOL 11.1). The answer
+                // is in its place among the pushes, so nothing later can have ended that run yet:
+                // the chat is running from here, and the next message goes as one that joins it.
+                if !busy {
+                    self.transcript.begin_run();
                 }
                 self.flush();
             }

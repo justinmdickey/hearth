@@ -19,7 +19,7 @@ async fn it_connects_says_hello_and_gets_answers() {
         LinkState::Online(hello) => assert_eq!(hello["features"]["chats"], json!(true)),
         other => panic!("{other:?}"),
     }
-    let snapshot = link.request("sessions.attach", Some("chat-lens"), json!({})).await.unwrap();
+    let snapshot = link.request("sessions.attach", Some("s-chat-lens"), json!({})).await.unwrap();
     assert_eq!(snapshot["entries"].as_array().unwrap().len(), 2);
     assert_eq!(snapshot["replacedHistory"], json!(false));
     assert_eq!(host.hello_count(), 1);
@@ -32,7 +32,7 @@ async fn a_refusal_comes_back_as_the_servers_code() {
     link_until(&link, "online", LinkState::is_online).await;
     let gone = link.request("sessions.attach", Some("no-such-chat"), json!({})).await;
     assert_eq!(gone, Err(WireError::Refused { code: "not_found".into(), message: "no such session".into() }));
-    let early = link.request("pi.command", Some("chat-lens"), json!({"command": {"id": "c1", "type": "abort"}})).await;
+    let early = link.request("pi.command", Some("s-chat-lens"), json!({"command": {"id": "c1", "type": "abort"}})).await;
     assert!(matches!(early, Err(WireError::Refused { ref code, .. }) if code == "not_attached"), "{early:?}");
 }
 
@@ -83,10 +83,10 @@ async fn a_request_in_flight_fails_when_the_connection_drops() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);
     link_until(&link, "online", LinkState::is_online).await;
-    link.request("sessions.attach", Some("chat-lens"), json!({})).await.unwrap();
+    link.request("sessions.attach", Some("s-chat-lens"), json!({})).await.unwrap();
     host.set_silent_prompts(true);
     let l2 = link.clone();
-    let waiting = tokio::spawn(async move { l2.command("chat-lens", json!({"id": "m-x", "type": "prompt", "message": "hello"}), std::time::Duration::from_secs(5)).await });
+    let waiting = tokio::spawn(async move { l2.command("s-chat-lens", json!({"id": "m-x", "type": "prompt", "message": "hello"}), std::time::Duration::from_secs(5)).await });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     host.close_all(1012);
     assert_eq!(waiting.await.unwrap(), Err(WireError::Offline));
@@ -97,9 +97,9 @@ async fn a_request_with_no_answer_times_out() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);
     link_until(&link, "online", LinkState::is_online).await;
-    link.request("sessions.attach", Some("chat-lens"), json!({})).await.unwrap();
+    link.request("sessions.attach", Some("s-chat-lens"), json!({})).await.unwrap();
     host.set_silent_prompts(true);
-    let r = link.command("chat-lens", json!({"id": "m-y", "type": "prompt", "message": "hello"}), std::time::Duration::from_millis(300)).await;
+    let r = link.command("s-chat-lens", json!({"id": "m-y", "type": "prompt", "message": "hello"}), std::time::Duration::from_millis(300)).await;
     assert_eq!(r, Err(WireError::Timeout));
     // The connection itself is fine.
     assert!(link.state().borrow().is_online());
@@ -111,8 +111,8 @@ async fn pushes_reach_subscribers() {
     let link = link_to(&host, TOKEN);
     link_until(&link, "online", LinkState::is_online).await;
     let mut pushes = link.subscribe();
-    link.request("sessions.attach", Some("chat-lens"), json!({})).await.unwrap();
-    link.command("chat-lens", json!({"id": "m-1", "type": "prompt", "message": "hello"}), WAIT).await.unwrap();
+    link.request("sessions.attach", Some("s-chat-lens"), json!({})).await.unwrap();
+    link.command("s-chat-lens", json!({"id": "m-1", "type": "prompt", "message": "hello"}), WAIT).await.unwrap();
     let mut saw_delta = false;
     let mut saw_settled = false;
     let mut saw_list_change = false;
@@ -120,7 +120,7 @@ async fn pushes_reach_subscribers() {
     while !(saw_settled && saw_list_change) {
         match tokio::time::timeout_at(end, pushes.recv()).await.expect("the run should settle").unwrap() {
             Push::Event { session, event } => {
-                assert_eq!(session, "chat-lens");
+                assert_eq!(session, "s-chat-lens");
                 saw_delta |= event["type"] == "message_update";
                 saw_settled |= event["type"] == "agent_settled";
             }
