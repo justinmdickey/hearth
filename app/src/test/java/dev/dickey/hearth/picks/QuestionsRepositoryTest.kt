@@ -71,6 +71,16 @@ class QuestionsRepositoryTest {
         assertEquals(asked, fake.calls.size)
     }
 
+    @Test fun `a snooze is known after a reconnection, and so is its end`() {
+        fake.ask("q1"); fake.chatState["c1"] = "snoozed"
+        connected.tryEmit(1); until("the snooze") { repo.state.value.snoozed == setOf("c1") && waiting() == setOf("q1") }
+        fake.chatState["c1"] = "needs_you"
+        connected.tryEmit(2); until("its end") { repo.state.value.snoozed.isEmpty() }
+        // And while listening.
+        frames.tryEmit(frame(changed("c1", state = "snoozed", reason = null))); until("a snooze") { repo.state.value.snoozed == setOf("c1") }
+        frames.tryEmit(frame(changed("c1"))); until("awake") { repo.state.value.snoozed.isEmpty() }
+    }
+
     @Test fun `a server that does not announce questions is not asked`() {
         fake.features.clear(); fake.ask("q1")
         connected.tryEmit(1); until("the look") { repo.state.value.loaded }

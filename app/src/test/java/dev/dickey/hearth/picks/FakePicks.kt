@@ -40,13 +40,15 @@ class FakePicks {
     private val byRequest = ConcurrentHashMap<String, String>()
     /** Runs when a message arrives, before it is answered. */
     @Volatile var onMessage: () -> Unit = {}
+    /** What `GET /api/chats/:id` says of a chat's Inbox state; one that is not here does not exist. */
+    val chatState = ConcurrentHashMap<String, String>()
     /** The next list waits for this before it is sent, with what it held when it was asked. */
     @Volatile var holdList: java.util.concurrent.CountDownLatch? = null
 
     fun ask(id: String, answers: List<String> = listOf("Gravel", "Wood chips"), profile: String = "personal", chat: String = "c1", question: String = "What should the path be made of?", at: Long = FakeInbox.T0) = Q(id, profile, chat, question, answers, at).also { questions += it }
     fun posts() = calls.filter { it.startsWith("POST ") }
 
-    fun owns(r: RecordedRequest) = r.url.encodedPath.let { it == "/api/server-info" || it.startsWith("/api/questions") || MESSAGES.matches(it) }
+    fun owns(r: RecordedRequest) = r.url.encodedPath.let { it == "/api/server-info" || it.startsWith("/api/questions") || MESSAGES.matches(it) || CHAT.matches(it) }
     private fun json(code: Int, o: JsonObject) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(o.toString()).build()
     private fun conflict(reason: String, message: String, q: Q?) = json(409, buildJsonObject { put("error", "conflict"); put("reason", reason); put("message", message); if (q != null) put("question", q.json()) })
     private fun missing() = json(404, buildJsonObject { put("error", "not_found"); put("message", "No such question") })
@@ -55,6 +57,7 @@ class FakePicks {
         val p = r.url.encodedPath; val body = r.body?.utf8().orEmpty()
         if (p == "/api/server-info") return json(200, buildJsonObject { put("version", "0.40.0"); put("features", buildJsonObject { features.forEach { (k, v) -> put(k, v) } }) })
         calls += listOf("${r.method} $p" + r.url.encodedQuery?.let { "?$it" }.orEmpty(), body).filter { it.isNotEmpty() }.joinToString(" ")
+        CHAT.matchEntire(p)?.let { m -> val id = m.groupValues[1]; return chatState[id]?.let { s -> json(200, buildJsonObject { put("chat", FakeInbox.chat(id, "Garden path", "personal", s, if (s == "needs_you") "question" else null)) }) } ?: missing() }
         val profile = r.url.queryParameter("profile") ?: return json(400, buildJsonObject { put("error", "bad_request"); put("message", "Name a profile") })
         MESSAGES.matchEntire(p)?.let { m -> return message(m.groupValues[1], profile, body) }
         val parts = p.removePrefix("/api/questions").trim('/').split('/').filter { it.isNotEmpty() }
@@ -100,6 +103,7 @@ class FakePicks {
     }
 
     companion object {
+        private val CHAT = Regex("/api/chats/([^/]+)")
         private val MESSAGES = Regex("/api/chats/([^/]+)/messages")
         /** `chats.changed` as every connection gets it. */
         fun changed(chat: String, profile: String = "personal", state: String? = "needs_you", reason: String? = "question") = buildJsonObject {

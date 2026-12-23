@@ -40,12 +40,13 @@ class QuestionWatcher(
         for (id in noted.all()) {
             val a = s.waiting[id]
             if (a == null && (id in s.settled || s.loaded)) { alerts.clearQuestion(id); noted.remove(id) }
-            else if (a != null && a.q.chatId in s.snoozed) alerts.clearQuestion(id)
+            // Put away for now: forgotten here, so that it is said again, once, when the snooze ends.
+            else if (a != null && a.q.chatId in s.snoozed) { alerts.clearQuestion(id); noted.remove(id) }
         }
         for (a in s.waiting.values) {
-            if (a.q.id in noted.all() || !wanted() || NotifyLogic.isTest(title(a.q.chatId))) continue
+            if (a.q.chatId in s.snoozed || a.q.id in noted.all() || !wanted() || NotifyLogic.isTest(title(a.q.chatId))) continue
             noted.add(a.q.id)
-            if (!onScreen(a.q.chatId) && a.q.chatId !in s.snoozed) alerts.question(project(a.q.chatId).orEmpty(), a, silent = silent(a.profile))
+            if (!onScreen(a.q.chatId)) alerts.question(project(a.q.chatId).orEmpty(), a, silent = silent(a.profile))
         }
     }
 }
