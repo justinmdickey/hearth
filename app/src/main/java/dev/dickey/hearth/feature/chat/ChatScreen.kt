@@ -59,7 +59,8 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     val checks = dev.dickey.hearth.data.ChecksStore(container.brainApi, id, container.scope)
     /** Slider and stepper positions, table sort, the picked chart point: kept while the chat screen lives. */
     val replyState = androidx.compose.runtime.mutableStateMapOf<String, String>()
-    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttLive)
+    /** Batch dictation transcribes one clip after you stop, so it gets more patience than the live model's last words. */
+    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttLive, doneWaitMs = 60_000)
     private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
     private var stopping = false
     private val jobs = mutableListOf<Job>()

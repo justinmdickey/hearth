@@ -77,7 +77,12 @@ class AppContainer(val app: Application) {
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
-    val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }
+    /** Dictation uses the app's own speech endpoint when one is configured; with none, the server's live model. */
+    val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.RoutedSttConnector(
+        { settings.stt.first().address.isNotBlank() },
+        { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }) },
+        { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() } },
+    )
     val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
