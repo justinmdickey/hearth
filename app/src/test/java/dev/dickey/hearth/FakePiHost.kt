@@ -66,6 +66,8 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var silentPrompts = false
     /** The next this-many prompts are refused (the server did not take them). */
     val refusePrompts = java.util.concurrent.atomic.AtomicInteger(0)
+    /** How long a refusal takes to arrive: long enough and the screen has drawn the emptied box first, as on a phone. */
+    @Volatile var refuseDelayMs = 0L
     /** The status the attach answer carries ("streaming" = a run is live). */
     @Volatile var attachStatus = "idle"
     /** 1.15: what `compact` answers as its data (null = no data, like before). */
@@ -233,7 +235,7 @@ class FakePiHost(val token: String = "test-token") {
                         if (cmd?.str("type") == "abort") abortData?.let { put("data", it) }
                     }) }) }
                     val wait = statsDelayMs
-                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) fail(webSocket, id, "unavailable", "The server is busy. Try again.") else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
+                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) { if (refuseDelayMs > 0) Thread { Thread.sleep(refuseDelayMs); fail(webSocket, id, "unavailable", "The server is busy. Try again.") }.start() else fail(webSocket, id, "unavailable", "The server is busy. Try again.") } else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

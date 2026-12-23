@@ -184,6 +184,28 @@ class EngineSwitchScreenTest {
         assertTrue("a new message has a new id", promptIds("c1")[2] != promptIds("c1")[0])
     }
 
+    /** The box as drawn, without the "Message" hint. */
+    private fun typed() = box().fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.EditableText)?.text
+
+    @Test fun `a refusal that comes after the box was emptied puts the words back where they can be seen`() {
+        open()
+        host.refusePrompts.set(1); host.refuseDelayMs = 1_500
+        box().performTextInput("water the plants")
+        rule.onNodeWithContentDescription("Send").performClick()
+        until { typed() == "" }
+        until { typed() == "water the plants" }
+    }
+
+    @Test fun `what was typed while a refused message was on its way is kept under it`() {
+        open()
+        host.refusePrompts.set(1); host.refuseDelayMs = 1_500
+        box().performTextInput("water the plants")
+        rule.onNodeWithContentDescription("Send").performClick()
+        until { typed() == "" }
+        box().performTextInput("and the ferns")
+        until { typed() == "water the plants\n\nand the ferns" }
+    }
+
     @Test fun `a switch made on another device while typing here is followed, and late news about the old session is not`() {
         open()
         box().performTextInput("typing while it moves")
