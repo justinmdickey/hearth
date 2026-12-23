@@ -1,0 +1,256 @@
+//! What the cards in replies need from a server: invented files, three invented devices and the
+//! ticks of a checklist, and a reply with each kind of block.
+
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Json;
+use serde_json::{json, Value};
+
+use super::{refuse, AppState, FakeHost, Sess};
+
+#[derive(Default)]
+pub(crate) struct Rich {
+    lamp_off: bool,
+    lamp_level: Option<i64>,
+    heat: Option<f64>,
+    /// Every action taken: (device, the body as it came).
+    acts: Vec<(String, Value)>,
+    fail_devices: u32,
+    ticks: HashMap<String, Vec<bool>>,
+    asked: Vec<String>,
+}
+
+/// The replies, by name: `Show <name>` streams one of them.
+pub const REPLIES: &[(&str, &str)] = &[
+    ("card", "Your booking:\n\n```card\nHotel: Harbour House\nCheck in: Fri, Jan 16\nNights: 3\nTotal: $420\n```\n\n- [x] Book the room\n- [ ] Pack the **charger**\n- [ ] Print the tickets\n\n> [!TIP]\n> The desk opens at 7 AM.\n\n> [!WARNING]\n> The bridge is closed on Sunday."),
+    ("table", "| City | Days | Cost | Notes |\n|---|---:|---:|---|\n| Lisbon | 4 | $620 | Walk the old town early, before the trams fill up |\n| Porto | 2 | $310 | Port cellars, `book ahead` |\n| Faro | 3 | $450 | Boat to the [islands](https://example.com/islands) |\n| **Total** | 9 | $1,380 | |"),
+    ("bars", "```chart bar\ntitle: Disk use\nunit: GB\nref: 32 limit\n| Box | Used |\n|---|---|\n| Photos | 28 |\n| Music | 12.5 |\n| Backups | 41 |\n| Notes | 0.4 |\n```\n\n```chart bar\nunit: %\n| Month | Solar | Wind | Grid |\n|---|---|---|---|\n| Oct | 30 | 20 | 50 |\n| Nov | 22 | 31 | 47 |\n| Dec | 15 | 38 | 47 |\n```"),
+    ("line", "```chart line\nunit: °\nref: 20 target\n| Hour | Inside | Outside |\n|---|---|---|\n| 6 AM | 18 | 2 |\n| 9 AM | 19.5 | 4 |\n| 12 PM | 21 | 8 |\n| 3 PM | 21.5 | 9 |\n| 6 PM | 20.5 | 5 |\n| 9 PM | 20 | -1 |\n```"),
+    ("choices", "```choices\nWhich trail shall we take?\n- Lake loop\n- Ridge walk\n- Forest path\n```"),
+    ("form", "```form\ntitle: Trip details\nsubmit: Plan it\nname: text \"Trip name\" required\nseats: number \"Seats\" min=1 max=6\nstyle: choice \"Pace\" [Slow | Normal | Fast] = Normal\nextras: multi \"Extras\" [Breakfast | Bikes | Guide]\nday: date \"Start\"\nat: time \"Leave at\"\npets: toggle \"Bring the dog\"\n```"),
+    ("weather", "```weather\nplace: Springfield\nnow: 41 partly-cloudy feels 36 wind 12 humidity 78\nhour: 9 AM 41 cloudy\nhour: 10 AM 43 cloudy\nhour: 11 AM 46 partly-cloudy\nhour: 12 PM 48 sunny\nhour: 1 PM 50 sunny\nhour: 2 PM 51 sunny\nday: Fri 19 sunny 34 51\nday: Sat 20 rain 38 47 0.4\nday: Sun 21 snow 25 33 1.2\n```"),
+    ("map", "```map\ntitle: Harbour House\naddress: 12 Quay Street, Springfield\nnote: Ring twice\n```\n\n```map\nfrom: Springfield Station\nto: Harbour House\ndistance: 2.4 mi\nduration: 9 min\nmode: drive\n```"),
+    ("timeline", "```timeline\ntitle: Move day\n- 8:00 AM | Van arrives | Two movers and a trolley\n- 11:30 AM | Keys at the new place\n- 4:00 PM | Boxes unpacked | Kitchen first\n```\n\n```compare\ntitle: Two bikes\n| | Road | Gravel |\n|---|---|---|\n| Weight | 8.1 kg | 9.4 kg |\n| Tyres | 28 mm | 42 mm |\n| Price | $1,900 | $2,100 |\npick: Gravel\n```"),
+    ("steps", "```steps\ntitle: Change the filter\n## Turn the tap off\nIt is under the sink, turn it **right**.\n## Unscrew the housing\nHave a bowl ready.\n## Fit the new one\nHand tight is enough.\n```\n\n```gauge\nlabel: Memory\nvalue: 26\nmax: 32\nunit: GB\nlimit: 28\n```\n\n````details How it works\nThe filter holds back **sand** and rust.\n\n- Lasts six months\n- Costs $12\n````"),
+    ("diff", "```diff src/lib.rs\n fn add(a: i32, b: i32) -> i32 {\n-    a - b\n+    // Both, at last.\n+    a + b\n }\n```\n\n```sources\nField guide to birds | https://example.com/birds | Second edition\nNotes of the walk | files/notes/walk.txt\n```\n\nThe area is $A = \\pi r^2$, and\n\n$$\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$"),
+    ("pictures", "![A garden at dusk](files/pictures/garden.png)\n\n[walk.txt](files/notes/walk.txt)\n\n![Not there](files/pictures/none.png)"),
+    ("audio", "```audio\ntitle: Voice note\nfile: files/sound/note.wav\nduration: 0:02\n```"),
+    ("device", "```device\nentity: light.desk\n```\n\n```device\nentity: climate.hall\n```\n\n```device\nentity: lock.front\n```"),
+    ("calc", "```calc\ntitle: Tip\ninput: bill \"Bill\" 48 unit=$\ninput: people \"People\" 2 min=1 max=12\noutput: bill * 1.2 / people | Each pays\n```"),
+    ("layout", "```ui\n{\"type\":\"stack\",\"children\":[{\"type\":\"grid\",\"children\":[{\"type\":\"stat\",\"label\":\"Visitors\",\"value\":\"1,284\",\"delta\":\"12% this week\",\"trend\":\"up\"},{\"type\":\"stat\",\"label\":\"Errors\",\"value\":\"3\",\"level\":\"error\"},{\"type\":\"meter\",\"label\":\"Disk\",\"value\":72,\"unit\":\"%\"},{\"type\":\"meter\",\"shape\":\"ring\",\"label\":\"Battery\",\"value\":64,\"unit\":\"%\",\"level\":\"success\"}]},{\"type\":\"notice\",\"level\":\"warning\",\"title\":\"Certificate\",\"text\":\"It ends in 9 days.\"},{\"type\":\"card\",\"title\":\"Order\",\"children\":[{\"type\":\"pairs\",\"items\":[{\"label\":\"Flour\",\"value\":\"$4\"},{\"label\":\"Yeast\",\"value\":\"$2\"}],\"total\":{\"label\":\"Total\",\"value\":\"$6\"}},{\"type\":\"tags\",\"items\":[\"baking\",\"weekend\"]}]},{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Plan\",\"children\":[{\"type\":\"list\",\"ordered\":true,\"items\":[{\"text\":\"Mix\",\"detail\":\"10 minutes\"},\"Rest\"]}]},{\"title\":\"Costs\",\"children\":[{\"type\":\"text\",\"text\":\"About **$6** a loaf.\"}]}]},{\"type\":\"section\",\"title\":\"More\",\"collapsed\":true,\"children\":[\"Hidden until opened.\"]},{\"type\":\"choices\",\"id\":\"size\",\"prompt\":\"How big?\",\"options\":[\"Small\",\"Large\"],\"multi\":true},{\"type\":\"button\",\"label\":\"Bake it\",\"send\":\"Start the bake\"}]}\n```"),
+    ("board", "```ui\n{\"type\":\"board\",\"title\":\"Releases\",\"rows\":[{\"title\":\"Recipe box\",\"status\":\"ready\",\"version\":\"1.4.0\",\"detail\":\"Shopping list\",\"send\":\"Ship Recipe box 1.4.0\"},{\"title\":\"Star atlas\",\"status\":\"deployed\",\"version\":\"2.0.1\"},{\"title\":\"Field guide\",\"status\":\"next\",\"detail\":\"Bird calls\"}],\"footer\":\"Checked 9 AM\"}\n```"),
+    ("broken", "Before it.\n\n```ui\n{\"type\":\"nothing-known\",\"x\":[1,2\n```\n\nAfter it."),
+];
+
+/// The reply `Show <name>` gets.
+pub(crate) fn reply(text: &str) -> Option<&'static str> {
+    let name = text.trim().strip_prefix("Show ")?;
+    REPLIES.iter().find(|r| r.0 == name).map(|r| r.1)
+}
+
+impl FakeHost {
+    /// Adds the chat `chat-rich`: every reply of [`REPLIES`], each after its question.
+    pub fn add_rich_chat(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-rich".to_owned(), Sess { title: "Cards and charts".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-rich".to_owned());
+        for (name, text) in REPLIES {
+            g.add_entry("chat-rich", "user", &format!("Show {name}"), None);
+            g.add_entry("chat-rich", "assistant", text, Some("stop"));
+        }
+    }
+
+    /// Every action a device was given: (device, the body as it came).
+    pub fn device_acts(&self) -> Vec<(String, Value)> {
+        self.inner.lock().unwrap().rich.acts.clone()
+    }
+
+    /// The next `n` calls about devices fail.
+    pub fn fail_devices(&self, n: u32) {
+        self.inner.lock().unwrap().rich.fail_devices = n;
+    }
+
+    /// The files that were asked for, with a token, in order.
+    pub fn files_asked(&self) -> Vec<String> {
+        self.inner.lock().unwrap().rich.asked.clone()
+    }
+}
+
+fn refusal(code: StatusCode, error: &str, message: &str) -> Response {
+    (code, Json(json!({"error": error, "message": message}))).into_response()
+}
+
+pub(crate) async fn file(State((st, _)): State<AppState>, headers: HeaderMap, Path(path): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    st.lock().unwrap().rich.asked.push(path.clone());
+    let (kind, bytes) = match path.as_str() {
+        "pictures/garden.png" => ("image/png", garden(960, 540)),
+        "sound/note.wav" => ("audio/wav", tone()),
+        "notes/walk.txt" => ("text/plain", b"Out at nine, back by noon.\n".to_vec()),
+        "notes/a b#1.txt" => ("text/plain", b"odd name".to_vec()),
+        "pictures/moved.png" => return Redirect::temporary("/api/files/pictures/garden.png").into_response(),
+        "sound/gone.wav" => return refusal(StatusCode::GONE, "gone", "Deleted"),
+        _ => return refusal(StatusCode::NOT_FOUND, "not_found", "No such file"),
+    };
+    ([(header::CONTENT_TYPE, kind)], bytes).into_response()
+}
+
+fn state_of(r: &Rich, entity: &str) -> Option<Value> {
+    Some(match entity {
+        "light.desk" => {
+            let (on, level) = (!r.lamp_off, r.lamp_level.unwrap_or(60));
+            json!({"entity_id": entity, "domain": "light", "name": "Desk lamp", "state": if on {"on"} else {"off"}, "display": if on {format!("On, {level}%")} else {"Off".to_owned()}, "available": true, "readonly": false,
+                "controls": [{"type":"toggle","on":on},{"type":"slider","key":"brightness","label":"Brightness","min":0,"max":100,"step":5,"unit":"%","value":level,"action":"set_brightness","field":"brightness_pct"}], "details": []})
+        }
+        "climate.hall" => {
+            let heat = r.heat.unwrap_or(20.5);
+            json!({"entity_id": entity, "domain": "climate", "name": "Hall heating", "state": "heat", "display": format!("Heating to {heat}°"), "available": true, "readonly": false,
+                "controls": [{"type":"stepper","key":"temperature","label":"Target","min":15,"max":25,"step":0.5,"unit":"°","value":heat,"action":"set_temperature","field":"temperature"},
+                    {"type":"buttons","buttons":[{"label":"Eco","action":"eco"},{"label":"Away","action":"away"}]}],
+                "details": [{"label":"Now","value":"19.5°"},{"label":"Humidity","value":"44%"}]})
+        }
+        "lock.front" => json!({"entity_id": entity, "domain": "lock", "name": "Front door", "state": "locked", "display": "Locked", "available": true, "readonly": true, "readonly_reason": "safety", "controls": [], "details": []}),
+        _ => return None,
+    })
+}
+
+pub(crate) async fn device(State((st, _)): State<AppState>, headers: HeaderMap, Path(entity): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    if g.rich.fail_devices > 0 {
+        g.rich.fail_devices -= 1;
+        return refusal(StatusCode::BAD_GATEWAY, "ha_unavailable", "The home server does not answer");
+    }
+    state_of(&g.rich, &entity).map(|s| Json(s).into_response()).unwrap_or_else(|| refusal(StatusCode::NOT_FOUND, "not_found", "No such device"))
+}
+
+pub(crate) async fn device_act(State((st, _)): State<AppState>, headers: HeaderMap, Path(entity): Path<String>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    g.rich.acts.push((entity.clone(), body.clone()));
+    if g.rich.fail_devices > 0 {
+        g.rich.fail_devices -= 1;
+        return (StatusCode::BAD_GATEWAY, "not json").into_response();
+    }
+    match (entity.as_str(), body["action"].as_str().unwrap_or("")) {
+        ("light.desk", "turn_on") => g.rich.lamp_off = false,
+        ("light.desk", "turn_off") => g.rich.lamp_off = true,
+        ("light.desk", "set_brightness") => g.rich.lamp_level = body["data"]["brightness_pct"].as_i64(),
+        ("climate.hall", "set_temperature") => g.rich.heat = body["data"]["temperature"].as_f64(),
+        ("climate.hall", "eco" | "away") => {}
+        _ => return refusal(StatusCode::FORBIDDEN, "forbidden", "This device can't do that"),
+    }
+    let state = state_of(&g.rich, &entity);
+    Json(json!({"ok": true, "state": state})).into_response()
+}
+
+pub(crate) async fn checks(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let from = format!("{}|", q.get("session").cloned().unwrap_or_default());
+    let g = st.lock().unwrap();
+    let found: serde_json::Map<String, Value> = g.rich.ticks.iter().filter_map(|(k, v)| Some((k.strip_prefix(&from)?.to_owned(), json!(v)))).collect();
+    Json(json!({ "checks": found })).into_response()
+}
+
+pub(crate) async fn set_check(State((st, _)): State<AppState>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let (Some(session), Some(entry), Some(list), Some(index), Some(checked)) = (b["session"].as_str(), b["entry"].as_str(), b["list"].as_u64(), b["index"].as_u64(), b["checked"].as_bool()) else {
+        return refusal(StatusCode::BAD_REQUEST, "bad_request", "Something is missing");
+    };
+    let mut g = st.lock().unwrap();
+    let marks = g.rich.ticks.entry(format!("{session}|{entry}:{list}")).or_default();
+    let index = index.min(500) as usize;
+    if marks.len() <= index {
+        marks.resize(index + 1, false);
+    }
+    marks[index] = checked;
+    Json(json!({"ok": true})).into_response()
+}
+
+/// Two seconds of a soft tone.
+fn tone() -> Vec<u8> {
+    let rate = 8000u32;
+    let samples: Vec<u8> = (0..rate * 2).flat_map(|i| (((i as f32 * 330.0 * std::f32::consts::TAU / rate as f32).sin() * 6000.0) as i16).to_le_bytes()).collect();
+    let mut v = b"RIFF".to_vec();
+    v.extend((36 + samples.len() as u32).to_le_bytes());
+    v.extend(b"WAVEfmt ");
+    v.extend(16u32.to_le_bytes());
+    v.extend([1, 0, 1, 0]);
+    v.extend(rate.to_le_bytes());
+    v.extend((rate * 2).to_le_bytes());
+    v.extend([2, 0, 16, 0]);
+    v.extend(b"data");
+    v.extend((samples.len() as u32).to_le_bytes());
+    v.extend(samples);
+    v
+}
+
+/// An invented evening: a sky, a low sun and two hills, as a PNG (not compressed).
+fn garden(w: u32, h: u32) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((h * (w * 3 + 1)) as usize);
+    for y in 0..h {
+        raw.push(0);
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+            let far = 0.62 - 0.10 * (fx * 5.0).sin();
+            let near = 0.78 + 0.07 * (fx * 7.0 + 1.0).cos();
+            let sun = ((fx - 0.68).powi(2) * 3.1 + (fy - 0.46).powi(2)).sqrt() < 0.09;
+            let c: [f32; 3] = if fy > near {
+                [24.0, 44.0, 34.0]
+            } else if fy > far {
+                [48.0, 74.0, 66.0]
+            } else if sun {
+                [250.0, 214.0, 140.0]
+            } else {
+                [60.0 + 170.0 * fy, 70.0 + 90.0 * fy, 120.0]
+            };
+            raw.extend(c.map(|v| v as u8));
+        }
+    }
+    let mut z = vec![0x78, 0x01];
+    let mut pieces = raw.chunks(65535).peekable();
+    while let Some(p) = pieces.next() {
+        z.push(u8::from(pieces.peek().is_none()));
+        z.extend((p.len() as u16).to_le_bytes());
+        z.extend((!(p.len() as u16)).to_le_bytes());
+        z.extend(p);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for v in &raw {
+        a = (a + u32::from(*v)) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut head = w.to_be_bytes().to_vec();
+    head.extend(h.to_be_bytes());
+    head.extend([8, 2, 0, 0, 0]);
+    for (kind, data) in [(b"IHDR", &head), (b"IDAT", &z), (b"IEND", &Vec::new())] {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend(data);
+        let mut crc = !0u32;
+        for v in &body {
+            crc ^= u32::from(*v);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (0u32.wrapping_sub(crc & 1)));
+            }
+        }
+        out.extend(body);
+        out.extend((!crc).to_be_bytes());
+    }
+    out
+}

@@ -494,7 +494,7 @@ pub fn visible(text: &str) -> &str {
 fn unfinished(t: &str) -> bool {
     let ticks = !t.is_empty() && t.len() < 3 && (t.chars().all(|c| c == '`') || t.chars().all(|c| c == '~'));
     let callout = t.strip_prefix('>').map(str::trim).is_some_and(|q| q.is_empty() || q == "[" || (q.starts_with("[!") && !q.contains(']') && q.len() < 14));
-    let check = t.len() < 6 && [" [", " [ ", " [x", " [X", " [ ]", " [x]", " [X]"].iter().any(|m| t.strip_prefix(['-', '*', '+']) == Some(m));
+    let check = t.len() < 6 && ["", " ", " [", " [ ", " [x", " [X", " [ ]", " [x]", " [X]"].iter().any(|m| t.strip_prefix(['-', '*', '+']) == Some(m));
     let link = t.strip_prefix("![").or_else(|| t.strip_prefix('[')).is_some_and(|l| match l.split_once(']') {
         None => t.starts_with('!') || l.len() < 60,
         Some((_, rest)) => {
@@ -502,5 +502,5 @@ fn unfinished(t: &str) -> bool {
             rest.is_empty() || (rest.starts_with('(') && !to.contains(')') && ("files/".starts_with(to) || to.starts_with("files/")))
         }
     });
-    ticks || callout || check || link || t == "!"
+    ticks || callout || check || link || t == "!" || t == "$"
 }

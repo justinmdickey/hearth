@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, Notify};
 
 mod projects;
 mod releases;
+pub mod rich;
 pub use releases::{release_key, Sha as ReleaseSha};
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
@@ -105,6 +106,7 @@ struct Inner {
     /// A server from before projects: says so and has none of their calls.
     no_projects: bool,
     releases: releases::Releases,
+    rich: rich::Rich,
 }
 
 impl Inner {
@@ -263,6 +265,10 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
+            .route("/api/files/{*path}", get(rich::file))
+            .route("/api/devices/{entity}", get(rich::device))
+            .route("/api/devices/{entity}/action", post(rich::device_act))
+            .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
             .route("/repos/{owner}/{repo}/releases", get(releases::list))
             .route("/releases/download/{name}", get(releases::download))
             .with_state((inner.clone(), wake.clone()));
@@ -1011,6 +1017,9 @@ fn queue_update(g: &Inner, sid: &str) {
 
 /// What the pretend assistant says. Keywords pick a shape so every kind of reply can be seen.
 fn reply_for(text: &str) -> String {
+    if let Some(reply) = rich::reply(text) {
+        return reply.to_owned();
+    }
     let low = text.to_lowercase();
     if low.contains("table") {
         "Here it is as a table.\n\n| Ingredient | 2 servings | 6 servings |\n|---|---|---|\n| Flour | 1 ½ cups | 4 ½ cups |\n| Butter | 2 tbsp | 6 tbsp |\n| Salt | a pinch | a pinch |\n\nA pinch stays a pinch.".to_owned()
