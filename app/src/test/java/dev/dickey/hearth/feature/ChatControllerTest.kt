@@ -226,7 +226,7 @@ class ChatControllerTest {
     @Test fun `muting stops listening and a failed transcription does not end the call`() = runBlocking {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         val failing = object : dev.dickey.hearth.voice.SpeechToText { override suspend fun transcribe(wav: ByteArray): String = throw IllegalStateException("Couldn't transcribe") }
-        val v = dev.dickey.hearth.feature.chat.VoiceModeController(c, scope, FakeMic(ArrayDeque(listOf(byteArrayOf(1)))), failing, FakeSpeaker(), errorPauseMs = 10)
+        val v = dev.dickey.hearth.feature.chat.VoiceModeController(c, scope, FakeMic(ArrayDeque(listOf(byteArrayOf(1)))), failing, FakeSpeaker(), errorPauseMs = 2_000) // long enough for the 20 ms poller to always see the error
         v.start()
         eventually(what = "error shown") { v.ui.value.error == "Couldn't transcribe" }
         eventually(what = "back to listening") { v.ui.value.error == null && v.ui.value.phase == dev.dickey.hearth.feature.chat.VoicePhase.Listening }
