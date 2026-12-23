@@ -289,24 +289,29 @@ private class Target(val modifier: Modifier, val onClick: () -> Unit)
 /** Where the command of a row is. */
 private class Whole {
     var at: LayoutCoordinates? = null
-    /** All of it is in view: nothing is cut off by the list it scrolls in. */
-    fun inView(): Boolean {
-        val p = at?.takeIf { it.isAttached } ?: return false
-        val seen = p.boundsInWindow()
-        return seen.height > p.size.height - 1f && seen.width > p.size.width - 1f
+    /** All of it is in view: nothing is cut off by the list it scrolls in. As [look] last found it. */
+    var inView = false
+        private set
+    /** Never while composing: asking for a place there makes the layout run again, without end. */
+    fun look(): Boolean {
+        val p = at?.takeIf { it.isAttached }
+        val seen = p?.boundsInWindow()
+        inView = p != null && seen != null && seen.height > p.size.height - 1f && seen.width > p.size.width - 1f
+        return inView
     }
 }
 
 /**
  * [act] gets the item, if [what] the tap acts on is what was drawn under the finger when it went down and had been there for a
- * moment; else nothing happens. The rest of the item (a preview, a time) may change meanwhile. [may] = it can be tapped at all now.
+ * moment; else nothing happens. The rest of the item (a preview, a time) may change meanwhile. [command] = what has to be in view for it.
  */
 @Composable
-private fun Taps.target(item: InboxItem, what: Any, may: () -> Boolean = { true }, act: (InboxItem) -> Unit): Target {
+private fun Taps.target(item: InboxItem, what: Any, command: Whole? = null, act: (InboxItem) -> Unit): Target {
     val guard = remember { TapGuard<Any>() }
     // Looked at when it is drawn and again when a finger comes down: what lies over the rows can go in between.
-    val look by rememberUpdatedState({ guard.shown(Triple(what, over(), may()), uptime()) })
-    look()
+    val shown by rememberUpdatedState({ guard.shown(Triple(what, over(), command?.inView), uptime()) })
+    shown()
+    val look = { command?.look(); shown() }
     val time by rememberUpdatedState(uptime)
     val cameDown by rememberUpdatedState(landed)
     val modifier = Modifier.onGloballyPositioned { look(); guard.place(it.positionInWindow() to it.boundsInWindow(), time()) }.pointerInput(guard) {
@@ -319,7 +324,7 @@ private fun Taps.target(item: InboxItem, what: Any, may: () -> Boolean = { true 
             }
         }
     }
-    return Target(modifier) { look(); if (guard.tapped(time()) != null && may()) act(item) }
+    return Target(modifier) { look(); if (guard.tapped(time()) != null && command?.inView != false) act(item) }
 }
 
 @Composable
@@ -377,7 +382,7 @@ private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolea
             if (shown.isNotEmpty()) Text(
                 shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (offer == Offer.Whole && it.hasVisualOverflow) cut = true },
-                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.inView() }.clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
+                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.look() }.clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
             )
             if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (row.expired) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("Expired", style = HearthType.label, color = c.textSecondary) }
@@ -385,7 +390,7 @@ private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolea
                 val asked = Triple(row.item.chat.id, approval.id, approval.detail)
                 val deny = taps.target(row.item, asked, act = a.onDeny)
                 Pill("Deny", filled = false, enabled = online && !busy, onClick = deny.onClick, modifier = Modifier.weight(1f).testTag("deny-" + row.key).then(deny.modifier))
-                if (offer == Offer.Whole) { val t = taps.target(row.item, asked, may = command::inView, act = a.onAllow); Pill("Allow", filled = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
+                if (offer == Offer.Whole) { val t = taps.target(row.item, asked, command = command, act = a.onAllow); Pill("Allow", filled = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
                 else { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
             }
         }
