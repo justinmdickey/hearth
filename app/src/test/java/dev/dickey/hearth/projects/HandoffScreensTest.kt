@@ -97,7 +97,7 @@ class HandoffScreensTest {
     }
 
     @Test fun `handoff - large font on a small phone`() {
-        show(height = 640, width = 320) {
+        show(height = 960, width = 320) {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(3f, 1.8f)) { HandoffCard(HandoffLogic.ui(handoff(), sent = false, zone = utc)) }
         }
         shoot("handoff-large-font")

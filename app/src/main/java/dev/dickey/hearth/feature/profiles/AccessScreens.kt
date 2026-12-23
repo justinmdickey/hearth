@@ -154,7 +154,7 @@ fun ClaudeAccountContent(p: AccessProvider, on: Boolean, profile: String, now: L
 /** Moves a switch and says what it did, with Undo. */
 internal fun switchProvider(container: AppContainer, profileId: String, profileName: String, p: AccessProvider, on: Boolean) {
     container.scope.launch {
-        val chats = container.access.set(profileId, p.id, on) ?: return@launch
+        val chats = container.providerAccess.set(profileId, p.id, on) ?: return@launch
         container.profiles.forgetAllowed()
         if (!on) container.snacks.tryEmit(Snack(AccessLogic.switchedOff(p.name, profileName, chats), undo = { switchProvider(container, profileId, profileName, p, true) }))
     }
@@ -162,18 +162,18 @@ internal fun switchProvider(container: AppContainer, profileId: String, profileN
 
 @Composable
 fun ClaudeAccountScreen(container: AppContainer, id: String, onBack: () -> Unit) {
-    val all by container.access.state.collectAsState()
+    val all by container.providerAccess.state.collectAsState()
     val profiles by container.profiles.state.collectAsState()
     val name = profiles.profiles.firstOrNull { it.id == id }?.name ?: "this profile"
     val st = all[id] ?: AccessState()
-    LaunchedEffect(id) { container.access.load(id, refresh = true) }
+    LaunchedEffect(id) { container.providerAccess.load(id, refresh = true) }
     val p = st.access?.providers?.firstOrNull { it.kind == "claude" }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Claude", onBack = onBack)
         when {
             p != null -> ClaudeAccountContent(p, st.isOn(p.id), name, System.currentTimeMillis(), st.problem, { v -> switchProvider(container, id, name, p, v) })
             st.loading -> Text("Loading…", style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(16.dp))
-            else -> Notice(st.problem ?: "Claude isn\u2019t on this server.", Modifier.padding(16.dp), actions = listOf("Try again" to { container.scope.launch { container.access.load(id, refresh = true) }; Unit }))
+            else -> Notice(st.problem ?: "Claude isn\u2019t on this server.", Modifier.padding(16.dp), actions = listOf("Try again" to { container.scope.launch { container.providerAccess.load(id, refresh = true) }; Unit }))
         }
     }
 }

@@ -206,7 +206,7 @@ class AppContainer(val app: Application) {
     @Volatile var liveEnd: (() -> Unit)? = null
 
     /** 1.29: which providers each profile may use. */
-    val access = dev.dickey.hearth.data.AccessStore(projectsApi)
+    val providerAccess = dev.dickey.hearth.data.AccessStore(projectsApi)
     /** 1.29: the earlier parts and handoffs of chats that changed engine. */
     val chatParts = dev.dickey.hearth.data.ChatParts(
         sessions = { projectsApi.sessions(it) },

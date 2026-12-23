@@ -90,8 +90,8 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
     // 1.29: a server with per-profile switches. An older one keeps the Engine section as it was.
     val feats by container.projects.state.collectAsState()
     val byAccess = feats.features.profileAccess
-    val accessAll by container.access.state.collectAsState()
-    LaunchedEffect(id, byAccess) { if (byAccess) { container.access.load(id); container.profiles.loadAllowed(id) } }
+    val accessAll by container.providerAccess.state.collectAsState()
+    LaunchedEffect(id, byAccess) { if (byAccess) { container.providerAccess.load(id); container.profiles.loadAllowed(id) } }
     val st by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
     val p = st.profiles.firstOrNull { it.id == id }
@@ -122,7 +122,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
                         onDefault = { dlg = "model" }, onThinking = { dlg = "thinking" },
                         onOpen = { pr -> go(if (pr.kind == "claude") "profile/$id/claude" else "provider/${pr.id}") },
                         onSwitch = { pr, v -> switchProvider(container, id, p.name, pr, v) },
-                        onAdd = { go("provideradd") }, onRetry = { scope.launch { container.access.load(id, refresh = true) } },
+                        onAdd = { go("provideradd") }, onRetry = { scope.launch { container.providerAccess.load(id, refresh = true) } },
                     ),
                 )
             } else SettingsSection("Engine") {
@@ -169,7 +169,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
             val recents = (listOfNotNull(p.model) + recent.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { ModelRef(it[0], it[1]) } }).distinct()
             ModelSheet(models = models, providerNames = st.providers.associate { it.id to it.name } + (ProfileEngines.CLAUDE to "Claude Code"), current = p.model, recent = recents, profileName = null, picked = null, defaulted = false,
                 // 1.29: the default model may be on either engine; the profile's engine follows it, so new chats start where the model runs.
-                onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }); if (allowedList != null) put("engine", if (m.provider == ProfileEngines.CLAUDE) ProfileEngines.CLAUDE else ProfileEngines.HEARTH) }; if (byAccess) scope.launch { container.access.load(id) } },
+                onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }); if (allowedList != null) put("engine", if (m.provider == ProfileEngines.CLAUDE) ProfileEngines.CLAUDE else ProfileEngines.HEARTH) }; if (byAccess) scope.launch { container.providerAccess.load(id) } },
                 onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } }, allowed = allowedList != null)
         }
         "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + (if (p.engine == ProfileEngines.CLAUDE) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(container.profiles.modelsFor(st, p).firstOrNull { it.id == p.model?.modelId }) else ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId })).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
