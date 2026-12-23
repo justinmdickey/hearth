@@ -29,6 +29,7 @@ object Links {
 
     /** A bare address that starts exactly at [i] ("https://…" or "www.…"): its text without the punctuation that closes the sentence. */
     fun bareAt(s: String, i: Int): String? {
+        if (i !in s.indices) return null
         val ch = s[i]
         if (ch != 'h' && ch != 'H' && ch != 'w' && ch != 'W') return null
         if (i > 0 && (s[i - 1].isLetterOrDigit() || s[i - 1] == '/' || s[i - 1] == '@' || s[i - 1] == '.')) return null
@@ -39,7 +40,7 @@ object Links {
 
     /** `<https://…>` that starts exactly at [i]: the address inside. */
     fun angledAt(s: String, i: Int): String? {
-        if (s[i] != '<') return null
+        if (i !in s.indices || s[i] != '<') return null
         val m = angled.matchAt(s, i) ?: return null
         return m.groupValues[1].takeIf { safe(it) != null }
     }

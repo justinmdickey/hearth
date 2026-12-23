@@ -89,6 +89,8 @@ class ChatLinksTest {
         val code = s.filter { it.code }
         assertEquals("https://example.com/api", code[0].link); assertNull(code[1].link)
         assertNull("code with an address somewhere inside is still just code", Markdown.inline("`curl https://example.com/api`").single().link)
+        assertNull("empty code is not an address", Markdown.inline("a `` b").firstOrNull { it.link != null })
+        assertNull(Links.bareAt("", 0)); assertNull(Links.angledAt("", 0))
         val block = Markdown.parse("```\nhttps://example.com/api\n```").single()
         assertTrue(block is MdBlock.Code)
     }
