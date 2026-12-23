@@ -42,6 +42,8 @@ data class ChatSummary(
 data class InboxMark(val state: String?, val reason: String? = null, val since: Long? = null, val snoozedUntil: Long? = null) {
     val failed get() = state == NEEDS && reason == "failed"
     val snoozed get() = state == SNOOZED
+    /** The agent asked something and waits for the answer. */
+    val question get() = state == NEEDS && reason == "question"
     companion object { const val NEEDS = "needs_you"; const val WORKING = "working"; const val UNSEEN = "unseen"; const val SNOOZED = "snoozed" }
 }
 

@@ -131,6 +131,26 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         server = { serverAddress() }, cache = dev.dickey.hearth.data.InboxCache(File(app.filesDir, "inbox")),
         frames = client.frames, connected = client.connected, scope = scope,
     )
+    private fun openProfiles(): List<String> = profiles.state.value.profiles.filter { !it.archived }.map { it.id }
+    /** Questions the agent asked and waits for, of every profile. On a server that does not announce them nothing is asked. */
+    val questions = dev.dickey.hearth.data.QuestionsRepository(
+        chatsApi,
+        hasQuestions = { try { profilesApi.serverInfo().features.questions } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        // The app may have been started by its background connection alone: then nobody has read the profiles yet.
+        profiles = { openProfiles().ifEmpty { profiles.refresh(); openProfiles() } },
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
+    /** The chat whose message box should be ready to type in when it opens ("Something else" on a question in the Inbox). */
+    val writeIn = MutableStateFlow<String?>(null)
+    /** An answer tapped in the Inbox. What went wrong is said at the bottom of the screen: the row may be gone by then. */
+    fun answerFromInbox(a: dev.dickey.hearth.model.Asked, label: String) = scope.launch {
+        when (val r = questions.answer(a, label)) {
+            is dev.dickey.hearth.data.AnswerResult.Settled -> { questions.seen(a.q.chatId); snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.chat.QuestionText.settled(r.closed.message, r.closed.answer))) }
+            is dev.dickey.hearth.data.AnswerResult.Failed -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(r.message))
+            else -> {}
+        }
+        inbox.refresh()
+    }
     /** The chat that was opened from the Inbox or from a notification: Back from it leads to the Inbox of its profile. */
     val inboxReturn = MutableStateFlow<String?>(null)
     /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
@@ -241,8 +261,17 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
+    /** The project a chat belongs to, as far as this phone knows (the profile on screen). */
+    private fun projectOf(sid: String) = chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) }
+    fun projectName(chat: String): String? = projectOf(chat)?.name
+    val questionWatcher by lazy { dev.dickey.hearth.notify.QuestionWatcher(questions.state, notifier, dev.dickey.hearth.notify.NotedQuestions(File(app.filesDir, "inbox/questions-noted")),
+        wanted = { settings.notifyApproval.first() },
+        // `open` is the session a chat runs in now.
+        onScreen = { chat -> visible.value && sessions.open.value?.let { it == chat || it == sessionOf(chat) } == true },
+        project = ::projectName, title = { chat -> chatIndex.chats.value.firstOrNull { it.id == chat }?.title },
+        silent = { p -> profiles.state.value.profiles.firstOrNull { it.id == p }?.notifications?.silentAt(java.time.LocalTime.now()) == true }, scope = scope) }
     val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge,
-        project = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) } }, quiet = { sid ->
+        project = ::projectOf, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     },
@@ -356,6 +385,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
         projectWatcher.start()
+        questionWatcher.start()
         // Messages waiting in chats nobody has open go out when the connection is back.
         sendHub.start()
         // 1.29.1 kept offline queues beside the typed text: all of them move to the kept messages now, then go like the rest.

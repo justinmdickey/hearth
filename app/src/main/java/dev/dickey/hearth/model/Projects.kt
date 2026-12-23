@@ -30,13 +30,15 @@ data class ServerFeatures(
     val shipChat: Boolean = false,
     /** The connectors of the Claude account can be seen and switched per profile (PROTOCOL.md "Connectors"). */
     val connectors: Boolean = false,
+    /** The agent can ask the person a question that waits (PROTOCOL.md "Questions"). */
+    val questions: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"))
         }
     }
 }

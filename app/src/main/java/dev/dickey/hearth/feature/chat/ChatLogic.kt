@@ -26,6 +26,8 @@ sealed interface Row {
     data class Live(val minutes: Int, override val key: String = "live:$minutes") : Row
     data class Away(override val key: String = "away") : Row
     data class Approval(val card: ApprovalCard) : Row { override val key get() = "apr:${card.id}" }
+    /** What the agent asked and waits for, at the end of the chat. */
+    data class Ask(val card: QuestionCard) : Row { override val key get() = "qst:${card.q.id}" }
     data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
 }
 
@@ -51,15 +53,16 @@ object ChatLogic {
     const val UNSENT_ROW = 2000
     const val NO_REPLY = "Ended without a reply"
 
-    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false, stale: Boolean = false): List<Row> =
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false, stale: Boolean = false, questions: List<QuestionCard> = emptyList()): List<Row> =
         (if (more) listOf(Row.MoreEarlier()) else emptyList()) +
         history.flatMapIndexed { n, h ->
             if (titles.size != history.size) segment(h, null, expanded, "fresh:h$n", queue = false)
             else { val open = "earlier:$n" in expanded; listOf<Row>(Row.Earlier(titles[n], open, "earlier:$n")) + (if (open) segment(h, null, expanded, "fresh:h$n", queue = false) else emptyList()) }
-        } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks, stale = stale) +
+        } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks, stale = stale, asks = questions.isNotEmpty()) +
             // Right after /new the new conversation has nothing yet, but the line must be there: it is how /new is seen.
             (if (history.isNotEmpty() && t.items.isEmpty()) listOf(Row.Fresh(freshAt, "fresh")) else emptyList()) +
-            approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }
+            approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) } +
+            questions.map { Row.Ask(it) }
 
     /**
      * Keys of the assistant texts that may sit inside a Work card: short notes between steps. An answer never does:
@@ -88,7 +91,7 @@ object ChatLogic {
         return out
     }
 
-    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList(), marks: List<LiveMark> = emptyList(), stale: Boolean = false): List<Row> {
+    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList(), marks: List<LiveMark> = emptyList(), stale: Boolean = false, asks: Boolean = false): List<Row> {
         val out = ArrayList<Row>()
         fun cards(vararg keys: String) { approvals.filter { it.after != null && it.after in keys }.forEach { out += Row.Approval(it) } }
         var i = 0
@@ -142,8 +145,8 @@ object ChatLogic {
             val userAfter = lastWork >= 0 && out.drop(lastWork + 1).any { it is Row.Message && it.item is UserItem }
             // The run is live: its newest card says so.
             if (t.running && lastWork >= 0 && !userAfter) out[lastWork] = (out[lastWork] as Row.Working).copy(state = WorkState.Live)
-            // A question still waiting for Allow or Deny is not an ending.
-            if (!t.running && items.isNotEmpty() && approvals.none { it.status == dev.dickey.hearth.model.ApprovalStatus.Pending }) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
+            // Something still waiting for Allow or Deny, or for an answer, is not an ending.
+            if (!t.running && !asks && items.isNotEmpty() && approvals.none { it.status == dev.dickey.hearth.model.ApprovalStatus.Pending }) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
         }
         if (queue) t.queueTexts().forEachIndexed { n, q -> out += Row.Queued(n, q) }
         if (queue) t.unsent.forEach { out += Row.Queued(UNSENT_ROW + it.n, it.text) }

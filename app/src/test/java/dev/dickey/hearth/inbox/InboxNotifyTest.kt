@@ -78,6 +78,12 @@ class InboxNotifyTest {
         assertFalse(alerts.done.single().endsWith("|Failed"))
     }
 
+    @Test fun `a run that ended with a question does not say it finished`() = runBlocking {
+        mark = InboxMark(InboxMark.NEEDS, "question", 1, null)
+        status("streaming"); delay(100); status("idle"); delay(800)
+        assertTrue(alerts.done.isEmpty())
+    }
+
     @Test fun `a snoozed chat does not notify when a run in it finishes`() = runBlocking {
         mark = InboxMark(InboxMark.SNOOZED, null, 1, 2)
         status("streaming"); delay(100); status("idle"); delay(800)

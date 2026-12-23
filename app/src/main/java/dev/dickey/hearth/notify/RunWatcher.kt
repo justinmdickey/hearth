@@ -152,6 +152,8 @@ class RunWatcher(
         val reply = reply()
         val auto = reply?.automation
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
+        // The run ended because the agent asked something: the question is what is announced, not "finished".
+        if (inbox(id)?.question == true) return
         if (held(id)) return
         // Inbox: a failed run says so, on the same channel as a finished one.
         if (status == "error" && failed(id)) {
