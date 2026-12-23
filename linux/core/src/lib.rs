@@ -8,6 +8,8 @@
 //! - [`chat`]: one open chat: attach, catch up, send, Stop, approvals
 //! - [`cache`]: the saved copy of a chat on disk
 //! - [`draft`]: what happens to the message box when a message comes back
+//! - [`markdown`]: assistant text cut into blocks the screen draws natively
+//! - [`steps`]: work steps in plain words
 //!
 //! Nothing in here logs the token or prints server replies.
 
@@ -19,8 +21,10 @@ pub mod draft;
 pub mod ids;
 pub mod json;
 pub mod link;
+pub mod markdown;
 pub mod secrets;
 pub mod server_url;
+pub mod steps;
 pub mod transcript;
 pub mod wire;
 
