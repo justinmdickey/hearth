@@ -1,0 +1,126 @@
+//! First connection: the server's address and the token, nothing else.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use hearth_core::ServerUrl;
+
+use super::App;
+
+pub struct ConnectPage {
+    pub root: gtk::Widget,
+    address: gtk::Entry,
+    token: gtk::PasswordEntry,
+    hint: gtk::Label,
+    error: gtk::Label,
+    button: gtk::Button,
+}
+
+fn field_label(text: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(text).xalign(0.0).build();
+    l.add_css_class("field-label");
+    l
+}
+
+impl ConnectPage {
+    pub fn new() -> ConnectPage {
+        let title = gtk::Label::builder().label("Hearth").xalign(0.0).build();
+        title.add_css_class("connect-title");
+        let sub = gtk::Label::builder().label("Connect to your server").xalign(0.0).margin_bottom(14).build();
+        sub.add_css_class("dim");
+
+        let address = gtk::Entry::builder().placeholder_text("https://").input_purpose(gtk::InputPurpose::Url).build();
+        address.add_css_class("field");
+        let token = gtk::PasswordEntry::builder().show_peek_icon(true).build();
+        token.add_css_class("field");
+
+        let hint = gtk::Label::builder().label("Not encrypted. Fine at home, not over the internet.").xalign(0.0).wrap(true).visible(false).build();
+        hint.add_css_class("muted");
+        hint.add_css_class("small");
+        let error = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        error.add_css_class("error-text");
+
+        let button = gtk::Button::builder().label("Connect").halign(gtk::Align::End).margin_top(10).build();
+        button.add_css_class("primary");
+        button.set_size_request(120, -1);
+
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).valign(gtk::Align::Center).margin_start(24).margin_end(24).build();
+        column.append(&title);
+        column.append(&sub);
+        column.append(&field_label("Server address"));
+        column.append(&address);
+        column.append(&hint);
+        let token_label = field_label("Token");
+        token_label.set_margin_top(8);
+        column.append(&token_label);
+        column.append(&token);
+        column.append(&error);
+        column.append(&button);
+
+        let clamp = adw::Clamp::builder().maximum_size(420).child(&column).vexpand(true).build();
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        view.set_content(Some(&clamp));
+        ConnectPage { root: view.upcast(), address, token, hint, error, button }
+    }
+
+    pub fn set_error(&self, error: Option<&str>) {
+        self.error.set_label(error.unwrap_or(""));
+        self.error.set_visible(error.is_some());
+    }
+
+    pub fn set_busy(&self, busy: bool) {
+        self.button.set_sensitive(!busy);
+        self.button.set_label(if busy { "Connecting" } else { "Connect" });
+    }
+
+    pub fn set_address(&self, address: &str) {
+        self.address.set_text(address);
+    }
+
+    /// The token does not stay in the window once it is in the keyring.
+    pub fn clear_token(&self) {
+        self.token.set_text("");
+    }
+
+    pub fn focus(&self) {
+        if self.address.text().is_empty() {
+            self.address.grab_focus();
+        } else {
+            self.token.grab_focus();
+        }
+    }
+
+    /// Dev only (screenshots): fills the fields.
+    pub fn fill(&self, address: &str, token: &str) {
+        self.address.set_text(address);
+        self.token.set_text(token);
+    }
+}
+
+pub fn wire(app: &Rc<App>) {
+    let page = &app.connect;
+    let submit = {
+        let app = app.clone();
+        move || {
+            let (address, token) = (app.connect.address.text().to_string(), app.connect.token.text().to_string());
+            let app = app.clone();
+            glib::spawn_future_local(async move { app.connect_with(address, token).await });
+        }
+    };
+    let s = submit.clone();
+    page.button.connect_clicked(move |_| s());
+    let s = submit.clone();
+    page.token.connect_activate(move |_| s());
+    let app2 = app.clone();
+    page.address.connect_activate(move |_| {
+        app2.connect.token.grab_focus();
+    });
+    let app2 = app.clone();
+    page.address.connect_changed(move |entry| {
+        let plain = ServerUrl::normalize(&entry.text()).map(|s| s.is_plain_http() && !s.is_local()).unwrap_or(false);
+        app2.connect.hint.set_visible(plain);
+    });
+}

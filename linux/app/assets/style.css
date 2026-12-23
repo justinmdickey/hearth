@@ -1,0 +1,97 @@
+/* Hearth desktop. Colours come from style.rs; nothing here names a colour itself. */
+:root {
+  --window-bg-color: {{bg}};
+  --window-fg-color: {{text}};
+  --view-bg-color: {{bg}};
+  --view-fg-color: {{text}};
+  --headerbar-bg-color: {{bg}};
+  --headerbar-fg-color: {{text}};
+  --headerbar-border-color: {{bg}};
+  --headerbar-backdrop-color: {{bg}};
+  --headerbar-shade-color: {{bg}};
+  --card-bg-color: {{surface}};
+  --card-fg-color: {{text}};
+  --sidebar-bg-color: {{surface}};
+  --sidebar-fg-color: {{text}};
+  --sidebar-backdrop-color: {{surface}};
+  --sidebar-shade-color: {{hairline}};
+  --sidebar-border-color: {{hairline}};
+  --popover-bg-color: {{raised}};
+  --popover-fg-color: {{text}};
+  --dialog-bg-color: {{surface}};
+  --dialog-fg-color: {{text}};
+  --accent-bg-color: {{accent}};
+  --accent-color: {{accent_text}};
+  --accent-fg-color: {{on_accent}};
+  --destructive-bg-color: {{error}};
+}
+
+window, .background { font-family: "Inter", "Cantarell", sans-serif; font-size: 15px; }
+.muted { color: {{muted}}; }
+.dim { color: {{text2}}; }
+.small { font-size: 13px; }
+.accent-text { color: {{accent_text}}; }
+.error-text { color: {{error}}; }
+
+/* first connection */
+.connect-title { font-size: 26px; font-weight: 800; }
+.field-label { font-size: 13px; color: {{text2}}; }
+.field { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 10px; min-height: 46px; padding: 0 14px; outline: none; box-shadow: none; }
+.field:focus-within { border-color: {{accent}}; }
+button.primary { background: {{accent}}; color: {{on_accent}}; border-radius: 999px; min-height: 34px; font-weight: 500; box-shadow: none; }
+button.primary:hover { background: {{accent}}; opacity: .92; }
+button.primary:disabled { opacity: .5; }
+
+/* sidebar */
+.sidebar { background: {{surface}}; border-right: 1px solid {{hairline}}; }
+.sidebar-title { font-size: 16px; font-weight: 700; }
+.section { font-size: 12px; font-weight: 700; letter-spacing: 1px; color: {{muted}}; }
+list.chats { background: transparent; }
+list.chats > row { background: transparent; border-radius: 8px; padding: 7px 8px; margin: 0 8px; min-height: 20px; }
+list.chats > row:hover { background: {{raised}}; }
+list.chats > row:selected { background: {{track}}; }
+.chat-time { font-size: 12px; color: {{muted}}; font-variant-numeric: tabular-nums; }
+.dot { min-width: 8px; min-height: 8px; border-radius: 999px; background: {{muted}}; }
+.dot.ok { background: {{success}}; }
+.dot.bad { background: {{error}}; }
+.dot.live { background: {{accent}}; }
+.footer { border-top: 1px solid {{hairline}}; }
+button.icon { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: transparent; box-shadow: none; color: {{text2}}; }
+button.icon:hover { background: {{raised}}; color: {{text}}; }
+
+/* conversation */
+.chat-title { font-weight: 700; }
+.bubble { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 10px 14px; }
+.outstate { font-size: 12px; color: {{muted}}; }
+.answer { line-height: 1.45; }
+.h1 { font-size: 22px; font-weight: 800; }
+.h2 { font-size: 19px; font-weight: 700; }
+.h3 { font-size: 16px; font-weight: 700; }
+.code { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 10px 14px 14px 14px; }
+.code-lang { font-size: 12px; color: {{muted}}; }
+.mono { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; }
+button.quiet { background: transparent; box-shadow: none; padding: 2px 8px; min-height: 26px; border-radius: 8px; color: {{text2}}; font-size: 13px; font-weight: 500; }
+button.quiet:hover { background: {{raised}}; color: {{text}}; }
+.table { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 6px 14px; }
+.th { font-size: 13px; font-weight: 700; color: {{text2}}; padding: 8px 0; }
+.td { padding: 8px 0; }
+.quote { border-left: 2px solid {{track}}; padding-left: 12px; color: {{text2}}; }
+.step { color: {{text2}}; font-size: 14px; }
+.note { color: {{muted}}; font-size: 13px; }
+
+/* approval */
+.approval { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; padding: 14px; }
+.approval-title { font-weight: 700; }
+button.pill { border-radius: 999px; min-height: 34px; padding: 0 18px; box-shadow: none; font-weight: 500; }
+button.pill.outline { background: transparent; border: 1px solid {{track}}; color: {{text}}; }
+button.pill.outline:hover { background: {{raised}}; }
+
+/* status line and composer */
+.status { font-size: 13px; color: {{text2}}; }
+.status.error-text { color: {{error}}; }
+button.stop { background: transparent; box-shadow: none; color: {{accent_text}}; font-weight: 700; font-size: 14px; padding: 2px 8px; min-height: 26px; border-radius: 8px; }
+button.stop:hover { background: {{raised}}; }
+.composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 8px 8px 8px 16px; }
+.composer textview, .composer textview text { background: transparent; color: {{text}}; }
+button.send { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: {{accent}}; color: {{on_accent}}; box-shadow: none; }
+button.send:disabled { background: {{track}}; color: {{muted}}; }

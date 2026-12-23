@@ -62,6 +62,7 @@ struct Inner {
     prompts_run: Vec<(String, String, String)>,
     answers: Vec<(String, Value)>,
     refuse_prompts: u32,
+    refuse_marker: Option<String>,
     silent_prompts: bool,
     paused: bool,
     chunk_ms: u64,
@@ -214,6 +215,12 @@ impl FakeHost {
     /// The next `n` prompts are refused (`unavailable`), as a busy server does.
     pub fn refuse_next_prompts(&self, n: u32) {
         self.inner.lock().unwrap().refuse_prompts = n;
+    }
+
+    /// Every prompt whose text contains `marker` is refused (`unavailable`). For walks that drive
+    /// the real window and cannot call into the server.
+    pub fn refuse_prompts_containing(&self, marker: &str) {
+        self.inner.lock().unwrap().refuse_marker = Some(marker.to_owned());
     }
 
     /// When on, prompts get no answer at all.
@@ -537,6 +544,11 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     if g.refuse_prompts > 0 {
                         g.refuse_prompts -= 1;
                         return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                    }
+                    if let Some(marker) = &g.refuse_marker {
+                        if c["message"].as_str().unwrap_or("").contains(marker.as_str()) {
+                            return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                        }
                     }
                     // One command id runs once; a repeat is answered as done.
                     if !g.seen_prompt_ids.insert(cid.clone()) {

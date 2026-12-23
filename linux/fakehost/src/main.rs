@@ -1,10 +1,13 @@
-//! Runs the pretend server on this machine: `hearth-fakehost [port]` (default 18787).
+//! Runs the pretend server on this machine: `hearth-fakehost [port] [ms between words]`
+//! (defaults 18787 and 60).
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(18787);
     let host = hearth_fakehost::FakeHost::start_on(port).await;
-    host.set_chunk_ms(60);
+    host.set_chunk_ms(std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(60));
+    // A message with these words is refused, to see a message come back into the box.
+    host.refuse_prompts_containing("refuse this");
     println!("Pretend Hearth server on {} (token: {})", host.url(), hearth_fakehost::TOKEN);
     std::future::pending::<()>().await;
 }

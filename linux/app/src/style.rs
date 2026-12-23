@@ -1,0 +1,110 @@
+//! Colours and the stylesheet. This file is the only place a colour is written down; the
+//! stylesheet (`assets/style.css`) has `{{placeholders}}` that are filled from the palette.
+//! The values are the Justin Design System's, the same as the phone app's.
+
+/// One theme's colours (hex).
+pub struct Palette {
+    pub bg: &'static str,
+    pub surface: &'static str,
+    pub raised: &'static str,
+    pub hairline: &'static str,
+    pub track: &'static str,
+    pub text: &'static str,
+    pub text2: &'static str,
+    pub muted: &'static str,
+    pub error: &'static str,
+    pub success: &'static str,
+    /// The accent as a fill (Send, Connect, the live caret).
+    pub accent: &'static str,
+    /// The accent as text on the ground.
+    pub accent_text: &'static str,
+    /// Text on an accent fill.
+    pub on_accent: &'static str,
+    /// The wash behind the person's own messages.
+    pub bubble: &'static str,
+}
+
+pub const DARK: Palette = Palette {
+    bg: "#000000",
+    surface: "#0E0E0E",
+    raised: "#141414",
+    hairline: "#1A1A1A",
+    track: "#262626",
+    text: "#F2F2F2",
+    text2: "#A6A6A6",
+    muted: "#8C8C8C",
+    error: "#CF6679",
+    success: "#22C55E",
+    accent: "#E9B949",
+    accent_text: "#E9B949",
+    on_accent: "#161616",
+    bubble: "#141414",
+};
+
+pub const LIGHT: Palette = Palette {
+    bg: "#F1F1EE",
+    surface: "#F9F9F7",
+    raised: "#FFFFFF",
+    hairline: "#E4E4E0",
+    track: "#D6D6D1",
+    text: "#161616",
+    text2: "#575757",
+    muted: "#696969",
+    error: "#B3261E",
+    success: "#157A3C",
+    accent: "#E9B949",
+    accent_text: "#8A6100",
+    on_accent: "#161616",
+    bubble: "#FFFFFF",
+};
+
+/// The palette for a theme.
+pub fn palette(dark: bool) -> &'static Palette {
+    if dark { &DARK } else { &LIGHT }
+}
+
+/// The stylesheet for a theme.
+pub fn css(dark: bool) -> String {
+    let p = palette(dark);
+    let mut css = include_str!("../assets/style.css").to_owned();
+    for (key, value) in [
+        ("bg", p.bg),
+        ("surface", p.surface),
+        ("raised", p.raised),
+        ("hairline", p.hairline),
+        ("track", p.track),
+        ("text2", p.text2),
+        ("text", p.text),
+        ("muted", p.muted),
+        ("error", p.error),
+        ("success", p.success),
+        ("accent_text", p.accent_text),
+        ("on_accent", p.on_accent),
+        ("accent", p.accent),
+        ("bubble", p.bubble),
+    ] {
+        css = css.replace(&format!("{{{{{key}}}}}"), value);
+    }
+    css
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_placeholder_is_filled_in_both_themes() {
+        for dark in [true, false] {
+            let css = css(dark);
+            assert!(!css.contains("{{"), "an unfilled placeholder is left: {}", css.split("{{").nth(1).unwrap_or("").chars().take(30).collect::<String>());
+        }
+    }
+
+    #[test]
+    fn the_approved_values() {
+        assert_eq!([DARK.bg, DARK.surface, DARK.raised, DARK.hairline], ["#000000", "#0E0E0E", "#141414", "#1A1A1A"]);
+        assert_eq!([LIGHT.bg, LIGHT.surface, LIGHT.raised, LIGHT.hairline], ["#F1F1EE", "#F9F9F7", "#FFFFFF", "#E4E4E0"]);
+        assert_eq!(DARK.accent, "#E9B949");
+        assert_eq!(LIGHT.accent_text, "#8A6100");
+    }
+}

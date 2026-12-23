@@ -1,0 +1,278 @@
+//! One row of the conversation as widgets. Nothing from the server is ever drawn as HTML or
+//! shown as raw JSON: text is escaped markup made in `hearth_core::markdown`, links open in the
+//! browser, and steps read in plain words.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::pango;
+
+use hearth_core::chat::{Answer, OutState, Outgoing};
+use hearth_core::markdown::{self, MdBlock};
+use hearth_core::steps;
+use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
+
+use super::chat_pane::{ChatPane, RowSpec};
+
+fn text_label(markup: &str) -> gtk::Label {
+    let l = gtk::Label::builder().use_markup(true).label(markup).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
+    l.add_css_class("answer");
+    l
+}
+
+fn plain_label(text: &str, class: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
+    l.add_css_class(class);
+    l
+}
+
+fn column(spacing: i32) -> gtk::Box {
+    gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(spacing).build()
+}
+
+fn code_block(lang: &str, text: &str) -> gtk::Widget {
+    let name = gtk::Label::builder().label(lang).xalign(0.0).hexpand(true).build();
+    name.add_css_class("code-lang");
+    let copy = gtk::Button::with_label("Copy");
+    copy.add_css_class("quiet");
+    let owned = text.to_owned();
+    copy.connect_clicked(move |button| {
+        button.clipboard().set_text(&owned);
+        button.set_label("Copied");
+    });
+    let head = gtk::Box::builder().spacing(8).build();
+    head.append(&name);
+    head.append(&copy);
+    let body = gtk::Label::builder().label(text).xalign(0.0).selectable(true).build();
+    body.add_css_class("mono");
+    // Long lines scroll sideways inside the block; the page itself never does.
+    let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&body).build();
+    let block = column(4);
+    block.add_css_class("code");
+    block.append(&head);
+    block.append(&scroll);
+    block.upcast()
+}
+
+fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
+    let grid = gtk::Grid::builder().column_spacing(24).build();
+    for (c, cell) in head.iter().enumerate() {
+        let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).build();
+        l.add_css_class("th");
+        grid.attach(&l, c as i32, 0, 1, 1);
+    }
+    for (r, row) in rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).selectable(true).build();
+            l.add_css_class("td");
+            grid.attach(&l, c as i32, r as i32 + 1, 1, 1);
+        }
+    }
+    let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&grid).build();
+    let frame = column(0);
+    frame.add_css_class("table");
+    frame.append(&scroll);
+    frame.upcast()
+}
+
+fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
+    let out = column(6);
+    for (i, item) in items.iter().enumerate() {
+        let mark = match start {
+            Some(n) => format!("{}.", n + i as u64),
+            None => "•".to_owned(),
+        };
+        let mark = gtk::Label::builder().label(mark).xalign(1.0).valign(gtk::Align::Start).width_chars(2).build();
+        mark.add_css_class("dim");
+        mark.add_css_class("answer");
+        let line = gtk::Box::builder().spacing(8).build();
+        line.append(&mark);
+        let text = text_label(item);
+        text.set_hexpand(true);
+        line.append(&text);
+        out.append(&line);
+    }
+    out.upcast()
+}
+
+/// An answer: markdown as native widgets.
+fn answer(text: &str, ending: Ending) -> gtk::Widget {
+    let out = column(10);
+    for block in markdown::parse(text) {
+        match block {
+            MdBlock::Para(m) => out.append(&text_label(&m)),
+            MdBlock::Heading(level, m) => {
+                let l = text_label(&m);
+                l.add_css_class(match level {
+                    1 => "h1",
+                    2 => "h2",
+                    _ => "h3",
+                });
+                out.append(&l);
+            }
+            MdBlock::Code { lang, text } => out.append(&code_block(&lang, &text)),
+            MdBlock::List { start, items } => out.append(&list(start, &items)),
+            MdBlock::Table { head, rows } => out.append(&table(&head, &rows)),
+            MdBlock::Quote(m) => {
+                let l = text_label(&m);
+                l.add_css_class("quote");
+                out.append(&l);
+            }
+            MdBlock::Rule => out.append(&gtk::Separator::new(gtk::Orientation::Horizontal)),
+        }
+    }
+    match ending {
+        Ending::Stopped => out.append(&plain_label("Stopped", "note")),
+        Ending::Failed => out.append(&plain_label("Did not finish", "note")),
+        Ending::Open | Ending::End => {}
+    }
+    out.upcast()
+}
+
+fn bubble(text: &str, caption: Option<gtk::Widget>) -> gtk::Widget {
+    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
+    l.add_css_class("bubble");
+    let out = column(4);
+    out.set_halign(gtk::Align::End);
+    out.set_margin_start(48);
+    out.append(&l);
+    if let Some(c) = caption {
+        c.set_halign(gtk::Align::End);
+        out.append(&c);
+    }
+    out.upcast()
+}
+
+fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
+    let caption: Option<gtk::Widget> = match o.state {
+        OutState::Sending => Some(plain_label("Sending", "outstate").upcast()),
+        OutState::Waiting => Some(plain_label("Waiting", "outstate").upcast()),
+        OutState::Sent => None,
+        OutState::NotSent => {
+            let line = gtk::Box::builder().spacing(6).build();
+            line.append(&plain_label("Not sent", "outstate"));
+            let retry = gtk::Button::with_label("Send again");
+            retry.add_css_class("quiet");
+            let (weak, id) = (Rc::downgrade(pane), o.id.clone());
+            retry.connect_clicked(move |_| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.with_chat(|chat| chat.retry(&id));
+                }
+            });
+            line.append(&retry);
+            Some(line.upcast())
+        }
+    };
+    bubble(&o.text, caption)
+}
+
+fn pill(label: &str, primary: bool) -> gtk::Button {
+    let b = gtk::Button::with_label(label);
+    b.add_css_class("pill");
+    b.add_css_class(if primary { "primary" } else { "outline" });
+    b
+}
+
+/// A question the server waits on, answered in place.
+fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
+    let card = column(8);
+    card.add_css_class("approval");
+    if !a.title.is_empty() {
+        card.append(&plain_label(&a.title, "approval-title"));
+    }
+    if !a.message.is_empty() {
+        let m = plain_label(&a.message, "mono");
+        m.set_selectable(true);
+        card.append(&m);
+    }
+    let buttons = gtk::Box::builder().spacing(8).margin_top(4).build();
+    let answer_with = |button: &gtk::Button, answer: Answer| {
+        let (weak, id, row) = (Rc::downgrade(pane), a.id.clone(), buttons.clone());
+        button.connect_clicked(move |_| {
+            // One answer: the buttons go quiet until the server takes the question away.
+            row.set_sensitive(false);
+            if let Some(pane) = weak.upgrade() {
+                pane.with_chat(|chat| chat.answer(&id, answer.clone()));
+            }
+        });
+    };
+    match a.method.as_str() {
+        "confirm" => {
+            let (no, yes) = (pill("No", false), pill("Yes", true));
+            answer_with(&no, Answer::Confirm(false));
+            answer_with(&yes, Answer::Confirm(true));
+            buttons.append(&no);
+            buttons.append(&yes);
+        }
+        "select" => {
+            let wrap = column(6);
+            for option in &a.options {
+                let b = pill(option, false);
+                answer_with(&b, Answer::Value(option.clone()));
+                wrap.append(&b);
+            }
+            card.append(&wrap);
+            let cancel = pill("Cancel", false);
+            answer_with(&cancel, Answer::Cancel);
+            buttons.append(&cancel);
+        }
+        _ => {
+            // `input` and `editor`: one line of text.
+            let entry = gtk::Entry::builder().hexpand(true).build();
+            entry.add_css_class("field");
+            let (cancel, send) = (pill("Cancel", false), pill("Send", true));
+            answer_with(&cancel, Answer::Cancel);
+            let (weak, id, row, e) = (Rc::downgrade(pane), a.id.clone(), buttons.clone(), entry.clone());
+            let submit = move || {
+                row.set_sensitive(false);
+                if let Some(pane) = weak.upgrade() {
+                    pane.with_chat(|chat| chat.answer(&id, Answer::Value(e.text().to_string())));
+                }
+            };
+            let s = submit.clone();
+            send.connect_clicked(move |_| s());
+            entry.connect_activate(move |_| submit());
+            card.append(&entry);
+            buttons.append(&cancel);
+            buttons.append(&send);
+        }
+    }
+    buttons.set_halign(gtk::Align::End);
+    card.append(&buttons);
+    card.upcast()
+}
+
+fn item(i: &Item) -> gtk::Widget {
+    match &i.block {
+        Block::User { text, images } => {
+            let caption = (*images > 0).then(|| plain_label(if *images == 1 { "1 image" } else { "Images" }, "outstate").upcast());
+            bubble(text, caption)
+        }
+        Block::Text { text, ending } => answer(text, *ending),
+        Block::Step(step) => {
+            let out = column(2);
+            let line = plain_label(&steps::step_line(step), "step");
+            if step.state == StepState::Failed {
+                line.add_css_class("error-text");
+            }
+            out.append(&line);
+            if let Some(detail) = steps::step_detail(step) {
+                let d = plain_label(&detail, "mono");
+                d.add_css_class("muted");
+                out.append(&d);
+            }
+            out.upcast()
+        }
+        Block::Note(text) => plain_label(text, "note").upcast(),
+    }
+}
+
+/// The widget for one row.
+pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> gtk::Widget {
+    match spec {
+        RowSpec::Item(i) => item(i),
+        RowSpec::Out(o) => outgoing(pane, o),
+        RowSpec::Queued(text) => bubble(text, Some(plain_label("Waiting", "outstate").upcast())),
+        RowSpec::Approval(a) => approval(pane, a),
+    }
+}

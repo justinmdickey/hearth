@@ -1,0 +1,220 @@
+//! Dev only: `HEARTH_SHOTS=<dir>` walks the app against the pretend server
+//! (`HEARTH_DEV_SERVER`, `HEARTH_DEV_TOKEN`), saves a PNG of every step and checks a few
+//! things on the way. `HEARTH_WINDOW=WxH` sets the window size. It runs headless (Broadway) on
+//! the build box and in CI; the pictures are what gets looked at before a change ships.
+//!
+//! Exit code 0 means every check held; 1 means one did not (the line says which).
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::glib;
+
+use hearth_core::chat::Source;
+use hearth_core::transcript::{Block, Ending};
+
+use super::App;
+
+/// `HEARTH_WINDOW=420x760`.
+pub fn forced_size() -> Option<(i32, i32)> {
+    let v = std::env::var("HEARTH_WINDOW").ok()?;
+    let (w, h) = v.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+fn save(app: &App, dir: &str, name: &str) -> bool {
+    let w: &gtk::Widget = app.window.upcast_ref();
+    let (width, height) = (w.width(), w.height());
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(w));
+    let snap = gtk::Snapshot::new();
+    paintable.snapshot(&snap, width as f64, height as f64);
+    let Some(node) = snap.to_node() else { return false };
+    let Some(renderer) = app.window.renderer() else { return false };
+    let path = format!("{dir}/{name}.png");
+    if renderer.render_texture(&node, None).save_to_png(&path).is_ok() {
+        println!("shot: {path}");
+        return true;
+    }
+    false
+}
+
+async fn pause(ms: u64) {
+    glib::timeout_future(Duration::from_millis(ms)).await;
+}
+
+/// Waits until the window has drawn `n` more frames (headless, frames come slowly), at most 6 s.
+async fn frames(app: &App, n: u32) {
+    let seen = Rc::new(Cell::new(0u32));
+    let counter = seen.clone();
+    app.window.add_tick_callback(move |_, _| {
+        counter.set(counter.get() + 1);
+        if counter.get() > n { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+    });
+    for _ in 0..200 {
+        if seen.get() > n {
+            return;
+        }
+        pause(30).await;
+    }
+}
+
+async fn shot(app: &App, dir: &str, name: &str) {
+    // Two frames: one lays out what just changed, the next has it on screen.
+    frames(app, 2).await;
+    for _ in 0..10 {
+        if save(app, dir, name) {
+            return;
+        }
+        app.window.queue_draw();
+        pause(200).await;
+    }
+    fail(&format!("no picture for {name}"));
+}
+
+fn fail(what: &str) -> ! {
+    eprintln!("check failed: {what}");
+    std::process::exit(1);
+}
+
+/// Waits until `done` holds, up to 15 s.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        if done() {
+            println!("check ok: {what}");
+            return;
+        }
+        pause(50).await;
+    }
+    fail(what);
+}
+
+fn last_answer(app: &App) -> Option<(String, Ending, bool)> {
+    let view = app.shell.pane.current()?;
+    view.items.iter().rev().find_map(|i| match &i.block {
+        Block::Text { text, ending } => Some((text.clone(), *ending, i.live)),
+        _ => None,
+    })
+}
+
+/// Types into the box and presses Send, the way a person would.
+fn say(app: &App, text: &str) {
+    app.shell.pane.set_text(text);
+    app.shell.pane.send();
+}
+
+/// True when the page shows its last line.
+fn at_end(app: &App) -> bool {
+    let a = app.shell.pane.scroll_position();
+    a.0 + a.1 >= a.2 - 2.0
+}
+
+fn idle(app: &App) -> bool {
+    app.shell.pane.current().map(|v| !v.running && v.source == Source::Server && v.outbox.is_empty() && v.approvals.is_empty()).unwrap_or(false)
+}
+
+/// Finds the first button with this label under `root` and clicks it.
+fn click(root: &gtk::Widget, label: &str) -> bool {
+    if let Some(b) = root.downcast_ref::<gtk::Button>() {
+        if b.label().as_deref() == Some(label) && b.is_sensitive() {
+            b.emit_clicked();
+            return true;
+        }
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if click(&c, label) {
+            return true;
+        }
+        child = c.next_sibling();
+    }
+    false
+}
+
+async fn walk(app: Rc<App>, dir: String) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    let _ = std::fs::create_dir_all(&dir);
+    let wide = app.window.default_width() >= 720;
+
+    // First connection, empty, then a wrong token.
+    shot(&app, &dir, "01-connect").await;
+    app.connect.fill(&server, "not-the-token");
+    app.connect_with(server.clone(), "not-the-token".to_owned()).await;
+    until("a wrong token stays on the connect screen", || app.session.borrow().is_none()).await;
+    shot(&app, &dir, "02-connect-refused").await;
+
+    // The right one: the list, and the newest chat opens.
+    app.connect.fill(&server, &token);
+    app.connect_with(server.clone(), token.clone()).await;
+    until("the chat list arrives", || app.session.borrow().as_ref().map(|s| s.chats.len() >= 3).unwrap_or(false)).await;
+    until("the newest chat opens from the server", || idle(&app)).await;
+    until("its words are on the page", || last_answer(&app).is_some()).await;
+    shot(&app, &dir, "03-chat").await;
+
+    // A new chat; an answer with a table and code streams in.
+    app.new_chat();
+    until("a new chat opens", || app.shell.pane.current().map(|v| v.items.is_empty() && v.source == Source::Server).unwrap_or(false)).await;
+    say(&app, "Show me a table of lenses");
+    until("the answer is streaming", || last_answer(&app).map(|(t, _, live)| live && t.len() > 20).unwrap_or(false)).await;
+    until("the answer finishes", || idle(&app) && last_answer(&app).map(|(_, e, _)| e == Ending::End).unwrap_or(false)).await;
+    shot(&app, &dir, "05-answer").await;
+    say(&app, "Now some code");
+    until("the code answer finishes", || idle(&app) && last_answer(&app).map(|(t, e, _)| e == Ending::End && t.contains("```")).unwrap_or(false)).await;
+    shot(&app, &dir, "05b-code").await;
+
+    // Stop: a long answer is cut short and says so.
+    say(&app, "A long one please");
+    until("the long answer is streaming", || last_answer(&app).map(|(t, _, live)| live && t.len() > 40).unwrap_or(false)).await;
+    until("Stop is offered while it runs", || app.shell.pane.is_running()).await;
+    shot(&app, &dir, "06-streaming").await;
+    app.shell.pane.stop();
+    until("Stop ends the run", || idle(&app) && last_answer(&app).map(|(_, e, _)| e == Ending::Stopped).unwrap_or(false)).await;
+    shot(&app, &dir, "06b-stopped").await;
+
+    // A step that asks first.
+    say(&app, "delete the old draft");
+    until("the question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
+    frames(&app, 2).await;
+    until("the page followed down to the question", || at_end(&app)).await;
+    shot(&app, &dir, "07-approval").await;
+    if !click(app.window.upcast_ref(), "Yes") {
+        fail("no Yes button to press");
+    }
+    until("Yes lets the run finish", || idle(&app)).await;
+    shot(&app, &dir, "08-approved").await;
+
+    // A refused message comes back into the box, above what was typed since.
+    say(&app, "refuse this message");
+    app.shell.pane.set_text("typed since");
+    until("the refused message is back in the box above the newer words", || app.shell.pane.text() == "refuse this message\ntyped since").await;
+    until("and nothing of it stays on the page", || app.shell.pane.current().map(|v| v.outbox.is_empty() && v.notice.is_some()).unwrap_or(false)).await;
+    shot(&app, &dir, "09-returned").await;
+
+    // The list: in a narrow window it is a drawer.
+    if !wide {
+        app.shell.root.set_show_sidebar(true);
+        pause(500).await;
+        shot(&app, &dir, "10-drawer").await;
+    }
+    println!("walk done");
+    app.end_session();
+    std::process::exit(0);
+}
+
+/// Starts the walk when `HEARTH_SHOTS` is set. True when it did.
+pub fn start(app: &Rc<App>) -> bool {
+    let Ok(dir) = std::env::var("HEARTH_SHOTS") else { return false };
+    if dir.is_empty() {
+        return false;
+    }
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        pause(600).await;
+        walk(app, dir).await;
+    });
+    true
+}

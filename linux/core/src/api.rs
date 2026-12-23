@@ -79,7 +79,8 @@ impl ChatSummary {
         if !self.title.trim().is_empty() {
             self.title.trim().to_owned()
         } else if !self.preview.trim().is_empty() {
-            self.preview.trim().chars().take(60).collect()
+            // The first line only: a preview can be a whole answer.
+            self.preview.trim().lines().next().unwrap_or("").trim().chars().take(60).collect()
         } else {
             "New chat".to_owned()
         }
