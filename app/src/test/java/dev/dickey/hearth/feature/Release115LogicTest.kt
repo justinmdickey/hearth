@@ -65,8 +65,10 @@ class Release115LogicTest {
         assertEquals("No effort called turbo; try low, high", EffortLogic.unknownLine("turbo", listOf("low", "high")))
     }
 
-    @Test fun `the picker row shows the resolved model and the description`() {
-        assertEquals("claude-opus-5-5", ModelFormat.caption(opus))
+    @Test fun `the picker row shows the version in its name and the description`() {
+        // 1.29: the version is read from the full id and is the row's name; the id is no longer a second line.
+        assertEquals("Opus 5.5", ModelFormat.title(opus))
+        assertNull(ModelFormat.caption(opus))
         assertEquals("Most capable · 200K", ModelFormat.detail(opus))
         assertNull(ModelFormat.caption(sonnet))
         assertEquals("Qwen: Qwen4-35B-A3B", ModelFormat.caption(qwen))

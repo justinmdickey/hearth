@@ -757,7 +757,8 @@ Without `profile` or `chat` the answer is unchanged. With it, only the models va
 | Field | Meaning |
 |---|---|
 | `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is "Not available on this plan"), `null` or missing (not tried yet / older server) |
-| `resolvedModel` | the full id the alias ran as, e.g. `claude-opus-5-5`; shown as the row's caption |
+| `resolvedModel` | the full id the alias stands for, e.g. `claude-opus-5-6`: what Claude Code itself lists, or what a run reported when that is newer. The app reads the version from it when `versionName` is absent (an older server) |
+| `versionName` | 1.29: the version the alias is right now, e.g. `Opus 5.6`, read by the server from Claude Code (never a table). Absent = not known: the app shows the plain name. Never on `opusplan`, whose `description` names both versions when known ("Opus 5.6 plans, Sonnet 5.6 does the work"). The alias stays the id that is sent |
 | `description` | a few words, e.g. `Most capable` |
 | `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
 | `contextWindow` | observed window when known, else the default (1000000 for opus, sonnet, fable, opusplan; 200000 for haiku) |
@@ -792,7 +793,7 @@ Older apps ignore unknown event types. The daemon keeps a per-profile cache of t
 
 Existing fields kept; filled or added:
 
-- `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`.
+- `model: {provider:"claude-code", modelId:<alias>, name:<display>, resolvedModel?}`. The app names a chat's model from `resolvedModel` when it has the shape of a Claude id ("Opus 5.5"): the version that answered in this chat, which can be older than the one the picker lists.
 - `contextUsage: {tokens, contextWindow, maxTokens, percent}` (`maxTokens` equals `contextWindow`; percent 0..100).
 - `cost`: the last result's `total_cost_usd` (already cumulative across resumes).
 - `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`, plus `at` (ms, when it was seen). `utilization` is 0..1, `resetsAt` epoch seconds.

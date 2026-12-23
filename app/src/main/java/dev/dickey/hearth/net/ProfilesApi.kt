@@ -82,8 +82,11 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
         return ModelInfo(id, o.str("name") ?: id, o.str("provider").orEmpty(), o.long("contextWindow"), o.arr("input")?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == "image" } == true, cin, cout,
             o.arr("thinkingLevels")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty(), o.bool("reasoning") == true,
             available = o.bool("available"), reason = o.str("reason")?.let { ClaudeParse.clean(it, 160) }?.takeIf { it.isNotEmpty() },
-            resolvedModel = o.str("resolvedModel")?.takeIf { it.isNotBlank() }, description = o.str("description")?.let { ClaudeParse.clean(it, 80) }?.takeIf { it.isNotEmpty() })
+            resolvedModel = o.str("resolvedModel")?.takeIf { it.isNotBlank() }, description = o.str("description")?.let { ClaudeParse.clean(it, 80) }?.takeIf { it.isNotEmpty() },
+            versionName = o.str("versionName")?.trim()?.takeIf { VERSION_NAME.matches(it) })
     }
+    /** "Opus 5.6", "Sonnet 4": a family word and a version, nothing else. */
+    private val VERSION_NAME = Regex("^[A-Z][a-z]{2,11} \\d{1,2}(\\.\\d{1,2})?$")
 
     open suspend fun providers(): List<ProviderInfo> = call("GET", "api", "providers").arr("providers")?.mapNotNull { (it as? JsonObject)?.let(::providerOf) }.orEmpty()
     /** Save a key ("" removes it) and/or the enable switch. The answer carries only the hint of the key. */

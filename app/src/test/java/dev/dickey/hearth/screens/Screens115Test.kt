@@ -126,7 +126,8 @@ class Screens115Test {
             ModelPickerContent(models, mapOf("claude-code" to "Claude Code"), models[0].ref, emptyList(), "Work", null, false, { picked = it }, {})
         }
         rule.onNodeWithText("Not available on this plan").assertIsDisplayed()
-        rule.onNodeWithText("claude-opus-5-5").assertIsDisplayed()
+        rule.onNodeWithText("Opus 5.5").assertIsDisplayed()
+        rule.onNodeWithText("Haiku").assertIsDisplayed()
         rule.onNodeWithText("Most capable · 1M").assertIsDisplayed()
         rule.onNodeWithText("Opus Plan").assertIsDisplayed()
         // Muted, still tappable.

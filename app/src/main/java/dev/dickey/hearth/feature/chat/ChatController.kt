@@ -56,6 +56,8 @@ data class ChatState(
     val usage: ContextUsage? = null,
     /** The model this conversation uses now (from the stats), with its display name. */
     val model: dev.dickey.hearth.model.ModelRef? = null, val modelName: String? = null,
+    /** The full model id that answered in this chat (claude-opus-5-6), when the server says. Cleared when the model is switched. */
+    val modelRan: String? = null,
     /** A compaction is running (epoch ms it started), else null. */
     val compactingSince: Long? = null,
     /** Speed of the last finished run, shown under its final reply. Null until a run finishes. */
@@ -308,13 +310,13 @@ class ChatController(
 
     /** Ask for the context numbers. Quiet on failure: the ring just stays as it was (or grey). */
     /** The model was switched: show it at once, then read the numbers again (the window follows the model). */
-    fun modelChanged(ref: dev.dickey.hearth.model.ModelRef, name: String?) { _state.update { it.copy(model = ref, modelName = name) }; scope.launch { refreshUsage() } }
+    fun modelChanged(ref: dev.dickey.hearth.model.ModelRef, name: String?) { _state.update { it.copy(model = ref, modelName = name, modelRan = null) }; scope.launch { refreshUsage() } }
 
     suspend fun refreshUsage() {
         try {
             val seq = thinkSeq.get()
             val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "stats-${System.nanoTime()}"); put("type", "get_session_stats") }) } }
-            data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name")) } } }
+            data.obj("response")?.obj("data")?.obj("model")?.let { m -> m.str("modelId")?.let { id -> _state.update { it.copy(model = dev.dickey.hearth.model.ModelRef(m.str("provider").orEmpty(), id), modelName = m.str("name"), modelRan = m.str("resolvedModel")?.takeIf { r -> r.length <= 80 }) } } }
             val stats = data.obj("response")?.obj("data")
             if (stats != null) {
                 statsSeen = true
