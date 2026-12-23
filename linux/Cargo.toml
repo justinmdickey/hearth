@@ -1,0 +1,23 @@
+# Hearth desktop (Linux). `core` holds everything that is not a window; `fakehost` is the pretend
+# server the tests and the UI work run against. The GTK app joins as a third member.
+[workspace]
+resolver = "2"
+members = ["core", "fakehost"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

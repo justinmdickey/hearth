@@ -1,0 +1,26 @@
+[package]
+name = "hearth-core"
+description = "The non-UI core of Hearth desktop: server link, chats, transcripts, reply blocks, cache, updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+futures-util = { workspace = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+url = "2"
+dirs = "6"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+hearth-fakehost = { path = "../fakehost" }
+pretty_assertions = "1"
+tempfile = "3"
