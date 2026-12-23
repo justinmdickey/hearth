@@ -29,7 +29,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /** A chats call failed. [code] is the server's error code, [status] 0 = could not reach it, 404 with no code = a server older than 1.13. */
-class ChatsException(message: String, val status: Int = 0, val code: String? = null) : Exception(message) {
+class ChatsException(message: String, val status: Int = 0, val code: String? = null, val body: JsonObject? = null) : Exception(message) {
+    /** Why, in a word the app can act on ("already_answered"); the message is for the person. */
+    val reason get() = body?.str("reason")
+    /** The question a refused answer was for, as it stands now. */
+    val question get() = dev.dickey.hearth.model.QuestionParse.one(body?.obj("question"))
     val offline get() = status == 0
     val oldServer get() = status == 404 && code == null
 }
@@ -53,7 +57,7 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
             try {
                 http.newCall(req).execute().use { r ->
                     val o = parseObject(r.body.string())
-                    if (!r.isSuccessful) throw ChatsException(o?.str("message") ?: line(r.code), r.code, o?.str("error"))
+                    if (!r.isSuccessful) throw ChatsException(o?.str("message") ?: line(r.code), r.code, o?.str("error"), o)
                     o ?: JsonObject(emptyMap())
                 }
             } catch (e: IOException) { throw ChatsException("Offline") }
@@ -101,6 +105,15 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
     open suspend fun snooze(id: String, profile: String, until: Long?): ChatSummary? =
         ChatParse.chat(call("POST", "api", "chats", id, "snooze", query = mapOf("profile" to profile), body = buildJsonObject { if (until == null) put("until", JsonNull) else put("until", until) }).obj("chat"))
 
+    // ---- Questions (PROTOCOL.md "Questions"). Every call names its profile.
+    /** All that wait in [profile], oldest first; with [chat] that chat's last ones in any state. */
+    open suspend fun questions(profile: String, chat: String? = null): List<dev.dickey.hearth.model.Question> =
+        dev.dickey.hearth.model.QuestionParse.list(call("GET", "api", "questions", query = mapOf("profile" to profile, "chat" to chat)))
+    /** One of the question's own answers, exactly as it was given. The same [requestId] again is the same answer. */
+    open suspend fun answerQuestion(id: String, profile: String, answer: String, requestId: String) {
+        call("POST", "api", "questions", id, "answer", query = mapOf("profile" to profile), body = buildJsonObject { put("answer", answer); put("requestId", requestId) })
+    }
+
     open suspend fun approvalsLog(limit: Int = 50, before: String? = null): Pair<List<ApprovalEntry>, String?> = call("GET", "api", "approvals", "log", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before)).let { o ->
         (o.arr("entries")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::approval) }.orEmpty()) to o.str("nextBefore")
     }
@@ -124,7 +137,8 @@ object InboxParse {
         val a = o.obj("approval")
         // An approval the app cannot read whole is not shown as something else: the row is left out and the chat still shows it.
         val approval = if (a == null) null else (approval(a) ?: return null)
-        return InboxItem(id, chat, o.obj("project")?.str("name")?.takeIf { it.isNotBlank() }, approval, o.long("approvalIndex")?.toInt() ?: 0, o.long("approvalCount")?.toInt() ?: 0)
+        return InboxItem(id, chat, o.obj("project")?.str("name")?.takeIf { it.isNotBlank() }, approval, o.long("approvalIndex")?.toInt() ?: 0, o.long("approvalCount")?.toInt() ?: 0,
+            dev.dickey.hearth.model.QuestionParse.one(o.obj("question"))?.takeIf { it.waiting })
     }
 
     fun approval(a: JsonObject): InboxApproval? {

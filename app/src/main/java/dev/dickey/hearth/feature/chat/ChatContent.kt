@@ -100,6 +100,8 @@ data class ComposerState(
     val outboxIds: List<String> = emptyList(),
     /** The last dictation ended with a tap on the words: show the keyboard. */
     val edit: Boolean = false,
+    /** Goes up when something asks for the message box ("Something else" on a question): the field is ready to type in. */
+    val writeSeq: Int = 0,
     /** 1.15: the slash commands of this chat's profile (the server's catalogue, else /new and /compact). */
     val commands: List<dev.dickey.hearth.model.CommandEntry> = SlashCommands.BUILTIN,
     /** 1.15: one quiet line after a command did what was asked ("Effort: high"). */
@@ -147,6 +149,8 @@ class ChatActions(
     val onRunCommand: (dev.dickey.hearth.model.CommandEntry) -> Unit = {},
     /** The chat is not attached: the line that says the transcript is a saved copy. Null while it is current. */
     val saved: SavedLine? = null,
+    /** What the agent asked in this chat and waits for, an answer to it, and "Something else" (the message box). */
+    val questions: List<QuestionCard> = emptyList(), val onAnswer: (QuestionCard, String) -> Unit = { _, _ -> }, val onWrite: () -> Unit = {},
     /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
     val effort: String? = null, val onEffort: () -> Unit = {},
 )
@@ -187,8 +191,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
     }
     val split = partRows.size
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows) {
-        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions) {
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale, questions = a.questions).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
@@ -263,6 +267,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Note -> NoteLine(r.text)
                     is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onAlways = a.onAlways, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
+                    is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
@@ -328,6 +333,8 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
         if (dict != null) { keyboard?.hide(); focusManager.clearFocus() }
         else if (s.edit) { runCatching { focus.requestFocus() }; keyboard?.show() }
     }
+    var written by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(s.writeSeq) { if (s.writeSeq != written) { written = s.writeSeq; runCatching { focus.requestFocus() }; keyboard?.show() } }
     val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || (dict?.hasWords == true)
     val micGrey = !s.dictationAvailable || offline || s.micDenied
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

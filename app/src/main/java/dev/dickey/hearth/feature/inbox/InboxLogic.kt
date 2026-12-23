@@ -20,7 +20,7 @@ import java.time.temporal.TemporalAdjusters
 enum class InboxSection(val label: String) { Needs("Needs you"), Working("Working"), Done("Done"), Snoozed("Snoozed") }
 
 /** [NotSent] = a message of the person's waits in the chat, on this phone only. [Unknown] = the server says the chat needs the person for a reason this app does not know: the title and Open, nothing else. */
-enum class RowKind { Approval, NotSent, Failed, Unknown, Working, Done, Snoozed }
+enum class RowKind { Approval, NotSent, Question, Failed, Unknown, Working, Done, Snoozed }
 
 /** What a swipe does. There is no swipe that answers an approval. */
 enum class Swipe(val label: String) { Settle("Settle"), Snooze("Snooze"), Wake("Wake") }
@@ -36,7 +36,7 @@ data class InboxRow(
     val expired: Boolean = false,
 ) {
     val swipeRight: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Snoozed -> Swipe.Settle; else -> null }
-    val swipeLeft: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Working -> Swipe.Snooze; RowKind.Snoozed -> Swipe.Wake; else -> null }
+    val swipeLeft: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Working, RowKind.Question -> Swipe.Snooze; RowKind.Snoozed -> Swipe.Wake; else -> null }
     /** Unread things are drawn heavier; work in progress and snoozed chats are quiet. */
     val strong: Boolean get() = section == InboxSection.Needs || section == InboxSection.Done
 }
@@ -70,7 +70,7 @@ object InboxLogic {
 
     fun kind(item: InboxItem): RowKind? = when (section(item)) {
         null -> null
-        InboxSection.Needs -> if (item.approval != null) RowKind.Approval else if (item.chat.inbox?.reason == "failed") RowKind.Failed else RowKind.Unknown
+        InboxSection.Needs -> if (item.approval != null) RowKind.Approval else if (item.question != null) RowKind.Question else if (item.chat.inbox?.reason == "failed") RowKind.Failed else RowKind.Unknown
         InboxSection.Working -> RowKind.Working
         InboxSection.Done -> RowKind.Done
         InboxSection.Snoozed -> RowKind.Snoozed
@@ -103,13 +103,14 @@ object InboxLogic {
             val second = when (kind) {
                 RowKind.Approval -> approvalLine(a!!)
                 RowKind.NotSent -> "Not sent"
+                RowKind.Question -> ApprovalText.visible(item.question!!.question)
                 RowKind.Failed -> "Failed"
                 RowKind.Unknown -> ""
                 RowKind.Working -> workingFor(mark?.since, now)
                 RowKind.Done -> ApprovalText.visible(item.chat.preview.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()).let { p -> if (item.chat.kind == ChatKind.Auto) listOf("Automation", p).filter { it.isNotEmpty() }.joinToString(" · ") else p }
                 RowKind.Snoozed -> mark?.snoozedUntil?.let { "Until " + untilLabel(it, now, zone) } ?: "Snoozed"
             }
-            val at = when (kind) { RowKind.Approval -> a!!.createdAt; RowKind.Working, RowKind.Snoozed -> null; else -> mark?.since }
+            val at = when (kind) { RowKind.Approval -> a!!.createdAt; RowKind.Question -> item.question!!.createdAt.takeIf { it > 0 } ?: mark?.since; RowKind.Working, RowKind.Snoozed -> null; else -> mark?.since }
             val time = listOfNotNull(if (kind == RowKind.Approval && item.count > 1) "${item.index} of ${item.count}" else null, at?.takeIf { it > 0 }?.let { whenLabel(it, today, zone) }).joinToString(" · ")
             InboxRow(item.id, kind, section(item)!!, item, title, second, time,
                 expired = a != null && (item.id in expired || (a.expiresAt in 1..now + skew)))
@@ -118,6 +119,17 @@ object InboxLogic {
         val waiting = notSent.filter { profile != null && it.profileId == profile }.map { InboxRow(NOT_SENT + it.id, RowKind.NotSent, InboxSection.Needs, InboxItem(NOT_SENT + it.id, it), it.title, "Not sent", "") }
         val at = needs.indexOfFirst { it.kind != RowKind.Approval }.let { if (it < 0) needs.size else it }
         return needs.take(at) + waiting + needs.drop(at) + InboxSection.entries.flatMap { s -> rest.filter { it.section == s } }
+    }
+
+    /**
+     * [state] with what this phone knows of its questions: one whose answer is on its way has its buttons grey, one that is
+     * settled has no row any more, before the next list says so.
+     */
+    fun withQuestions(state: InboxState, q: dev.dickey.hearth.data.QuestionsState): InboxState {
+        val mine = state.list?.items.orEmpty().filter { it.question != null && it.approval == null }
+        val busy = mine.filter { it.question!!.id in q.answering }.map { it.id }
+        val done = mine.filter { it.question!!.id in q.settled }.map { it.id }
+        return if (busy.isEmpty() && done.isEmpty()) state else state.copy(answering = state.answering + busy, answered = state.answered + done)
     }
 
     /** Section labels with their counts, then the rows. A section with nothing is not drawn. Done says how many there are in all. */

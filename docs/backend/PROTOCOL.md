@@ -1079,3 +1079,36 @@ The question ends with an answer, with Stop, with the run, or after 5 minutes; w
   whole `detail`, the detail names the connector and the tool, and the tool does not delete.
 - Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
 - Offline the last list shows and nothing can be changed.
+
+## Questions
+
+The agent can ask the person something and end its turn; the answer starts the next one. `GET /api/server-info` has
+`features.questions: 1`. Absent: nothing of this shows and nothing is asked.
+
+`Question`: `{ "id": "qst_...", "chatId", "question", "answers": [2 to 4], "createdAt": ms, "status", "answer", "settledAt" }`,
+`status` one of `pending`, `answered`, `replied`, `stopped`, `dismissed`, `gone`. Only `pending` waits.
+
+| Call | Meaning |
+|---|---|
+| `GET /api/questions?profile=` | All that wait in this profile. |
+| `GET /api/questions?profile=&chat=` | The last 50 of one chat, in any state. |
+| `POST /api/questions/:id/answer?profile=` | `{"answer", "requestId"}`, one of the question's own answers exactly. Answers `{"question", "again"}`; the same `requestId` again gives `again: true` and does nothing. |
+
+- 409 with `reason` `already_answered` or `already_settled`: over, with `message` and `question`. Any other 409: nothing
+  happened, the question still waits, and `message` is shown.
+- A message typed into the chat settles its question as `replied`.
+- There is no push for the app. `chats.changed` comes with `chat.inbox` `state: "needs_you"`, `reason: "question"`; the app
+  then reads the questions of that chat. When that chat changes again it reads once more. After every (re)connection it asks
+  every profile.
+- An Inbox item has `question` in place of `approval`. It can be snoozed, not marked as done.
+
+### In the app
+
+- `data/QuestionsRepository.kt` holds what waits, for the chat, the Inbox and the notifications. An answer to a question always
+  has the same request id, so a repeat after a lost reply, or after the app was closed, counts once.
+- `notify/QuestionWatcher.kt` says it once per question (kept on disk) and takes the notification back when it is settled
+  anywhere or the chat is snoozed. It follows the "Approval needed" switch; in quiet hours it makes no sound. A run that ends
+  with a question does not also say that it finished.
+- The notification has the answers as buttons, on an unlocked phone only. Android shows three: with four answers there are the
+  first two and Open, and the text lists all four.
+- "Something else" is the message box of the chat.

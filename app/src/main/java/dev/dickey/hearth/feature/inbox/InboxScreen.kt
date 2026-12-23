@@ -86,6 +86,10 @@ class InboxActions(
     val onAllow: (InboxItem) -> Unit = {}, val onDeny: (InboxItem) -> Unit = {},
     val onSettle: (InboxItem) -> Unit = {}, val onSnooze: (InboxItem, SnoozeChoice) -> Unit = { _, _ -> }, val onWake: (InboxItem) -> Unit = {},
     val onUndo: () -> Unit = {}, val onRetry: () -> Unit = {}, val onMore: () -> Unit = {}, val onNoteSeen: () -> Unit = {},
+    /** One of the answers of the row's question. */
+    val onAnswer: (InboxItem, String) -> Unit = { _, _ -> },
+    /** "Something else": the chat, with the message box ready. */
+    val onWrite: (InboxItem) -> Unit = {},
 )
 
 /** The Inbox with the app's own wiring: the list of the profile on screen, kept current while it is open. */
@@ -93,7 +97,8 @@ class InboxActions(
 fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String) -> Unit, covered: Boolean = false) {
     val latest by container.inbox.state.collectAsState()
     val profiles by container.profiles.state.collectAsState()
-    val state = latest.of(profiles.active)
+    val questions by container.questions.state.collectAsState()
+    val state = InboxLogic.withQuestions(latest.of(profiles.active), questions)
     val chats by container.chatIndex.chats.collectAsState()
     val link by container.client.state.collectAsState()
     val sendChanges by container.sendLedger.changes.collectAsState()
@@ -107,7 +112,9 @@ fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String)
     DisposableEffect(Unit) { onDispose { container.scope.launch { container.inbox.flush() } } }
     InboxScreen(
         state, connected = link == dev.dickey.hearth.net.LinkState.Connected, notSent = InboxLogic.notSent(notSent, chats, state), now = now, covered = covered,
-        a = inboxActions(container.inbox, onMenu = onMenu, onOpen = { onOpenChat(it.chat.id) }, onMore = onMenu),
+        a = inboxActions(container.inbox, onMenu = onMenu, onOpen = { onOpenChat(it.chat.id) }, onMore = onMenu,
+            onAnswer = { item, label -> item.question?.let { q -> container.answerFromInbox(dev.dickey.hearth.model.Asked(item.chat.profileId.orEmpty(), q), label) } },
+            onWrite = { container.writeIn.value = it.chat.id; onOpenChat(it.chat.id) }),
     )
 }
 
@@ -116,13 +123,13 @@ fun drawerInbox(state: InboxState, current: Boolean, notSent: Int = 0, onOpen: (
     if (state.available) dev.dickey.hearth.feature.shell.DrawerInbox(state.needsYou + notSent, current, onOpen) else null
 
 /** What the rows do, on the app's own Inbox. The one place a tap or swipe becomes a call. */
-fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Unit = {}, onOpen: (InboxItem) -> Unit = {}, onMore: () -> Unit = {}, clock: () -> Long = { System.currentTimeMillis() }) = InboxActions(
+fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Unit = {}, onOpen: (InboxItem) -> Unit = {}, onMore: () -> Unit = {}, clock: () -> Long = { System.currentTimeMillis() }, onAnswer: (InboxItem, String) -> Unit = { _, _ -> }, onWrite: (InboxItem) -> Unit = {}) = InboxActions(
     onMenu = onMenu, onOpen = onOpen,
     onAllow = { inbox.answer(it, true) }, onDeny = { inbox.answer(it, false) },
     onSettle = { inbox.put(it, null, InboxLogic.heldLabel(null, clock())) },
     onSnooze = { item, c -> inbox.put(item, c.until, InboxLogic.heldLabel(c.until, clock())) },
     onWake = { inbox.wake(it) }, onUndo = { inbox.undo() },
-    onRetry = { inbox.retry() }, onMore = onMore, onNoteSeen = { inbox.noteSeen() },
+    onRetry = { inbox.retry() }, onMore = onMore, onNoteSeen = { inbox.noteSeen() }, onAnswer = onAnswer, onWrite = onWrite,
 )
 
 /**
@@ -339,7 +346,7 @@ private fun RowView(row: InboxRow, room: Int, online: Boolean, busy: Boolean, ta
     ) {
         Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
             when (row.kind) {
-                RowKind.Approval, RowKind.NotSent, RowKind.Unknown -> Dot(c.warning)
+                RowKind.Approval, RowKind.NotSent, RowKind.Question, RowKind.Unknown -> Dot(c.warning)
                 RowKind.Failed -> Dot(c.error)
                 RowKind.Working -> CircularProgressIndicator(Modifier.size(12.dp), color = c.accentText, trackColor = c.track, strokeWidth = 2.dp)
                 RowKind.Done -> Dot(c.accentText)
@@ -351,8 +358,9 @@ private fun RowView(row: InboxRow, room: Int, online: Boolean, busy: Boolean, ta
                 Text(row.title, style = HearthType.rowTitle.copy(fontWeight = if (row.strong) FontWeight.SemiBold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
             }
-            if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else if (row.kind == RowKind.Question) c.text else c.textSecondary, maxLines = if (row.kind == RowKind.Question) 8 else 1, overflow = TextOverflow.Ellipsis)
             if (row.kind == RowKind.Approval) ApprovalPart(row, room, online, busy, taps, a)
+            if (row.kind == RowKind.Question) QuestionPart(row, online, busy, taps, a)
             if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
         }
     }
@@ -399,6 +407,24 @@ private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolea
     }
 }
 
+/** The question's answers, one under the other, and the way to say something else. A tap answers once: the pills go grey until the server has it. */
+@Composable
+private fun QuestionPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
+    val q = row.item.question ?: return
+    Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(top = 4.dp)) {
+        q.answers.forEachIndexed { i, label ->
+            androidx.compose.runtime.key(q.id, label) {
+                val t = taps.target(row.item, q.id to label) { a.onAnswer(it, label) }
+                Pill(dev.dickey.hearth.feature.chat.ApprovalText.visible(label), filled = false, enabled = online && !busy, onClick = t.onClick, modifier = Modifier.fillMaxWidth().testTag("answer-$i-" + row.key).then(t.modifier))
+            }
+        }
+        val t = taps.target(row.item, q.id, act = a.onWrite)
+        Box(Modifier.testTag("write-" + row.key).then(t.modifier).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = t.onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Text(dev.dickey.hearth.feature.chat.QuestionText.ELSE, style = HearthType.label, color = Hearth.colors.accentText)
+        }
+    }
+}
+
 @Composable
 private fun Buttons(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
     Row(Modifier.widthIn(max = 260.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
@@ -410,8 +436,8 @@ private fun Pill(label: String, filled: Boolean, enabled: Boolean, onClick: () -
     val shape = RoundedCornerShape(17.dp)
     Box(modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f).clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.fillMaxWidth().height(34.dp).clip(shape).then(if (filled) Modifier.background(c.accent) else Modifier.border(1.dp, c.track, shape)),
+            Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(shape).then(if (filled) Modifier.background(c.accent) else Modifier.border(1.dp, c.track, shape)),
             contentAlignment = Alignment.Center,
-        ) { Text(label, style = HearthType.label, color = if (filled) c.onAccent else c.text) }
+        ) { Text(label, style = HearthType.label, color = if (filled) c.onAccent else c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
     }
 }

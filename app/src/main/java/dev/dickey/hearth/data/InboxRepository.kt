@@ -34,8 +34,8 @@ data class InboxApproval(
     val connector: dev.dickey.hearth.model.ConnectorAsk? = null,
 )
 
-/** One row the server lists: a chat, or one pending approval of a chat ([index] of [count], from 1). [id] is unique in the list. */
-data class InboxItem(val id: String, val chat: ChatSummary, val project: String? = null, val approval: InboxApproval? = null, val index: Int = 0, val count: Int = 0)
+/** One row the server lists: a chat (with the [question] it waits for), or one pending approval of a chat ([index] of [count], from 1). [id] is unique in the list. */
+data class InboxItem(val id: String, val chat: ChatSummary, val project: String? = null, val approval: InboxApproval? = null, val index: Int = 0, val count: Int = 0, val question: dev.dickey.hearth.model.Question? = null)
 
 data class InboxCounts(val needsYou: Int = 0, val working: Int = 0, val unseen: Int = 0, val snoozed: Int = 0)
 
@@ -270,6 +270,8 @@ class InboxRepository(
     fun put(item: InboxItem, until: Long?, label: String) {
         val p = _state.value.profile ?: return
         if (_state.value.offline || item.approval != null || item.chat.profileId != p) return
+        // A question is answered, not settled; it can be put off.
+        if (until == null && item.chat.inbox?.question == true) return
         // One bar at a time: an earlier action is final as soon as the next one is made.
         release()?.let(::send)
         val h = InboxHeld(item.id, item.chat.id, p, until, label, item.chat.inbox?.since ?: 0L)

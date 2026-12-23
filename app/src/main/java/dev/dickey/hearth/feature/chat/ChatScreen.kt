@@ -187,6 +187,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun text(t: String) = _composer.update { it.copy(text = t, notice = null, quiet = null) }
     fun notice(line: String?) = _composer.update { it.copy(notice = line, quiet = null) }
+    /** The message box, ready to type in. */
+    fun write() = _composer.update { it.copy(writeSeq = it.writeSeq + 1) }
     /** One quiet line: a command did what was asked. */
     fun quiet(line: String) = _composer.update { it.copy(quiet = line, notice = null) }
 
@@ -561,7 +563,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         container.scope.launch { container.lateWords.deliver(id, had, dictation.stop().settled) }
     }
 
-    override fun onCleared() { if (!retired) leaveDictation(); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
+    override fun onCleared() { if (!retired) leaveDictation(); container.questions.seen(id); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
 
     class Factory(private val c: AppContainer, private val id: String, private val session: String = id) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id, session) as T
@@ -774,7 +776,12 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
     })
 
+    val asks by container.questions.state.collectAsState()
+    // "Something else" in the Inbox: once the page has slid in (a page change puts the keyboard away).
+    val writeIn by container.writeIn.collectAsState()
+    LaunchedEffect(writeIn, id) { if (writeIn != null && writeIn == id) { kotlinx.coroutines.delay(400); if (container.writeIn.compareAndSet(id, null)) vm.write() } }
     val actions = ChatActions(
+        questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
         aboveComposer = if (projectLine == null && blockedLine == null) null else ({
             projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }

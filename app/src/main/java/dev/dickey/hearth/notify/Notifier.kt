@@ -73,6 +73,16 @@ object NotifyLogic {
     /** The widget's top line: "Personal · Soda tracker". */
     fun widgetTop(profile: String?, project: String?): String = listOfNotNull(profile?.takeIf { it.isNotBlank() }, project?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Hearth" }
 
+    fun questionTitle(project: String?): String = project?.takeIf { it.isNotBlank() }?.let { "$it has a question" } ?: "Hearth has a question"
+    /** Android shows three buttons at most: with more answers than that the first two are there, then Open. */
+    fun questionButtons(answers: List<String>): Pair<List<String>, Boolean> = if (answers.size <= 3) answers to answers.isEmpty() else answers.take(2) to true
+    /** The question, and under it every answer when the buttons cannot hold them all. [note] = why the last answer did not go. */
+    fun questionText(q: dev.dickey.hearth.model.Question, note: String? = null): String {
+        val t = dev.dickey.hearth.feature.chat.ApprovalText
+        val all = if (questionButtons(q.answers).second) q.answers.joinToString("") { "\n\u2022 " + t.visible(it) } else ""
+        return listOfNotNull(note, t.visible(q.question)).joinToString("\n") + all
+    }
+
     const val FAILED = "Failed"
     /** A failed run is titled like a finished one: the project, or Hearth. */
     fun failedTitle(project: String?): String = project?.takeIf { it.isNotBlank() } ?: "Hearth"
@@ -96,6 +106,12 @@ interface Alerts {
     fun approvalAsk(project: String, sessionId: String, approvalId: String, note: ApprovalNote) =
         if (project.isBlank()) approval(sessionId, approvalId, note.summary) else approvalIn(project, sessionId, approvalId, note.summary)
     fun clearApproval(approvalId: String)
+    /** The agent asked something and waits. [note] = why an answer given here did not go. */
+    fun question(project: String, a: dev.dickey.hearth.model.Asked, note: String? = null, silent: Boolean = false) {}
+    /** Settled, wherever that was. */
+    fun clearQuestion(questionId: String) {}
+    /** An answer given here came too late: [line] says what was answered. */
+    fun questionSettled(project: String, a: dev.dickey.hearth.model.Asked, line: String) {}
     /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
     fun project(key: String, chatId: String?, title: String, text: String) = done(chatId ?: key, title, text)
 }
@@ -187,6 +203,36 @@ class Notifier(private val ctx: Context) : Alerts {
     }
 
     override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }
+
+    override fun question(project: String, a: dev.dickey.hearth.model.Asked, note: String?, silent: Boolean) {
+        if (canPost()) NotificationManagerCompat.from(ctx).notify(questionId(a.q.id), questionNotification(project, a, note, silent))
+    }
+
+    /** The answers are buttons, behind the lock screen like Allow: an answer sets the agent to work. */
+    fun questionNotification(project: String, a: dev.dickey.hearth.model.Asked, note: String? = null, silent: Boolean = false): Notification {
+        val (labels, more) = NotifyLogic.questionButtons(a.q.answers)
+        val text = NotifyLogic.questionText(a.q, note)
+        val b = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(NotifyLogic.questionTitle(project)).setContentText(note ?: dev.dickey.hearth.feature.chat.ApprovalText.visible(a.q.question)).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setOnlyAlertOnce(true).setSilent(silent).setContentIntent(open(a.q.chatId)).setSubText(profileOf(a.q.chatId))
+        labels.forEachIndexed { i, label ->
+            val tap = PendingIntent.getBroadcast(ctx, "question:${a.q.id}:$i".hashCode(), QuestionReceiver.write(Intent(ctx, QuestionReceiver::class.java).setAction(QuestionReceiver.ACTION_ANSWER), a, label), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(NotificationCompat.Action.Builder(0, dev.dickey.hearth.feature.chat.ApprovalText.visible(label), tap).setAuthenticationRequired(true).build())
+        }
+        if (more) b.addAction(NotificationCompat.Action.Builder(0, "Open", open(a.q.chatId)).build())
+        return b.build()
+    }
+
+    override fun clearQuestion(questionId: String) { NotificationManagerCompat.from(ctx).cancel(questionId(questionId)) }
+
+    override fun questionSettled(project: String, a: dev.dickey.hearth.model.Asked, line: String) {
+        if (!canPost()) return
+        val n = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(NotifyLogic.questionTitle(project)).setContentText(line).setStyle(NotificationCompat.BigTextStyle().bigText(line)).setAutoCancel(true).setSilent(true).setContentIntent(open(a.q.chatId)).setSubText(profileOf(a.q.chatId)).build()
+        NotificationManagerCompat.from(ctx).notify("question-settled:${a.q.id}".hashCode(), n)
+    }
+
+    private fun questionId(id: String) = "question:$id".hashCode()
 
     override fun project(key: String, chatId: String?, title: String, text: String) {
         if (!canPost()) return
