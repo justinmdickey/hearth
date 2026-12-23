@@ -60,6 +60,7 @@ object HIcons {
     val Clock = line("clock", "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.5l3 1.5")
     /** A page with a bar across the top: the Artifacts tab. */
     val Artifacts = line("artifacts", "M5 4.5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z", "M4 9h16")
+    val Inbox = line("inbox", "M4 13l2.5-8h11L20 13v5.5a.5.5 0 0 1-.5.5h-15a.5.5 0 0 1-.5-.5z", "M4 13h4.5a3.5 3.5 0 0 0 7 0H20")
     val Menu = line("menu", "M4 7h16", "M4 12h16", "M4 17h10")
     val NewChat = line("new-chat", "M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6", "M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z")
     val Retry = line("retry", "M4 12a8 8 0 1 0 2.5-5.8", "M4 4v4h4")

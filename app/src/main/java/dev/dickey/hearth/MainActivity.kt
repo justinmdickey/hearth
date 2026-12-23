@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as App).container
         pendingSession.value = intent?.getStringExtra(Notifier.EXTRA_SESSION)
+        // Opened from a notification: Back from that chat leads to its profile's Inbox (where the server has one).
+        pendingSession.value?.let { container.inboxReturn.value = it }
         pendingSession.value?.let { sid -> container.scope.launch { runCatching { container.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
         setContent {
@@ -80,7 +82,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; val c = (application as App).container; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
+        intent.getStringExtra(Notifier.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; val c = (application as App).container; c.inboxReturn.value = sid; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
     }
 
@@ -124,7 +126,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     var newProject by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var makingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
-    fun openChat(id: String, message: String?) { scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
+    val inboxState by container.inbox.state.collectAsState()
+    val inboxReturn by container.inboxReturn.collectAsState()
+    fun openChat(id: String, message: String?, fromInbox: Boolean = false) { container.inboxReturn.value = if (fromInbox) id else null; scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
     // 1.13.1: the keyboard never follows you out of the chat or into the drawer. Focus is cleared on every page change and when the drawer opens.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -140,7 +144,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         profileState.current?.let { cur ->
             dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), items,
                 onSwitch = { id -> scope.launch { if (container.switchProfile(id)) { nav.popBackStack("chat", false); drawer.close() } } },
-                onManage = { page("profiles") })
+                onManage = { page("profiles") }, needs = if (inboxState.available) inboxState.otherNeeds else emptySet())
         }
     } else null
 
@@ -178,7 +182,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
-                dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote)
+                dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote,
+                    inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox") { page("inbox") })
             }
         },
     ) {
@@ -194,7 +199,14 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         ) {
             composable("server/first") { Page { ServerScreen(container, first = true, onBack = null) { nav.navigate("chat") { popUpTo("server/first") { inclusive = true } } } } }
             composable("server") { Page { ServerScreen(container, first = false, onBack = { nav.popBackStack() }) { } } }
-            composable("chat") { Page { ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it })) } }
+            composable("inbox") { Page { dev.dickey.hearth.feature.inbox.InboxRoute(container, onMenu = { scope.launch { drawer.open() } }, onOpenChat = { openChat(it, null, fromInbox = true) }) } }
+            composable("chat") { Page {
+                // A chat opened from the Inbox or from a notification: Back shows the Inbox of the profile it is in.
+                // Declared before the chat, so the chat's own uses of Back come first.
+                androidx.activity.compose.BackHandler(enabled = !drawer.isOpen && dev.dickey.hearth.feature.inbox.InboxLogic.backToInbox(inboxReturn != null && inboxReturn == current, inboxState.available)) {
+                    container.inboxReturn.value = null; nav.navigate("inbox") { launchSingleTop = true }
+                }
+                ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it })) } }
             composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
             composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }

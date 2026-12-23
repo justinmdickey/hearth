@@ -20,7 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +37,8 @@ data class ProfileItem(val id: String, val name: String, val accent: Color, val 
 class ProfileUi(
     val active: ProfileItem, val items: List<ProfileItem>,
     val onSwitch: (String) -> Unit = {}, val onManage: () -> Unit = {},
+    /** Other profiles whose Inbox needs the person: a dot beside them, never a number or a title. */
+    val needs: Set<String> = emptySet(),
 )
 
 /** A round tag: the profile's icon (home, briefcase, server) or, without one, its first letter, on its accent. */
@@ -74,6 +79,8 @@ fun ProfileTitle(p: ProfileUi, live: Boolean, onClick: () -> Unit) {
         ProfileAvatar(p.active.name, p.active.accent, 28, p.active.icon)
         Text(p.active.name, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text("▾", style = HearthType.body, color = c.textMuted)
+        // Another profile needs you: a dot, nothing of what or how much.
+        if (p.needs.any { it != p.active.id }) dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("profile-needs").semantics { contentDescription = "Another profile needs you" }, size = 7)
         if (live) dev.dickey.hearth.ui.components.RunDot()
     }
 }
@@ -103,6 +110,7 @@ fun ProfileSheetContent(p: ProfileUi, onDismiss: () -> Unit) {
                         Text(it.name, style = HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (it.topics == 1) "1 topic" else "${it.topics} topics", style = HearthType.caption, color = c.textSecondary)
                     }
+                    if (!on && it.id in p.needs) dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("needs-" + it.id).semantics { contentDescription = "Needs you" })
                     if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)
                 }
             }

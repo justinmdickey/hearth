@@ -31,7 +31,19 @@ data class ChatSummary(
     val preview: String = "", val model: ModelRef? = null, val deletedAt: Long? = null, val messageCount: Int = 0, val titleSource: String = "",
     /** 1.29: the project this chat belongs to (null = a plain chat), the engine it runs on now, and the session to attach to ([id] until the engine is switched). */
     val projectId: String? = null, val engine: String? = null, val sessionId: String = id, val engineSwitches: Int = 0,
+    /** Inbox: what the server says this chat wants from the person. Null = it said nothing (an older server). */
+    val inbox: InboxMark? = null,
 )
+
+/**
+ * The `inbox` object of a chat. [state] is `needs_you`, `working`, `unseen`, `snoozed`, or null when the chat is not in the Inbox;
+ * [reason] is `approval` or `failed` for `needs_you` (one the app does not know is still "needs you"). Times are epoch ms.
+ */
+data class InboxMark(val state: String?, val reason: String? = null, val since: Long? = null, val snoozedUntil: Long? = null) {
+    val failed get() = state == NEEDS && reason == "failed"
+    val snoozed get() = state == SNOOZED
+    companion object { const val NEEDS = "needs_you"; const val WORKING = "working"; const val UNSEEN = "unseen"; const val SNOOZED = "snoozed" }
+}
 
 data class ChatPage(val chats: List<ChatSummary>, val next: String?, val unread: Int)
 

@@ -20,13 +20,15 @@ data class ServerFeatures(
     val projects: Boolean = false, val perChatModel: Boolean = false, val profileAccess: Boolean = false, val ship: Boolean = false, val handoff: Boolean = false,
     /** False when the code is there but Claude Code project chats cannot run yet; [projectsReason] says why. */
     val projectsReady: Boolean = true, val projectsReason: String? = null,
+    /** The Inbox calls exist (PROTOCOL.md "Inbox"). Without it no Inbox shows anywhere. */
+    val inbox: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"))
         }
     }
 }

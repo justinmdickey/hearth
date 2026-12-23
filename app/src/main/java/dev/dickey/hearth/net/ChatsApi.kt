@@ -4,6 +4,11 @@ import dev.dickey.hearth.data.ApprovalEntry
 import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatPage
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.data.InboxApproval
+import dev.dickey.hearth.data.InboxCounts
+import dev.dickey.hearth.data.InboxItem
+import dev.dickey.hearth.data.InboxList
+import dev.dickey.hearth.data.InboxMark
 import dev.dickey.hearth.data.SearchHit
 import dev.dickey.hearth.data.SearchPage
 import dev.dickey.hearth.model.ModelRef
@@ -83,9 +88,54 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
         SearchPage(o.arr("results")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::hit) }.orEmpty(), o.str("nextBefore"))
     }
 
+    // ---- Inbox (PROTOCOL.md "Inbox"). Every call names its profile: nothing here falls back to "the active one".
+    /** The Inbox of [profile]. Rows that are not of that profile are dropped, whatever the server sent. */
+    open suspend fun inbox(profile: String): InboxList = InboxParse.list(inboxRaw(profile), profile)
+    /** The answer as it came, for the copy this phone keeps. */
+    open suspend fun inboxRaw(profile: String): JsonObject = call("GET", "api", "inbox", query = mapOf("profile" to profile))
+    /** Mark read, put a failure away, end a snooze. 409 `busy` while it works or waits for an approval. */
+    open suspend fun settle(id: String, profile: String): ChatSummary? = ChatParse.chat(call("POST", "api", "chats", id, "settle", query = mapOf("profile" to profile)).obj("chat"))
+    /** Hide until [until] (epoch ms, checked against the server's clock); null wakes. */
+    open suspend fun snooze(id: String, profile: String, until: Long?): ChatSummary? =
+        ChatParse.chat(call("POST", "api", "chats", id, "snooze", query = mapOf("profile" to profile), body = buildJsonObject { if (until == null) put("until", JsonNull) else put("until", until) }).obj("chat"))
+
     open suspend fun approvalsLog(limit: Int = 50, before: String? = null): Pair<List<ApprovalEntry>, String?> = call("GET", "api", "approvals", "log", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before)).let { o ->
         (o.arr("entries")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::approval) }.orEmpty()) to o.str("nextBefore")
     }
+}
+
+/** Reading `GET /api/inbox`. Anything malformed is left out; nothing is guessed. */
+object InboxParse {
+    fun list(o: JsonObject, profile: String): InboxList {
+        val c = o.obj("counts")
+        return InboxList(
+            at = o.long("at") ?: 0L,
+            items = o.arr("items")?.mapNotNull { (it as? JsonObject)?.let(::item) }.orEmpty().filter { it.chat.profileId == profile },
+            counts = counts(c), more = o.bool("more") == true,
+        )
+    }
+    fun counts(c: JsonObject?) = InboxCounts(c?.long("needs_you")?.toInt() ?: 0, c?.long("working")?.toInt() ?: 0, c?.long("unseen")?.toInt() ?: 0, c?.long("snoozed")?.toInt() ?: 0)
+
+    fun item(o: JsonObject): InboxItem? {
+        val chat = ChatParse.chat(o.obj("chat")) ?: return null
+        val id = o.str("id") ?: return null
+        val a = o.obj("approval")
+        // An approval the app cannot read whole is not shown as something else: the row is left out and the chat still shows it.
+        val approval = if (a == null) null else (approval(a) ?: return null)
+        return InboxItem(id, chat, o.obj("project")?.str("name")?.takeIf { it.isNotBlank() }, approval, o.long("approvalIndex")?.toInt() ?: 0, o.long("approvalCount")?.toInt() ?: 0)
+    }
+
+    fun approval(a: JsonObject): InboxApproval? {
+        val id = a.str("id") ?: return null
+        val detail = a.str("detail").orEmpty()
+        return InboxApproval(
+            id, a.str("sessionId").orEmpty(), a.str("tool"), a.str("risk"), a.str("summary").orEmpty(), detail,
+            // The same rule as the card in the chat: a server that does not say is taken to have cut long text.
+            truncated = a.bool("truncated") ?: (detail.length >= dev.dickey.hearth.feature.chat.ApprovalText.OLD_SERVER_CUT),
+            detailLength = a.long("detailLength")?.toInt(), createdAt = iso(a.str("createdAt")), expiresAt = iso(a.str("expiresAt")),
+        )
+    }
+    private fun iso(s: String?): Long = try { java.time.Instant.parse(s).toEpochMilli() } catch (_: Exception) { 0L }
 }
 
 /** Reading the contract's objects. Unknown fields are ignored, missing ones take a quiet default. */
@@ -101,6 +151,7 @@ object ChatParse {
             model = m?.str("modelId")?.let { ModelRef(m.str("provider").orEmpty(), it) }, deletedAt = o.long("deletedAt"), messageCount = o.long("messageCount")?.toInt() ?: 0,
             titleSource = o.str("titleSource").orEmpty(),
             projectId = o.str("projectId"), engine = o.str("engine"), sessionId = o.str("sessionId")?.takeIf { it.isNotBlank() } ?: id, engineSwitches = o.long("engineSwitches")?.toInt() ?: 0,
+            inbox = o.obj("inbox")?.let { i -> InboxMark(i.str("state"), i.str("reason"), i.long("since"), i.long("snoozedUntil")) },
         )
     }
     fun kind(s: String?) = when (s) { "auto" -> ChatKind.Auto; "live" -> ChatKind.Live; else -> ChatKind.Chat }

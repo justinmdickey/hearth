@@ -101,6 +101,19 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
     val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    /** The Inbox of the active profile. On a server without it its state says "not available" and no Inbox shows anywhere. */
+    val inbox = dev.dickey.hearth.data.InboxRepository(
+        chatsApi,
+        hasInbox = { try { profilesApi.serverInfo().features.inbox } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.offline) throw e else false } },
+        profile = activeProfile,
+        others = { profiles.state.value.profiles.filter { !it.archived }.map { it.id } },
+        answerApproval = { id, allow -> brainApi.answerApproval(id, allow) },
+        isGone = { (it as? dev.dickey.hearth.net.BrainException)?.status == 404 },
+        server = { serverAddress() }, cache = dev.dickey.hearth.data.InboxCache(File(app.filesDir, "inbox")),
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
+    /** The chat that was opened from the Inbox or from a notification: Back from it leads to the Inbox of its profile. */
+    val inboxReturn = MutableStateFlow<String?>(null)
     /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
     val projectsApi = dev.dickey.hearth.net.ProjectsApi(web) { settings.serverNow() }
     val projects = dev.dickey.hearth.data.ProjectsRepository(
@@ -162,6 +175,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
         projects.reload()
+        inbox.reload()
     }
 
     /**
@@ -192,7 +206,12 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** Reload everything the Brain screens show. */
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
 
-    val notifier by lazy { Notifier(app) }
+    val notifier by lazy {
+        Notifier(app).also { n ->
+            // With more than one profile a notification names the one it belongs to. A chat this phone cannot place is not named.
+            n.profileOf = { sid -> profiles.state.value.takeIf { st -> st.profiles.count { !it.archived } > 1 }?.let { sid?.let { s -> chatIndex.chats.value.firstOrNull { it.id == s || it.sessionId == s } }?.let { c -> profileOf(c.id) }?.name } }
+        }
+    }
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
@@ -200,7 +219,13 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         project = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) } }, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
-    }) }
+    },
+        inbox = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.inbox },
+        failed = { sid ->
+            // The run ended in an error. The server says separately whether that was a failure (a person's Stop is not): wait a moment for it.
+            if (!inbox.state.value.available) false
+            else kotlinx.coroutines.withTimeoutOrNull(1500) { chatIndex.chats.map { l -> l.firstOrNull { it.id == sid || it.sessionId == sid }?.inbox }.first { it?.failed == true } } != null
+        }) }
     /** 1.29: Ship, checks and downloads that end while the person is elsewhere. */
     val projectWatcher by lazy { dev.dickey.hearth.notify.ProjectWatcher(projects.state, notifier,
         watching = { if (!visible.value) null else sessions.current.value?.let { cur -> chatIndex.chats.value.firstOrNull { it.id == cur }?.projectId } },
@@ -303,6 +328,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         // The widget names a project that is shipping or ready to ship when no chat is working.
         projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
         scope.launch { projects.restore() }
+        scope.launch(Dispatchers.IO) { inbox.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } } }

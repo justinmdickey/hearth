@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +93,8 @@ fun DrawerPanel(
     notSent: Set<String> = emptySet(),
     /** One line said once (a waiting message was removed because its chat is gone). */
     note: String? = null,
+    /** The Inbox row, above everything else in the list. Null on a server without the Inbox: no row at all. */
+    inbox: DrawerInbox? = null,
 ) {
     val c = Hearth.colors
     var query by remember { mutableStateOf(initialQuery) }
@@ -129,6 +132,7 @@ fun DrawerPanel(
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
             if (query.isBlank() && note != null) item(key = "send-note") { Text(note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
             if (query.isBlank()) {
+                if (inbox != null) item(key = "inbox") { InboxNavRow(inbox) }
                 if (projects != null) {
                     item(key = "cap-projects") { Cap("Projects") }
                     if (projects.note != null) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
@@ -183,6 +187,24 @@ fun DrawerPanel(
             }
             HIcon(HIcons.Gear, "Settings", c.textSecondary, size = 22.dp)
         }
+    }
+}
+
+/** What the drawer shows of the Inbox: how many rows of this profile need the person (no number at zero). */
+class DrawerInbox(val needsYou: Int = 0, val current: Boolean = false, val onOpen: () -> Unit = {})
+
+@Composable
+private fun InboxNavRow(inbox: DrawerInbox) {
+    val c = Hearth.colors
+    val n = dev.dickey.hearth.feature.inbox.InboxLogic.badge(inbox.needsYou)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (inbox.current) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = inbox.onOpen).padding(horizontal = 16.dp).semantics(mergeDescendants = true) { if (n != null) contentDescription = "Inbox, $n need you" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        HIcon(HIcons.Inbox, null, c.textSecondary, size = 22.dp)
+        Text("Inbox", style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
+        if (n != null) Text(n, style = HearthType.label.copy(fontWeight = FontWeight.SemiBold), color = c.accentText, modifier = Modifier.testTag("inbox-count"))
     }
 }
 

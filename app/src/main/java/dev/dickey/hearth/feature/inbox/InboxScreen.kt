@@ -1,0 +1,336 @@
+package dev.dickey.hearth.feature.inbox
+
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.data.InboxItem
+import dev.dickey.hearth.data.InboxState
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.ui.components.ConnectionLine
+import dev.dickey.hearth.ui.components.Dot
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
+class InboxActions(
+    val onMenu: () -> Unit = {}, val onOpen: (InboxItem) -> Unit = {},
+    val onAllow: (InboxItem) -> Unit = {}, val onDeny: (InboxItem) -> Unit = {},
+    val onSettle: (InboxItem) -> Unit = {}, val onSnooze: (InboxItem, SnoozeChoice) -> Unit = { _, _ -> }, val onWake: (InboxItem) -> Unit = {},
+    val onUndo: () -> Unit = {}, val onRetry: () -> Unit = {}, val onMore: () -> Unit = {}, val onNoteSeen: () -> Unit = {},
+)
+
+/** The Inbox with the app's own wiring: the list of the profile on screen, kept current while it is open. */
+@Composable
+fun InboxRoute(container: AppContainer, onMenu: () -> Unit, onOpenChat: (String) -> Unit) {
+    val state by container.inbox.state.collectAsState()
+    val link by container.client.state.collectAsState()
+    val sendChanges by container.sendLedger.changes.collectAsState()
+    val notSent = remember(sendChanges, link) { container.sendLedger.notSentChats(container.client.address) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val waiting = state.items.any { it.approval != null }
+    // The clock the row texts are drawn from: every second while an approval counts down, else twice a minute.
+    LaunchedEffect(waiting) { while (true) { delay(if (waiting) 1000 else 30_000); now = System.currentTimeMillis() } }
+    LaunchedEffect(Unit) { container.inbox.refresh() }
+    // Leaving the screen ends the wait of a held settle or snooze: it goes to the server now.
+    DisposableEffect(Unit) { onDispose { container.scope.launch { container.inbox.flush() } } }
+    InboxScreen(
+        state, connected = link == dev.dickey.hearth.net.LinkState.Connected, notSent = notSent, now = now,
+        a = inboxActions(container.inbox, onMenu = onMenu, onOpen = { onOpenChat(it.chat.id) }, onMore = onMenu),
+    )
+}
+
+/** The drawer's Inbox row. Null on a server without the Inbox: the drawer is then exactly the one from before. */
+fun drawerInbox(state: InboxState, current: Boolean, onOpen: () -> Unit): dev.dickey.hearth.feature.shell.DrawerInbox? =
+    if (state.available) dev.dickey.hearth.feature.shell.DrawerInbox(state.needsYou, current, onOpen) else null
+
+/** What the rows do, on the app's own Inbox. The one place a tap or swipe becomes a call. */
+fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Unit = {}, onOpen: (InboxItem) -> Unit = {}, onMore: () -> Unit = {}, clock: () -> Long = { System.currentTimeMillis() }) = InboxActions(
+    onMenu = onMenu, onOpen = onOpen,
+    onAllow = { inbox.answer(it, true) }, onDeny = { inbox.answer(it, false) },
+    onSettle = { inbox.put(it, null, InboxLogic.heldLabel(null, clock())) },
+    onSnooze = { item, c -> inbox.put(item, c.until, InboxLogic.heldLabel(c.until, clock())) },
+    onWake = { inbox.wake(it) }, onUndo = { inbox.undo() },
+    onRetry = { inbox.retry() }, onMore = onMore, onNoteSeen = { inbox.noteSeen() },
+)
+
+/**
+ * One list of the chats that want something from the person, for one profile. Nothing here decides: [InboxLogic] does.
+ * [snoozing] opens the snooze sheet for that row at once (screenshots).
+ */
+@Composable
+fun InboxScreen(
+    state: InboxState, connected: Boolean, notSent: Set<String>, now: Long, a: InboxActions,
+    zone: ZoneId = ZoneId.systemDefault(), uptime: () -> Long = { android.os.SystemClock.uptimeMillis() }, snoozing: String? = null,
+) {
+    val c = Hearth.colors
+    val offline = state.offline || !connected
+    val rows = remember(state.items, state.profile, state.expired, notSent, now, zone) { InboxLogic.rows(state.items, state.profile, state.expired, notSent, now, zone) }
+    val latest = remember(rows, state.list?.counts, state.list?.more) { InboxLogic.entries(rows, state.list?.counts ?: dev.dickey.hearth.data.InboxCounts(), state.list?.more == true) }
+    val keeper = remember { RowKeeper() }
+    var touching by remember { mutableStateOf(false) }
+    val entries = keeper.show(latest, touching, uptime())
+    var snoozeFor by remember { mutableStateOf(snoozing) }
+    Column(Modifier.fillMaxSize().background(c.background).testTag("inbox")) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconTap(HIcons.Menu, "Menu", c.text, a.onMenu)
+            Text("Inbox", style = HearthType.title, color = c.text, maxLines = 1)
+        }
+        if (offline && state.list != null) ConnectionLine("Offline")
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                state.list == null && state.asked && offline -> StateBlock("Couldn't reach the server", action = "Try again", onAction = a.onRetry)
+                state.list == null -> QuietRing()
+                entries.isEmpty() -> StateBlock("Nothing waiting")
+                else -> LazyColumn(
+                    // Any finger on the list holds the rows where they are. Nothing is consumed: taps and swipes still reach the rows.
+                    Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); touching = e.changes.any { it.pressed } } } },
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
+                ) {
+                    items(entries, key = { it.key }) { e ->
+                        when (e) {
+                            is InboxEntry.Header -> Text(e.text.uppercase(), style = HearthType.settingsLabel, color = c.textMuted, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp))
+                            is InboxEntry.More -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = a.onMore).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(20.dp))
+                                Text("More", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
+                                HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+                            }
+                            is InboxEntry.Line -> {
+                                val row = e.row
+                                fun guarded(act: () -> Unit): () -> Unit = { if (keeper.mayTap(row.key, uptime())) act() }
+                                SwipeRow(row, enabled = !offline, onSwipe = { s ->
+                                    when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
+                                }) {
+                                    RowView(row, online = !offline, busy = row.key in state.answering, onOpen = guarded { a.onOpen(row.item) }, onAllow = guarded { a.onAllow(row.item) }, onDeny = guarded { a.onDeny(row.item) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val held = state.held
+        if (held != null) Bar(held.label, "Undo", a.onUndo)
+        else state.note?.let { n ->
+            LaunchedEffect(n) { delay(2200); a.onNoteSeen() }
+            Bar(n, null) {}
+        }
+    }
+    snoozeFor?.let { key ->
+        val row = rows.firstOrNull { it.key == key }
+        if (row == null) snoozeFor = null
+        else SnoozeSheet(InboxLogic.snoozeChoices(now, zone), onPick = { snoozeFor = null; a.onSnooze(row.item, it) }, onDismiss = { snoozeFor = null })
+    }
+}
+
+/** Nothing for 300 ms, then a quiet ring. Never a word. */
+@Composable
+private fun QuietRing() {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); late = true }
+    if (late) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).testTag("inbox-loading"), color = Hearth.colors.textSecondary, strokeWidth = 2.dp) }
+}
+
+/** The line at the bottom after a settle or snooze, with Undo; or one short note. */
+@Composable
+private fun Bar(text: String, action: String?, onAction: () -> Unit) {
+    val c = Hearth.colors
+    Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.raised).padding(start = 16.dp).testTag("inbox-bar"), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (action != null) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(action, style = HearthType.label, color = c.accentText) }
+        else Spacer(Modifier.width(16.dp))
+    }
+}
+
+@Composable
+private fun SnoozeSheet(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit, onDismiss: () -> Unit) {
+    HSheet(onDismiss) { SnoozeChoices(choices, onPick) }
+}
+
+/** What the snooze sheet holds: the title and one row per choice, the time at the right. */
+@Composable
+fun SnoozeChoices(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text("Snooze", style = HearthType.sectionTitle, color = c.text, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
+        choices.forEach { ch ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { onPick(ch) }.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(ch.label, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
+                Text(ch.at, style = HearthType.body, color = c.textMuted)
+            }
+        }
+    }
+}
+
+/**
+ * A row that can be swiped to settle, snooze or wake. A row with no swipe (an approval, a row the app does not know) gets no
+ * drag handling at all: there is nothing a swipe on it could do.
+ */
+@Composable
+private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, content: @Composable () -> Unit) {
+    val right = row.swipeRight; val left = row.swipeLeft
+    if (right == null && left == null) { content(); return }
+    val c = Hearth.colors
+    var x by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val drag = rememberDraggableState { d -> x = (x + d).coerceIn(if (left != null) -width.toFloat() else 0f, if (right != null) width.toFloat() else 0f) }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (x != 0f) c.raised else Color.Transparent).onSizeChanged { width = it.width }) {
+        if (x > 0f && right != null) Row(Modifier.matchParentSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HIcon(HIcons.Check, null, c.accentText, size = 18.dp)
+            Text(right.label, style = HearthType.label, color = c.accentText)
+        }
+        if (x < 0f && left != null) Row(Modifier.matchParentSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            Text(left.label, style = HearthType.label, color = c.textSecondary)
+            HIcon(HIcons.Clock, null, c.textSecondary, size = 18.dp)
+        }
+        Box(
+            Modifier.offset { IntOffset(x.roundToInt(), 0) }.background(c.background).draggable(
+                drag, Orientation.Horizontal, enabled = enabled,
+                onDragStopped = { v ->
+                    val far = width * 0.35f
+                    val hit = when { x > far || (x > 0f && v > 1500f) -> right; x < -far || (x < 0f && v < -1500f) -> left; else -> null }
+                    if (hit != null) { onSwipe(hit); x = 0f } else animate(x, 0f) { value, _ -> x = value }
+                },
+            ),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit) {
+    val c = Hearth.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open", onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
+            when (row.kind) {
+                RowKind.Approval, RowKind.Unknown -> Dot(c.warning)
+                RowKind.Failed -> Dot(c.error)
+                RowKind.Working -> CircularProgressIndicator(Modifier.size(12.dp), color = c.accentText, trackColor = c.track, strokeWidth = 2.dp)
+                RowKind.Done -> Dot(c.accentText)
+                RowKind.Snoozed -> HIcon(HIcons.Clock, null, c.textMuted, size = 16.dp)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(row.title, style = HearthType.rowTitle.copy(fontWeight = if (row.strong) FontWeight.SemiBold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // A message of the person's waits in this chat: the same quiet mark the chat list carries.
+                if (row.notSent) Text("Not sent", style = HearthType.caption, color = c.textSecondary, maxLines = 1)
+                if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
+            }
+            if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, onOpen, onAllow, onDeny)
+            if (row.kind == RowKind.Unknown) Buttons { Pill("Open", filled = false, enabled = true, onClick = onOpen, modifier = Modifier.weight(1f).testTag("open-" + row.key)); Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/**
+ * The exact text that runs, and what may be done about it from here. Allow is drawn only when the whole text is on the row:
+ * it is measured at the row's own width and font size, and a text that would be cut gets Open instead.
+ */
+@Composable
+private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, onOpen: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit) {
+    val c = Hearth.colors
+    val a = row.item.approval ?: return
+    val shown = remember(a.detail) { InboxLogic.shown(a) }
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        val inner = (constraints.maxWidth - 24.dp.roundToPx()).coerceAtLeast(1)
+        val lines = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)).lineCount }
+        // What was drawn has the last word: text that did not fit after all is never beside Allow.
+        var cut by remember(shown, inner) { mutableStateOf(false) }
+        val offer = if (cut) Offer.Part else InboxLogic.offer(a, lines)
+        Column(Modifier.fillMaxWidth()) {
+            if (shown.isNotEmpty()) Text(
+                shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (offer == Offer.Whole && it.hasVisualOverflow) cut = true },
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
+            )
+            if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
+            if (row.expired) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("Expired", style = HearthType.label, color = c.textSecondary) }
+            else Buttons {
+                Pill("Deny", filled = false, enabled = online && !busy, onClick = onDeny, modifier = Modifier.weight(1f).testTag("deny-" + row.key))
+                if (offer == Offer.Whole) Pill("Allow", filled = true, enabled = online && !busy, onClick = onAllow, modifier = Modifier.weight(1f).testTag("allow-" + row.key))
+                else Pill("Open", filled = false, enabled = true, onClick = onOpen, modifier = Modifier.weight(1f).testTag("open-" + row.key))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Buttons(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+    Row(Modifier.widthIn(max = 260.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+
+/** A 34 dp pill in a 48 dp target: filled with the accent for the one thing that acts, outlined otherwise. Greyed in place when it cannot be used. */
+@Composable
+private fun Pill(label: String, filled: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Hearth.colors
+    val shape = RoundedCornerShape(17.dp)
+    Box(modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f).clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().height(34.dp).clip(shape).then(if (filled) Modifier.background(c.accent) else Modifier.border(1.dp, c.track, shape)),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = HearthType.label, color = if (filled) c.onAccent else c.text) }
+    }
+}

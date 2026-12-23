@@ -71,6 +71,10 @@ object NotifyLogic {
     /** The widget's top line: "Personal · Soda tracker". */
     fun widgetTop(profile: String?, project: String?): String = listOfNotNull(profile?.takeIf { it.isNotBlank() }, project?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Hearth" }
 
+    const val FAILED = "Failed"
+    /** A failed run is titled like a finished one: the project, or Hearth. */
+    fun failedTitle(project: String?): String = project?.takeIf { it.isNotBlank() } ?: "Hearth"
+
     fun runningText(step: String?, minutes: Int): String = step ?: if (minutes < 1) "Working" else "Working · $minutes min"
 }
 
@@ -110,6 +114,9 @@ class Notifier(private val ctx: Context) : Alerts {
         const val ACTION_STOP = "dev.dickey.hearth.STOP"
         const val ACTION_END_LIVE = "dev.dickey.hearth.END_LIVE"
     }
+
+    /** The name of the profile a chat belongs to, shown small beside the app's name. Null = say nothing (one profile, or unknown). */
+    @Volatile var profileOf: (sessionId: String?) -> String? = { null }
 
     init {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -171,7 +178,7 @@ class Notifier(private val ctx: Context) : Alerts {
             else NotificationCompat.Action.Builder(0, "Open", open(sessionId)).build()
         return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
             .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId))
             .addAction(first).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
     }
 
@@ -180,14 +187,14 @@ class Notifier(private val ctx: Context) : Alerts {
     override fun project(key: String, chatId: String?, title: String, text: String) {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).build()
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).setSubText(profileOf(chatId)).build()
         NotificationManagerCompat.from(ctx).notify(("project:$key").hashCode(), n)
     }
 
     override fun done(sessionId: String, title: String, text: String) {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
+            .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId)).build()
         NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
     }
 
@@ -195,7 +202,7 @@ class Notifier(private val ctx: Context) : Alerts {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth).setLargeIcon(picture)
             .setStyle(NotificationCompat.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as android.graphics.Bitmap?))
-            .setContentTitle(title).setContentText(text.ifEmpty { "Picture" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
+            .setContentTitle(title).setContentText(text.ifEmpty { "Picture" }).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId)).build()
         NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
     }
 
