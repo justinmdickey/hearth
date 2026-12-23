@@ -133,7 +133,7 @@ fn said_count(app: &App) -> usize {
     app.shell.pane.current().map_or(0, |v| v.items.iter().filter(|i| matches!(i.block, Block::User { .. })).count() + v.outbox.len())
 }
 
-fn all<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
+pub fn all<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
     fn look<T: IsA<gtk::Widget>>(w: &gtk::Widget, found: &mut Vec<T>) {
         if let Some(t) = w.downcast_ref::<T>() {
             found.push(t.clone());

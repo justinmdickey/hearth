@@ -37,7 +37,10 @@ for size in ${HEARTH_RICH_SIZES:-$sizes}; do
     sleep 0.5
     mkdir -p "$OUT/$name"
     # Then a second start, to see that what was answered still is.
-    for walk in rich rich-again; do
+    walks="rich rich-again"
+    # How an answer arrives needs frames, which only a real compositor gives.
+    [ "$name" = rich-dark-wide ] && [ "${screen[0]}" = GDK_BACKEND=wayland ] && walks="$walks stream"
+    for walk in $walks; do
       if ! env "${screen[@]}" GSK_RENDERER=cairo HEARTH_WALK=$walk HEARTH_SHOTS="$OUT/$name" HEARTH_THEME="$theme" HEARTH_WINDOW="${size##*:}" \
         HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 420 "$BIN/hearth"; then
         echo "walk failed: $name $walk"

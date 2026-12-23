@@ -8,6 +8,7 @@
 mod making;
 mod rich;
 mod sizes;
+mod stream;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -197,7 +198,7 @@ fn at_end(app: &App) -> bool {
 }
 
 fn idle(app: &App) -> bool {
-    app.shell.pane.current().map(|v| !v.running && v.source == Source::Server && v.outbox.is_empty() && v.approvals.is_empty()).unwrap_or(false)
+    app.shell.pane.current().map(|v| !v.running && v.source == Source::Server && v.outbox.is_empty() && v.approvals.is_empty()).unwrap_or(false) && !app.shell.pane.is_flowing()
 }
 
 /// Finds the first button with this label under `root` and clicks it.
@@ -1235,10 +1236,14 @@ async fn bench(app: Rc<App>) {
 }
 
 pub fn start(app: &Rc<App>) -> bool {
-    if std::env::var("HEARTH_BENCH").is_ok_and(|v| !v.is_empty()) {
+    if let Some(which) = std::env::var("HEARTH_BENCH").ok().filter(|v| !v.is_empty()) {
         let app = app.clone();
         glib::spawn_future_local(async move {
             pause(600).await;
+            if which == "stream" {
+                stream::bench(app).await;
+                return;
+            }
             bench(app).await;
         });
         return true;
@@ -1260,6 +1265,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "sizes" => sizes::walk(app, dir).await,
             "rich" => rich::walk(app, dir).await,
             "rich-again" => rich::again(app, dir).await,
+            "stream" => stream::walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             _ => walk(app, dir).await,
         }

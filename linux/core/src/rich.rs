@@ -144,13 +144,13 @@ pub fn unmarked(markup: &str) -> String {
 }
 
 /// An opening fence: three or more of the same mark, then the block's name and title.
-struct Fence<'a> {
-    mark: char,
-    len: usize,
+pub(crate) struct Fence<'a> {
+    pub(crate) mark: char,
+    pub(crate) len: usize,
     info: &'a str,
 }
 
-fn fence(t: &str) -> Option<Fence<'_>> {
+pub(crate) fn fence(t: &str) -> Option<Fence<'_>> {
     let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let len = t.chars().take_while(|c| *c == mark).count();
     let info = t[len..].trim();
@@ -158,9 +158,13 @@ fn fence(t: &str) -> Option<Fence<'_>> {
 }
 
 impl Fence<'_> {
-    fn closes(&self, line: &str) -> bool {
+    pub(crate) fn closes(&self, line: &str) -> bool {
         let t = line.trim();
         t.len() >= self.len && t.chars().all(|c| c == self.mark)
+    }
+    /// One of our blocks, not code.
+    pub(crate) fn is_ours(&self) -> bool {
+        TAGS.contains(&self.tag().as_str())
     }
     fn tag(&self) -> String {
         self.info.split(' ').next().unwrap_or("").to_lowercase()
@@ -337,7 +341,7 @@ fn check(t: &str) -> Option<(&str, bool)> {
 }
 
 /// A picture or a file alone on a line.
-fn standalone(t: &str) -> Option<Block> {
+pub(crate) fn standalone(t: &str) -> Option<Block> {
     let picture = t.strip_prefix("![");
     let (name, target) = picture.or_else(|| t.strip_prefix('['))?.split_once("](")?;
     let target = target.strip_suffix(')')?;
@@ -360,7 +364,7 @@ fn cells(line: &str) -> Vec<String> {
     s.replace("\\|", "\u{0}").split('|').map(|c| c.replace('\u{0}', "|").trim().to_owned()).collect()
 }
 
-fn is_table(lines: &[&str], i: usize) -> bool {
+pub(crate) fn is_table(lines: &[&str], i: usize) -> bool {
     let Some(under) = lines.get(i + 1).filter(|l| l.contains('-') && lines[i].contains('|')) else { return false };
     let rule = |c: &String| {
         let d = c.strip_prefix(':').unwrap_or(c);

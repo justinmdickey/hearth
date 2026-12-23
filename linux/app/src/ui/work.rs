@@ -113,14 +113,19 @@ impl WorkRow {
         self.earlier.set_visible(hidden > 0);
         self.earlier.set_label(&format!("Show earlier steps · {hidden} more"));
         let mut drawn = self.drawn.borrow_mut();
+        let was = drawn.len();
         let same = drawn.iter().zip(&items).take_while(|((old, _), new)| old == *new).count();
         for (_, w) in drawn.drain(same..) {
             self.body.remove(&w);
         }
         if let Some(pane) = self.pane.upgrade() {
             for i in items.into_iter().skip(same) {
-                let w = blocks::build(&pane, &RowSpec::Item(i.clone())).0;
+                let w = blocks::build(&pane, &RowSpec::Item(i.clone()), false).0;
                 self.body.append(&w);
+                // A step that was not there, in work that is going on.
+                if was > 0 && drawn.len() >= was {
+                    super::rich_soft::arrive(&w);
+                }
                 drawn.push((i, w));
             }
         }

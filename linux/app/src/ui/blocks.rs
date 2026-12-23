@@ -10,14 +10,14 @@ use gtk::pango;
 use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
 use hearth_core::markdown::MdBlock;
-use hearth_core::rich as read;
-use hearth_core::transcript::{Approval, Block, Ending, Item};
+use hearth_core::transcript::{Approval, Block, Item};
 
 use hearth_core::pictures::Picture;
 
 use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
-use super::rich::{self, Ctx, Env};
+use super::rich::{self, Env};
+use super::rich_answer::AnswerRow;
 use super::text::calm;
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
@@ -45,7 +45,7 @@ fn text_label(env: &Rc<Env>, markup: &str) -> gtk::Label {
     rich::marked(env, markup, &["answer"])
 }
 
-fn plain_label(text: &str, class: &str) -> gtk::Label {
+pub fn plain_label(text: &str, class: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
     l.add_css_class(class);
     l
@@ -56,13 +56,18 @@ fn column(spacing: i32) -> gtk::Box {
 }
 
 pub fn code_block(lang: &str, text: &str) -> gtk::Widget {
+    let owned = text.to_owned();
+    code_block_of(lang, text, move || owned.clone())
+}
+
+/// A code block whose Copy asks for the text when it is pressed: more may have come.
+pub fn code_block_of(lang: &str, text: &str, whole: impl Fn() -> String + 'static) -> gtk::Widget {
     let name = gtk::Label::builder().label(lang).xalign(0.0).hexpand(true).build();
     name.add_css_class("code-lang");
     let copy = gtk::Button::with_label("Copy");
     copy.add_css_class("quiet");
-    let owned = text.to_owned();
     copy.connect_clicked(move |button| {
-        button.clipboard().set_text(&owned);
+        button.clipboard().set_text(&whole());
         button.set_label("Copied");
     });
     let head = gtk::Box::builder().spacing(8).build();
@@ -142,74 +147,6 @@ pub fn md_block(env: &Rc<Env>, block: &MdBlock) -> gtk::Widget {
             l.upcast()
         }
         MdBlock::Rule => gtk::Separator::new(gtk::Orientation::Horizontal).upcast(),
-    }
-}
-
-/// An answer as native widgets, one per block. While it streams, only the blocks that changed
-/// are touched: the ones above the newest words stay as they are, and a paragraph that grew
-/// keeps its label and gets the new words.
-pub struct AnswerRow {
-    root: gtk::Box,
-    pub ctx: Rc<Ctx>,
-    /// The text that is drawn, and whether it was still growing.
-    text: Option<(String, bool)>,
-    blocks: Vec<read::Block>,
-    widgets: Vec<gtk::Widget>,
-    note: Option<gtk::Widget>,
-}
-
-impl AnswerRow {
-    fn new(pane: &Rc<ChatPane>, item: &Item) -> AnswerRow {
-        let mut row = AnswerRow { root: column(10), ctx: Ctx::new(pane, &item.key), text: None, blocks: Vec::new(), widgets: Vec::new(), note: None };
-        row.update(item);
-        row
-    }
-
-    pub fn update(&mut self, item: &Item) {
-        let Block::Text { text, ending } = &item.block else { return };
-        self.ctx.set(&item.entry, *ending == Ending::Open);
-        let now = (text.clone(), item.live);
-        if self.text.as_ref() != Some(&now) {
-            self.draw(if item.live { read::visible(text) } else { text });
-            self.text = Some(now);
-        }
-        if let Some(note) = self.note.take() {
-            self.root.remove(&note);
-        }
-        let note = match ending {
-            Ending::Stopped => Some(plain_label("Stopped", "note")),
-            Ending::Failed => Some(plain_label("Did not finish", "note")),
-            Ending::Open | Ending::End => None,
-        };
-        if let Some(note) = note {
-            let note = rich::narrow(&note);
-            self.root.append(&note);
-            self.note = Some(note);
-        }
-    }
-
-    fn draw(&mut self, text: &str) {
-        let blocks = read::parse(text);
-        let same = self.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
-        let mut from = same;
-        if let (Some(read::Block::Md(MdBlock::Para(_))), Some(read::Block::Md(MdBlock::Para(markup)))) = (self.blocks.get(same), blocks.get(same)) {
-            if let Some(label) = self.widgets[same].downcast_ref::<adw::Clamp>().and_then(|c| c.child()).and_downcast::<gtk::Label>() {
-                label.set_markup(&rich::with_targets(markup));
-                calm(&label);
-                from = same + 1;
-            }
-        }
-        for old in self.widgets.drain(from..) {
-            self.root.remove(&old);
-        }
-        for (i, block) in blocks.iter().enumerate().skip(from) {
-            let w = rich::block(&self.ctx, block, &self.ctx.id(i));
-            let w = if rich::wide(block) { rich::outgrow(&w) } else { rich::narrow(&w) };
-            // Above a note that is still there.
-            self.root.insert_child_after(&w, self.widgets.last());
-            self.widgets.push(w);
-        }
-        self.blocks = blocks;
     }
 }
 
@@ -448,11 +385,12 @@ fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
 }
 
 /// The widget for one row, and for an answer the handle that updates it in place.
-pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<AnswerRow>) {
+/// `new`: it began while the chat was open.
+pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec, new: bool) -> (gtk::Widget, Option<AnswerRow>) {
     let widget = match spec {
         RowSpec::Item(i) => {
             if let Block::Text { .. } = &i.block {
-                let answer = AnswerRow::new(pane, i);
+                let answer = AnswerRow::new(pane, i, new);
                 return (answer.root.clone().upcast(), Some(answer));
             }
             item(pane, i)
