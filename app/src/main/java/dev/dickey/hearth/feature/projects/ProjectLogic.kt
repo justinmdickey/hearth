@@ -112,6 +112,9 @@ object ProjectLogic {
         return live to (archived + all.filter { it.archived }).filter { it.id !in ids && it.name.contains(q, ignoreCase = true) }.distinctBy { it.id }
     }
 
+    /** The card on a project whose repo could not be made. */
+    fun repoNotMade(said: String, trying: Boolean = false) = "The project was made, the GitHub repo was not. " + said.trim() + if (trying) " Trying again\u2026" else ""
+
     /** The project's files are on the server: not still downloading, and not a download that failed. */
     fun hasFiles(p: Project) = p.state != ProjectState.Cloning && p.clone == null
     /** A chat needs files to work in, and an archived project runs nothing. */

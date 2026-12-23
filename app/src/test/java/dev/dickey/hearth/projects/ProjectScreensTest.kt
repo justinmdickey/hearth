@@ -210,6 +210,22 @@ class ProjectScreensTest {
         shoot("project-download-failed")
     }
 
+    @Test fun `project page - the repo was not made, with Try again`() {
+        var again = 0
+        val made = p(fake.project("p10", "Tide clock", lastChatId = "c10"))
+        var ui by mutableStateOf(ProjectPageUi(made, now = at, today = today, repoProblem = "GitHub said the name tide-clock is taken."))
+        show { ProjectPage(ui, ProjectPageActions(onRetryRepo = { again++ })) }
+        rule.onNodeWithText("The project was made, the GitHub repo was not. GitHub said the name tide-clock is taken.").assertIsDisplayed()
+        shoot("project-repo-failed")
+        rule.onNodeWithText("Try again").performClick(); assertEquals(1, again)
+        // While it is tried again the card says so and cannot be pressed twice.
+        ui = ui.copy(repoBusy = true); rule.waitForIdle()
+        rule.onNodeWithText("Trying again", substring = true).assertIsDisplayed(); gone("Try again")
+        // Made: the card is gone.
+        ui = ui.copy(project = p(fake.project("p10", "Tide clock", repo = "sam/tide-clock")), repoBusy = false); rule.waitForIdle()
+        gone("Try again"); assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasText("the GitHub repo was not", substring = true)).fetchSemanticsNodes().size)
+    }
+
     @Test fun `project page - archived, with Restore`() {
         var restored = false
         show { ProjectPage(ProjectPageUi(p(fake.project("p9", "Week planner (old)", archived = true)), now = at, today = today), ProjectPageActions(onRestore = { restored = true })) }

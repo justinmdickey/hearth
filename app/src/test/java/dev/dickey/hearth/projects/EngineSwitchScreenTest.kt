@@ -157,7 +157,31 @@ class EngineSwitchScreenTest {
         assertTrue(rule.onAllNodes(hasText("same chat, same files", substring = true)).fetchSemanticsNodes().isNotEmpty())
         assertEquals("c1", host.projects.chats.first { it.str("id") == "c1" }.str("sessionId"))
         assertEquals("c1", container.sessions.open.value)
-        box().assertTextContains("still here")
+        // The picker stays open (it offers to make the model the default); the words typed are still in the box behind it.
+        assertTrue(shown("still here"))
+    }
+
+    private fun promptIds(session: String) = host.requestsOfType("pi.command").filter { it.str("sessionId") == session && it.obj("command")?.str("type") == "prompt" }.mapNotNull { it.obj("command")?.str("id") }
+
+    @Test fun `a message the server did not take is sent again under the same id, and the next message under a new one`() {
+        open()
+        host.refusePrompts.set(1)
+        box().performTextInput("water the plants")
+        rule.onNodeWithContentDescription("Send").performClick()
+        until { promptIds("c1").size == 1 }
+        // Refused: the words are back in the box, nothing is lost.
+        until { runCatching { box().assertTextContains("water the plants") }.isSuccess }
+        rule.onNodeWithContentDescription("Send").performClick()
+        until { promptIds("c1").size == 2 }
+        assertEquals("the same message, the same id: a first copy that did arrive is not run twice", promptIds("c1")[0], promptIds("c1")[1])
+        assertEquals(listOf("water the plants", "water the plants"), prompts("c1"))
+        // Taken now. The same words typed again are a new message.
+        until { runCatching { box().assertTextContains("") }.isSuccess && container.sessions.open.value == "c1" }
+        rule.waitForIdle()
+        box().performTextInput("water the plants")
+        rule.onNodeWithContentDescription("Send").performClick()
+        until { promptIds("c1").size == 3 }
+        assertTrue("a new message has a new id", promptIds("c1")[2] != promptIds("c1")[0])
     }
 
     @Test fun `a switch made on another device while typing here is followed, and late news about the old session is not`() {

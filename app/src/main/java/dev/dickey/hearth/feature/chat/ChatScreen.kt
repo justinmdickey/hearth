@@ -67,6 +67,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** 1.15: the usage panel being shown. */
     val panel = MutableStateFlow<PanelUi?>(null)
     private val _composer = MutableStateFlow(ComposerState())
+    /** The last send the server never took. Sent again unchanged it keeps its id, so a first copy that did arrive is not run twice. */
+    private val failed = MutableStateFlow<FailedSend?>(null)
     val composer: StateFlow<ComposerState> = _composer.asStateFlow()
     val voice = VoiceModeController(controller, container.scope, container.recorder, container.stt, container.speech)
     val checks = dev.dickey.hearth.data.ChecksStore(container.brainApi, id, container.scope)
@@ -83,7 +85,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             controller.start()
             jobs += container.scope.launch { checks.load() }
             // The first message of a new chat was typed before this session existed.
-            container.pendingFirst.remove(id)?.let { p -> jobs += container.scope.launch { controller.send(p.text, p.images) } }
+            container.pendingFirst.remove(id)?.let { p -> jobs += container.scope.launch { sendKeepingId(p.text, p.images, SendIds.newId()) } }
         }
         jobs += container.scope.launch { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
@@ -91,8 +93,15 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         // 1.29: the chat changed engine a moment ago; what was typed came along.
         if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
         // What the box held when the app was last alive: the typed text and the messages still waiting to go.
-        container.composerDisk.load(id).let { kept -> _composer.update { ComposerKeep.restore(it, kept) } }
-        jobs += container.scope.launch { _composer.map { it.text to it.outbox }.distinctUntilChanged().collect { (t, o) -> container.composerDisk.save(id, t, o) } }
+        container.composerDisk.load(id).let { kept ->
+            _composer.update { ComposerKeep.restore(it, kept) }
+            // A send the server never took before the app closed: the same words sent again go with the same id.
+            kept.failed?.let { (t, cid) -> failed.value = FailedSend(t, emptyList(), cid) }
+        }
+        jobs += container.scope.launch {
+            kotlinx.coroutines.flow.combine(_composer.map { Triple(it.text, it.outbox, it.outboxIds) }.distinctUntilChanged(), failed) { c, f -> c to f }
+                .collect { (c, f) -> container.composerDisk.save(id, c.first, c.second, c.third, f?.takeIf { it.images.isEmpty() }?.let { it.text to it.id }) }
+        }
         // Again when the chat's profile (or its engine) changes or becomes known: a chat the list didn't know yet, a profile switch.
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
@@ -142,7 +151,14 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     fun sendBlock(text: String) {
         if (!container.client.isConnected) { _composer.update { it.copy(notice = "Not connected") }; return }
         if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
-        container.scope.launch { if (!controller.send(text)) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
+        container.scope.launch { if (!sendKeepingId(text, emptyList(), SendIds.forSend(failed.value, text, emptyList()))) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
+    }
+
+    /** Send under [cid], and remember it when the server did not take the message. */
+    private suspend fun sendKeepingId(text: String, images: List<dev.dickey.hearth.model.ImageData>, cid: String): Boolean {
+        val ok = controller.send(text, images, cid)
+        if (ok) failed.update { if (it?.id == cid) null else it } else failed.value = FailedSend(text, images, cid)
+        return ok
     }
 
     private fun sendNow() {
@@ -162,12 +178,12 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (draft && container.client.isConnected) { startChat(text, s.attachments); return }
         if (!container.client.isConnected) {
             if (s.attachments.isNotEmpty()) { _composer.update { it.copy(notice = "Can't send photos while offline") }; return }
-            _composer.update { it.copy(text = "", outbox = it.outbox + text, notice = null) }
+            _composer.update { SendIds.add(it, text, SendIds.forSend(failed.value, text, emptyList())).copy(text = "", notice = null) }
             return
         }
         _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
         container.scope.launch {
-            if (!controller.send(text, s.attachments)) _composer.update { it.copy(text = text, attachments = s.attachments, notice = controller.state.value.error ?: "Couldn't send") }
+            if (!sendKeepingId(text, s.attachments, SendIds.forSend(failed.value, text, s.attachments))) _composer.update { it.copy(text = text, attachments = s.attachments, notice = controller.state.value.error ?: "Couldn't send") }
         }
     }
 
@@ -197,10 +213,13 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     private suspend fun flushOutbox() {
         while (true) {
+            _composer.update { SendIds.settled(it) }
             val next = _composer.value.outbox.firstOrNull() ?: return
+            // The id the message got when it was typed: however often the queue is tried, the server runs it once.
+            val cid = _composer.value.outboxIds.first()
             if (blocked() != null) return
-            if (draft || !container.client.isConnected || !controller.send(next)) { if (draft && container.client.isConnected) { _composer.update { it.copy(outbox = it.outbox.drop(1)) }; startChat(next) }; return }
-            _composer.update { it.copy(outbox = it.outbox.drop(1)) }
+            if (draft || !container.client.isConnected || !controller.send(next, id = cid)) { if (draft && container.client.isConnected) { _composer.update { SendIds.without(it, cid) }; startChat(next) }; return }
+            _composer.update { SendIds.without(it, cid) }
         }
     }
 
@@ -332,10 +351,14 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         val t = _composer.value.outbox.getOrNull(i) ?: return
         if (!container.client.isConnected) { notice("Offline"); return }
         if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
-        _composer.update { it.copy(outbox = it.outbox.filterIndexed { n, _ -> n != i }) }
-        if (draft) startChat(t) else container.scope.launch { controller.send(t) }
+        _composer.update { SendIds.settled(it) }
+        val cid = _composer.value.outboxIds.getOrNull(i) ?: return
+        _composer.update { SendIds.without(it, cid) }
+        // Never taken by the server yet: it goes again under its own id, and comes back to the queue when it still cannot go.
+        if (draft) startChat(t) else container.scope.launch { if (!controller.send(t, id = cid)) _composer.update { SendIds.addFirst(it, t, cid).copy(notice = controller.state.value.error ?: "Couldn't send") } }
     }
 
+    /** Retry under a failed answer: the server took that message and ran it, so asking again is a new message with a new id. */
     fun retry() {
         val last = controller.state.value.transcript.items.lastOrNull { it is UserItem } as? UserItem ?: return
         if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }

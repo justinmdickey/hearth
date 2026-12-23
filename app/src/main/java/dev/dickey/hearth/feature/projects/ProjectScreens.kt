@@ -64,11 +64,14 @@ data class ProjectPageUi(
     /** The first lines of AGENTS.md, when read. */
     val agentsPreview: String? = null, val now: Long = System.currentTimeMillis(), val today: LocalDate = LocalDate.now(),
     val canShip: Boolean = false,
+    /** The project was made but its repo was not: the server's sentence. [repoBusy] while it is tried again. */
+    val repoProblem: String? = null, val repoBusy: Boolean = false,
 )
 
 class ProjectPageActions(
     val onBack: () -> Unit = {}, val onRetry: () -> Unit = {}, val onAgents: () -> Unit = {}, val onOpenChat: (String) -> Unit = {}, val onNewChat: () -> Unit = {},
     val onChanges: () -> Unit = {}, val onChecks: () -> Unit = {}, val onMore: () -> Unit = {}, val onRestore: () -> Unit = {}, val onArchive: () -> Unit = {}, val onRetryClone: () -> Unit = {}, val onRemove: () -> Unit = {},
+    val onRetryRepo: () -> Unit = {},
 )
 
 /** The project page: AGENTS.md, its chats, what changed, checks, where it lives. */
@@ -87,6 +90,8 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Try again" to a.onRetry))
             if (p.archived) Notice("This project is archived. Its files are untouched, and nothing can run in it until it is restored.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Restore" to a.onRestore))
             ClonePart(p, a)
+            if (ui.repoProblem != null && p.repo == null && !p.archived) Notice(ProjectLogic.repoNotMade(ui.repoProblem, ui.repoBusy), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Act,
+                actions = if (ui.repoBusy) emptyList() else listOf("Try again" to a.onRetryRepo))
 
             // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
             if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {

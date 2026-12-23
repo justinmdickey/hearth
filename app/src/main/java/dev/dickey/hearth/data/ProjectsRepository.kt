@@ -215,6 +215,13 @@ class ProjectsRepository(
     suspend fun remove(id: String): String? = try { api.remove(id); forget(id); null } catch (e: ProjectsException) { if (e.status == 404 && !e.offline) { forget(id); null } else e.message }
     suspend fun createRepo(id: String): String? = patch(id) { api.createRepo(id) }
 
+    /** Projects that were made while their repo was not, with the server's sentence. Held while the app lives; the page offers "Try again". */
+    private val _repoProblems = MutableStateFlow<Map<String, String>>(emptyMap())
+    val repoProblems: StateFlow<Map<String, String>> = _repoProblems.asStateFlow()
+    fun repoFailed(id: String, message: String) = _repoProblems.update { it + (id to message) }
+    /** Try to make the repo again. Null = made (the card goes); else the reason now, which the card shows. */
+    suspend fun retryRepo(id: String): String? = createRepo(id).also { e -> _repoProblems.update { if (e == null) it - id else it + (id to e) } }
+
     private fun save() { val s = _state.value; if (s.available) cache?.save(s.profile, s.features, s.projects) }
 
     // ---- what the person does. Each answers null on success, else one plain line.

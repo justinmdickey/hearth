@@ -109,12 +109,15 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     LaunchedEffect(id, p?.agents?.version, p?.agents?.exists) {
         if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
     }
+    val repoProblems by container.projects.repoProblems.collectAsState()
+    var repoBusy by remember(id) { mutableStateOf(false) }
     ProjectPage(
-        ProjectPageUi(p, ProjectLogic.pageChats(detail?.chats, chats, id), detail?.git, loading, problem, preview, now, LocalDate.now()),
+        ProjectPageUi(p, ProjectLogic.pageChats(detail?.chats, chats, id), detail?.git, loading, problem, preview, now, LocalDate.now(), repoProblem = repoProblems[id], repoBusy = repoBusy),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
             onRestore = { p?.let { ProjectDo.restore(container, it) } }, onArchive = { p?.let { ProjectDo.archive(container, it, onBack) } },
+            onRetryRepo = { if (!repoBusy) { repoBusy = true; container.scope.launch { container.projects.retryRepo(id); repoBusy = false } } },
             onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
         ),
     )
@@ -244,7 +247,8 @@ fun MakeProjectSheet(container: AppContainer, chat: ChatSummary, onDismiss: () -
                     val made = ctl.create() ?: return@launch
                     made.chat?.let { container.chatIndex.accept(it) }
                     close(); onMade(made.project)
-                    val note = made.repoError?.let { "The project was made, the GitHub repo was not. $it" } ?: made.filesError?.let { "The project was made, the files were not copied. $it" }
+                    made.repoError?.let { container.projects.repoFailed(made.project.id, it) }
+                    val note = made.repoError?.let { ProjectLogic.repoNotMade(it) + " Open the project to try again." } ?: made.filesError?.let { "The project was made, the files were not copied. $it" }
                     container.snacks.tryEmit(Snack(note ?: "This chat is now the project ${made.project.name}"))
                 }
             },

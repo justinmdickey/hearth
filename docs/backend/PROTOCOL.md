@@ -839,3 +839,11 @@ Everything here is additive and behind `features` in `GET /api/server-info` (`pr
 - **A model per chat**: `GET /api/models?profile=|chat=&allowed=1` (adds `engine`, `usable`, `reasonCode`, `reason`), `POST /api/chats/:id/model`. When the reply says `switched`, the chat goes on in `chat.sessionId` and the app attaches there; `GET /api/chats/:id/sessions` lists the parts it left (read by attaching to each, then detaching) and the handoffs. The handoff card shows the server's `carried` and `notCarried` labels and nothing of its own.
 - **Models and logins**: `GET/PATCH /api/profiles/:id/access` (`?refresh=1`). A switch shows where it is going while the request is out and goes back if the server refuses. `chatsUsing` feeds the "n chats were using it" line.
 - **Notifications and widget**: no new calls. A chat with `projectId` is titled after its project; the finished-run text uses the project's `changes` and `checks` as last pushed.
+
+### One command id per message (1.29)
+
+The server runs a `prompt` command id once and answers a repeat of the same id as success without running it again. The app
+therefore gives each message one id for its whole life (`m-<uuid>`): a send that got no answer or was refused, the offline
+queue going out again, and Retry on a queued message all reuse it, and the id is kept on disk beside the queue. Two cases get
+a new id on purpose, because the server did take the first one: Retry on a message a Stop dropped ("Not sent"), and Retry
+under a failed answer.

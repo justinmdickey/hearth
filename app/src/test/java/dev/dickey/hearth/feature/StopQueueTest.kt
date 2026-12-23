@@ -157,6 +157,8 @@ class StopQueueTest {
         eventually(what = "sent again") { prompts().size == 2 }
         val again = prompts().last()
         assertEquals("also check the gate", again.str("message"))
+        // The server took the first one and then dropped it: the same id again would be answered as done and never run.
+        assertTrue("a message dropped after it was taken goes again under a new id", !again.str("id").isNullOrBlank() && again.str("id") != prompts().first().str("id"))
         assertEquals(1, again.arr("images")?.size)
         assertEquals("a new run, not a steer", null, again.str("streamingBehavior"))
         assertEquals(1, c.sentTexts().count { it == "also check the gate" })

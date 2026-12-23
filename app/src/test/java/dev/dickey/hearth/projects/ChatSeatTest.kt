@@ -100,7 +100,7 @@ class ChatSeatTest {
         val dir = tmp.newFolder("drafts")
         ComposerDisk(DraftStore(dir)).save("c1", "half a thought", listOf("first, typed offline", "second \"quoted\"\nline"))
         val again = ComposerDisk(DraftStore(dir))
-        assertEquals(ComposerKept("half a thought", listOf("first, typed offline", "second \"quoted\"\nline")), again.load("c1"))
+        assertEquals("half a thought", again.load("c1").text); assertEquals(listOf("first, typed offline", "second \"quoted\"\nline"), again.load("c1").outbox)
         assertEquals("another chat has its own box", ComposerKept(), again.load("c2"))
         again.save("", "for the new chat", emptyList())
         assertEquals("for the new chat", again.load("").text)

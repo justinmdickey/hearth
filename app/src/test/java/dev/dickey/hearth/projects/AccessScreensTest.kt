@@ -160,7 +160,9 @@ class AccessScreensTest {
     @Test fun `add a provider - filled, the key is covered and the button works`() {
         var added = 0
         show(height = 560) { AddPage(typed) { added++ } }
-        gone("k-invented-1234"); gone("Needs a name and an http(s) address")
+        // Covered: the field is a password field while it is not being typed in (the picture shows dots).
+        rule.onNode(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Password)).assertExists()
+        gone("Needs a name and an http(s) address")
         rule.onNodeWithText("Add provider").performClick(); assertEquals(1, added)
         shoot("provider-add-filled")
     }

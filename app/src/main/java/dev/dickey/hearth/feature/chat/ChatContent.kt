@@ -94,6 +94,8 @@ data class ComposerState(
     val cursorSeq: Int = 0,
     /** Typed while offline: waiting to go. */
     val outbox: List<String> = emptyList(),
+    /** The command id of each waiting message, beside [outbox]: a message keeps one id however often it is sent (see SendIds). */
+    val outboxIds: List<String> = emptyList(),
     /** The last dictation ended with a tap on the words: show the keyboard. */
     val edit: Boolean = false,
     /** 1.15: the slash commands of this chat's profile (the server's catalogue, else /new and /compact). */
