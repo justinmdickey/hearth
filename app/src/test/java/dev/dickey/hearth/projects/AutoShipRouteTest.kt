@@ -2,6 +2,7 @@ package dev.dickey.hearth.projects
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
@@ -72,7 +73,8 @@ class AutoShipRouteTest {
         rule.onNodeWithText("Turn on auto ship?").assertExists()
         assertEquals("nothing is sent by asking", emptyList<String?>(), yeses())
         rule.onNodeWithText("Turn on").performClick()
-        until { runCatching { rule.onNodeWithText("Auto ship").assertIsOn() }.isSuccess }
+        // The switch shows the answer a moment before it takes the next tap.
+        until { runCatching { rule.onNodeWithText("Auto ship").assertIsOn().assertIsEnabled() }.isSuccess }
         assertEquals(listOf("rf1"), yeses())
         rule.onNodeWithText("Auto ship").performClick()
         until { runCatching { rule.onNodeWithText("Auto ship").assertIsOff() }.isSuccess }
