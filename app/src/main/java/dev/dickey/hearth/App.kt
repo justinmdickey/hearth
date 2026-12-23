@@ -20,5 +20,11 @@ class App : Application() {
             override fun onActivityDestroyed(a: Activity) {}
         })
         container.start()
+        // Back from a tunnel or onto Wi-Fi: reconnect now, not when the backoff timer gets round to it.
+        runCatching {
+            getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) { container.client.networkBack() }
+            })
+        }
     }
 }

@@ -120,7 +120,7 @@ fun ApprovalsPage(container: AppContainer, onBack: () -> Unit, onOpenChat: (Stri
     }
 }
 
-private fun resultLabel(r: String) = when (r) { "allow" -> "Allowed"; "deny" -> "Denied"; "timeout" -> "Timed out"; "cancelled" -> "Cancelled"; else -> r.replaceFirstChar { it.uppercase() } }
+private fun resultLabel(r: String) = when (r) { "allow" -> "Allowed"; "deny" -> "Denied"; "timeout" -> "Timed out"; "cancelled" -> "Canceled"; else -> r.replaceFirstChar { it.uppercase() } }
 
 @Composable
 private fun ToggleRowOpen(title: String, second: String, on: Boolean, onChange: (Boolean) -> Unit, onOpen: () -> Unit) {

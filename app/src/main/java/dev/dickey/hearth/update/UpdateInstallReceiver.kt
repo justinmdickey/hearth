@@ -23,7 +23,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 updates?.onConfirmationNeeded { context.startActivity(confirm) }
             }
-            PackageInstaller.STATUS_FAILURE_ABORTED -> updates?.onInstallStatus(false, "Install cancelled.")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> updates?.onInstallStatus(false, "Install canceled.")
             PackageInstaller.STATUS_SUCCESS -> updates?.onInstallStatus(true, message)
             else -> updates?.onInstallStatus(false, "The installer stopped (code $status).")
         }

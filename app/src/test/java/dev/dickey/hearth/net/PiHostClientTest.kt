@@ -15,6 +15,7 @@ import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -102,5 +103,24 @@ class PiHostClientTest {
         eventually(what = "all $total frames (got ${got.size})") { got.size >= total }
         assertEquals((0 until total).map { it.toLong() }, got.toList())
         job.cancel()
+    }
+    @Test fun `when the network comes back the link retries at once instead of waiting out the backoff`() = runBlocking {
+        val slow = PiHostClient(OkHttpClient(), scope, Backoff(10, 50), sleep = { delay(60_000) })
+        host.acceptNext(); slow.connect(cfg); eventually { slow.isConnected }
+        host.closeAll()
+        eventually(what = "waiting to retry") { slow.state.value is LinkState.Reconnecting }
+        delay(300)   // now inside the long wait
+        host.acceptNext()
+        slow.networkBack()
+        eventually(what = "connected again") { slow.isConnected }
+        slow.disconnect()
+    }
+
+    @Test fun `an old link closing late does not fail a request on the new link`() = runBlocking {
+        host.acceptNext(2); client.connect(cfg); eventually { client.isConnected }
+        client.reconnectNow()
+        eventually { client.isConnected }
+        // The first socket's close arrives around now; a request on the second must still get its answer.
+        repeat(5) { assertNotNull(client.request("sessions.list")) }
     }
 }
