@@ -59,8 +59,8 @@ data class InboxState(
 ) {
     /** The rows to draw: the server's, without the ones the person just put away. */
     val items: List<InboxItem> get() = list?.items.orEmpty().filter { it.chat.id !in hidden }
-    /** The drawer's number: chats that need the person, in this profile only (a chat with two approvals is one). */
-    val needsYou: Int get() = if (!available) 0 else items.filter { it.chat.inbox?.state == InboxMark.NEEDS }.map { it.chat.id }.distinct().size
+    /** The drawer's number: rows that need the person, in this profile only (the server counts the same way: two approvals are two). */
+    val needsYou: Int get() = if (!available) 0 else items.count { it.approval != null || it.chat.inbox?.state == InboxMark.NEEDS }
 }
 
 /** The last list of each profile on this phone, so the Inbox opens without a connection. One file per server and profile. */

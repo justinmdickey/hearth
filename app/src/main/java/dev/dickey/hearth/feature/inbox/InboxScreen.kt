@@ -296,7 +296,7 @@ private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, onOpen: 
     val shown = remember(a.detail) { InboxLogic.shown(a) }
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        val inner = (constraints.maxWidth - 24.dp.roundToPx()).coerceAtLeast(1)
+        val inner = (constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }).coerceAtLeast(1)
         val lines = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)).lineCount }
         // What was drawn has the last word: text that did not fit after all is never beside Allow.
         var cut by remember(shown, inner) { mutableStateOf(false) }

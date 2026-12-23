@@ -101,8 +101,8 @@ class InboxDataTest {
         val st = r.state.value
         assertTrue(st.available)
         assertEquals(listOf("a1", "a2", "c2", "c3"), st.items.map { it.id })
-        assertEquals("one chat needs you, however many approvals it has", 1, st.needsYou)
-        assertEquals(1, st.list!!.counts.needsYou)
+        assertEquals("two approvals are two things that need you, as the server counts them", 2, st.needsYou)
+        assertEquals(2, st.list!!.counts.needsYou)
         assertTrue(fake.calls.contains("GET /api/inbox?profile=personal"))
         assertEquals("rm notes/old.txt", st.items[0].approval!!.detail)
         assertEquals(1 to 2, st.items[0].index to st.items[0].count)
@@ -240,7 +240,7 @@ class InboxDataTest {
         Thread.sleep(400)
         val after = r.state.value
         assertEquals("the list, the counts and the number are Personal's, untouched", before.copy(otherNeeds = setOf("work")), after)
-        assertEquals(1, after.needsYou)
+        assertEquals(2, after.needsYou)
         assertEquals("nothing of Work was fetched", reads, fake.calls.size)
         push("work", 0)
         until("the dot to go") { r.state.value.otherNeeds.isEmpty() }
@@ -258,7 +258,7 @@ class InboxDataTest {
         fake.items["personal"] = fake.items["personal"]!! + row(chat("c8", "Gutter repair", "personal", "needs_you", "failed"))
         push("personal", 2)
         until("the new row") { r.state.value.items.any { it.id == "c8" } }
-        assertEquals(2, r.state.value.needsYou)
+        assertEquals(3, r.state.value.needsYou)
     }
 
     @Test fun `at connect the other profile gets a dot and nothing else is kept of it`() = runBlocking {

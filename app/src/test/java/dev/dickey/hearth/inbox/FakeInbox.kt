@@ -48,7 +48,7 @@ class FakeInbox {
 
     fun list(profile: String): JsonObject {
         val rows = items[profile].orEmpty()
-        fun n(state: String) = rows.map { it["chat"] as JsonObject }.distinctBy { it["id"] }.count { (it["inbox"] as? JsonObject)?.get("state")?.toString() == "\"$state\"" }
+        fun n(state: String) = rows.map { it["chat"] as JsonObject }.count { (it["inbox"] as? JsonObject)?.get("state")?.toString() == "\"$state\"" }
         return buildJsonObject {
             put("at", T0); put("items", JsonArray(rows))
             put("counts", buildJsonObject { put("needs_you", n("needs_you")); put("working", n("working")); put("unseen", n("unseen")); put("snoozed", n("snoozed")) })

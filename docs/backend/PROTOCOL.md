@@ -853,3 +853,117 @@ therefore gives each message one id for its whole life (`m-<uuid>`): a send that
 queue going out again, and Retry on a queued message all reuse it, and the id is kept on disk beside the queue. Two cases get
 a new id on purpose, because the server did take the first one: Retry on a message a Stop dropped ("Not sent"), and Retry
 under a failed answer.
+
+## Inbox
+
+One list per profile of the chats that want something from the person. Additive: an app that does not know it
+ignores the `inbox` field on chats and the `inbox.changed` message, and everything it used is unchanged.
+Present when `GET /api/server-info` has `features.inbox: 1`; without it none of the calls below exist (no fallback).
+
+### The state of a chat
+
+Every chat object (`GET /api/chats`, `GET /api/chats/:id`, `chats.changed`, and every call that returns `{"chat"}`)
+carries:
+
+```json
+"inbox": { "state": "needs_you", "reason": "approval", "since": 1798003600000, "snoozedUntil": null }
+```
+
+All four keys are always present. `state: null` (with the other three `null`) means the chat is not in the Inbox.
+Never in the Inbox: deleted chats, drafts, `kind: "live"`, hidden names (`e2e-`, `test-`, `watch-`), chats of an
+archived project, and a session that is the other engine's half of a chat. Otherwise the first rule that matches:
+
+| # | `state` | `reason` | Fact | `since` |
+|---|---|---|---|---|
+| 1 | `needs_you` | `approval` | A Hearth approval is pending in one of the chat's sessions | `createdAt` of the oldest one |
+| 2 | `needs_you` | `failed` | The last run ended in an error that has not been settled, and no running snooze was made over it | when it failed |
+| 3 | `snoozed` | `null` | The person snoozed it until a time that has not come | when it was snoozed |
+| 4 | `working` | `null` | The chat's `running` is true | when the server first saw the run |
+| 5 | `unseen` | `null` | The chat's `unread` is true | time of the newest reply |
+
+- `snoozedUntil` is the time (ms) for `snoozed`, else `null`.
+- **Failed.** A run that ends in an error (either engine) is remembered across server restarts; the next run in the
+  chat clears it, settle puts it away. A person's Stop is not a failure. It is the same moment the session's status
+  turns `error` (section 7).
+- **Snooze.** A pending approval or a new failure wakes a snoozed chat for good (the server ends the snooze).
+  A finished run does not: when the snooze ends the chat shows whatever is true then (the failure it hid, `working`,
+  `unseen`), or leaves. A snoozed chat keeps `unread: true`, so an older app still shows it unread.
+- `reason` is `approval` or `failed` today. There is no `question`: no engine asks the person anything that is not
+  an approval. A client must treat a `reason` it does not know as "needs you": show the chat title, offer Open, and
+  nothing else (no Allow, no swipe).
+
+### Calls
+
+Same bearer auth as every other call. Each names a profile: `profile` missing or empty is 400 `bad_request`; a chat
+that does not exist or belongs to another profile is 404 `not_found`; a deleted chat is 409 `conflict`. None is under
+`/api/agent`, so a run cannot reach them (the caller gate refuses the sandbox user with 403).
+
+| Call | Does |
+|---|---|
+| `GET /api/inbox?profile=<id>` | The list, below. An unknown profile id gives an empty list. |
+| `POST /api/chats/:id/settle?profile=<id>` | No body (or `{}`; any field is 400). Marks the chat read (`unread: false`, `lastReadAt` = now), puts a failure away, clears a snooze. 409 `busy` while the state is `working` or `needs_you`/`approval`. Returns `{"chat"}`. Sends `chats.changed` with `change: "read"`. |
+| `POST /api/chats/:id/snooze?profile=<id>` | Body `{"until": <ms>}`: a whole number, 1 minute to 30 days after the server's clock; anything else, or any other field, is 400. 409 `busy` for `needs_you`/`approval`. `{"until": null}` wakes (also when it is not snoozed). Returns `{"chat"}`. Sends `chats.changed` with `change: "updated"`. |
+
+Neither call changes `updatedAt`, so the order and paging of `GET /api/chats` do not move.
+
+```json
+{ "at": 1798003700000,
+  "items": [
+    { "id": "<chatId>:<approvalId>", "chat": Chat, "project": { "id": "prj_k3v9x2m4qa", "name": "Garden cam" },
+      "approval": { "id": "apr_…", "sessionId": "…", "tool": "shell", "risk": "rm_recursive", "summary": "…", "detail": "…",
+                    "truncated": false, "detailLength": 11, "createdAt": "<ISO>", "expiresAt": "<ISO>", "expiresInMs": 299000 },
+      "approvalIndex": 1, "approvalCount": 2 },
+    { "id": "<chatId>", "chat": Chat, "project": null, "approval": null, "approvalIndex": 0, "approvalCount": 0 } ],
+  "counts": { "needs_you": 3, "working": 1, "unseen": 2, "snoozed": 1 },
+  "more": false }
+```
+
+- `chat` is the chat object of `GET /api/chats` (project fields included). `approval` is exactly the object of
+  `GET /api/brain/approvals` (same function), `truncated` and `detailLength` included; it is answered with the
+  existing `POST /api/brain/approvals/:id`.
+- One item per pending approval, in the order asked; the items of one chat are adjacent. Every other state: one
+  item per chat. After an engine switch an approval of the second session is an item of the chat (`chat.id`), with
+  the asking session in `approval.sessionId`.
+- Order: needs you (oldest `since` first), working (newest first), unseen (newest first), snoozed (next to wake first).
+- All of needs you, working and snoozed are returned. Unseen is capped at 50; `more: true` when there are others
+  (`GET /api/chats?profile=` pages them).
+- `counts` counts items (two approvals in one chat are 2), and `counts.unseen` counts all of them, not only the 50.
+- A list never holds a chat, an approval, a title or a count of another profile.
+
+### Events
+
+- `chats.changed` (exists), with the full chat, is now also sent when an approval is added or resolved (any
+  decision, a timeout too), a run starts or ends, a failure is recorded, on settle, snooze and wake, and when a snooze
+  ends. For these the server sends it once per change of the chat's `running` or `inbox` (a status repeated while a
+  run streams sends nothing). As before it goes to every connection and is not sent for hidden chats.
+- New, to every connection: `{"type":"inbox.changed","profile":"<id>","counts":{…}}` (plus the envelope `v`, `seq`).
+  At most once in 250 ms per profile, sent 250 ms after the first change of a burst, and only when that profile's
+  list or counts differ from what was last sent. `counts` are of that profile alone.
+- Nothing is replayed. A client that reconnects reads `GET /api/inbox` again. A snooze that ended while the server
+  was down sends no event.
+- When a snooze ends the server sends `chats.changed` for the chat and then `inbox.changed`; this also works across
+  a server restart and for the longest snooze (30 days).
+
+### What the app must not assume
+
+- `until` is checked against the server's clock: a choice less than a minute ahead is refused with 400.
+- `expiresInMs` in an item is as of the response (`at`); count down from `expiresAt`. An approval answered elsewhere
+  or timed out answers 404 on `POST /api/brain/approvals/:id`.
+- `chats.changed` and `inbox.changed` go to every connection whatever profile is shown; filter by `chat.profile` and
+  `profile`. Use another profile's `inbox.changed` for its dot only, never for a number or a title.
+- Settle and snooze are not undone by the server; hold the call back for Undo.
+- An older app, new server: a snoozed chat still shows unread; a settled chat is read.
+
+### In the app
+
+`InboxRepository` (one list per profile, kept on the phone per server and profile), `feature/inbox/` (`InboxLogic`, `InboxScreen`).
+Fake: `FakeInbox` (JVM tests); tests under `app/src/test/.../inbox/`.
+
+- Without `features.inbox` the app asks none of this and shows nothing of it: no drawer row, no dot, Back and notifications as before.
+- The drawer number is the count of this profile's needs-you items. Another profile is only ever a dot on its chip: at connect and on a
+  profile switch the app reads the other profiles' lists once and keeps a yes or no, and from `inbox.changed` of another profile it keeps the same.
+- An approval row shows `detail` through `ApprovalText.visible` and offers Allow only when the text is whole (`truncated` false, not
+  possibly cut by an older server) and drawn in at most six lines at the row's width; otherwise Open and Deny. A swipe never answers one.
+  A 404 on the answer shows "Expired" until the next list; it is not sent again.
+- Settle and snooze are sent when the Undo bar has gone (4 s) or the screen is left; Undo sends nothing. Nothing is queued while offline.
+- A run that ends in `error` notifies as "Failed" when the chat turns `needs_you`/`failed`; a chat that is `snoozed` does not notify for a finished run.
