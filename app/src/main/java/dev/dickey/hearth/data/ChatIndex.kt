@@ -59,6 +59,8 @@ interface ChatIndex {
     suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null, thinking: String? = null): CreatedChat
     /** 1.29: a chat inside [project]; [perChatModel] keeps [model] for this chat only. The default falls back to a plain chat (fakes, old servers never get here). */
     suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef? = null, thinking: String? = null, perChatModel: Boolean = false): CreatedChat = create(text, profile, model, null, thinking)
+    /** 1.29: a plain chat whose [model] is its own, whatever the profile's engine is. The default is an ordinary chat (fakes; old servers never get here). */
+    suspend fun createOwnModel(text: String?, profile: String?, model: ModelRef?, thinking: String? = null): CreatedChat = create(text, profile, model, null, thinking)
     /** 1.29: a chat object the app got from another call (a model switch, a new project): put it in the list. */
     fun accept(chat: ChatSummary) {}
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
@@ -158,6 +160,11 @@ class ServerChatIndex(
 
     override suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef?, thinking: String?, perChatModel: Boolean): CreatedChat {
         val r = api.create(text, profile, null, model, thinking, project, perChatModel)
+        if (!r.draft) upsert(r.chat)
+        return r
+    }
+    override suspend fun createOwnModel(text: String?, profile: String?, model: ModelRef?, thinking: String?): CreatedChat {
+        val r = api.create(text, profile, null, model, thinking, null, true)
         if (!r.draft) upsert(r.chat)
         return r
     }

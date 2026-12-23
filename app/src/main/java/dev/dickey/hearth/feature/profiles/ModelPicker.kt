@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -110,9 +111,10 @@ object ModelFormat {
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
+    allowed: Boolean = false, locked: String? = null, onLogins: (() -> Unit)? = null, onBlocked: ((String) -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
-        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear)
+        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear, allowed, locked, onLogins, onBlocked)
     }
 }
 
@@ -120,11 +122,18 @@ fun ModelSheet(
 fun ModelPickerContent(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
+    /** 1.29: [models] says what this profile may use ([ModelInfo.usable]): both engines are listed, grouped by provider, and what is switched off is left out. */
+    allowed: Boolean = false,
+    /** Why nothing can be picked now (a run is working); the rows are shown muted. */
+    locked: String? = null,
+    onLogins: (() -> Unit)? = null, onBlocked: ((provider: String) -> Unit)? = null,
 ) {
     val c = Hearth.colors
     var q by remember { mutableStateOf("") }
     val shown = remember(models, q) { ModelFormat.search(models, q) }
-    val recents = remember(shown, recent) { if (q.isNotBlank()) emptyList() else recent.mapNotNull { r -> shown.firstOrNull { it.ref == r } } }
+    val recents = remember(shown, recent, allowed) { if (q.isNotBlank()) emptyList() else recent.mapNotNull { r -> shown.firstOrNull { it.ref == r && (!allowed || it.usable != false) } } }
+    val pick = remember(shown, providerNames, allowed) { if (allowed) dev.dickey.hearth.feature.chat.HandoffLogic.groups(shown, providerNames) else emptyList() }
+    val tap: (ModelInfo) -> Unit = if (locked != null) ({}) else onPick
     val groups = remember(shown) { shown.groupBy { it.provider }.entries.sortedBy { (providerNamesKey(it.key)) } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (picked != null) {
@@ -144,20 +153,36 @@ fun ModelPickerContent(
             },
         )
         if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Use the server default", onClear) }
+        if (locked != null) Text(locked, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 8.dp))
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-        LazyColumn(Modifier.fillMaxWidth()) {
-            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, onPick) } }
-            groups.forEach { (prov, list) ->
+        LazyColumn(Modifier.fillMaxWidth().alpha(if (locked != null) 0.5f else 1f)) {
+            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, tap) } }
+            if (allowed) pick.forEach { g ->
+                item("h-${g.provider}") { Header(g.title) }
+                if (g.blocked != null) item("b-${g.provider}") { BlockedRow(g.title.substringBefore(" · "), g.blocked, onBlocked?.let { f -> { f(g.provider) } }) }
+                else items(g.models, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
+            } else groups.forEach { (prov, list) ->
                 item("h-$prov") { Header(providerNames[prov] ?: prov) }
-                items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, onPick) }
+                items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
             }
+            if (onLogins != null) item("logins") { Row(Modifier.fillMaxWidth().padding(top = 8.dp)) { TextAction("Models and logins", onLogins) } }
         }
         }
     }
 }
 
 private fun providerNamesKey(id: String) = id.lowercase()
+
+/** A provider that is on for the profile but cannot answer: one muted row that says why, instead of its models. */
+@Composable
+private fun BlockedRow(name: String, why: String, onClick: (() -> Unit)?) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null) Modifier.clickable(onClickLabel = "Open details", onClick = onClick) else Modifier).padding(horizontal = 8.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+        Text(name, style = HearthType.rowTitle, color = c.textMuted)
+        Text(why, style = HearthType.caption, color = c.textMuted)
+    }
+}
 
 @Composable
 private fun Header(t: String) {

@@ -204,15 +204,33 @@ class AppContainer(val app: Application) {
     /** Set by the open live chat so the notification's End button can hang up. */
     @Volatile var liveEnd: (() -> Unit)? = null
 
-    fun chat(id: String) = ChatController(
+    /** 1.29: the earlier parts and handoffs of chats that changed engine. */
+    val chatParts = dev.dickey.hearth.data.ChatParts(
+        sessions = { projectsApi.sessions(it) },
+        read = { sid ->
+            val data = client.request("sessions.attach", sid)
+            if (sessions.open.value != sid && !sessions.isRunning(sid)) runCatching { client.request("sessions.detach", sid) }
+            data["entries"].let { it as? kotlinx.serialization.json.JsonArray }?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
+        },
+        cache = transcripts,
+    )
+    /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
+    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
+
+    /** The controller of [chatId], attached to [id]: the chat's own id until it changes engine, then the session it runs in now. */
+    fun chat(id: String, chatId: String = id) = ChatController(
         id, client, sessions, transcripts, scope,
         earlier = { before ->
-            if (profiles.state.value.available == null) profiles.refresh()
-            if (profiles.state.value.available == true) profiles.timeline(before) else null
+            val me = chatIndex.chats.value.firstOrNull { it.id == chatId }
+            if (id != chatId || (me?.engineSwitches ?: 0) > 0) (if (before == id) chatParts.earlier(chatId, id) else null)
+            else {
+                if (profiles.state.value.available == null) profiles.refresh()
+                if (profiles.state.value.available == true) profiles.timeline(before) else null
+            }
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
-        engine = { profileOf(id)?.engine },
+        engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
     )
 
     /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */

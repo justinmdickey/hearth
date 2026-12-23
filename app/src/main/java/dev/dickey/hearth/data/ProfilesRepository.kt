@@ -106,6 +106,13 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { api.models(profile = profile, chat = chat?.takeIf { it.isNotEmpty() }) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + (key to m)) } }
     }
 
+    /** 1.29: every model of every provider for [profile] (or [chat]), each saying whether it may be used (`?allowed=1`). Quiet on failure. */
+    suspend fun loadAllowed(profile: String?, chat: String? = null) {
+        val key = modelKey(profile, chat) ?: return
+        runCatching { api.models(profile = profile.takeIf { chat.isNullOrEmpty() }, chat = chat?.takeIf { it.isNotEmpty() }, allowed = true) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + ("allowed:$key" to m)) } }
+    }
+    fun allowedFor(state: ProfilesState, profile: String?, chat: String? = null): List<ModelInfo>? = modelKey(profile, chat)?.let { state.profileModels["allowed:$it"] }
+
     /** The picker's list for [profile] (or [chat] when the profile is unknown) on [engine]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */
     fun modelsFor(state: ProfilesState, profile: Profile?, chat: String? = null, engine: String? = profile?.engine): List<ModelInfo> =
         dev.dickey.hearth.feature.chat.ModelLogic.forProfile(engine, modelKey(profile?.id, chat)?.let { state.profileModels[it] }, state.models)

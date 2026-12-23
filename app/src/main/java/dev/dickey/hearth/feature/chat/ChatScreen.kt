@@ -48,10 +48,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class ChatViewModel(val container: AppContainer, val id: String) : androidx.lifecycle.ViewModel() {
+class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the session the chat runs in now: [id] until it changes engine. */ val session: String = id) : androidx.lifecycle.ViewModel() {
     /** True for the empty new chat: no session exists yet; the first message creates it. */
     val draft = id.isEmpty()
-    val controller = container.chat(id)
+    val controller = container.chat(session, id)
+    /** 1.29: why the last model pick was refused, for the picker. */
+    val pickError = MutableStateFlow<String?>(null)
     /** New chat: the profile chosen on its chips and a model picked before the first message. */
     val draftProfile = MutableStateFlow<String?>(null)
     private val picks = DraftPicks()
@@ -84,6 +86,8 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         jobs += container.scope.launch { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
         _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
+        // 1.29: the chat changed engine a moment ago; what was typed came along.
+        if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
         // Again when the chat's profile (or its engine) changes or becomes known: a chat the list didn't know yet, a profile switch.
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
@@ -167,7 +171,10 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
                 // 1.29: "New chat" on a project makes the chat in that project.
                 val inProject = container.draftProjectNow().takeIf { !live }
                 val first = text.takeIf { images.isEmpty() && it.isNotEmpty() }
-                val r = if (inProject != null) container.chatIndex.createIn(inProject, first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
+                // 1.29: a model picked for this chat is honoured whatever the profile's own engine is.
+                val own = perChat() && draftModel.value != null
+                val r = if (inProject != null) container.chatIndex.createIn(inProject, first, container.profiles.state.value.active, draftModel.value, draftEffort.value, perChatModel = own)
+                    else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
                     else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
                 if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
@@ -221,7 +228,18 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     fun profile() = container.profileOf(id)
     private val chatId: String? get() = id.ifEmpty { null }
     fun pickerModels(): List<dev.dickey.hearth.model.ModelInfo> = container.profiles.modelsFor(container.profiles.state.value, profile(), chatId, engine())
-    suspend fun loadPickerModels() = container.profiles.loadModelsFor(profile()?.id, chatId)
+    suspend fun loadPickerModels() { container.profiles.loadModelsFor(profile()?.id, chatId); if (perChat()) container.profiles.loadAllowed(profile()?.id ?: container.profiles.state.value.active, chatId) }
+    /** 1.29: the server lets each chat have its own model on either engine. */
+    fun perChat(): Boolean = container.projects.state.value.features.perChatModel
+    /** 1.29: every model with whether this profile may use it, or null (an older server, or not loaded yet: the old list shows). */
+    fun allowedModels(): List<dev.dickey.hearth.model.ModelInfo>? = if (perChat()) container.profiles.allowedFor(container.profiles.state.value, profile()?.id ?: container.profiles.state.value.active, chatId)?.takeIf { it.isNotEmpty() } else null
+    /** Stop listening to this chat's session: the chat goes on in another one. */
+    private var retired = false
+    fun retire() {
+        if (retired) return; retired = true
+        _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty()) container.composerCarry[id] = c.text to c.attachments }
+        controller.persist(); voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
+    }
     /** The model the chat runs (or, for the new chat, will run). */
     fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
     private fun engine(): String? = if (!draft && controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else profile()?.engine
@@ -237,8 +255,23 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
     /** Use [m] from the next turn: the new chat remembers it for creation; an open chat switches on the server. */
     suspend fun pickModel(m: dev.dickey.hearth.model.ModelInfo): Boolean {
         if (draft) { draftModel.value = m.ref; return true }
-        if (!container.profiles.chooseModel(id, m.ref)) return false
-        controller.modelChanged(m.ref, m.name); return true
+        if (!perChat()) {
+            if (!container.profiles.chooseModel(id, m.ref)) return false
+            controller.modelChanged(m.ref, m.name); return true
+        }
+        // 1.29: the server decides whether this is the same engine (the model changes) or the other one (the chat goes on in another session).
+        pickError.value = null
+        return try {
+            val r = container.projectsApi.setChatModel(id, m.ref)
+            runCatching { container.settings.addRecentModel(m.provider, m.id, container.profiles.state.value.active) }
+            if (r.switched) {
+                r.handoff?.let { container.chatParts.switched(id, it) }
+                sheet.value = null
+                if (r.chat.sessionId != session) retire()
+            } else controller.modelChanged(m.ref, m.name)
+            container.chatIndex.accept(r.chat)
+            true
+        } catch (e: dev.dickey.hearth.net.ProjectsException) { pickError.value = HandoffLogic.refused(e.code, e.message, e.offline); false }
     }
 
     /** The levels of the chat's model, for the effort sheet and `/effort <level>`. */
@@ -323,8 +356,8 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
     override fun onCleared() { voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; controller.stop() }
 
-    class Factory(private val c: AppContainer, private val id: String) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id) as T
+    class Factory(private val c: AppContainer, private val id: String, private val session: String = id) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id, session) as T
     }
 }
 
@@ -349,7 +382,14 @@ fun ChatScreen(container: AppContainer, shell: ShellActions) {
 @Composable
 private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val onOpenSettings = shell.openSettings; val onOpenStt = shell.openStt
-    val vm: ChatViewModel = viewModel(key = id.ifEmpty { "draft" }, factory = ChatViewModel.Factory(container, id))
+    // 1.29: a chat that changed engine runs in another session; the screen then listens to that one (a fresh view model per change).
+    val listed0 by container.chatIndex.chats.collectAsState()
+    val mine0 = listed0.firstOrNull { it.id == id }
+    val sid = mine0?.sessionId?.takeIf { it.isNotEmpty() } ?: id
+    // The switch may have been made on another device: what was typed here still comes along, and the old session is let go.
+    val before = remember(id) { arrayOfNulls<ChatViewModel>(1) }
+    before[0]?.takeIf { it.id == id && it.session != sid }?.retire()
+    val vm: ChatViewModel = viewModel(key = if (id.isEmpty()) "draft" else if (sid == id && (mine0?.engineSwitches ?: 0) == 0) id else "$id@$sid#${mine0?.engineSwitches}", factory = ChatViewModel.Factory(container, id, sid))
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val chat by vm.controller.state.collectAsState()
@@ -423,13 +463,17 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     if (modelSheet) {
         // 1.15: only the models of this profile's engine (the server filters with ?profile=; an older one is filtered here).
         LaunchedEffect(Unit) { if (ps.models.isEmpty()) container.profiles.loadServer(); vm.loadPickerModels(); container.profiles.loadProviders() }
+        val allowedList = vm.allowedModels()
+        val pickError by vm.pickError.collectAsState()
         dev.dickey.hearth.feature.profiles.ModelSheet(
-            models = listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
+            allowed = allowedList != null, locked = if (allowedList != null && !vm.draft && chat.transcript.running) HandoffLogic.BUSY else null,
+            onLogins = if (allowedList != null) ps.current?.id?.let { pid -> { vm.sheet.value = null; shell.go("profile/$pid") } } else null,
+            models = allowedList ?: listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
             onPick = { m -> container.scope.launch { if (vm.pickModel(m)) { pickedModel = m; madeDefault = false } } },
             onMakeDefault = { val m = pickedModel; val pid = ps.current?.id; if (m != null && pid != null) container.scope.launch { madeDefault = container.profiles.makeDefault(pid, m.ref) } },
-            onDismiss = { vm.sheet.value = null; pickedModel = null; madeDefault = false; container.profiles.clearError() }, error = ps.error, refreshing = refreshingModels,
+            onDismiss = { vm.sheet.value = null; pickedModel = null; madeDefault = false; container.profiles.clearError(); vm.pickError.value = null }, error = pickError ?: ps.error, refreshing = refreshingModels,
             onRefresh = { container.scope.launch { refreshingModels = true; container.profiles.refreshModels(); vm.loadPickerModels(); refreshingModels = false } },
         )
     }
@@ -446,6 +490,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // ---- 1.13 header: menu, title (tap: Pin / Rename / Delete), New chat ----
     val chats by container.chatIndex.chats.collectAsState()
     val me = chats.firstOrNull { it.id == id }
+    before[0] = vm
+    // 1.29: a chat that changed engine: its handoff, and the parts it left (read when the screen opens on it).
+    val partsNow by container.chatParts.state.collectAsState()
+    val handoffNow = if (id.isEmpty()) null else HandoffLogic.current(partsNow[id], vm.session)
+    LaunchedEffect(id, vm.session, me?.engineSwitches, link) { if (id.isNotEmpty() && link == LinkState.Connected && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) container.chatParts.load(id) }
     val projectsNow by container.projects.state.collectAsState()
     val draftProject by container.draftProject.collectAsState()
     val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
@@ -497,6 +546,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     })
 
     val actions = ChatActions(
+        head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
         tail = projectNow?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatCard(container, pr, chat.transcript.running && saved == null, connection != null || saved != null, shell.go, vm::sendBlock) } },
         aboveComposer = projectNow?.takeIf { it.ship?.running == true }?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) } },
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,

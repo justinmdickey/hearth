@@ -73,7 +73,9 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
     /** The full model id the alias ran as (e.g. claude-opus-5-5), when the server has seen one. */
     val resolvedModel: String? = null,
     /** A few words about the model ("Most capable"). */
-    val description: String? = null) {
+    val description: String? = null,
+    /** 1.29 (`?allowed=1`): the engine that runs it, whether this profile may use it now, and why not ([reason] is the sentence). Null = the server did not say. */
+    val engine: String? = null, val usable: Boolean? = null, val reasonCode: String? = null) {
     val ref get() = ModelRef(provider, id)
     /** Free when both prices are zero; unknown when neither is given. */
     val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0
