@@ -101,6 +101,6 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
     /** Switch the live conversation's model from its next turn. */
     open suspend fun setSessionModel(sessionId: String, provider: String, modelId: String) { call("POST", "api", "sessions", sessionId, "model", body = buildJsonObject { put("provider", provider); put("modelId", modelId) }) }
     open suspend fun serverInfo(): ServerInfo = call("GET", "api", "server-info").let { o ->
-        ServerInfo(o.str("version").orEmpty(), o.str("piVersion"), o.obj("profiles")?.long("count")?.toInt() ?: 0, ProfileParse.engines(o.arr("engines")), o.long("uptimeSeconds"), o.arr("errors")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())
+        ServerInfo(o.str("version").orEmpty(), o.str("piVersion"), o.obj("profiles")?.long("count")?.toInt() ?: 0, ProfileParse.engines(o.arr("engines")), o.long("uptimeSeconds"), o.arr("errors")?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(), dev.dickey.hearth.model.ServerFeatures.of(o.obj("features")))
     }
 }

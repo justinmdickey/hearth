@@ -82,7 +82,9 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
 /** A provider the server talks to (Settings › Providers). [status] is ok, no_key or error. The key itself is never sent to the phone, only [keyHint]. */
 data class ProviderInfo(val id: String, val name: String, val configured: Boolean, val enabled: Boolean, val modelCount: Int, val status: String, val error: String?, val keyHint: String?,
     val baseUrl: String = "", val builtin: Boolean = true, val fetchedAt: String? = null)
-data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>)
+data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>,
+    /** 1.29: what this server can do beyond chats (projects, per-chat models, ship). An older server sends none. */
+    val features: ServerFeatures = ServerFeatures.None)
 
 object ProfileParse {
     fun topic(o: JsonObject): Topic? = o.str("sessionId")?.let { Topic(it, o.str("startedAt"), o.str("title"), o.bool("gone") == true, o.arr("entries")?.mapNotNull { e -> e as? JsonObject }.orEmpty()) }

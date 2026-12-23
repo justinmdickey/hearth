@@ -47,6 +47,8 @@ class FakePiHost(val token: String = "test-token") {
 
     val brain = FakeBrain(token)
     val library = FakeLibrary(token)
+    /** 1.29: the projects routes. Off by default: this fake is then a server from before projects, as every older test expects. */
+    val projects = FakeProjects(token).also { it.enabled = false }
     fun libraryChanged(kind: String, change: String, idOrPath: String, from: String? = null) = push(buildJsonObject {
         put("v", 1); put("type", "library.changed"); put("kind", kind); put(if (kind == "artifact") "id" else "path", idOrPath); put("change", change); if (from != null) put("from", from)
     })
@@ -82,6 +84,7 @@ class FakePiHost(val token: String = "test-token") {
                 when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
                     library.owns(request) -> library.handle(request)
+                    projects.enabled && projects.owns(request) -> projects.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
                     else -> super.dispatch(request)

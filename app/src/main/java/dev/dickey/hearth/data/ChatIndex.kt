@@ -29,6 +29,8 @@ data class ChatSummary(
     val id: String, val title: String, val kind: ChatKind = ChatKind.Chat, val profileId: String? = null,
     val pinned: Boolean = false, val unread: Boolean = false, val lastAt: Long = 0L, val automationId: String? = null, val running: Boolean = false,
     val preview: String = "", val model: ModelRef? = null, val deletedAt: Long? = null, val messageCount: Int = 0, val titleSource: String = "",
+    /** 1.29: the project this chat belongs to (null = a plain chat), the engine it runs on now, and the session to attach to ([id] until the engine is switched). */
+    val projectId: String? = null, val engine: String? = null, val sessionId: String = id, val engineSwitches: Int = 0,
 )
 
 data class ChatPage(val chats: List<ChatSummary>, val next: String?, val unread: Int)
@@ -55,6 +57,10 @@ interface ChatIndex {
     /** Create a chat. With [text] it is the first message and the server sends it; without, a draft (photos go over the socket). */
     /** [thinking] (1.15): the effort picked with /effort before the first message; null = the profile's. */
     suspend fun create(text: String?, profile: String?, model: ModelRef? = null, kind: String? = null, thinking: String? = null): CreatedChat
+    /** 1.29: a chat inside [project]; [perChatModel] keeps [model] for this chat only. The default falls back to a plain chat (fakes, old servers never get here). */
+    suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef? = null, thinking: String? = null, perChatModel: Boolean = false): CreatedChat = create(text, profile, model, null, thinking)
+    /** 1.29: a chat object the app got from another call (a model switch, a new project): put it in the list. */
+    fun accept(chat: ChatSummary) {}
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
     suspend fun rename(id: String, title: String?): Boolean
     suspend fun setPinned(id: String, pinned: Boolean)
@@ -149,6 +155,13 @@ class ServerChatIndex(
         if (!r.draft) upsert(r.chat)
         return r
     }
+
+    override suspend fun createIn(project: String, text: String?, profile: String?, model: ModelRef?, thinking: String?, perChatModel: Boolean): CreatedChat {
+        val r = api.create(text, profile, null, model, thinking, project, perChatModel)
+        if (!r.draft) upsert(r.chat)
+        return r
+    }
+    override fun accept(chat: ChatSummary) { if (chat.deletedAt == null) { upsert(chat); recount() } }
 
     private suspend inline fun optimistic(id: String, change: (ChatSummary) -> ChatSummary, call: () -> ChatSummary?): Boolean {
         val before = _chats.value

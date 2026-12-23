@@ -1,0 +1,213 @@
+package dev.dickey.hearth.model
+
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.long
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * Hearth Projects as the server writes them (projects-api.md). Everything here is read by hand from JSON: an unknown
+ * field is ignored, a missing one takes a quiet default, and an unknown value of a status never becomes "passed" or "done".
+ */
+
+/** What the server can do, from `/api/server-info`'s `features`. All false = a server from before projects: none of this UI shows. */
+data class ServerFeatures(
+    val projects: Boolean = false, val perChatModel: Boolean = false, val profileAccess: Boolean = false, val ship: Boolean = false, val handoff: Boolean = false,
+    /** False when the code is there but Claude Code project chats cannot run yet; [projectsReason] says why. */
+    val projectsReady: Boolean = true, val projectsReason: String? = null,
+) {
+    companion object {
+        val None = ServerFeatures()
+        fun of(o: JsonObject?): ServerFeatures {
+            o ?: return None
+            fun on(k: String) = (o.long(k) ?: 0L) > 0L
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"))
+        }
+    }
+}
+
+enum class ProjectState { Cloning, Working, NeedsYou, ReadyToShip, Idle;
+    companion object { fun of(s: String?) = when (s) { "cloning" -> Cloning; "working" -> Working; "needs_you" -> NeedsYou; "ready_to_ship" -> ReadyToShip; else -> Idle } }
+}
+
+/** Checks. [Unknown] is its own answer and is never drawn as passed. */
+enum class CheckStatus { Passed, Failed, Running, Unknown;
+    companion object { fun of(s: String?) = when (s) { "passed" -> Passed; "failed" -> Failed; "running" -> Running; else -> Unknown } }
+}
+
+data class ProjectRepo(val source: String, val fullName: String, val private: Boolean, val url: String?, val defaultBranch: String?)
+data class CloneState(val status: String, val stage: String?, val percent: Int?, val message: String?) { val failed get() = status == "failed" }
+data class ChangeTotals(val files: Int = 0, val additions: Int = 0, val deletions: Int = 0, val untracked: Int = 0, val at: Long? = null)
+data class CheckSummary(val status: CheckStatus = CheckStatus.Unknown, val source: String = "none", val summary: String? = null, val at: Long? = null)
+data class Shipped(val version: String, val at: Long)
+data class AgentsInfo(val exists: Boolean = false, val version: String = "none", val lines: Int = 0)
+
+data class ShipStep(val n: Int, val title: String, val status: String, val startedAt: Long?, val finishedAt: Long?, val output: String, val command: String? = null)
+
+/** One ship run. [status]: running, done, failed, stopped, interrupted. Anything else is shown as its own word, never as done. */
+data class ShipRun(
+    val id: String, val planId: String?, val version: String?, val status: String, val startedAt: Long?, val finishedAt: Long?,
+    val stopRequested: Boolean, val steps: List<ShipStep>, val message: String?,
+) {
+    val running get() = status == "running"
+    val done get() = status == "done"
+}
+
+data class Project(
+    val id: String, val profile: String?, val name: String, val slug: String = "", val folder: String? = null, val folderLabel: String = "",
+    val archived: Boolean = false, val createdAt: Long = 0L, val updatedAt: Long = 0L,
+    val state: ProjectState = ProjectState.Idle, val stateSince: Long? = null, val stateDetail: String? = null,
+    val lastWorkedAt: Long? = null, val lastChatId: String? = null, val chatCount: Int = 0, val model: ModelRef? = null,
+    val repo: ProjectRepo? = null, val clone: CloneState? = null, val changes: ChangeTotals? = null, val checks: CheckSummary = CheckSummary(),
+    val lastShipped: Shipped? = null, val ship: ShipRun? = null, val agents: AgentsInfo = AgentsInfo(),
+    /** The object as the server sent it, kept for the copy on disk. */
+    val raw: JsonObject = JsonObject(emptyMap()),
+)
+
+data class GitWorktree(val path: String, val branch: String?, val head: String?, val detached: Boolean, val current: Boolean)
+data class GitInfo(val isRepo: Boolean, val branch: String?, val detached: Boolean, val head: String?, val worktrees: List<GitWorktree>)
+
+data class AgentsFile(val exists: Boolean, val text: String, val version: String, val lines: Int = 0, val bytes: Int = 0)
+
+data class ProjectDraft(val name: String, val slug: String, val folderLabel: String, val agentsMd: String, val drafted: String)
+
+data class RepoSource(val id: String, val name: String, val status: String, val account: String?, val message: String?)
+data class RepoItem(val source: String, val fullName: String, val name: String, val private: Boolean, val updatedAt: Long?, val defaultBranch: String?, val description: String?, val projectId: String?)
+data class RepoSearch(val sources: List<RepoSource>, val repos: List<RepoItem>)
+
+data class ChangedFile(val path: String, val status: String, val additions: Int, val deletions: Int, val binary: Boolean, val oldPath: String?)
+data class ChangeBase(val kind: String, val ref: String?, val commit: String?)
+data class ProjectChanges(
+    val isRepo: Boolean, val branch: String?, val detached: Boolean, val head: String?, val base: ChangeBase?, val files: List<ChangedFile>,
+    val totals: ChangeTotals, val truncated: Boolean, val worktrees: List<GitWorktree>, val fingerprint: String?, val at: Long?, val message: String?,
+)
+data class FileDiff(val path: String, val status: String, val binary: Boolean, val truncated: Boolean, val diff: String, val additions: Int, val deletions: Int)
+
+data class TestBuild(val status: String, val source: String?, val version: String?, val url: String?, val installUrl: String?, val message: String?)
+data class ProjectChecks(
+    val status: CheckStatus, val source: String, val stale: Boolean, val summary: String?, val command: String?, val failures: List<String>, val output: String,
+    val startedAt: Long?, val finishedAt: Long?, val fingerprint: String?, val url: String?, val lastStatus: CheckStatus?, val lastFinishedAt: Long?, val testBuild: TestBuild?,
+)
+
+data class ShipBlocker(val code: String, val message: String)
+data class ShipPlan(
+    val planId: String, val canShip: Boolean, val blockers: List<ShipBlocker>, val version: String?, val versionSource: String?, val source: String?,
+    val steps: List<ShipStep>, val fingerprint: String?, val checks: CheckSummary, val warnings: List<String>, val createdAt: Long?, val expiresAt: Long?,
+)
+
+data class ProviderAccount(val shared: Boolean, val signedIn: Boolean, val expiresAt: Long?, val plan: String?, val limits: String?)
+data class AccessProvider(
+    val id: String, val name: String, val kind: String, val enabled: Boolean, val status: String, val message: String?, val modelCount: Int,
+    val keyHint: String?, val account: ProviderAccount?, val signInHow: String?, val signInMessage: String?,
+)
+data class AccessLogin(val id: String, val name: String, val status: String, val account: String?, val usedFor: String?, val message: String?)
+data class ProfileAccess(val profile: String, val providers: List<AccessProvider>, val logins: List<AccessLogin>, val defaultModel: ModelRef?, val defaultModelBlocked: String?)
+
+data class HandoffSide(val engine: String?, val provider: String?, val modelId: String?, val name: String?, val sessionId: String?)
+data class HandoffItem(val kind: String, val label: String)
+data class Handoff(
+    val id: String, val at: Long, val pending: Boolean, val from: HandoffSide, val to: HandoffSide, val resumed: Boolean,
+    val carried: List<HandoffItem>, val notCarried: List<HandoffItem>,
+)
+data class ChatSession(val sessionId: String, val engine: String?, val startedAt: Long?, val endedAt: Long?, val active: Boolean)
+data class ChatSessions(val sessions: List<ChatSession>, val handoffs: List<Handoff>)
+
+object ProjectParse {
+    private fun JsonObject.int(k: String): Int? = long(k)?.toInt()
+    private fun JsonObject.objs(k: String): List<JsonObject> = arr(k)?.mapNotNull { it as? JsonObject }.orEmpty()
+    private fun JsonObject.strs(k: String): List<String> = arr(k)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content }.orEmpty()
+    fun model(o: JsonObject?): ModelRef? = o?.str("modelId")?.let { ModelRef(o.str("provider").orEmpty(), it) }
+
+    fun project(o: JsonObject?): Project? {
+        o ?: return null
+        val id = o.str("id") ?: return null
+        return Project(
+            id = id, profile = o.str("profile"), name = o.str("name")?.takeIf { it.isNotBlank() } ?: "Project", slug = o.str("slug").orEmpty(), folder = o.str("folder"),
+            folderLabel = o.str("folderLabel").orEmpty(), archived = o.bool("archived") == true, createdAt = o.long("createdAt") ?: 0L, updatedAt = o.long("updatedAt") ?: 0L,
+            state = ProjectState.of(o.str("state")), stateSince = o.long("stateSince"), stateDetail = o.str("stateDetail"), lastWorkedAt = o.long("lastWorkedAt"),
+            lastChatId = o.str("lastChatId"), chatCount = o.int("chatCount") ?: 0, model = model(o.obj("model")),
+            repo = o.obj("repo")?.let { r -> r.str("fullName")?.let { ProjectRepo(r.str("source") ?: "other", it, r.bool("private") == true, r.str("url"), r.str("defaultBranch")) } },
+            clone = o.obj("clone")?.let { c -> CloneState(c.str("status") ?: "cloning", c.str("stage"), c.int("percent")?.coerceIn(0, 100), c.str("message")) },
+            changes = totals(o.obj("changes")), checks = checkSummary(o.obj("checks")),
+            lastShipped = o.obj("lastShipped")?.let { s -> s.str("version")?.let { Shipped(it, s.long("at") ?: 0L) } },
+            ship = ship(o.obj("ship")), agents = o.obj("agents")?.let { a -> AgentsInfo(a.bool("exists") == true, a.str("version") ?: "none", a.int("lines") ?: 0) } ?: AgentsInfo(),
+            raw = o,
+        )
+    }
+
+    fun totals(o: JsonObject?): ChangeTotals? = o?.let { ChangeTotals(it.int("files") ?: 0, it.int("additions") ?: 0, it.int("deletions") ?: 0, it.int("untracked") ?: 0, it.long("at")) }
+    fun checkSummary(o: JsonObject?): CheckSummary = o?.let { CheckSummary(CheckStatus.of(it.str("status")), it.str("source") ?: "none", it.str("summary")?.takeIf { s -> s.isNotBlank() }, it.long("at")) } ?: CheckSummary()
+
+    fun step(o: JsonObject): ShipStep = ShipStep(o.int("n") ?: 0, o.str("title").orEmpty(), o.str("status") ?: "pending", o.long("startedAt"), o.long("finishedAt"), o.str("output").orEmpty(), o.str("command"))
+    fun ship(o: JsonObject?): ShipRun? {
+        o ?: return null
+        val id = o.str("id") ?: return null
+        return ShipRun(id, o.str("planId"), o.str("version"), o.str("status") ?: "unknown", o.long("startedAt"), o.long("finishedAt"), o.bool("stopRequested") == true, o.objs("steps").map(::step), o.str("message"))
+    }
+
+    fun worktree(o: JsonObject) = GitWorktree(o.str("path").orEmpty(), o.str("branch"), o.str("head"), o.bool("detached") == true, o.bool("current") == true)
+    fun git(o: JsonObject?): GitInfo? = o?.let { GitInfo(it.bool("isRepo") == true, it.str("branch"), it.bool("detached") == true, it.str("head"), it.objs("worktrees").map(::worktree)) }
+
+    fun agents(o: JsonObject?): AgentsFile? = o?.let { AgentsFile(it.bool("exists") == true, it.str("text").orEmpty(), it.str("version") ?: "none", it.int("lines") ?: 0, it.int("bytes") ?: 0) }
+
+    fun draft(o: JsonObject) = ProjectDraft(o.str("name").orEmpty(), o.str("slug").orEmpty(), o.str("folderLabel").orEmpty(), o.str("agentsMd").orEmpty(), o.str("drafted") ?: "template")
+
+    fun repos(o: JsonObject) = RepoSearch(
+        o.objs("sources").mapNotNull { s -> s.str("id")?.let { RepoSource(it, s.str("name") ?: it, s.str("status") ?: "error", s.str("account"), s.str("message")) } },
+        o.objs("repos").mapNotNull { r -> r.str("fullName")?.let { RepoItem(r.str("source") ?: "other", it, r.str("name") ?: it.substringAfterLast('/'), r.bool("private") == true, r.long("updatedAt"), r.str("defaultBranch"), r.str("description"), r.str("projectId")) } },
+    )
+
+    fun changes(o: JsonObject) = ProjectChanges(
+        isRepo = o.bool("isRepo") != false, branch = o.str("branch"), detached = o.bool("detached") == true, head = o.str("head"),
+        base = o.obj("base")?.let { ChangeBase(it.str("kind") ?: "none", it.str("ref"), it.str("commit")) },
+        files = o.objs("files").mapNotNull { f -> f.str("path")?.let { ChangedFile(it, f.str("status") ?: "modified", f.int("additions") ?: 0, f.int("deletions") ?: 0, f.bool("binary") == true, f.str("oldPath")) } },
+        totals = totals(o.obj("totals")) ?: ChangeTotals(), truncated = o.bool("truncated") == true, worktrees = o.objs("worktrees").map(::worktree),
+        fingerprint = o.str("fingerprint"), at = o.long("at"), message = o.str("message"),
+    )
+    fun diff(o: JsonObject) = FileDiff(o.str("path").orEmpty(), o.str("status") ?: "modified", o.bool("binary") == true, o.bool("truncated") == true, o.str("diff").orEmpty(), o.int("additions") ?: 0, o.int("deletions") ?: 0)
+
+    fun checks(o: JsonObject) = ProjectChecks(
+        status = CheckStatus.of(o.str("status")), source = o.str("source") ?: "none", stale = o.bool("stale") == true, summary = o.str("summary")?.takeIf { it.isNotBlank() }, command = o.str("command"),
+        failures = o.strs("failures"), output = o.str("output").orEmpty(), startedAt = o.long("startedAt"), finishedAt = o.long("finishedAt"), fingerprint = o.str("fingerprint"), url = o.str("url"),
+        lastStatus = o.obj("last")?.str("status")?.let(CheckStatus::of), lastFinishedAt = o.obj("last")?.long("finishedAt"),
+        testBuild = o.obj("testBuild")?.let { TestBuild(it.str("status") ?: "none", it.str("source"), it.str("version"), it.str("url"), it.str("installUrl"), it.str("message")) },
+    )
+
+    fun plan(o: JsonObject): ShipPlan? {
+        val id = o.str("planId") ?: return null
+        return ShipPlan(
+            id, o.bool("canShip") == true, o.objs("blockers").map { ShipBlocker(it.str("code").orEmpty(), it.str("message") ?: "Something is in the way") }, o.str("version"), o.str("versionSource"), o.str("source"),
+            o.objs("steps").map(::step), o.str("fingerprint"), checkSummary(o.obj("checks")), o.strs("warnings"), o.long("createdAt"), o.long("expiresAt"),
+        )
+    }
+
+    fun access(o: JsonObject) = ProfileAccess(
+        profile = o.str("profile").orEmpty(),
+        providers = o.objs("providers").mapNotNull { p -> p.str("id")?.let { id ->
+            val a = p.obj("account"); val s = p.obj("signIn")
+            AccessProvider(id, p.str("name") ?: id, p.str("kind") ?: "custom", p.bool("enabled") == true, p.str("status") ?: "unavailable", p.str("message"), p.int("modelCount") ?: 0, p.str("keyHint"),
+                a?.let { ProviderAccount(it.bool("shared") == true, it.bool("signedIn") == true, it.long("expiresAt"), it.str("plan"), limits(it)) }, s?.str("how"), s?.str("message"))
+        } },
+        logins = o.objs("logins").mapNotNull { l -> l.str("id")?.let { AccessLogin(it, l.str("name") ?: it, l.str("status") ?: "not_set", l.str("account"), l.str("usedFor"), l.str("message")) } },
+        defaultModel = model(o.obj("defaultModel")), defaultModelBlocked = o.str("defaultModelBlocked"),
+    )
+    /** `limits` is text when the server has a line for it; an object is not guessed at. */
+    private fun limits(a: JsonObject): String? = a.str("limits") ?: a.obj("limits")?.str("message")
+
+    private fun side(o: JsonObject?) = HandoffSide(o?.str("engine"), o?.str("provider"), o?.str("modelId"), o?.str("name"), o?.str("sessionId"))
+    private fun items(o: JsonObject, k: String) = o.objs(k).mapNotNull { i -> i.str("label")?.let { HandoffItem(i.str("kind").orEmpty(), it) } }
+    fun handoff(o: JsonObject?): Handoff? {
+        o ?: return null
+        val id = o.str("id") ?: return null
+        return Handoff(id, o.long("at") ?: 0L, o.bool("pending") == true, side(o.obj("from")), side(o.obj("to")), o.bool("resumed") == true, items(o, "carried"), items(o, "notCarried"))
+    }
+    fun sessions(o: JsonObject) = ChatSessions(
+        o.objs("sessions").mapNotNull { s -> s.str("sessionId")?.let { ChatSession(it, s.str("engine"), s.long("startedAt"), s.long("endedAt"), s.bool("active") == true) } },
+        o.objs("handoffs").mapNotNull { handoff(it) },
+    )
+}

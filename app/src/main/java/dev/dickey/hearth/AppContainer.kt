@@ -25,6 +25,7 @@ import dev.dickey.hearth.voice.RemoteStt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -92,6 +93,11 @@ class AppContainer(val app: Application) {
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
     val chatsApi = dev.dickey.hearth.net.ChatsApi(http, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
+    val projectsApi = dev.dickey.hearth.net.ProjectsApi(http) { settings.serverNow() }
+    val projects = dev.dickey.hearth.data.ProjectsRepository(
+        projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
+    )
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
     /** A line at the bottom of the screen, with an optional Undo. */
@@ -117,6 +123,7 @@ class AppContainer(val app: Application) {
         library.switchProfile(p)
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
+        projects.reload()
     }
 
     /**
@@ -187,6 +194,7 @@ class AppContainer(val app: Application) {
         visible.onEach { if (it) updates.onAppForeground() else updates.onAppBackground() }.launchIn(scope)
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
+        scope.launch { projects.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         client.connected.onEach { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } }.launchIn(scope)
