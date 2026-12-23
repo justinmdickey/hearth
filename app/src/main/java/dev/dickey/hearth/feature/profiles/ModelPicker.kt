@@ -209,7 +209,7 @@ private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
             .clickable(role = Role.Button, onClickLabel = "Use ${m.name}") { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp)
+        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp, muted = off)
         Column(Modifier.weight(1f)) {
             Text(ModelFormat.title(m), style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ModelFormat.caption(m)?.let { Text(it, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }

@@ -367,7 +367,7 @@ fun ModelChip(name: String, onClick: () -> Unit, family: dev.dickey.hearth.ui.co
     val c = Hearth.colors
     Box(Modifier.heightIn(min = 40.dp), contentAlignment = Alignment.Center) {
         Row(Modifier.clip(RoundedCornerShape(14.dp)).background(c.track).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(family), null, c.textSecondary, size = 14.dp)
+            dev.dickey.hearth.ui.components.FamilyLogo(family, c.textSecondary, 14.dp)
             Text(name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
@@ -414,7 +414,7 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
-            if (model != null) HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(modelFamily), null, c.accentText, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+            if (model != null) dev.dickey.hearth.ui.components.FamilyLogo(modelFamily, c.accentText, 16.dp, Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
         }
         // How hard the model thinks, one tap away: the same sheet /effort opens.
