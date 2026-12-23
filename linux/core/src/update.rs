@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use hearth_install::Key;
-use hearth_install::{package_build, version, SIGNATURE_LEN, SIGNATURE_SUFFIX};
+use hearth_install::{installed_version, package_build, version, SIGNATURE_LEN, SIGNATURE_SUFFIX, TEST};
 pub use hearth_install::{sha256_of, ARCH, MAX_PACKAGE};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -112,8 +112,28 @@ pub struct Release {
     signature: Vec<u8>,
 }
 
+/// The number of a test build, given to the compiler by `packaging/PKGBUILD`. A release has none.
+const TEST_BUILD: Option<&str> = option_env!("HEARTH_TEST_BUILD");
+
+/// The version of this app as pacman knows it: `0.1.0`, or `0.1.0test57` for a test build.
+pub fn this_version() -> String {
+    match TEST_BUILD {
+        Some(n) if !n.is_empty() => format!("{}{TEST}{n}", env!("CARGO_PKG_VERSION")),
+        _ => env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
+/// A version as Settings writes it: `Hearth 0.1.0`, or `Hearth 0.1.0, test build 57`.
+pub fn version_text(version: &str) -> String {
+    match version.split_once(TEST) {
+        Some((plain, n)) => format!("Hearth {plain}, test build {n}"),
+        None => format!("Hearth {version}"),
+    }
+}
+
+/// Whether the release `candidate` is newer than `current`, which may be a test build.
 pub fn is_newer(candidate: &str, current: &str) -> bool {
-    matches!((version(candidate), version(current)), (Some(a), Some(b)) if a > b)
+    matches!((version(candidate), installed_version(current)), (Some(a), Some(b)) if (a, u64::MAX) > b)
 }
 
 /// The version in a package name, when the name is exactly a Hearth package for this machine.

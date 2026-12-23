@@ -17,6 +17,7 @@ use gtk::glib;
 
 use hearth_core::chat::{OutState, Source};
 use hearth_core::transcript::{Block, Ending};
+use hearth_core::update::{this_version, version_text};
 
 use super::App;
 
@@ -648,7 +649,7 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     let root: gtk::Widget = app.settings.root.clone().upcast();
     app.open_settings();
     until("Settings ends with Update, which has the version and nothing it cannot do", || {
-        app.settings_open() && has_text(&root, concat!("Hearth ", env!("CARGO_PKG_VERSION"))) && pressable(&root, "Check for updates") && !has_text(&root, "Not in this build")
+        app.settings_open() && has_text(&root, &version_text(&this_version())) && pressable(&root, "Check for updates") && !has_text(&root, "Not in this build")
     })
     .await;
     click(&root, "Check for updates");

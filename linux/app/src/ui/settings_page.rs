@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use hearth_core::update::{this_version, version_text};
 
 use super::update::UpState;
 use super::{scale, App, SizeKey};
@@ -117,7 +118,7 @@ impl SettingsPage {
         let buttons = gtk::Box::builder().spacing(6).build();
         buttons.append(&changed_button);
         buttons.append(&update_button);
-        update_card.append(&row(concat!("Hearth ", env!("CARGO_PKG_VERSION")), &buttons));
+        update_card.append(&row(&version_text(&this_version()), &buttons));
         let update_line = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
         update_line.add_css_class("setting");
         update_line.add_css_class("dim");

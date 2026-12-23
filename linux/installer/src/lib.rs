@@ -36,18 +36,34 @@ pub fn version(v: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(out)
 }
 
+/// What a test build's number stands behind: `0.1.0test57` is test build 57 of what becomes 0.1.0.
+/// pacman orders it the same: letters right after a version come before that version.
+pub const TEST: &str = "test";
+
+/// An installed version as something that compares: `0.1.0`, or a test build of it, which comes
+/// before it and after the test builds with a smaller number. Releases are never test builds, so
+/// what is offered or installed goes through [`version`] and [`package_build`], which take none.
+pub fn installed_version(v: &str) -> Option<([u64; 3], u64)> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (plain, test) = match v.split_once(TEST) {
+        Some((plain, n)) => (plain, n.parse().ok().filter(|_| digits(n))?),
+        None => (v, u64::MAX),
+    };
+    plain.split('.').all(digits).then_some((version(plain)?, test))
+}
+
 /// The version and build in a package name, `0.2.0-1`, when the name is exactly a Hearth
 /// package for this machine: `hearth-<version>-<build>-x86_64.pkg.tar.zst`. Nothing with a path in it.
 pub fn package_build(name: &str) -> Option<&str> {
     let full = name.strip_prefix("hearth-")?.strip_suffix(".pkg.tar.zst")?.strip_suffix(ARCH)?.strip_suffix('-')?;
-    build(full).map(|_| full)
+    (build(full).is_some() && !full.contains(TEST)).then_some(full)
 }
 
-/// `0.2.0-1` as numbers that compare. Digits and dots only.
-fn build(full: &str) -> Option<([u64; 3], u64)> {
+/// `0.2.0-1` or `0.2.0test57-1` as numbers that compare.
+fn build(full: &str) -> Option<(([u64; 3], u64), u64)> {
     let (v, n) = full.rsplit_once('-')?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    (digits(n) && n.len() <= 4 && v.split('.').all(digits)).then_some((version(v)?, n.parse().ok()?))
+    let digits = !n.is_empty() && n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit());
+    digits.then_some((installed_version(v)?, n.parse().ok()?))
 }
 
 /// The key packages are checked against.

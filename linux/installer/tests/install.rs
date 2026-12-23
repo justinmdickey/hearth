@@ -208,10 +208,30 @@ fn what_pacman_says_is_passed_on_and_the_folder_still_goes() {
     assert_eq!(place.run(&place.package(), &pacman).unwrap_err(), "error: failed to commit transaction");
 }
 
+/// Test builds are called `0.1.0test<number>`: above all test builds with a smaller number, below
+/// the 0.1.0 that is released later. (CI asks pacman's own `vercmp` the same.)
+#[test]
+fn a_test_build_takes_the_release_it_was_a_test_of() {
+    let at = |installed: &'static str| Pretend { installed: Ok(installed), ..Pretend::default() };
+    for older in ["hearth 0.2.0test57-1", "hearth 0.1.0test900-1", "hearth 0.1.0-1"] {
+        let (place, pacman) = (Place::new(), at(older));
+        place.run(&place.package(), &pacman).unwrap();
+        assert_eq!(pacman.installs.borrow().len(), 1, "{older}");
+    }
+    let place = Place::new();
+    for not_older in ["hearth 0.2.0-1", "hearth 0.2.0-2", "hearth 0.2.1test1-1", "hearth 0.3.0test57-1"] {
+        place.refused(&place.package(), at(not_older), "not newer");
+    }
+    for unreadable in ["hearth 0.1.0test-1", "hearth 0.1.0test1x-1", "hearth 0.1.0rc1-1", "hearth test1-1", "hearth 0.1.0test+1-1"] {
+        place.refused(&place.package(), at(unreadable), "could not be read");
+    }
+}
+
 #[test]
 fn only_an_exact_package_name_is_a_package() {
     assert_eq!(package_build(NAME), Some("0.2.0-1"));
-    for bad in ["hearth-0.2.0-1-aarch64.pkg.tar.zst", "../hearth-0.2.0-1-x86_64.pkg.tar.zst", "hearth-0.2-1-x86_64.pkg.tar.zst", "hearth-v0.2.0-1-x86_64.pkg.tar.zst", "hearth--x86_64.pkg.tar.zst"] {
+    for bad in ["hearth-0.2.0-1-aarch64.pkg.tar.zst", "../hearth-0.2.0-1-x86_64.pkg.tar.zst", "hearth-0.2-1-x86_64.pkg.tar.zst", "hearth-v0.2.0-1-x86_64.pkg.tar.zst", "hearth--x86_64.pkg.tar.zst", "hearth-0.2.0test57-1-x86_64.pkg.tar.zst"]
+    {
         assert_eq!(package_build(bad), None, "{bad}");
     }
 }
