@@ -36,7 +36,7 @@ for theme in dark light; do
     if ! GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO" GSK_RENDERER=cairo \
       HEARTH_SHOTS="$OUT/$theme-$name" HEARTH_THEME=$theme HEARTH_WINDOW=${size##*:} \
       HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 420 "$BIN/hearth"; then
+      timeout 560 "$BIN/hearth"; then
       echo "walk failed: $theme $name"
       status=1
     fi
@@ -62,7 +62,7 @@ if command -v weston >/dev/null 2>&1; then
     if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo \
       HEARTH_SHOTS="$OUT/$theme-xwide" HEARTH_THEME=$theme HEARTH_WINDOW=1600x900 \
       HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 420 "$BIN/hearth"; then
+      timeout 560 "$BIN/hearth"; then
       echo "walk failed: $theme xwide"
       status=1
     fi
@@ -81,7 +81,7 @@ if command -v weston >/dev/null 2>&1; then
     if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo XDG_CONFIG_HOME="$OUT/.config-sizes" \
       HEARTH_WALK=sizes HEARTH_SHOTS="$OUT/sizes-$name" HEARTH_THEME=$theme HEARTH_WINDOW=$window \
       HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 420 "$BIN/hearth"; then
+      timeout 560 "$BIN/hearth"; then
       echo "walk failed: sizes $name"
       status=1
     fi

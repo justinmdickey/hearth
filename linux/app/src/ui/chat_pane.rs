@@ -74,6 +74,8 @@ const NEAR_TOP: f64 = 600.0;
 pub struct ChatPane {
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
+    /// "Make this a project", for a chat that can become one.
+    pub make_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
     /// The line above the message box while the chat's project ships.
     pub project_bar: gtk::Box,
@@ -168,6 +170,9 @@ impl ChatPane {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
+        let make_button = gtk::Button::builder().icon_name("folder-new-symbolic").tooltip_text("Make this a project").visible(false).build();
+        make_button.add_css_class("icon");
+        header.pack_end(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).child(&page).valign(gtk::Align::Start).build();
@@ -266,6 +271,7 @@ impl ChatPane {
         let pane = Rc::new(ChatPane {
             root,
             menu_button,
+            make_button,
             project_bar,
             project_open,
             project_stop,

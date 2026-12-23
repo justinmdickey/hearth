@@ -12,7 +12,9 @@ use hearth_core::chat_list::{self, Mark};
 use hearth_core::link::LinkState;
 use hearth_core::projects::Project;
 
+use super::agents_page::AgentsPage;
 use super::chat_pane::ChatPane;
+use super::new_project::{AddRepo, MakeProject};
 use super::projects::{AllProjects, ProjectPage, WorkPanel};
 use super::scale::scaled;
 use super::App;
@@ -27,6 +29,9 @@ pub struct Shell {
     pub chat_work: Rc<WorkPanel>,
     pub project_page: ProjectPage,
     pub all_projects: AllProjects,
+    pub add_repo: AddRepo,
+    pub make_project: MakeProject,
+    pub agents: AgentsPage,
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
     list: gtk::ListBox,
@@ -183,10 +188,14 @@ impl Shell {
         });
         let project_page = ProjectPage::new();
         let all_projects = AllProjects::new();
+        let (add_repo, make_project, agents) = (AddRepo::new(), MakeProject::new(), AgentsPage::new());
         let content = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(120).build();
         content.add_named(&chat_split, Some("chat"));
         content.add_named(&project_page.root, Some("project"));
         content.add_named(&all_projects.root, Some("projects"));
+        content.add_named(&add_repo.root, Some("add-repo"));
+        content.add_named(&make_project.root, Some("make-project"));
+        content.add_named(&agents.root, Some("agents"));
 
         let root = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
@@ -207,6 +216,9 @@ impl Shell {
             chat_work,
             project_page,
             all_projects,
+            add_repo,
+            make_project,
+            agents,
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
@@ -591,6 +603,11 @@ pub fn wire(app: &Rc<App>) {
     shell.project_page.work.bind(app);
     shell.all_projects.wire(app);
     shell.project_page.wire(app);
+    shell.add_repo.wire(app);
+    shell.make_project.wire(app);
+    shell.agents.wire(app);
+    let app2 = app.clone();
+    shell.pane.make_button.connect_clicked(move |_| app2.open_make_project());
     let weak = Rc::downgrade(app);
     shell.project_page.work.connect_diff(move |_| {
         if let Some(app) = weak.upgrade() {

@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod make;
 mod projects;
 mod releases;
 pub use releases::{release_key, Sha as ReleaseSha};
@@ -99,6 +100,10 @@ struct Inner {
     /// How many connections were accepted.
     connects: u32,
     projects: HashMap<String, projects::Proj>,
+    /// Projects made so far, repo searches asked, and whether the one failing draft has failed.
+    made: u64,
+    repo_searches: Vec<String>,
+    draft_failed: bool,
     project_order: Vec<String>,
     /// The projects whose checks were started, in order.
     checks_runs: Vec<String>,
@@ -253,7 +258,13 @@ impl FakeHost {
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/projects", get(projects::list).post(projects::create))
-            .route("/api/projects/{id}", get(projects::page).patch(projects::patch))
+            .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
+            .route("/api/projects/{id}/clone/retry", post(make::retry))
+            .route("/api/projects/{id}/agents", get(make::agents).put(make::save_agents))
+            .route("/api/projects/{id}/agents-draft", post(make::agents_draft))
+            .route("/api/projects/{id}/repo", post(make::make_repo))
+            .route("/api/profiles/{id}/repos", get(make::repos))
+            .route("/api/chats/{id}/project-draft", post(make::project_draft))
             .route("/api/projects/{id}/changes", get(projects::changes))
             .route("/api/projects/{id}/diff", get(projects::diff))
             .route("/api/projects/{id}/checks", get(projects::checks))
@@ -468,6 +479,16 @@ impl FakeHost {
     /// Changes a file of a project behind the app's back, as a run of a chat would.
     pub fn touch_project(&self, project: &str) {
         self.inner.lock().unwrap().touch_project(project);
+    }
+
+    /// Writes a project's AGENTS.md behind the app's back.
+    pub fn write_agents(&self, project: &str, text: &str) {
+        self.inner.lock().unwrap().write_agents(project, text.to_owned());
+    }
+
+    /// Every search for repos, as asked.
+    pub fn repo_searches(&self) -> Vec<String> {
+        self.inner.lock().unwrap().repo_searches.clone()
     }
 
     /// Sends a frame to every connection as given, for a late or odd one.
@@ -1226,6 +1247,9 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         // A run in a project's chat that was asked to change a file leaves one changed.
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change a file")) {
             g.touch_project(&project);
+        }
+        if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("edit the agents file")) {
+            g.write_agents(&project, "# Recipe box\n\nA run of the chat wrote this.\n".to_owned());
         }
         let s = g.sessions.get_mut(&sid).unwrap();
         if s.queue.is_empty() {

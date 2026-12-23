@@ -41,6 +41,12 @@ pub(crate) struct Proj {
     pub seq: i64,
     /// AGENTS.md gives no exact steps for shipping.
     pub no_plan: bool,
+    /// Its text, and how often it was written.
+    pub agents: Option<String>,
+    pub agents_rev: u64,
+    /// source, full name.
+    pub repo: Option<(String, String)>,
+    pub model: Option<String>,
 }
 
 impl Inner {
@@ -59,6 +65,10 @@ impl Inner {
         if p.state != "cloning" {
             v["changes"] = json!({"files": p.files.len(), "additions": add, "deletions": del});
         }
+        let agents = self.agents_view(id);
+        v["agents"] = json!({"exists": agents["exists"], "version": agents["version"], "lines": agents["lines"]});
+        v["model"] = p.model.as_deref().map(crate::model_json).unwrap_or(Value::Null);
+        v["repo"] = p.repo.as_ref().map(|(source, full)| json!({"source": source, "fullName": full, "private": true, "url": null, "defaultBranch": "main"})).unwrap_or(Value::Null);
         if let Some(c) = &p.clone {
             v["clone"] = c.clone();
         }
@@ -128,7 +138,12 @@ pub(crate) fn seed(g: &mut Inner) {
                 ("assets/icon.png".into(), "modified".into(), 0, 0, true, None),
                 ("src/pantry.rs".into(), "renamed".into(), 2, 2, false, Some("src/store.rs".into())),
             ],
-            checks: checks("passed", "command", Some("41 passed"), Some("cargo test"), Some(true)),
+            checks: {
+                let mut c = checks("passed", "command", Some("41 passed"), Some("cargo test"), Some(true));
+                c["testBuild"] = json!({"status": "unknown", "source": "command", "command": "make test-build", "accepted": false});
+                c
+            },
+            agents: Some("# Recipe box\n\nA list of recipes with a servings switch.\n\n## How to work here\n\n- Amounts are in grams\n- Every recipe has a test\n\n## Checks\n\n```sh\ncargo test\n```\n".into()),
             shipped: Some(("1.1.0".into(), t - 12 * day)),
             ..Proj::default()
         },
@@ -196,7 +211,15 @@ pub(crate) fn seed(g: &mut Inner) {
     add(
         g,
         "proj-atlas",
-        Proj { profile: "personal".into(), name: "Star atlas".into(), state: "cloning".into(), clone: Some(json!({"status": "cloning", "percent": 40})), checks: checks("unknown", "none", None, None, None), ..Proj::default() },
+        Proj {
+            profile: "personal".into(),
+            name: "Star atlas".into(),
+            state: "cloning".into(),
+            repo: Some(("forgejo".into(), "ada/star-atlas".into())),
+            clone: Some(json!({"status": "cloning", "percent": 40})),
+            checks: checks("unknown", "none", None, None, None),
+            ..Proj::default()
+        },
     );
     add(
         g,
@@ -211,15 +234,29 @@ pub(crate) fn seed(g: &mut Inner) {
             ..Proj::default()
         },
     );
-    add(g, "proj-kite", Proj { profile: "personal".into(), name: "Kite plans".into(), state: "idle".into(), checks: checks("unknown", "none", None, None, None), ..Proj::default() });
+    add(
+        g,
+        "proj-kite",
+        Proj {
+            profile: "personal".into(),
+            name: "Kite plans".into(),
+            state: "idle".into(),
+            checks: {
+                let mut c = checks("unknown", "none", None, None, None);
+                c["reason"] = json!("not_set_up");
+                c
+            },
+            ..Proj::default()
+        },
+    );
     add(g, "proj-rota", Proj { profile: "work".into(), name: "Rota".into(), state: "idle".into(), worked: Some(t - day), checks: checks("unknown", "none", None, None, None), ..Proj::default() });
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such project"}))).into_response()
 }
 
-fn conflict(code: &str, message: &str) -> Response {
+pub(crate) fn conflict(code: &str, message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({"error": code, "message": message}))).into_response()
 }
 
@@ -236,6 +273,9 @@ pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Qu
 
 pub(crate) async fn create(State((st, _)): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    if let Some(r) = crate::make::create(&st, &body) {
         return r;
     }
     let mut g = st.lock().unwrap();
@@ -278,6 +318,11 @@ pub(crate) async fn patch(State((st, _)): State<AppState>, headers: HeaderMap, P
             return conflict("conflict", "The project is busy");
         }
         p.archived = archived;
+    }
+    if let Some(wanted) = body.get("model") {
+        if let Some(refused) = crate::make::set_model(g.projects.get_mut(&id).unwrap(), wanted) {
+            return refused;
+        }
     }
     g.project_changed(&id);
     Json(json!({ "project": g.project_view(&id) })).into_response()
@@ -352,6 +397,22 @@ pub(crate) async fn checks_accept(State((st, _)): State<AppState>, headers: Head
     }
     let mut g = st.lock().unwrap();
     let Some(p) = g.projects.get_mut(&id) else { return not_found() };
+    match body.get("kind").and_then(Value::as_str) {
+        Some("checks") => {}
+        Some("testBuild") if p.checks["testBuild"]["command"].is_string() => {
+            if body.get("command") != p.checks["testBuild"].get("command") {
+                return conflict("conflict", "The command changed. Read it again.");
+            }
+            p.checks["testBuild"]["accepted"] = json!(true);
+            p.checks["testBuild"]["status"] = json!("ready");
+            p.checks["testBuild"]["version"] = json!("1.1.1-test");
+            p.checks["testBuild"]["installUrl"] = json!("https://example.org/recipe-box-test.apk");
+            let out = p.checks.clone();
+            g.project_changed(&id);
+            return Json(out).into_response();
+        }
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"kind is checks or testBuild"}))).into_response(),
+    }
     // Only exactly the text that was shown can be accepted.
     if body.get("command").and_then(Value::as_str) != p.checks["command"].as_str() || p.checks["command"].is_null() {
         return conflict("conflict", "The check command changed. Read it again.");

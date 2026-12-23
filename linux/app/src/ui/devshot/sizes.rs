@@ -226,6 +226,20 @@ pub async fn walk(app: Rc<App>, dir: String) {
             page(&app, &dir, &format!("project-{}-{z}", tab.to_lowercase())).await;
         }
         work.show_tab("Changes");
+        app.open_agents("proj-recipes");
+        until("AGENTS.md is open", || !app.shell.agents.edit().text.is_empty()).await;
+        page(&app, &dir, &format!("agents-{z}")).await;
+        app.open_add_repo();
+        let add: gtk::Widget = app.shell.add_repo.root.clone().upcast();
+        until("the repos are listed", || has_text(&add, "weather-wall")).await;
+        page(&app, &dir, &format!("add-repo-{z}")).await;
+        making::press_row(&add, "weather-wall");
+        page(&app, &dir, &format!("add-repo-confirm-{z}")).await;
+        click(&add, "Back");
+        app.open_make_project();
+        let make: gtk::Widget = app.shell.make_project.root.clone().upcast();
+        until("the draft is there", || pressable(&make, "Create project")).await;
+        page(&app, &dir, &format!("make-project-{z}")).await;
     }
     println!("walk done");
     app.end_session();

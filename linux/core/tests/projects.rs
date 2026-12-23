@@ -126,8 +126,8 @@ async fn a_check_command_runs_only_after_it_was_accepted_as_written() {
     assert!(matches!(api.run_checks("proj-notes").await, Err(ApiError::Server { status: 409, .. })), "the server does not run a command nobody accepted");
     assert!(host.checks_runs().is_empty());
     // Accepting other words than the ones shown is refused.
-    assert!(matches!(api.accept_checks("proj-notes", "agents", "make test && make install").await, Err(ApiError::Server { status: 409, .. })));
-    let accepted = api.accept_checks("proj-notes", "agents", "make test").await.unwrap();
+    assert!(matches!(api.accept_checks("proj-notes", "checks", "make test && make install").await, Err(ApiError::Server { status: 409, .. })));
+    let accepted = api.accept_checks("proj-notes", "checks", "make test").await.unwrap();
     assert!(!accepted.needs_accept() && accepted.can_run());
 
     api.run_checks("proj-notes").await.unwrap();

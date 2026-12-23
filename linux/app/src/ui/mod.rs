@@ -4,10 +4,12 @@
 //! message, what the box holds) is made in `hearth-core` and arrives here as a ready
 //! [`ChatView`](hearth_core::chat::ChatView); the files in this folder only turn it into widgets.
 
+mod agents_page;
 mod blocks;
 mod chat_pane;
 mod connect;
 mod devshot;
+mod new_project;
 mod notes;
 mod picture;
 mod projects;
@@ -128,6 +130,12 @@ pub enum View {
     Chat,
     Project(String),
     AllProjects,
+    /// Looking for a repo to make a project of.
+    AddRepo,
+    /// Making the open chat a project.
+    MakeProject,
+    /// A project's AGENTS.md.
+    Agents(String),
 }
 
 /// A callback a widget is given after it is built.
@@ -168,6 +176,10 @@ pub struct App {
     update_state: RefCell<update::UpState>,
     /// When the last check said "up to date", ms.
     update_checked: Cell<Option<i64>>,
+    /// What the server last refused about a project, by project: said on its page.
+    project_notes: RefCell<HashMap<String, String>>,
+    /// Projects whose GitHub repo could not be made with them, and what was said.
+    repo_failed: RefCell<HashMap<String, String>>,
 }
 
 fn dev_server() -> Option<(String, String)> {
@@ -233,6 +245,8 @@ pub fn activate(application: &adw::Application) {
         update: update::Update::new(dev_server().is_some()),
         update_state: RefCell::new(update::UpState::Idle),
         update_checked: Cell::new(None),
+        project_notes: Default::default(),
+        repo_failed: Default::default(),
     });
     notes::wire(&app, application);
     connect::wire(&app);
@@ -484,7 +498,9 @@ impl App {
         // A pretend server (dev) leaves the person's saved copies and kept messages alone.
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
         // Drafts too: what is typed outlives the connection and the app.
-        self.shell.pane.set_store(server.as_str(), cache.clone().map(|c| Drafts::new(c, server.as_str())));
+        let drafts = cache.clone().map(|c| Drafts::new(c, server.as_str()));
+        self.shell.agents.set_store(drafts.clone());
+        self.shell.pane.set_store(server.as_str(), drafts);
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
         *self.session.borrow_mut() = Some(Session {
             server,
@@ -620,6 +636,11 @@ impl App {
         self.shell.chat_work.set_project(None);
         self.shell.chat_split.set_show_sidebar(false);
         self.shell.pane.set_project_bar(None);
+        self.shell.pane.make_button.set_visible(false);
+        self.shell.add_repo.reset();
+        self.shell.make_project.reset();
+        self.project_notes.borrow_mut().clear();
+        self.repo_failed.borrow_mut().clear();
     }
 
     /// Fetches the list again. While one fetch is out, more requests fold into one more after it.
@@ -725,8 +746,8 @@ impl App {
             let chat_project = open.and_then(|c| c.project_id.as_deref()).filter(|_| on).and_then(|id| s.projects.by_id(id)).cloned();
             let marked = match &s.view {
                 View::Chat => chat_project.as_ref().map(|p| p.id.clone()),
-                View::Project(id) => Some(id.clone()),
-                View::AllProjects => None,
+                View::Project(id) | View::Agents(id) => Some(id.clone()),
+                View::AllProjects | View::AddRepo | View::MakeProject => None,
             };
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
@@ -737,8 +758,9 @@ impl App {
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
+            self.shell.pane.make_button.set_visible(on && open.is_some_and(hearth_core::new_project::can_become_project));
             let page = match &s.view {
-                View::Project(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
+                View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
                 _ => None,
             };
             (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default())
@@ -761,7 +783,15 @@ impl App {
                 None => self.show_all_projects(false),
             },
             View::AllProjects => self.shell.all_projects.show(self, &all, &archived),
-            View::Chat => {}
+            View::Agents(_) => match page {
+                Some((project, _)) => {
+                    if let Some((_, version)) = &project.agents {
+                        self.shell.agents.news(self, version);
+                    }
+                }
+                None => self.show_all_projects(false),
+            },
+            View::Chat | View::AddRepo | View::MakeProject => {}
         }
     }
 
@@ -780,6 +810,9 @@ impl App {
             View::Chat => "chat",
             View::Project(_) => "project",
             View::AllProjects => "projects",
+            View::AddRepo => "add-repo",
+            View::MakeProject => "make-project",
+            View::Agents(_) => "agents",
         };
         if let Some(s) = self.session.borrow_mut().as_mut() {
             if s.view != view {
@@ -873,6 +906,23 @@ impl App {
                 app.shell.pane.project_stop.set_sensitive(true);
             }
         });
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    /// The server's API, and the id and the name of the profile shown.
+    fn place(&self) -> Option<(Api, String, String)> {
+        let session = self.session.borrow();
+        let s = session.as_ref().filter(|s| !s.profile.is_empty())?;
+        let name = s.profiles.iter().find(|p| p.id == s.profile).map(|p| p.name.clone()).unwrap_or_else(|| s.profile.clone());
+        Some((s.api.clone(), s.profile.clone(), name))
+    }
+
+    /// Whether the content shows `view`.
+    pub fn shows(&self, view: &View) -> bool {
+        self.session.borrow().as_ref().is_some_and(|s| s.view == *view)
     }
 
     fn shows_profile(&self, profile: &str) -> bool {
