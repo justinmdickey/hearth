@@ -35,6 +35,10 @@ fn save_widget(app: &App, w: &gtk::Widget, dir: &str, name: &str) -> bool {
         eprintln!("shot {name}: nothing laid out yet");
         return false;
     }
+    // A widget that still waits for its layout paints nothing, and headless the next frame can
+    // be seconds away while words stream in: lay the window out now.
+    let window: &gtk::Widget = app.window.upcast_ref();
+    window.allocate(window.width(), window.height(), -1, None);
     let paintable = gtk::WidgetPaintable::new(Some(w));
     let snap = gtk::Snapshot::new();
     paintable.snapshot(&snap, width as f64, height as f64);
@@ -82,7 +86,7 @@ async fn frames(app: &App, n: u32) {
 async fn shot(app: &App, dir: &str, name: &str) {
     // Two frames: one lays out what just changed, the next has it on screen.
     frames(app, 2).await;
-    for _ in 0..40 {
+    for _ in 0..12 {
         if save(app, dir, name) {
             return;
         }
@@ -281,6 +285,24 @@ async fn walk(app: Rc<App>, dir: String) {
     })
     .await;
     shot(&app, &dir, "09c-caught-up").await;
+
+    // A picture: a large one is shrunk, shown above the text, sent, and drawn in the bubble.
+    app.shell.pane.add_picture_bytes(Ok(super::picture::sample_png(3000, 1500)));
+    app.shell.pane.add_picture_bytes(Err("Only pictures can be attached".to_owned()));
+    until("a picked picture waits above the text", || app.shell.pane.pending_pictures() == 1).await;
+    app.shell.pane.set_text("What is this?");
+    shot(&app, &dir, "09d-picture-picked").await;
+    app.shell.pane.send();
+    until("the picture went with the message, shrunk to the phone's size", || {
+        idle(&app)
+            && app.shell.pane.pending_pictures() == 0
+            && app.shell.pane.current().is_some_and(|v| {
+                v.items.iter().any(|i| matches!(&i.block, Block::User { text, images } if text == "What is this?" && images.len() == 1 && super::picture::size(&images[0]) == Some(hearth_core::pictures::target(3000, 1500))))
+            })
+    })
+    .await;
+    until("the server saw it", || last_answer(&app).is_some_and(|(t, _, _)| t.contains("[1 picture]"))).await;
+    shot(&app, &dir, "09e-picture-sent").await;
 
     // The list: in a narrow window it is a drawer.
     if !wide {

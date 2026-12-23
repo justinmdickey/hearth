@@ -32,7 +32,7 @@ for theme in dark light; do
     if ! GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO" GSK_RENDERER=cairo \
       HEARTH_SHOTS="$OUT/$theme-$name" HEARTH_THEME=$theme HEARTH_WINDOW=${size##*:} \
       HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 180 "$BIN/hearth"; then
+      timeout 300 "$BIN/hearth"; then
       echo "walk failed: $theme $name"
       status=1
     fi

@@ -115,3 +115,10 @@ menubutton.profile > button:hover { background: {{raised}}; }
 .composer textview, .composer textview text { background: transparent; color: {{text}}; }
 button.send { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: {{accent}}; color: {{on_accent}}; box-shadow: none; }
 button.send:disabled { background: {{track}}; color: {{muted}}; }
+
+/* pictures */
+.thumb { border-radius: 10px; background: {{track}}; }
+flowbox.thumbs { padding: 0; }
+flowbox.thumbs > flowboxchild { padding: 0; }
+button.thumb-remove { min-width: 20px; min-height: 20px; padding: 0; margin: 3px; border-radius: 999px; background: alpha(black, .65); color: white; box-shadow: none; -gtk-icon-size: 12px; }
+button.tool.round { padding: 0; min-width: 30px; }

@@ -8,6 +8,7 @@ mod blocks;
 mod chat_pane;
 mod connect;
 mod devshot;
+mod picture;
 mod shell;
 
 use std::cell::{Cell, RefCell};

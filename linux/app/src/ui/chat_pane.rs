@@ -15,7 +15,10 @@ use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
 use hearth_core::draft;
 use hearth_core::transcript::{Approval, Item};
 
+use hearth_core::pictures::Picture;
+
 use super::blocks;
+use super::picture;
 
 /// One row of the page.
 #[derive(Clone, PartialEq)]
@@ -74,6 +77,12 @@ pub struct ChatPane {
     /// What the picker last drew, so a stream of words does not rebuild it.
     picker_key: RefCell<String>,
     on_model: RefCell<Option<Box<dyn Fn(ModelInfo)>>>,
+    /// Pictures picked for the next message, and the strip that shows them above the text.
+    pending: RefCell<Vec<Picture>>,
+    strip: gtk::Box,
+    attach_button: gtk::Button,
+    /// Pictures still being read and shrunk.
+    preparing: Cell<u32>,
     chat: RefCell<Option<Chat>>,
     view: RefCell<Option<Arc<ChatView>>>,
     /// A line of our own (a failed "new chat", say), shown like the chat's notice.
@@ -150,12 +159,18 @@ impl ChatPane {
         let effort_button = gtk::Button::builder().child(&pill(&effort_label, true)).tooltip_text("Effort").visible(false).build();
         effort_button.add_css_class("tool");
         let tools = gtk::Box::builder().spacing(2).build();
+        let attach_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Attach pictures").build();
+        attach_button.add_css_class("tool");
+        attach_button.add_css_class("round");
+        tools.append(&attach_button);
         tools.append(&model_button);
         tools.append(&effort_button);
         tools.append(&gtk::Box::builder().hexpand(true).build());
         tools.append(&send_button);
         let composer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
         composer.add_css_class("composer");
+        let strip = gtk::Box::builder().spacing(8).margin_start(8).margin_top(6).visible(false).build();
+        composer.append(&strip);
         composer.append(&overlay);
         composer.append(&tools);
 
@@ -199,6 +214,10 @@ impl ChatPane {
             pending_model: RefCell::new(None),
             picker_key: RefCell::new(String::new()),
             on_model: RefCell::new(None),
+            pending: RefCell::new(Vec::new()),
+            strip,
+            attach_button,
+            preparing: Cell::new(0),
             chat: RefCell::new(None),
             view: RefCell::new(None),
             own_notice: RefCell::new(None),
@@ -222,16 +241,34 @@ impl ChatPane {
                 }
                 return glib::Propagation::Stop;
             }
+            // Ctrl+V with a picture (or picture files) on the clipboard attaches it; text pastes as usual.
+            let paste = matches!(key, gdk::Key::v | gdk::Key::V) && mods.contains(gdk::ModifierType::CONTROL_MASK);
+            if paste {
+                if let Some(pane) = weak.upgrade() {
+                    if pane.paste_pictures() {
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
             glib::Propagation::Proceed
         });
         pane.input.add_controller(keys);
+
+        // Files dropped anywhere on the conversation.
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let weak = Rc::downgrade(&pane);
+        drop.connect_drop(move |_, value, _, _| {
+            let (Some(pane), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
+            pane.add_files(&files)
+        });
+        pane.root.add_controller(drop);
 
         let weak = Rc::downgrade(&pane);
         pane.input.buffer().connect_changed(move |buffer| {
             let empty = buffer.char_count() == 0;
             placeholder.set_visible(empty);
             if let Some(pane) = weak.upgrade() {
-                pane.send_button.set_sensitive(!pane.text().trim().is_empty());
+                pane.update_send();
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -254,6 +291,13 @@ impl ChatPane {
                     chat.dismiss_notice();
                 }
                 pane.draw_status();
+            }
+        });
+
+        let weak = Rc::downgrade(&pane);
+        pane.attach_button.connect_clicked(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.pick_pictures();
             }
         });
 
@@ -372,6 +416,8 @@ impl ChatPane {
         self.seen_returned.set(0);
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
+        self.pending.replace(Vec::new());
+        self.draw_strip();
         self.pending_model.replace(None);
         self.model_button.popdown();
         self.draw_picker();
@@ -557,15 +603,155 @@ impl ChatPane {
     }
 
     /// Sends what is in the box. While a run is going the server queues it.
-    pub fn send(&self) {
+    pub fn send(self: &Rc<Self>) {
         let text = self.text();
-        if text.trim().is_empty() {
+        if (text.trim().is_empty() && self.pending.borrow().is_empty()) || self.preparing.get() > 0 {
             return;
         }
         let Some(chat) = self.chat.borrow().clone() else { return };
-        chat.send(text.trim());
+        let images = self.pending.take();
+        chat.send_with(text.trim(), images);
         self.set_text("");
+        self.draw_strip();
         self.follow.set(true);
+    }
+
+    fn update_send(&self) {
+        let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty();
+        self.send_button.set_sensitive(something && self.preparing.get() == 0);
+    }
+
+    /// How many pictures are on the next message.
+    pub fn pending_pictures(&self) -> usize {
+        self.pending.borrow().len()
+    }
+
+    /// The strip of picked pictures above the text, each with a way to take it off again.
+    fn draw_strip(self: &Rc<Self>) {
+        while let Some(child) = self.strip.first_child() {
+            self.strip.remove(&child);
+        }
+        let pending = self.pending.borrow();
+        for p in pending.iter() {
+            let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove").halign(gtk::Align::End).valign(gtk::Align::Start).build();
+            remove.add_css_class("thumb-remove");
+            let (weak, data) = (Rc::downgrade(self), p.data.clone());
+            remove.connect_clicked(move |_| {
+                // Found again by its data: the positions shift as others are removed.
+                if let Some(pane) = weak.upgrade() {
+                    pane.pending.borrow_mut().retain(|q| !Arc::ptr_eq(&q.data, &data));
+                    pane.draw_strip();
+                }
+            });
+            let over = gtk::Overlay::builder().child(&picture::thumb(p, 56)).build();
+            over.add_overlay(&remove);
+            self.strip.append(&over);
+        }
+        self.strip.set_visible(!pending.is_empty());
+        drop(pending);
+        self.update_send();
+    }
+
+    /// Adds picked pictures to the next message, up to the limit; says so when some do not fit.
+    fn add_pictures(self: &Rc<Self>, pictures: Vec<Picture>) {
+        let existing = self.pending.borrow().len();
+        let notice = hearth_core::pictures::pick_notice(existing, pictures.len());
+        let room = hearth_core::pictures::picks_fitting(existing);
+        self.pending.borrow_mut().extend(pictures.into_iter().take(room));
+        if let Some(n) = notice {
+            self.show_notice(&n);
+        }
+        self.draw_strip();
+    }
+
+    /// Reads, shrinks and adds one picture from its bytes (a pasted or dropped one, or a file's).
+    pub fn add_picture_bytes(self: &Rc<Self>, bytes: Result<Vec<u8>, String>) {
+        if self.chat.borrow().is_none() {
+            return;
+        }
+        self.preparing.set(self.preparing.get() + 1);
+        self.update_send();
+        let pane = self.clone();
+        glib::spawn_future_local(async move {
+            let prepared = match bytes {
+                Ok(bytes) => gtk::gio::spawn_blocking(move || picture::prepare(&bytes)).await.unwrap_or_else(|_| Err("Could not read that picture".to_owned())),
+                Err(why) => Err(why),
+            };
+            pane.preparing.set(pane.preparing.get().saturating_sub(1));
+            match prepared {
+                Ok(p) => pane.add_pictures(vec![p]),
+                Err(why) => {
+                    pane.show_notice(&why);
+                    pane.update_send();
+                }
+            }
+        });
+    }
+
+    /// Adds the pictures among `files`. False when no chat is open to take them.
+    fn add_files(self: &Rc<Self>, files: &gdk::FileList) -> bool {
+        if self.chat.borrow().is_none() {
+            return false;
+        }
+        for path in files.files().iter().filter_map(|f| f.path()) {
+            self.add_picture_file(&path);
+        }
+        true
+    }
+
+    /// Takes a picture, or picture files, from the clipboard. False when it holds neither (then
+    /// the usual paste of text goes ahead).
+    fn paste_pictures(self: &Rc<Self>) -> bool {
+        let clipboard = self.input.clipboard();
+        let formats = clipboard.formats();
+        if formats.contains_type(gdk::Texture::static_type()) {
+            let pane = self.clone();
+            glib::spawn_future_local(async move {
+                match clipboard.read_texture_future().await {
+                    Ok(Some(texture)) => pane.add_picture_bytes(Ok(texture.save_to_png_bytes().to_vec())),
+                    _ => pane.show_notice("Could not read that picture"),
+                }
+            });
+            return true;
+        }
+        if formats.contains_type(gdk::FileList::static_type()) {
+            let pane = self.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(value) = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await {
+                    if let Ok(files) = value.get::<gdk::FileList>() {
+                        pane.add_files(&files);
+                    }
+                }
+            });
+            return true;
+        }
+        false
+    }
+
+    /// Adds the picture in a file.
+    pub fn add_picture_file(self: &Rc<Self>, path: &std::path::Path) {
+        self.add_picture_bytes(picture::read_file(path));
+    }
+
+    /// The file window, pictures only.
+    fn pick_pictures(self: &Rc<Self>) {
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Pictures"));
+        filter.add_pixbuf_formats();
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        let dialog = gtk::FileDialog::builder().title("Attach pictures").filters(&filters).modal(true).build();
+        let window = self.root.root().and_downcast::<gtk::Window>();
+        let pane = self.clone();
+        glib::spawn_future_local(async move {
+            if let Ok(files) = dialog.open_multiple_future(window.as_ref()).await {
+                for file in files.iter::<gtk::gio::File>().flatten() {
+                    if let Some(path) = file.path() {
+                        pane.add_picture_file(&path);
+                    }
+                }
+            }
+        });
     }
 
     pub fn stop(&self) {
@@ -592,6 +778,13 @@ impl ChatPane {
             if *serial > self.seen_returned.get() {
                 self.seen_returned.set(*serial);
                 self.set_text(&draft::merge_returned(&self.text(), text));
+                if !view.returned_pictures.is_empty() {
+                    let mut all = view.returned_pictures.clone();
+                    all.extend(self.pending.take());
+                    all.truncate(hearth_core::pictures::MAX_PICKS);
+                    self.pending.replace(all);
+                    self.draw_strip();
+                }
                 self.focus();
             }
         }

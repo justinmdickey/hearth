@@ -12,6 +12,9 @@ use hearth_core::markdown::{self, MdBlock};
 use hearth_core::steps;
 use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
 
+use hearth_core::pictures::Picture;
+
+use super::picture;
 use super::chat_pane::{ChatPane, RowSpec};
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
@@ -150,14 +153,29 @@ fn answer(text: &str, ending: Ending) -> gtk::Widget {
     out.upcast()
 }
 
-fn bubble(text: &str, caption: Option<gtk::Widget>) -> gtk::Widget {
+/// The pictures of a message, right-aligned above its words, four to a row.
+fn thumbs(images: &[Picture]) -> gtk::Widget {
+    let grid = gtk::Grid::builder().column_spacing(6).row_spacing(6).halign(gtk::Align::End).build();
+    for (i, p) in images.iter().enumerate() {
+        grid.attach(&picture::thumb(p, 96), (i % 4) as i32, (i / 4) as i32, 1, 1);
+    }
+    grid.upcast()
+}
+
+fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::Widget {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
     l.add_css_class("bubble");
     l.set_halign(gtk::Align::End);
     let out = column(4);
     out.set_halign(gtk::Align::End);
     out.set_margin_start(48);
-    out.append(&l);
+    if !images.is_empty() {
+        out.append(&thumbs(images));
+    }
+    // A picture alone has no words under it.
+    if !text.is_empty() || images.is_empty() {
+        out.append(&l);
+    }
     if let Some(c) = caption {
         c.set_halign(gtk::Align::End);
         out.append(&c);
@@ -203,7 +221,7 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
             Some(line.upcast())
         }
     };
-    bubble(&o.text, caption)
+    bubble(&o.text, &o.images, caption)
 }
 
 fn pill(label: &str, primary: bool) -> gtk::Button {
@@ -285,8 +303,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
 fn item(i: &Item) -> gtk::Widget {
     match &i.block {
         Block::User { text, images } => {
-            let caption = (!images.is_empty()).then(|| plain_label(if images.len() == 1 { "1 picture" } else { "Pictures" }, "outstate").upcast());
-            bubble(text, caption)
+            bubble(text, images, None)
         }
         Block::Text { text, ending } => answer(text, *ending),
         Block::Step(step) => {
@@ -312,7 +329,7 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> gtk::Widget {
     match spec {
         RowSpec::Item(i) => item(i),
         RowSpec::Out(o) => outgoing(pane, o),
-        RowSpec::Queued(text) => bubble(text, Some(plain_label("Waiting", "outstate").upcast())),
+        RowSpec::Queued(text) => bubble(text, &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     }
 }
