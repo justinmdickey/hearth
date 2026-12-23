@@ -494,7 +494,7 @@ async fn a_chat_knows_its_model_and_effort_and_can_change_both() {
 
     // The server refuses a model this profile cannot use, in a sentence.
     let refused = api.set_chat_model("chat-sourdough", &models[3].model_ref()).await;
-    assert!(matches!(refused, Err(hearth_core::api::ApiError::Server { status: 409, ref message }) if message.starts_with("Sign in")));
+    assert!(matches!(refused, Err(hearth_core::api::ApiError::Server { status: 409, ref message, .. }) if message.starts_with("Sign in")));
 
     let (summary, moved) = api.set_chat_model("chat-sourdough", &models[1].model_ref()).await.unwrap();
     assert!(!moved);

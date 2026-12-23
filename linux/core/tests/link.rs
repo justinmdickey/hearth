@@ -139,10 +139,10 @@ async fn the_rest_calls_list_chats_and_check_the_token() {
     let api = Api::new(server.clone(), TOKEN.to_owned());
     assert!(api.check().await.is_ok());
     let chats = api.chats("personal").await.unwrap();
-    assert_eq!(chats.len(), 4);
+    assert_eq!(chats.len(), 7);
     assert!(chats.iter().all(|c| c.profile == "personal"));
     assert!(chats.iter().any(|c| c.title == "Sourdough timings"));
-    assert_eq!(api.chats("").await.unwrap().len(), 5);
+    assert_eq!(api.chats("").await.unwrap().len(), 8);
     let (profiles, active) = api.profiles().await.unwrap();
     assert_eq!(profiles.len(), 2);
     assert_eq!(active, "personal");

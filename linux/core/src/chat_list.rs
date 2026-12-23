@@ -67,6 +67,29 @@ pub fn when_label(at_ms: i64, now_ms: i64, offset_secs: i64) -> String {
     }
 }
 
+/// "today", "yesterday", "Tuesday" within a week, else "Dec 19" (with the year when it is another one).
+pub fn day_word(at_ms: i64, now_ms: i64, offset_secs: i64) -> String {
+    const FULL: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
+    let (day, today) = (local_day(to_ms(at_ms), offset_secs), local_day(now_ms, offset_secs));
+    match today - day {
+        d if d <= 0 => "today".to_owned(),
+        1 => "yesterday".to_owned(),
+        d if d < 7 => FULL[day.rem_euclid(7) as usize].to_owned(),
+        _ => {
+            let (year, month, d) = civil(day);
+            let (this_year, _, _) = civil(today);
+            format!("{} {d}{}", &MONTHS[month - 1][..3], if year == this_year { String::new() } else { format!(", {year}") })
+        }
+    }
+}
+
+/// "3:05 PM": times shown to people are 12-hour.
+pub fn clock_label(at_ms: i64, offset_secs: i64) -> String {
+    let minutes = (to_ms(at_ms) + offset_secs * 1000).rem_euclid(DAY_MS) / 60_000;
+    let (h, m) = (minutes / 60, minutes % 60);
+    format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+}
+
 /// One section of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {

@@ -27,6 +27,7 @@ pub mod json;
 pub mod link;
 pub mod markdown;
 pub mod pictures;
+pub mod projects;
 pub mod secrets;
 pub mod server_url;
 pub mod steps;

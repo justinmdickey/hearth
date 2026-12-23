@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::json::JsonExt;
+use crate::projects::{self, Project};
 use crate::server_url::ServerUrl;
 
 /// Why a REST call failed, as one plain line can say it.
@@ -16,8 +17,9 @@ pub enum ApiError {
     Unreachable,
     /// The token is not accepted.
     Unauthorized,
-    /// The server answered with an error: HTTP status and its one-line message.
-    Server { status: u16, message: String },
+    /// The server answered with an error: HTTP status, its one-line message and its word
+    /// for the kind of error (`conflict`, `tree_changed`, ...; empty when it gave none).
+    Server { status: u16, message: String, code: String },
     /// The reply was not what a Hearth server sends.
     NotHearth,
 }
@@ -309,6 +311,11 @@ pub fn apply_chat_change(list: &mut Vec<ChatSummary>, push: &Value, profile: &st
     list.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id)));
 }
 
+/// An id as one piece of a path.
+fn seg(id: &str) -> String {
+    url::form_urlencoded::byte_serialize(id.as_bytes()).collect()
+}
+
 /// The REST client for one server.
 #[derive(Clone)]
 pub struct Api {
@@ -337,13 +344,21 @@ impl Api {
         match status {
             200..=299 => json.ok_or(ApiError::NotHearth),
             401 => Err(ApiError::Unauthorized),
-            _ => Err(ApiError::Server { status, message: json.and_then(|j| j.str_at("message").map(str::to_owned)).unwrap_or_default() }),
+            _ => Err(ApiError::Server {
+                status,
+                message: json.as_ref().and_then(|j| j.str_at("message").map(str::to_owned)).unwrap_or_default(),
+                code: json.as_ref().and_then(|j| j.str_at("error").or(j.str_at("code")).map(str::to_owned)).unwrap_or_default(),
+            }),
         }
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
         let url = url::Url::parse_with_params(&self.server.rest(path), query).map_err(|_| ApiError::Unreachable)?;
         self.send(self.http.get(url)).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
+        self.send(self.http.post(self.server.rest(path)).json(&body)).await
     }
 
     /// Checks address and token in one call. `Ok` carries the server's `features` object.
@@ -369,6 +384,74 @@ impl Api {
     pub async fn create_chat(&self, profile: &str) -> Result<ChatSummary, ApiError> {
         let v = self.send(self.http.post(self.server.rest("/api/chats")).json(&json!({ "profile": profile }))).await?;
         v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
+    }
+
+    /// Makes an empty chat in a project. It runs in the project's folder.
+    pub async fn create_chat_in(&self, profile: &str, project: &str) -> Result<ChatSummary, ApiError> {
+        let v = self.post("/api/chats", json!({ "profile": profile, "project": project })).await?;
+        v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
+    }
+
+    /// The projects of `profile`, as the server lists them (archived ones left out).
+    pub async fn projects(&self, profile: &str) -> Result<Vec<Project>, ApiError> {
+        let query: Vec<(&str, &str)> = if profile.is_empty() { vec![] } else { vec![("profile", profile)] };
+        let v = self.get("/api/projects", &query).await?;
+        Ok(v.arr_at("projects").iter().filter_map(Project::from_json).collect())
+    }
+
+    /// One project and its chats.
+    pub async fn project(&self, id: &str) -> Result<projects::Detail, ApiError> {
+        let v = self.get(&format!("/api/projects/{}", seg(id)), &[]).await?;
+        let project = v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)?;
+        Ok(projects::Detail { project, chats: v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect() })
+    }
+
+    /// Makes an empty project called `name`.
+    pub async fn create_project(&self, profile: &str, name: &str) -> Result<Project, ApiError> {
+        let v = self.post("/api/projects", json!({ "profile": profile, "name": name.trim() })).await?;
+        v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
+    }
+
+    /// What changed in a project's folder.
+    pub async fn project_changes(&self, id: &str) -> Result<projects::Changes, ApiError> {
+        Ok(projects::Changes::from_json(&self.get(&format!("/api/projects/{}/changes", seg(id)), &[]).await?))
+    }
+
+    /// One changed file's diff.
+    pub async fn project_diff(&self, id: &str, path: &str) -> Result<projects::FileDiff, ApiError> {
+        Ok(projects::FileDiff::from_json(&self.get(&format!("/api/projects/{}/diff", seg(id)), &[("path", path)]).await?))
+    }
+
+    /// A project's checks in full.
+    pub async fn project_checks(&self, id: &str) -> Result<projects::Checks, ApiError> {
+        Ok(projects::Checks::from_json(&self.get(&format!("/api/projects/{}/checks", seg(id)), &[]).await?))
+    }
+
+    /// Starts the checks. Their state arrives with `projects.changed`.
+    pub async fn run_checks(&self, id: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/projects/{}/checks/run", seg(id)), json!({})).await.map(|_| ())
+    }
+
+    /// Accepts exactly this check command, as it was shown.
+    pub async fn accept_checks(&self, id: &str, kind: &str, command: &str) -> Result<projects::Checks, ApiError> {
+        Ok(projects::Checks::from_json(&self.post(&format!("/api/projects/{}/checks/accept", seg(id)), json!({ "kind": kind, "command": command })).await?))
+    }
+
+    /// What Ship would do. Nothing happens yet.
+    pub async fn ship_plan(&self, id: &str, version: Option<&str>) -> Result<projects::ShipPlan, ApiError> {
+        let body = version.map(|v| json!({ "version": v.trim() })).unwrap_or_else(|| json!({}));
+        projects::ShipPlan::from_json(&self.post(&format!("/api/projects/{}/ship/plan", seg(id)), body).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Runs exactly the plan that was shown. A plan is used once.
+    pub async fn ship_run(&self, id: &str, plan: &str) -> Result<projects::ShipRun, ApiError> {
+        let v = self.post(&format!("/api/projects/{}/ship/run", seg(id)), json!({ "planId": plan })).await?;
+        projects::ShipRun::from_json(v.get("ship")).ok_or(ApiError::NotHearth)
+    }
+
+    /// Stops a ship between steps.
+    pub async fn ship_stop(&self, id: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/projects/{}/ship/stop", seg(id)), json!({})).await.map(|_| ())
     }
 
     /// Searches the titles and messages of `profile`'s chats.

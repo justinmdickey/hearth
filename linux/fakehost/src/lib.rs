@@ -20,6 +20,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod projects;
+
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
 pub const TOKEN: &str = "fake-token-for-tests";
 
@@ -58,6 +60,8 @@ struct Sess {
     /// The session the chat lives in now, as named on the socket. Never the chat's own id;
     /// empty = its first session.
     session: String,
+    /// The project it belongs to.
+    project: Option<String>,
 }
 
 #[derive(Default)]
@@ -92,6 +96,12 @@ struct Inner {
     gaps: Arc<std::sync::atomic::AtomicU32>,
     /// How many connections were accepted.
     connects: u32,
+    projects: HashMap<String, projects::Proj>,
+    project_order: Vec<String>,
+    /// The projects whose checks were started, in order.
+    checks_runs: Vec<String>,
+    /// A server from before projects: says so and has none of their calls.
+    no_projects: bool,
 }
 
 impl Inner {
@@ -192,7 +202,7 @@ impl Inner {
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
-            "status": s.status,
+            "status": s.status, "projectId": s.project,
         })
     }
 }
@@ -242,6 +252,17 @@ impl FakeHost {
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
+            .route("/api/projects", get(projects::list).post(projects::create))
+            .route("/api/projects/{id}", get(projects::page))
+            .route("/api/projects/{id}/changes", get(projects::changes))
+            .route("/api/projects/{id}/diff", get(projects::diff))
+            .route("/api/projects/{id}/checks", get(projects::checks))
+            .route("/api/projects/{id}/checks/run", post(projects::checks_run))
+            .route("/api/projects/{id}/checks/accept", post(projects::checks_accept))
+            .route("/api/projects/{id}/ship", get(projects::ship_get))
+            .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
+            .route("/api/projects/{id}/ship/run", post(projects::ship_run))
+            .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
             .with_state((inner.clone(), wake.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
@@ -290,8 +311,14 @@ impl FakeHost {
     /// list drawn from them shows every section. The clock goes on from `now_ms`.
     pub fn spread_over_days(&self, now_ms: i64) {
         let mut g = self.inner.lock().unwrap();
+        let moved = now_ms - g.clock;
         g.clock = now_ms;
-        let ages_min: [(&str, i64); 5] = [("chat-lens", 4), ("chat-sourdough", 95), ("chat-bike", 26 * 60), ("chat-week", 4 * 24 * 60), ("chat-work", 60)];
+        for p in g.projects.values_mut() {
+            (p.created, p.updated, p.since) = (p.created + moved, p.updated + moved, p.since + moved);
+            p.worked = p.worked.map(|w| w + moved);
+            p.shipped = p.shipped.take().map(|(v, at)| (v, at + moved));
+        }
+        let ages_min: [(&str, i64); 8] = [("chat-lens", 4), ("chat-sourdough", 95), ("chat-bike", 26 * 60), ("chat-week", 4 * 24 * 60), ("chat-work", 60), ("chat-shopping", 62), ("chat-units", 3 * 24 * 60), ("chat-beds", 125)];
         for (id, minutes) in ages_min {
             if let Some(s) = g.sessions.get_mut(id) {
                 s.updated = now_ms - minutes * 60_000;
@@ -428,6 +455,26 @@ impl FakeHost {
         }
     }
 
+    /// Behaves as a server from before projects.
+    pub fn set_no_projects(&self, on: bool) {
+        self.inner.lock().unwrap().no_projects = on;
+    }
+
+    /// Changes a file of a project behind the app's back, as a run of a chat would.
+    pub fn touch_project(&self, project: &str) {
+        self.inner.lock().unwrap().touch_project(project);
+    }
+
+    /// Sends a frame to every connection as given, for a late or odd one.
+    pub fn push_frame(&self, frame: Value) {
+        self.inner.lock().unwrap().push_all(frame);
+    }
+
+    /// The projects whose checks were started, in order.
+    pub fn checks_runs(&self) -> Vec<String> {
+        self.inner.lock().unwrap().checks_runs.clone()
+    }
+
     /// The server asks for a yes or no in `chat`, outside any run.
     pub fn ask(&self, chat: &str, request_id: &str, title: &str, message: &str) {
         let mut g = self.inner.lock().unwrap();
@@ -497,6 +544,22 @@ fn seed(g: &mut Inner) {
             g.add_entry(id, role, text, if *role == "assistant" { Some("stop") } else { None });
         }
     }
+    projects::seed(g);
+    let in_projects: [(&str, &str, &str, &[(&str, &str)]); 3] = [
+        ("chat-shopping", "Add a shopping list", "proj-recipes", &[
+            ("user", "Add a shopping list that merges the same item from two recipes."),
+            ("assistant", "Done. The list now adds amounts for items with the same name, and each item knows its unit and aisle. The checks pass."),
+        ]),
+        ("chat-units", "Cups to grams", "proj-recipes", &[("user", "Convert cups to grams for flour and sugar."), ("assistant", "Added a small table for both, with a test for each.")]),
+        ("chat-beds", "Beds that overlap paths", "proj-garden", &[("user", "Stop beds from overlapping the paths."), ("assistant", "I changed the layout rule, but two checks still fail. Shall I look at the row gap next?")]),
+    ];
+    for (id, title, project, msgs) in in_projects {
+        g.sessions.insert(id.to_owned(), Sess { title: title.to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), project: Some(project.to_owned()), ..Sess::default() });
+        g.order.push(id.to_owned());
+        for (role, text) in msgs {
+            g.add_entry(id, role, text, if *role == "assistant" { Some("stop") } else { None });
+        }
+    }
 }
 
 /// The invented models: id, name, a few words, effort levels, usable.
@@ -542,7 +605,8 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":false,"perChatModel":false}})).into_response()
+    let on = if st.lock().unwrap().no_projects { 0 } else { 1 };
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"perChatModel":false}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -656,10 +720,21 @@ async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(b
     let id = format!("chat-new-{}", g.order.len() + 1);
     let ts = g.tick();
     let profile = body.get("profile").and_then(Value::as_str).unwrap_or("personal").to_owned();
-    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, ..Sess::default() });
+    let project = body.get("project").and_then(Value::as_str).map(str::to_owned);
+    if let Some(p) = &project {
+        match g.projects.get(p) {
+            None => return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such project"}))).into_response(),
+            Some(p) if p.state == "cloning" => return (StatusCode::CONFLICT, Json(json!({"error":"not_ready","message":"The project is still downloading"}))).into_response(),
+            _ => {}
+        }
+    }
+    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), ..Sess::default() });
     g.order.push(id.clone());
     let view = g.chat_view(&id);
     g.push_all(json!({"v":1,"type":"chats.changed","reason":"created","chat":view}));
+    if let Some(p) = &project {
+        g.project_changed(p);
+    }
     Json(json!({"chat": view})).into_response()
 }
 
@@ -1097,6 +1172,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
         g.status(&sid, "idle");
         g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
+        // A run in a project's chat that was asked to change a file leaves one changed.
+        if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change a file")) {
+            g.touch_project(&project);
+        }
         let s = g.sessions.get_mut(&sid).unwrap();
         if s.queue.is_empty() { None } else { Some(s.queue.remove(0)) }
     };
