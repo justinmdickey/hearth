@@ -80,8 +80,8 @@ class AppContainer(val app: Application) {
     /** Dictation uses the app's own speech endpoint when one is configured; with none, the server's live model. */
     val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.RoutedSttConnector(
         { settings.stt.first().address.isNotBlank() },
-        { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }) },
-        { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() } },
+        { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }).open() },
+        { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
     )
     val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
