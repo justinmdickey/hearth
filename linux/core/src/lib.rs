@@ -1,0 +1,27 @@
+//! The part of Hearth desktop that is not a window.
+//!
+//! - [`server_url`]: the address as typed, tidied
+//! - [`secrets`]: the pairing token in the system keyring
+//! - [`link`]: one WebSocket to the server, with hello, reconnect and request/answer matching
+//! - [`api`]: the REST calls (chat list, profiles, server info)
+//! - [`transcript`]: a chat as the screen needs it, built from entries and live events (pure)
+//! - [`chat`]: one open chat: attach, catch up, send, Stop, approvals
+//! - [`cache`]: the saved copy of a chat on disk
+//! - [`draft`]: what happens to the message box when a message comes back
+//!
+//! Nothing in here logs the token or prints server replies.
+
+pub mod api;
+pub mod backoff;
+pub mod cache;
+pub mod chat;
+pub mod draft;
+pub mod ids;
+pub mod json;
+pub mod link;
+pub mod secrets;
+pub mod server_url;
+pub mod transcript;
+pub mod wire;
+
+pub use server_url::ServerUrl;

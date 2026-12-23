@@ -1,0 +1,529 @@
+//! One open chat: attach, catch up, send, Stop, approvals.
+//!
+//! [`Chat::open`] spawns a task that owns the chat's [`Transcript`]. The screen reads
+//! [`ChatView`]s from a watch channel and sends plain commands; it never touches the wire.
+//!
+//! Rules it keeps (from `docs/backend/PROTOCOL.md`):
+//!
+//! - until the server answers the attach, what is shown is the saved copy and says so
+//! - every reconnect and every lost frame is answered with an attach from the last stored
+//!   entry, so only what is new is fetched
+//! - a message keeps ONE command id for all its retries; one the server took and then dropped
+//!   gets a new one
+//! - a message the server refused or never answered is handed back for the message box
+//!   ([`ChatView::returned`]); if it turns out to have arrived after all it is taken back out
+//!   ([`ChatView::retracted`])
+//! - the first answer to a question wins; ours may not be it, so the question only goes when
+//!   the server says so
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, mpsc, watch};
+
+use crate::cache::{Cache, SavedChat};
+use crate::ids;
+use crate::json::JsonExt;
+use crate::link::{Link, LinkState};
+use crate::transcript::{Approval, Item, Status, Transcript};
+use crate::wire::{Push, WireError};
+
+/// Where what is on screen came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Nothing yet: no saved copy and no answer from the server.
+    Loading,
+    /// The copy saved on this computer at the given time (ms since 1970). The server has not answered yet.
+    SavedCopy { saved_at: i64 },
+    /// The server's state.
+    Server,
+}
+
+/// Where one of the person's own messages stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutState {
+    /// On its way; no answer yet.
+    Sending,
+    /// The server took it; it will show up in the conversation.
+    Sent,
+    /// The server took it and it waits behind the current run.
+    Waiting,
+    /// A Stop dropped it. It can be sent again.
+    NotSent,
+}
+
+/// One of the person's messages that is not a stored entry yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    /// The command id it is sent with.
+    pub id: String,
+    /// Its words.
+    pub text: String,
+    /// Where it stands.
+    pub state: OutState,
+}
+
+/// Everything the screen needs to draw one chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatView {
+    /// The conversation, oldest first.
+    pub items: Vec<Item>,
+    /// What the chat is doing.
+    pub status: Status,
+    /// True while a run is going (Stop makes sense).
+    pub running: bool,
+    /// Questions the server waits on.
+    pub approvals: Vec<Approval>,
+    /// The person's messages that are not stored yet, in the order sent.
+    pub outbox: Vec<Outgoing>,
+    /// Messages waiting behind the run that were sent from elsewhere (another device).
+    pub queued_elsewhere: Vec<String>,
+    /// Where what is shown came from.
+    pub source: Source,
+    /// One plain line about the last thing that went wrong, if any.
+    pub notice: Option<String>,
+    /// A message that came back for the box: a serial number (so the same text twice is two events) and its words.
+    pub returned: Option<(u64, String)>,
+    /// A returned message that arrived after all and should leave the box again.
+    pub retracted: Option<(u64, String)>,
+    /// More than 0 when the run paused for subagents and goes on by itself.
+    pub waiting_subagents: i64,
+}
+
+impl ChatView {
+    fn empty() -> ChatView {
+        ChatView {
+            items: Vec::new(),
+            status: Status::Idle,
+            running: false,
+            approvals: Vec::new(),
+            outbox: Vec::new(),
+            queued_elsewhere: Vec::new(),
+            source: Source::Loading,
+            notice: None,
+            returned: None,
+            retracted: None,
+            waiting_subagents: 0,
+        }
+    }
+}
+
+/// An answer to a question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Yes or no to a `confirm`.
+    Confirm(bool),
+    /// The choice of a `select`, or the text of an `input`.
+    Value(String),
+    /// Dismiss the question.
+    Cancel,
+}
+
+/// Timings of a chat. The defaults are for real use; tests shorten them.
+#[derive(Clone, Debug)]
+pub struct ChatOptions {
+    /// How long a sent message may wait for the server's answer before it is handed back.
+    pub send_timeout: Duration,
+}
+
+impl Default for ChatOptions {
+    fn default() -> Self {
+        ChatOptions { send_timeout: Duration::from_secs(20) }
+    }
+}
+
+enum Cmd {
+    Send(String),
+    Stop,
+    Answer(String, Answer),
+    Retry(String),
+    DismissNotice,
+    Close,
+}
+
+enum Done {
+    Attached(u64, Result<Value, WireError>),
+    Prompt { id: String, text: String, busy: bool, result: Result<Value, WireError> },
+    Abort { waiting: Vec<String>, result: Result<Value, WireError> },
+    Answer(Result<Value, WireError>),
+}
+
+/// A handle on an open chat. Dropping every handle closes it.
+#[derive(Clone)]
+pub struct Chat {
+    cmd: mpsc::UnboundedSender<Cmd>,
+    view: watch::Receiver<Arc<ChatView>>,
+    id: String,
+}
+
+impl Chat {
+    /// Opens `chat_id` over `link`. `server` is the address text the saved copy is filed under.
+    pub fn open(rt: &tokio::runtime::Handle, link: Link, server: &str, chat_id: &str, cache: Option<Cache>, options: ChatOptions) -> Chat {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (view_tx, view_rx) = watch::channel(Arc::new(ChatView::empty()));
+        let (done_tx, done_rx) = mpsc::unbounded_channel();
+        let task = Task {
+            pushes: link.subscribe(),
+            link_state: link.state(),
+            link,
+            server: server.to_owned(),
+            chat: chat_id.to_owned(),
+            cache,
+            options,
+            cmd_rx,
+            done_tx,
+            done_rx,
+            view: view_tx,
+            transcript: Transcript::new(),
+            source: Source::Loading,
+            attached: false,
+            attach_serial: 0,
+            outbox: Vec::new(),
+            unanswered: HashMap::new(),
+            notice: None,
+            returned: None,
+            retracted: None,
+            serial: 0,
+            rt: rt.clone(),
+        };
+        rt.spawn(task.run());
+        Chat { cmd: cmd_tx, view: view_rx, id: chat_id.to_owned() }
+    }
+
+    /// The chat's id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The view, to read now or to wait on.
+    pub fn view(&self) -> watch::Receiver<Arc<ChatView>> {
+        self.view.clone()
+    }
+
+    /// Sends a message. During a run it waits behind it.
+    pub fn send(&self, text: &str) {
+        let _ = self.cmd.send(Cmd::Send(text.to_owned()));
+    }
+
+    /// Stops the current run. Messages that wait are sent on as the next turn.
+    pub fn stop(&self) {
+        let _ = self.cmd.send(Cmd::Stop);
+    }
+
+    /// Answers a question by its request id.
+    pub fn answer(&self, request_id: &str, answer: Answer) {
+        let _ = self.cmd.send(Cmd::Answer(request_id.to_owned(), answer));
+    }
+
+    /// Sends a "Not sent" message again, by its command id.
+    pub fn retry(&self, id: &str) {
+        let _ = self.cmd.send(Cmd::Retry(id.to_owned()));
+    }
+
+    /// Clears the notice line.
+    pub fn dismiss_notice(&self) {
+        let _ = self.cmd.send(Cmd::DismissNotice);
+    }
+
+    /// Closes the chat: detaches and saves the copy.
+    pub fn close(&self) {
+        let _ = self.cmd.send(Cmd::Close);
+    }
+}
+
+struct Task {
+    link: Link,
+    link_state: watch::Receiver<LinkState>,
+    pushes: broadcast::Receiver<Push>,
+    server: String,
+    chat: String,
+    cache: Option<Cache>,
+    options: ChatOptions,
+    cmd_rx: mpsc::UnboundedReceiver<Cmd>,
+    done_tx: mpsc::UnboundedSender<Done>,
+    done_rx: mpsc::UnboundedReceiver<Done>,
+    view: watch::Sender<Arc<ChatView>>,
+    transcript: Transcript,
+    source: Source,
+    attached: bool,
+    attach_serial: u64,
+    outbox: Vec<Outgoing>,
+    /// Messages handed back to the box, by their words, with the id a resend must reuse.
+    unanswered: HashMap<String, String>,
+    notice: Option<String>,
+    returned: Option<(u64, String)>,
+    retracted: Option<(u64, String)>,
+    serial: u64,
+    rt: tokio::runtime::Handle,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+impl Task {
+    async fn run(mut self) {
+        if let Some(saved) = self.cache.as_ref().and_then(|c| c.load(&self.server, &self.chat)) {
+            self.source = Source::SavedCopy { saved_at: saved.saved_at };
+            self.transcript = Transcript::from_entries(saved.entries);
+        }
+        let online = self.link_state.borrow_and_update().is_online();
+        if online {
+            self.attach();
+        }
+        self.publish();
+        loop {
+            tokio::select! {
+                cmd = self.cmd_rx.recv() => match cmd {
+                    Some(Cmd::Close) | None => break,
+                    Some(cmd) => self.on_cmd(cmd),
+                },
+                changed = self.link_state.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let online = self.link_state.borrow_and_update().is_online();
+                    if online {
+                        self.attach();
+                    } else {
+                        self.attached = false;
+                    }
+                }
+                push = self.pushes.recv() => match push {
+                    Ok(push) => self.on_push(push),
+                    // We fell behind and frames were skipped: catch up from the last stored entry.
+                    Err(broadcast::error::RecvError::Lagged(_)) => self.attach(),
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                done = self.done_rx.recv() => {
+                    if let Some(done) = done {
+                        self.on_done(done);
+                    }
+                }
+            }
+            self.publish();
+        }
+        self.save();
+        let link = self.link.clone();
+        let chat = self.chat.clone();
+        self.rt.spawn(async move {
+            let _ = link.request("sessions.detach", Some(&chat), json!({})).await;
+        });
+    }
+
+    fn publish(&mut self) {
+        let mine: Vec<&str> = self.outbox.iter().map(|o| o.text.as_str()).collect();
+        let mut queued_elsewhere = Vec::new();
+        let mut used = vec![false; mine.len()];
+        for q in self.transcript.queue() {
+            match mine.iter().enumerate().find(|(i, t)| !used[*i] && **t == q.as_str()) {
+                Some((i, _)) => used[i] = true,
+                None => queued_elsewhere.push(q.clone()),
+            }
+        }
+        let view = ChatView {
+            items: self.transcript.items(),
+            status: self.transcript.status(),
+            running: self.transcript.running(),
+            approvals: self.transcript.approvals().to_vec(),
+            outbox: self.outbox.clone(),
+            queued_elsewhere,
+            source: self.source,
+            notice: self.notice.clone(),
+            returned: self.returned.clone(),
+            retracted: self.retracted.clone(),
+            waiting_subagents: self.transcript.waiting_subagents(),
+        };
+        self.view.send_if_modified(|current| {
+            if **current == view {
+                false
+            } else {
+                *current = Arc::new(view);
+                true
+            }
+        });
+    }
+
+    fn save(&self) {
+        if self.source != Source::Server {
+            return;
+        }
+        if let Some(cache) = &self.cache {
+            let saved = SavedChat {
+                entries: self.transcript.entries().to_vec(),
+                last_entry_id: self.transcript.last_entry_id().map(str::to_owned),
+                saved_at: now_ms(),
+            };
+            cache.save(&self.server, &self.chat, &saved);
+        }
+    }
+
+    fn attach(&mut self) {
+        self.attach_serial += 1;
+        let serial = self.attach_serial;
+        let extra = match self.transcript.last_entry_id() {
+            Some(since) => json!({ "since": since }),
+            None => json!({}),
+        };
+        let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
+        self.rt.spawn(async move {
+            let result = link.request("sessions.attach", Some(&chat), extra).await;
+            let _ = done.send(Done::Attached(serial, result));
+        });
+    }
+
+    /// The person's messages that were just stored leave the outbox; one that had been handed
+    /// back leaves the box again.
+    fn arrived(&mut self, texts: Vec<String>) {
+        for text in texts {
+            if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent) {
+                self.outbox.remove(i);
+            } else if self.unanswered.remove(&text).is_some() {
+                self.serial += 1;
+                self.retracted = Some((self.serial, text));
+            }
+        }
+    }
+
+    fn hand_back(&mut self, id: String, text: String, why: String) {
+        self.outbox.retain(|o| o.id != id);
+        self.unanswered.insert(text.clone(), id);
+        self.serial += 1;
+        self.returned = Some((self.serial, text));
+        self.notice = Some(why);
+    }
+
+    fn on_push(&mut self, push: Push) {
+        match push {
+            Push::Event { session, event } if session == self.chat => {
+                let effect = self.transcript.apply_event(&event);
+                self.arrived(effect.user_texts);
+                if effect.settled {
+                    // Whatever was sent and taken is in the conversation now or will be stored next.
+                    self.save();
+                }
+            }
+            Push::UiRequest { session, request } if session == self.chat => self.transcript.add_request(&request),
+            Push::PendingUi { session, pending } if session == self.chat => self.transcript.set_pending(&pending),
+            Push::Status { session, status } if session == self.chat => self.transcript.set_status(&status),
+            Push::Lost => self.attach(),
+            _ => {}
+        }
+    }
+
+    fn on_cmd(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Send(text) => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return;
+                }
+                // One id for the whole life of a message: a resend of words that came back reuses theirs.
+                let id = self.unanswered.remove(&text).unwrap_or_else(ids::message_id);
+                if !self.attached || !self.link_state.borrow().is_online() {
+                    self.hand_back(id, text, WireError::Offline.plain());
+                    return;
+                }
+                self.notice = None;
+                self.prompt(id, text);
+            }
+            Cmd::Retry(id) => {
+                // The server took the first one and a Stop dropped it: this is a new message to it.
+                if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
+                    let text = self.outbox.remove(i).text;
+                    if !self.attached {
+                        self.hand_back(ids::message_id(), text, WireError::Offline.plain());
+                    } else {
+                        self.prompt(ids::message_id(), text);
+                    }
+                }
+            }
+            Cmd::Stop => {
+                let waiting: Vec<String> = self.outbox.iter().filter(|o| o.state == OutState::Waiting).map(|o| o.id.clone()).collect();
+                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
+                self.rt.spawn(async move {
+                    let result = link.command(&chat, json!({"id": ids::command_id("abort"), "type": "abort"}), Duration::from_secs(20)).await;
+                    let _ = done.send(Done::Abort { waiting, result });
+                });
+            }
+            Cmd::Answer(request_id, answer) => {
+                let mut response = json!({"type": "extension_ui_response", "id": request_id});
+                match answer {
+                    Answer::Confirm(yes) => response["confirmed"] = json!(yes),
+                    Answer::Value(v) => response["value"] = json!(v),
+                    Answer::Cancel => response["cancelled"] = json!(true),
+                }
+                let (link, chat, done) = (self.link.clone(), self.chat.clone(), self.done_tx.clone());
+                self.rt.spawn(async move {
+                    let result = link.request("pi.ui_response", Some(&chat), json!({ "response": response })).await;
+                    let _ = done.send(Done::Answer(result));
+                });
+            }
+            Cmd::DismissNotice => self.notice = None,
+            Cmd::Close => {}
+        }
+    }
+
+    fn prompt(&mut self, id: String, text: String) {
+        let busy = self.transcript.running();
+        self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), state: OutState::Sending });
+        let mut command = json!({"id": id, "type": "prompt", "message": text});
+        if busy {
+            command["streamingBehavior"] = json!("steer");
+        }
+        let (link, chat, done, timeout) = (self.link.clone(), self.chat.clone(), self.done_tx.clone(), self.options.send_timeout);
+        self.rt.spawn(async move {
+            let result = link.command(&chat, command, timeout).await;
+            let _ = done.send(Done::Prompt { id, text, busy, result });
+        });
+    }
+
+    fn on_done(&mut self, done: Done) {
+        match done {
+            Done::Attached(serial, _) if serial != self.attach_serial => {}
+            Done::Attached(_, Ok(snapshot)) => {
+                let effect = self.transcript.apply_snapshot(&snapshot);
+                self.attached = true;
+                self.source = Source::Server;
+                self.arrived(effect.user_texts);
+                if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
+                    self.notice = None;
+                }
+                self.save();
+            }
+            Done::Attached(_, Err(WireError::Offline)) => self.attached = false,
+            Done::Attached(_, Err(e)) => {
+                self.attached = false;
+                self.notice = Some(e.plain());
+            }
+            Done::Prompt { id, busy, result: Ok(_), .. } => {
+                // It may already be stored (and gone from the outbox); then there is nothing to mark.
+                if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
+                    o.state = if busy { OutState::Waiting } else { OutState::Sent };
+                }
+            }
+            Done::Prompt { id, text, result: Err(e), .. } => {
+                if self.outbox.iter().any(|o| o.id == id) {
+                    self.hand_back(id, text, e.plain());
+                }
+            }
+            Done::Abort { waiting, result } => match result {
+                Ok(data) => {
+                    // An older server drops the waiting messages on Stop and says nothing about them.
+                    if data.i64_at("queueKept").is_none() {
+                        for o in self.outbox.iter_mut().filter(|o| waiting.contains(&o.id)) {
+                            o.state = OutState::NotSent;
+                        }
+                    }
+                }
+                Err(e) => self.notice = Some(format!("Could not stop: {}", e.plain())),
+            },
+            Done::Answer(Ok(_)) => {}
+            // Someone else answered first: the question goes with the next pending_ui.
+            Done::Answer(Err(WireError::Refused { code, .. })) if code == "not_found" => {}
+            Done::Answer(Err(e)) => self.notice = Some(e.plain()),
+        }
+    }
+}

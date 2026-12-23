@@ -1,0 +1,795 @@
+//! A chat as the screen needs it, built from stored entries and live events.
+//!
+//! Pure: no clock, no network. The rules are the protocol's (`docs/backend/PROTOCOL.md` §4, §5):
+//!
+//! - stored entries are the record; live deltas are only a preview of the next entry
+//! - a live message is assembled from `message_start` plus deltas keyed by `contentIndex`;
+//!   `message_end` carries the finished message and replaces the preview
+//! - a streamed message and its stored entry are the same message when role and timestamp
+//!   match, so nothing is ever shown twice
+//! - after an attach the snapshot's entries, questions, queue and status are taken as they are
+//! - anything unknown is skipped, never an error
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::json::JsonExt;
+
+/// What a chat is doing, as the server derives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Status {
+    /// Nothing is running.
+    #[default]
+    Idle,
+    /// A run is in progress.
+    Streaming,
+    /// The run waits for an answer from the person.
+    NeedsInput,
+    /// The last run ended in an error.
+    Error,
+}
+
+impl Status {
+    /// Reads the wire word; anything unknown is idle.
+    pub fn from_wire(s: &str) -> Status {
+        match s {
+            "streaming" => Status::Streaming,
+            "needs_input" => Status::NeedsInput,
+            "error" => Status::Error,
+            _ => Status::Idle,
+        }
+    }
+}
+
+/// How a piece of assistant text ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// A note between steps, or still being written.
+    Open,
+    /// This text ended the turn.
+    End,
+    /// The person stopped the run here.
+    Stopped,
+    /// The run failed here.
+    Failed,
+}
+
+/// Where a work step stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    /// Still going.
+    Running,
+    /// Finished.
+    Done,
+    /// Finished with an error, or refused.
+    Failed,
+}
+
+/// One thing the assistant did (a tool call).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The call's id.
+    pub call_id: String,
+    /// The tool's name as the server calls it (`bash`, `read`, `web_search`, …).
+    pub name: String,
+    /// The call's arguments.
+    pub args: Value,
+    /// Where it stands.
+    pub state: StepState,
+    /// What came back, as text (may be empty).
+    pub result: String,
+}
+
+/// One block of the conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    /// Something the person said, with the number of images attached.
+    User { text: String, images: usize },
+    /// Assistant text (markdown).
+    Text { text: String, ending: Ending },
+    /// A work step.
+    Step(Step),
+    /// A quiet one-line note (an error text, a summary marker).
+    Note(String),
+}
+
+/// A block with a key that stays the same while it streams, settles and is stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    /// Stable identity for the screen.
+    pub key: String,
+    /// The block.
+    pub block: Block,
+    /// True while this block is still being written.
+    pub live: bool,
+}
+
+/// A question the server waits on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Approval {
+    /// The request id to answer with.
+    pub id: String,
+    /// `confirm`, `select`, `input` or `editor`.
+    pub method: String,
+    /// The question.
+    pub title: String,
+    /// The detail (for a command: the command).
+    pub message: String,
+    /// The choices of a `select`.
+    pub options: Vec<String>,
+}
+
+impl Approval {
+    fn from_json(v: &Value) -> Option<Approval> {
+        let method = v.str_at("method")?;
+        if !matches!(method, "confirm" | "select" | "input" | "editor") {
+            return None;
+        }
+        Some(Approval {
+            id: v.str_at("id")?.to_owned(),
+            method: method.to_owned(),
+            title: v.str_at("title").unwrap_or("").to_owned(),
+            message: v.str_at("message").unwrap_or("").to_owned(),
+            options: v
+                .arr_at("options")
+                .iter()
+                .filter_map(|o| o.as_str().map(str::to_owned).or_else(|| o.str_at("label").map(str::to_owned)))
+                .collect(),
+        })
+    }
+}
+
+/// What applying something changed, for whoever keeps the outbox and the cache.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Effect {
+    /// Texts of the person's messages that were newly stored (they have arrived).
+    pub user_texts: Vec<String>,
+    /// How many entries were newly stored.
+    pub new_entries: usize,
+    /// A run settled.
+    pub settled: bool,
+    /// The history was replaced, not extended.
+    pub replaced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum LivePart {
+    Text(String),
+    Thinking,
+    Tool(Value),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LiveMessage {
+    timestamp: i64,
+    parts: BTreeMap<i64, LivePart>,
+}
+
+/// The state of one chat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transcript {
+    entries: Vec<Value>,
+    ids: HashSet<String>,
+    /// Messages that finished streaming and are not stored entries yet.
+    settled: Vec<Value>,
+    live: Option<LiveMessage>,
+    /// Tool runs seen on the stream, in order: call id, name, args.
+    tool_events: Vec<(String, String, Value)>,
+    /// What the stream said about a tool call: its state and result so far.
+    tool_state: HashMap<String, (StepState, String)>,
+    status: Status,
+    running: bool,
+    queue: Vec<String>,
+    approvals: Vec<Approval>,
+    waiting_subagents: i64,
+}
+
+fn message_text(message: &Value) -> String {
+    match message.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => parts.iter().filter(|p| p.str_at("type") == Some("text")).filter_map(|p| p.str_at("text")).collect::<Vec<_>>().join(""),
+        _ => String::new(),
+    }
+}
+
+fn result_text(v: &Value) -> String {
+    match v.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => parts.iter().filter_map(|p| p.str_at("text")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn identity(message: &Value) -> Option<(String, i64)> {
+    Some((message.str_at("role")?.to_owned(), message.i64_at("timestamp")?))
+}
+
+impl Transcript {
+    /// An empty chat.
+    pub fn new() -> Transcript {
+        Transcript::default()
+    }
+
+    /// A chat from its saved copy.
+    pub fn from_entries(entries: Vec<Value>) -> Transcript {
+        let mut t = Transcript::new();
+        for e in entries {
+            t.add_entry(e);
+        }
+        t
+    }
+
+    /// The stored entries, oldest first (what the cache saves).
+    pub fn entries(&self) -> &[Value] {
+        &self.entries
+    }
+
+    /// The id of the last stored entry: the cursor for the next attach.
+    pub fn last_entry_id(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|e| e.str_at("id"))
+    }
+
+    /// What the chat is doing.
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    /// True between the start of a run and its settling.
+    pub fn running(&self) -> bool {
+        self.running || self.status == Status::Streaming || self.status == Status::NeedsInput
+    }
+
+    /// Messages waiting behind the current run, in order.
+    pub fn queue(&self) -> &[String] {
+        &self.queue
+    }
+
+    /// The questions the server waits on.
+    pub fn approvals(&self) -> &[Approval] {
+        &self.approvals
+    }
+
+    /// More than 0 when the run paused for subagents and will go on by itself.
+    pub fn waiting_subagents(&self) -> i64 {
+        self.waiting_subagents
+    }
+
+    fn add_entry(&mut self, entry: Value) -> Option<String> {
+        let id = entry.str_at("id").unwrap_or("").to_owned();
+        if !id.is_empty() && !self.ids.insert(id) {
+            return None;
+        }
+        let mut user_text = None;
+        if let Some(message) = entry.get("message") {
+            // The stored form of a message that streamed: the preview goes.
+            let ident = identity(message);
+            let text = message_text(message);
+            let role = message.str_at("role").unwrap_or("");
+            self.settled.retain(|m| {
+                let same_identity = ident.is_some() && identity(m) == ident;
+                let same_words = m.str_at("role") == Some(role) && role == "assistant" && !text.is_empty() && message_text(m) == text;
+                !(same_identity || same_words)
+            });
+            let live_is_this = match (&self.live, &ident) {
+                (Some(live), Some((r, ts))) => r == "assistant" && live.timestamp == *ts,
+                _ => false,
+            };
+            if live_is_this {
+                self.live = None;
+            }
+            if role == "user" {
+                user_text = Some(text);
+            }
+        }
+        self.entries.push(entry);
+        user_text
+    }
+
+    /// Takes the answer to `sessions.attach`.
+    pub fn apply_snapshot(&mut self, snapshot: &Value) -> Effect {
+        let mut effect = Effect::default();
+        if snapshot.bool_at("replacedHistory") == Some(true) {
+            self.entries.clear();
+            self.ids.clear();
+            effect.replaced = true;
+        }
+        // Whatever was streaming is over or will be sent again from its start.
+        self.settled.clear();
+        self.live = None;
+        self.tool_events.clear();
+        self.tool_state.clear();
+        for e in snapshot.arr_at("entries") {
+            if !e.is_object() {
+                continue;
+            }
+            let before = self.entries.len();
+            if let Some(text) = self.add_entry(e.clone()) {
+                effect.user_texts.push(text);
+            }
+            effect.new_entries += self.entries.len() - before;
+        }
+        self.set_pending(snapshot.arr_at("pendingUi"));
+        let queue = snapshot.get("queue").cloned().unwrap_or(Value::Null);
+        self.queue = crate::json::strings(queue.arr_at("steering")).into_iter().chain(crate::json::strings(queue.arr_at("followUp"))).collect();
+        self.status = Status::from_wire(snapshot.str_at("status").unwrap_or("idle"));
+        self.running = matches!(self.status, Status::Streaming | Status::NeedsInput);
+        self.waiting_subagents = 0;
+        effect
+    }
+
+    /// Takes the full set of unanswered questions (`pending_ui`, or the snapshot's).
+    pub fn set_pending(&mut self, pending: &[Value]) {
+        self.approvals = pending.iter().filter_map(Approval::from_json).collect();
+    }
+
+    /// Takes one new question (`pi.ui_request`). Notices and other non-questions are ignored.
+    pub fn add_request(&mut self, request: &Value) {
+        if let Some(a) = Approval::from_json(request) {
+            if !self.approvals.iter().any(|x| x.id == a.id) {
+                self.approvals.push(a);
+            }
+        }
+    }
+
+    /// Takes a `sessions.status` push.
+    pub fn set_status(&mut self, status: &str) {
+        self.status = Status::from_wire(status);
+        if self.status == Status::Idle || self.status == Status::Error {
+            self.running = false;
+        }
+    }
+
+    /// Takes one event of the run.
+    pub fn apply_event(&mut self, event: &Value) -> Effect {
+        let mut effect = Effect::default();
+        match event.str_at("type").unwrap_or("") {
+            "agent_start" => {
+                self.running = true;
+                self.waiting_subagents = 0;
+                if self.status != Status::NeedsInput {
+                    self.status = Status::Streaming;
+                }
+            }
+            "agent_settled" => {
+                self.running = false;
+                self.live = None;
+                self.waiting_subagents = event.i64_at("subagentsRunning").unwrap_or(0).max(0);
+                if self.status == Status::Streaming {
+                    self.status = Status::Idle;
+                }
+                effect.settled = true;
+            }
+            "message_start" => {
+                let message = event.get("message").cloned().unwrap_or(Value::Null);
+                if message.str_at("role") == Some("assistant") {
+                    let mut parts = BTreeMap::new();
+                    for (i, p) in message.arr_at("content").iter().enumerate() {
+                        let part = match p.str_at("type") {
+                            Some("text") => LivePart::Text(p.str_at("text").unwrap_or("").to_owned()),
+                            Some("toolCall") => LivePart::Tool(p.clone()),
+                            _ => LivePart::Thinking,
+                        };
+                        parts.insert(i as i64, part);
+                    }
+                    if let Some(Value::String(s)) = message.get("content") {
+                        parts.insert(0, LivePart::Text(s.clone()));
+                    }
+                    self.live = Some(LiveMessage { timestamp: message.i64_at("timestamp").unwrap_or(0), parts });
+                }
+            }
+            "message_update" => {
+                let Some(ame) = event.get("assistantMessageEvent") else { return effect };
+                let index = ame.i64_at("contentIndex").unwrap_or(0);
+                let live = self.live.get_or_insert_with(|| LiveMessage { timestamp: 0, parts: BTreeMap::new() });
+                match ame.str_at("type").unwrap_or("") {
+                    "text_start" => {
+                        live.parts.entry(index).or_insert_with(|| LivePart::Text(String::new()));
+                    }
+                    "text_delta" => {
+                        let delta = ame.str_at("delta").unwrap_or("");
+                        match live.parts.entry(index).or_insert_with(|| LivePart::Text(String::new())) {
+                            LivePart::Text(t) => t.push_str(delta),
+                            other => *other = LivePart::Text(delta.to_owned()),
+                        }
+                    }
+                    "thinking_start" | "thinking_delta" => {
+                        live.parts.entry(index).or_insert(LivePart::Thinking);
+                    }
+                    "toolcall_end" => {
+                        if let Some(call) = ame.get("toolCall") {
+                            live.parts.insert(index, LivePart::Tool(call.clone()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "message_end" => {
+                let message = event.get("message").cloned().unwrap_or(Value::Null);
+                if message.str_at("role") == Some("assistant") {
+                    self.live = None;
+                    let ident = identity(&message);
+                    let stored = self.entries.iter().any(|e| e.get("message").map(|m| ident.is_some() && identity(m) == ident).unwrap_or(false));
+                    if !stored {
+                        self.settled.retain(|m| ident.is_none() || identity(m) != ident);
+                        self.settled.push(message);
+                    }
+                }
+            }
+            "tool_execution_start" => {
+                if let Some(id) = event.str_at("toolCallId") {
+                    if !self.tool_events.iter().any(|(c, _, _)| c == id) {
+                        self.tool_events.push((id.to_owned(), event.str_at("toolName").unwrap_or("").to_owned(), event.get("args").cloned().unwrap_or(Value::Null)));
+                    }
+                    self.tool_state.insert(id.to_owned(), (StepState::Running, String::new()));
+                }
+            }
+            "tool_execution_update" => {
+                // The partial result is the whole result so far: replace, do not append.
+                if let Some(id) = event.str_at("toolCallId") {
+                    let text = event.get("partialResult").map(result_text).unwrap_or_default();
+                    self.tool_state.insert(id.to_owned(), (StepState::Running, text));
+                }
+            }
+            "tool_execution_end" => {
+                if let Some(id) = event.str_at("toolCallId") {
+                    let state = if event.bool_at("isError") == Some(true) { StepState::Failed } else { StepState::Done };
+                    let text = event.get("result").map(result_text).unwrap_or_default();
+                    self.tool_state.insert(id.to_owned(), (state, text));
+                }
+            }
+            "entry_appended" => {
+                if let Some(entry) = event.get("entry").filter(|e| e.is_object()) {
+                    let before = self.entries.len();
+                    if let Some(text) = self.add_entry(entry.clone()) {
+                        effect.user_texts.push(text);
+                    }
+                    effect.new_entries = self.entries.len() - before;
+                }
+            }
+            "queue_update" => {
+                self.queue = crate::json::strings(event.arr_at("steering")).into_iter().chain(crate::json::strings(event.arr_at("followUp"))).collect();
+            }
+            _ => {}
+        }
+        effect
+    }
+
+    /// The conversation as blocks, oldest first.
+    pub fn items(&self) -> Vec<Item> {
+        // What is known about each tool call: stored results first, then the stream.
+        let mut results: HashMap<String, (StepState, String)> = HashMap::new();
+        let stored_messages = self.entries.iter().filter_map(|e| e.get("message").map(|m| (e, m)));
+        for (_, m) in stored_messages.clone() {
+            if m.str_at("role") == Some("toolResult") {
+                if let Some(id) = m.str_at("toolCallId") {
+                    let state = if m.bool_at("isError") == Some(true) { StepState::Failed } else { StepState::Done };
+                    results.insert(id.to_owned(), (state, result_text(m)));
+                }
+            }
+        }
+        for (id, s) in &self.tool_state {
+            results.entry(id.clone()).or_insert_with(|| s.clone());
+        }
+
+        let mut out = Vec::new();
+        let mut shown_calls: HashSet<String> = HashSet::new();
+        let running = self.running();
+        let emit = |out: &mut Vec<Item>, key_base: String, message: &Value, shown: &mut HashSet<String>| {
+            let role = message.str_at("role").unwrap_or("");
+            match role {
+                "user" => {
+                    let images = message.arr_at("content").iter().filter(|p| p.str_at("type") == Some("image")).count();
+                    out.push(Item { key: format!("{key_base}:0"), block: Block::User { text: message_text(message), images }, live: false });
+                }
+                "assistant" => {
+                    let ending = match message.str_at("stopReason") {
+                        Some("stop") => Ending::End,
+                        Some("aborted") => Ending::Stopped,
+                        Some("error") => Ending::Failed,
+                        _ => Ending::Open,
+                    };
+                    let parts: Vec<Value> = match message.get("content") {
+                        Some(Value::Array(a)) => a.clone(),
+                        Some(Value::String(s)) => vec![serde_json::json!({"type":"text","text":s})],
+                        _ => Vec::new(),
+                    };
+                    let last_text = parts.iter().rposition(|p| p.str_at("type") == Some("text") && !p.str_at("text").unwrap_or("").trim().is_empty());
+                    for (i, p) in parts.iter().enumerate() {
+                        match p.str_at("type") {
+                            Some("text") => {
+                                let text = p.str_at("text").unwrap_or("");
+                                if !text.trim().is_empty() {
+                                    let ending = if Some(i) == last_text { ending } else { Ending::Open };
+                                    out.push(Item { key: format!("{key_base}:{i}"), block: Block::Text { text: text.to_owned(), ending }, live: false });
+                                }
+                            }
+                            Some("toolCall") => {
+                                let id = p.str_at("id").unwrap_or("").to_owned();
+                                let (state, result) = results.get(&id).cloned().unwrap_or((if running { StepState::Running } else { StepState::Done }, String::new()));
+                                shown.insert(id.clone());
+                                out.push(Item {
+                                    key: format!("step:{id}"),
+                                    block: Block::Step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                    live: false,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    if ending == Ending::Stopped && last_text.is_none() {
+                        out.push(Item { key: format!("{key_base}:stopped"), block: Block::Note("Stopped".to_owned()), live: false });
+                    }
+                    if ending == Ending::Failed {
+                        let why = message.str_at("errorMessage").unwrap_or("The run ended with an error");
+                        out.push(Item { key: format!("{key_base}:error"), block: Block::Note(why.to_owned()), live: false });
+                    }
+                }
+                _ => {}
+            }
+        };
+        let key_of = |message: &Value, fallback: &str| match identity(message) {
+            Some((role, ts)) => format!("{role}:{ts}"),
+            None => fallback.to_owned(),
+        };
+        for (e, m) in stored_messages {
+            emit(&mut out, key_of(m, e.str_at("id").unwrap_or("entry")), m, &mut shown_calls);
+        }
+        for (n, m) in self.settled.iter().enumerate() {
+            emit(&mut out, key_of(m, &format!("settled{n}")), m, &mut shown_calls);
+        }
+        // The message being written, and tool runs no message has named yet.
+        let mut live_items = Vec::new();
+        if let Some(live) = &self.live {
+            let last = live.parts.iter().rev().find(|(_, p)| matches!(p, LivePart::Text(_))).map(|(i, _)| *i);
+            for (i, part) in &live.parts {
+                match part {
+                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item {
+                        key: format!("assistant:{}:{i}", live.timestamp),
+                        block: Block::Text { text: text.clone(), ending: Ending::Open },
+                        live: Some(*i) == last,
+                    }),
+                    LivePart::Tool(call) => {
+                        let id = call.str_at("id").unwrap_or("").to_owned();
+                        if shown_calls.insert(id.clone()) {
+                            let (state, result) = results.get(&id).cloned().unwrap_or((StepState::Running, String::new()));
+                            live_items.push(Item {
+                                key: format!("step:{id}"),
+                                block: Block::Step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                live: false,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (id, name, args) in &self.tool_events {
+            if shown_calls.insert(id.clone()) {
+                let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
+                out.push(Item { key: format!("step:{id}"), block: Block::Step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false });
+            }
+        }
+        out.extend(live_items);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    fn entry(id: &str, role: &str, ts: i64, text: &str) -> Value {
+        json!({"type":"message","id":id,"message":{"role":role,"timestamp":ts,"content":[{"type":"text","text":text}]}})
+    }
+
+    fn texts(t: &Transcript) -> Vec<String> {
+        t.items()
+            .into_iter()
+            .map(|i| match i.block {
+                Block::User { text, .. } => format!("U:{text}"),
+                Block::Text { text, .. } => format!("A:{text}"),
+                Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
+                Block::Note(n) => format!("N:{n}"),
+            })
+            .collect()
+    }
+
+    fn delta(text: &str) -> Value {
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":text}})
+    }
+
+    #[test]
+    fn stored_entries_become_the_conversation() {
+        let t = Transcript::from_entries(vec![entry("e1", "user", 1, "Hello"), entry("e2", "assistant", 2, "Hi there")]);
+        assert_eq!(texts(&t), vec!["U:Hello", "A:Hi there"]);
+        assert_eq!(t.last_entry_id(), Some("e2"));
+    }
+
+    #[test]
+    fn a_message_streams_settles_and_is_stored_without_showing_twice() {
+        let mut t = Transcript::from_entries(vec![entry("e1", "user", 1, "Hello")]);
+        t.apply_event(&json!({"type":"agent_start"}));
+        assert!(t.running());
+        t.apply_event(&json!({"type":"message_start","message":{"role":"assistant","timestamp":50,"content":[]}}));
+        t.apply_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}));
+        t.apply_event(&delta("Hi "));
+        t.apply_event(&delta("there"));
+        let live = t.items();
+        assert_eq!(texts(&t), vec!["U:Hello", "A:Hi there"]);
+        assert!(live[1].live);
+        let key_while_live = live[1].key.clone();
+
+        // The finished message is the truth, even when it differs from the deltas.
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":50,"stopReason":"stop","content":[{"type":"text","text":"Hi there."}]}}));
+        assert_eq!(texts(&t), vec!["U:Hello", "A:Hi there."]);
+        assert!(!t.items()[1].live);
+        assert_eq!(t.items()[1].key, key_while_live, "the row keeps its identity when it settles");
+
+        let fx = t.apply_event(&json!({"type":"agent_settled"}));
+        assert!(fx.settled);
+        assert!(!t.running());
+        let fx = t.apply_event(&json!({"type":"entry_appended","entry":entry("e2", "assistant", 50, "Hi there.")}));
+        assert_eq!(fx.new_entries, 1);
+        assert_eq!(texts(&t), vec!["U:Hello", "A:Hi there."]);
+        assert_eq!(t.items()[1].key, key_while_live, "and when it is stored");
+        assert_eq!(t.last_entry_id(), Some("e2"));
+    }
+
+    #[test]
+    fn the_same_entry_twice_is_stored_once() {
+        let mut t = Transcript::new();
+        t.apply_event(&json!({"type":"entry_appended","entry":entry("e1", "user", 1, "Hello")}));
+        let fx = t.apply_event(&json!({"type":"entry_appended","entry":entry("e1", "user", 1, "Hello")}));
+        assert_eq!(fx.new_entries, 0);
+        assert!(fx.user_texts.is_empty());
+        assert_eq!(texts(&t), vec!["U:Hello"]);
+    }
+
+    #[test]
+    fn a_stored_message_with_another_timestamp_but_the_same_words_still_replaces_the_preview() {
+        let mut t = Transcript::new();
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":50,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}}));
+        t.apply_event(&json!({"type":"entry_appended","entry":entry("e9", "assistant", 77, "Done.")}));
+        assert_eq!(texts(&t), vec!["A:Done."]);
+    }
+
+    #[test]
+    fn opening_a_chat_mid_answer_shows_the_answer_from_its_start() {
+        let mut t = Transcript::new();
+        t.apply_snapshot(&json!({"entries":[entry("e1", "user", 1, "Tell me a story")],"status":"streaming","pendingUi":[],"queue":{"steering":[],"followUp":[]}}));
+        assert!(t.running());
+        // The server sends what it has so far in message_start, then only what is added.
+        t.apply_event(&json!({"type":"message_start","message":{"role":"assistant","timestamp":9,"content":[{"type":"text","text":"Once upon "}]}}));
+        t.apply_event(&delta("a time"));
+        assert_eq!(texts(&t), vec!["U:Tell me a story", "A:Once upon a time"]);
+    }
+
+    #[test]
+    fn catching_up_adds_only_what_is_new_and_keeps_what_is_there() {
+        let mut t = Transcript::from_entries(vec![entry("e1", "user", 1, "One"), entry("e2", "assistant", 2, "Two")]);
+        let fx = t.apply_snapshot(&json!({"entries":[entry("e2", "assistant", 2, "Two"), entry("e3", "user", 3, "Three")],"replacedHistory":false,"status":"idle"}));
+        assert_eq!(fx.new_entries, 1);
+        assert_eq!(fx.user_texts, vec!["Three".to_owned()]);
+        assert!(!fx.replaced);
+        assert_eq!(texts(&t), vec!["U:One", "A:Two", "U:Three"]);
+    }
+
+    #[test]
+    fn a_replaced_history_discards_the_old_one() {
+        let mut t = Transcript::from_entries(vec![entry("e1", "user", 1, "Old"), entry("e2", "assistant", 2, "Older")]);
+        let fx = t.apply_snapshot(&json!({"entries":[entry("f1", "user", 5, "New start")],"replacedHistory":true,"status":"idle"}));
+        assert!(fx.replaced);
+        assert_eq!(texts(&t), vec!["U:New start"]);
+        assert_eq!(t.last_entry_id(), Some("f1"));
+    }
+
+    #[test]
+    fn an_attach_drops_a_half_streamed_preview() {
+        let mut t = Transcript::new();
+        t.apply_event(&json!({"type":"message_start","message":{"role":"assistant","timestamp":9,"content":[]}}));
+        t.apply_event(&delta("half an ans"));
+        t.apply_snapshot(&json!({"entries":[entry("e1", "assistant", 9, "half an answer, finished")],"status":"idle"}));
+        assert_eq!(texts(&t), vec!["A:half an answer, finished"]);
+    }
+
+    #[test]
+    fn steps_show_their_state_from_results_and_from_the_stream() {
+        let mut t = Transcript::from_entries(vec![
+            json!({"type":"message","id":"e1","message":{"role":"assistant","timestamp":5,"stopReason":"toolUse","content":[
+                {"type":"text","text":"Looking into it."},
+                {"type":"toolCall","id":"c1","name":"web_fetch","arguments":{"url":"https://www.example.org/page"}}]}}),
+            json!({"type":"message","id":"e2","message":{"role":"toolResult","toolCallId":"c1","toolName":"web_fetch","isError":false,"content":[{"type":"text","text":"page text"}]}}),
+        ]);
+        assert_eq!(texts(&t), vec!["A:Looking into it.", "S:web_fetch:Done"]);
+
+        // A tool the stream names before any message does.
+        t.apply_event(&json!({"type":"agent_start"}));
+        t.apply_event(&json!({"type":"tool_execution_start","toolCallId":"c2","toolName":"bash","args":{"command":"ls"}}));
+        assert_eq!(texts(&t).last().unwrap(), "S:bash:Running");
+        t.apply_event(&json!({"type":"tool_execution_update","toolCallId":"c2","partialResult":{"content":[{"type":"text","text":"a"}]}}));
+        t.apply_event(&json!({"type":"tool_execution_update","toolCallId":"c2","partialResult":{"content":[{"type":"text","text":"a\nb"}]}}));
+        match &t.items().last().unwrap().block {
+            Block::Step(s) => assert_eq!(s.result, "a\nb", "partial results replace, they do not add up"),
+            other => panic!("{other:?}"),
+        }
+        t.apply_event(&json!({"type":"tool_execution_end","toolCallId":"c2","toolName":"bash","isError":true,"result":{"content":[{"type":"text","text":"denied"}]}}));
+        assert_eq!(texts(&t).last().unwrap(), "S:bash:Failed");
+        assert_eq!(t.items().iter().filter(|i| matches!(i.block, Block::Step(_))).count(), 2);
+    }
+
+    #[test]
+    fn a_tool_named_by_the_stream_and_then_by_a_message_is_one_step() {
+        let mut t = Transcript::new();
+        t.apply_event(&json!({"type":"agent_start"}));
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":5,"stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"notes.md"}}]}}));
+        t.apply_event(&json!({"type":"tool_execution_start","toolCallId":"c1","toolName":"read","args":{"path":"notes.md"}}));
+        assert_eq!(texts(&t), vec!["S:read:Running"]);
+        t.apply_event(&json!({"type":"tool_execution_end","toolCallId":"c1","toolName":"read","isError":false,"result":{}}));
+        assert_eq!(texts(&t), vec!["S:read:Done"]);
+    }
+
+    #[test]
+    fn questions_queue_and_status_follow_the_server() {
+        let mut t = Transcript::new();
+        t.apply_snapshot(&json!({"entries":[],"status":"needs_input",
+            "pendingUi":[{"type":"extension_ui_request","id":"q1","method":"confirm","title":"Run this command?","message":"rm old.txt"},
+                         {"type":"extension_ui_request","id":"n1","method":"notify","message":"fyi"}],
+            "queue":{"steering":["first"],"followUp":["second"]}}));
+        assert_eq!(t.status(), Status::NeedsInput);
+        assert_eq!(t.approvals().len(), 1, "a notice is not a question");
+        assert_eq!(t.approvals()[0].message, "rm old.txt");
+        assert_eq!(t.queue(), ["first".to_owned(), "second".to_owned()]);
+
+        t.add_request(&json!({"id":"q1","method":"confirm","title":"again"}));
+        assert_eq!(t.approvals().len(), 1);
+        t.add_request(&json!({"id":"q2","method":"select","title":"Which?","options":["A",{"label":"B"}]}));
+        assert_eq!(t.approvals()[1].options, vec!["A".to_owned(), "B".to_owned()]);
+
+        t.set_pending(&[]);
+        t.set_status("streaming");
+        assert!(t.approvals().is_empty());
+        assert_eq!(t.status(), Status::Streaming);
+        t.apply_event(&json!({"type":"queue_update","steering":[],"followUp":[]}));
+        assert!(t.queue().is_empty());
+        t.apply_event(&json!({"type":"agent_settled","subagentsRunning":1}));
+        assert_eq!(t.waiting_subagents(), 1);
+    }
+
+    #[test]
+    fn a_stopped_or_failed_answer_says_so() {
+        let mut t = Transcript::new();
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":5,"stopReason":"aborted","content":[{"type":"text","text":"I was sayi"}]}}));
+        match &t.items()[0].block {
+            Block::Text { ending, .. } => assert_eq!(*ending, Ending::Stopped),
+            other => panic!("{other:?}"),
+        }
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":6,"stopReason":"aborted","content":[]}}));
+        t.apply_event(&json!({"type":"message_end","message":{"role":"assistant","timestamp":7,"stopReason":"error","errorMessage":"The model is not reachable","content":[]}}));
+        assert_eq!(texts(&t), vec!["A:I was sayi", "N:Stopped", "N:The model is not reachable"]);
+    }
+
+    #[test]
+    fn unknown_things_are_skipped_not_errors() {
+        let mut t = Transcript::from_entries(vec![
+            json!({"type":"usage","id":"x1","kind":"cache_warm"}),
+            json!({"type":"message","id":"x2","message":{"role":"system","sections":[]}}),
+            json!({"type":"message","id":"x3","message":{"role":"user","timestamp":3,"content":"plain string"}}),
+            json!("not even an object"),
+        ]);
+        t.apply_event(&json!({"type":"something_new","payload":[1,2,3]}));
+        t.apply_event(&json!({"type":"message_update"}));
+        t.apply_event(&json!({"type":"message_update","assistantMessageEvent":{"type":"sparkle_delta","contentIndex":"0"}}));
+        t.apply_event(&json!({}));
+        assert_eq!(texts(&t), vec!["U:plain string"]);
+    }
+
+    #[test]
+    fn images_on_a_message_are_counted() {
+        let t = Transcript::from_entries(vec![json!({"type":"message","id":"e1","message":{"role":"user","timestamp":1,
+            "content":[{"type":"text","text":"What is this?"},{"type":"image","data":"…","mimeType":"image/png"}]}})]);
+        assert_eq!(t.items()[0].block, Block::User { text: "What is this?".into(), images: 1 });
+    }
+}

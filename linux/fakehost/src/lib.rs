@@ -1,0 +1,700 @@
+//! A pretend Hearth server for tests and UI work.
+//!
+//! It speaks enough of the wire protocol (`docs/backend/PROTOCOL.md`) for the desktop app to
+//! connect, list chats, open one, stream an answer, stop it and answer an approval. Every name
+//! and sentence in here is invented. It never talks to anything but the client that connects to it.
+
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, Notify};
+
+/// The token the pretend server accepts. Not a secret: it only opens this fake.
+pub const TOKEN: &str = "fake-token-for-tests";
+
+enum Out {
+    Frame(Value),
+    Close(u16),
+}
+
+struct Conn {
+    id: u64,
+    tx: mpsc::UnboundedSender<Out>,
+    attached: HashSet<String>,
+}
+
+#[derive(Default)]
+struct Run {
+    text: String,
+    ts: i64,
+    abort: bool,
+}
+
+#[derive(Default)]
+struct Sess {
+    title: String,
+    profile: String,
+    entries: Vec<Value>,
+    status: String,
+    run: Option<Run>,
+    pending_ui: Vec<Value>,
+    queue: Vec<(String, String)>,
+    updated: i64,
+}
+
+#[derive(Default)]
+struct Inner {
+    conns: Vec<Conn>,
+    sessions: HashMap<String, Sess>,
+    order: Vec<String>,
+    seen_prompt_ids: HashSet<String>,
+    prompts_run: Vec<(String, String, String)>,
+    answers: Vec<(String, Value)>,
+    refuse_prompts: u32,
+    silent_prompts: bool,
+    paused: bool,
+    chunk_ms: u64,
+    clock: i64,
+    hello_count: u32,
+    attach_log: Vec<(String, Option<String>)>,
+}
+
+impl Inner {
+    fn tick(&mut self) -> i64 {
+        self.clock += 1000;
+        self.clock
+    }
+    fn push(&self, sid: &str, frame: Value) {
+        for c in &self.conns {
+            if c.attached.contains(sid) {
+                let _ = c.tx.send(Out::Frame(frame.clone()));
+            }
+        }
+    }
+    fn push_all(&self, frame: Value) {
+        for c in &self.conns {
+            let _ = c.tx.send(Out::Frame(frame.clone()));
+        }
+    }
+    fn event(&self, sid: &str, event: Value) {
+        self.push(sid, json!({"v":1,"type":"pi.event","sessionId":sid,"event":event}));
+    }
+    fn status(&mut self, sid: &str, status: &str) {
+        if let Some(s) = self.sessions.get_mut(sid) {
+            s.status = status.to_owned();
+        }
+        self.push_all(json!({"v":1,"type":"sessions.status","sessionId":sid,"status":status,"running":true}));
+    }
+    fn add_entry(&mut self, sid: &str, role: &str, text: &str, stop: Option<&str>) -> Value {
+        let ts = self.tick();
+        let s = self.sessions.entry(sid.to_owned()).or_default();
+        let parent = s.entries.last().and_then(|e| e.get("id").cloned()).unwrap_or(Value::Null);
+        let id = format!("{sid}-e{}", s.entries.len() + 1);
+        let mut message = json!({"role": role, "timestamp": ts, "content": [{"type":"text","text":text}]});
+        if let Some(stop) = stop {
+            message["stopReason"] = json!(stop);
+        }
+        let entry = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),"message":message});
+        s.entries.push(entry.clone());
+        s.updated = ts;
+        entry
+    }
+    fn chat_view(&self, id: &str) -> Value {
+        let s = &self.sessions[id];
+        let last = s.entries.last();
+        let preview = last
+            .and_then(|e| e.pointer("/message/content/0/text"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        json!({
+            "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": "chat",
+            "pinned": false, "unread": false, "lastReadAt": null,
+            "createdAt": s.updated, "updatedAt": s.updated,
+            "preview": preview.chars().take(140).collect::<String>(),
+            "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
+            "model": {"provider": "example", "modelId": "ember-large"},
+            "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
+            "status": s.status,
+        })
+    }
+}
+
+fn iso(ms: i64) -> String {
+    // Good enough for a fake: seconds since the invented start, as a fixed day.
+    let s = (ms / 1000) % 86_400;
+    format!("2026-01-10T{:02}:{:02}:{:02}.000Z", s / 3600, (s / 60) % 60, s % 60)
+}
+
+type Shared = Arc<Mutex<Inner>>;
+
+/// A running pretend server. Dropping it stops it.
+pub struct FakeHost {
+    addr: SocketAddr,
+    inner: Shared,
+    wake: Arc<Notify>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for FakeHost {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+static CONN_IDS: AtomicU64 = AtomicU64::new(1);
+
+impl FakeHost {
+    /// Starts on a free local port with the invented chats.
+    pub async fn start() -> FakeHost {
+        FakeHost::start_on(0).await
+    }
+
+    /// Starts on `port` (0 = any free one), listening on this machine only.
+    pub async fn start_on(port: u16) -> FakeHost {
+        let mut inner = Inner { chunk_ms: 5, clock: 1_768_000_000_000, ..Inner::default() };
+        seed(&mut inner);
+        let inner: Shared = Arc::new(Mutex::new(inner));
+        let wake = Arc::new(Notify::new());
+        let app = Router::new()
+            .route("/health", get(|| async { Json(json!({"ok": true})) }))
+            .route("/ws", get(ws_upgrade))
+            .route("/api/server-info", get(server_info))
+            .route("/api/profiles", get(profiles))
+            .route("/api/chats", get(chats).post(create_chat))
+            .route("/api/models", get(models))
+            .with_state((inner.clone(), wake.clone()));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
+        let addr = listener.local_addr().expect("local address");
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        FakeHost { addr, inner, wake, task }
+    }
+
+    /// The address to type into the app: `http://127.0.0.1:<port>`.
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// The port it listens on.
+    pub fn port(&self) -> u16 {
+        self.addr.port()
+    }
+
+    /// Milliseconds between the pieces of a streamed answer (5 by default; raise it to watch).
+    pub fn set_chunk_ms(&self, ms: u64) {
+        self.inner.lock().unwrap().chunk_ms = ms;
+    }
+
+    /// Closes every open socket with `code`, as a restarting (1012) or refusing (4401) server would.
+    pub fn close_all(&self, code: u16) {
+        let mut g = self.inner.lock().unwrap();
+        for c in &g.conns {
+            let _ = c.tx.send(Out::Close(code));
+        }
+        g.conns.clear();
+    }
+
+    /// While paused the server refuses new sockets and REST calls (it is "down").
+    pub fn set_paused(&self, paused: bool) {
+        self.inner.lock().unwrap().paused = paused;
+    }
+
+    /// The next `n` prompts are refused (`unavailable`), as a busy server does.
+    pub fn refuse_next_prompts(&self, n: u32) {
+        self.inner.lock().unwrap().refuse_prompts = n;
+    }
+
+    /// When on, prompts get no answer at all.
+    pub fn set_silent_prompts(&self, on: bool) {
+        self.inner.lock().unwrap().silent_prompts = on;
+    }
+
+    /// Every prompt the server really ran: (chat, command id, text).
+    pub fn prompts_run(&self) -> Vec<(String, String, String)> {
+        self.inner.lock().unwrap().prompts_run.clone()
+    }
+
+    /// Every approval answer taken: (request id, the response object).
+    pub fn answers(&self) -> Vec<(String, Value)> {
+        self.inner.lock().unwrap().answers.clone()
+    }
+
+    /// How many sockets have said hello so far.
+    pub fn hello_count(&self) -> u32 {
+        self.inner.lock().unwrap().hello_count
+    }
+
+    /// Every attach so far: (chat, the `since` cursor it carried).
+    pub fn attach_log(&self) -> Vec<(String, Option<String>)> {
+        self.inner.lock().unwrap().attach_log.clone()
+    }
+
+    /// How many sockets are open now.
+    pub fn open_sockets(&self) -> usize {
+        self.inner.lock().unwrap().conns.len()
+    }
+
+    /// Adds a finished message to a chat without telling anyone, as if it happened while the app was away.
+    pub fn add_quiet_entry(&self, chat: &str, role: &str, text: &str) {
+        self.inner.lock().unwrap().add_entry(chat, role, text, if role == "assistant" { Some("stop") } else { None });
+    }
+
+    /// Replaces a chat's history (new entry ids), as a fork does: old cursors stop being valid.
+    pub fn rewrite_history(&self, chat: &str, texts: &[(&str, &str)]) {
+        let mut g = self.inner.lock().unwrap();
+        if let Some(s) = g.sessions.get_mut(chat) {
+            s.entries.clear();
+        }
+        for (i, (role, text)) in texts.iter().enumerate() {
+            let e = g.add_entry(chat, role, text, None);
+            let id = format!("{chat}-fork{}", i + 1);
+            if let Some(s) = g.sessions.get_mut(chat) {
+                let last = s.entries.last_mut().unwrap();
+                *last = e;
+                last["id"] = json!(id);
+            }
+        }
+    }
+
+    /// The server asks for a yes or no in `chat`, outside any run.
+    pub fn ask(&self, chat: &str, request_id: &str, title: &str, message: &str) {
+        let mut g = self.inner.lock().unwrap();
+        ask_locked(&mut g, chat, request_id, title, message);
+    }
+
+    /// Wakes anything waiting on an approval (used after `answers` change from outside).
+    pub fn nudge(&self) {
+        self.wake.notify_waiters();
+    }
+}
+
+fn ask_locked(g: &mut Inner, chat: &str, request_id: &str, title: &str, message: &str) {
+    let req = json!({"type":"extension_ui_request","id":request_id,"method":"confirm","title":title,"message":message,"timeout":300000});
+    if let Some(s) = g.sessions.get_mut(chat) {
+        s.pending_ui.push(req.clone());
+    }
+    g.push(chat, json!({"v":1,"type":"pi.ui_request","sessionId":chat,"request":req}));
+    let pending = g.sessions.get(chat).map(|s| s.pending_ui.clone()).unwrap_or_default();
+    g.push(chat, json!({"v":1,"type":"pending_ui","sessionId":chat,"pending":pending,"changedId":request_id,"reason":"added"}));
+    g.status(chat, "needs_input");
+}
+
+fn seed(g: &mut Inner) {
+    let chats: [(&str, &str, &str, &[(&str, &str)]); 5] = [
+        ("chat-lens", "Camera lens research", "personal", &[
+            ("user", "Which lens is better for night sky photos, a 14mm or a 24mm?"),
+            ("assistant", "For wide star fields the 14mm gathers more sky, and the 24mm gives larger stars with less distortion at the edges.\n\n| Lens | Field of view | Longest exposure before trails |\n|---|---|---|\n| 14mm | 114° | 35 s |\n| 24mm | 84° | 20 s |\n\nIf you only carry one, take the **14mm**."),
+        ]),
+        ("chat-sourdough", "Sourdough timings", "personal", &[
+            ("user", "My kitchen is cold. How long should the first rise take?"),
+            ("assistant", "In a cold kitchen plan for 10 to 12 hours. Look for the dough to grow by about half and show bubbles at the edge."),
+        ]),
+        ("chat-bike", "Bike service checklist", "personal", &[
+            ("user", "Make me a short checklist for a spring bike service."),
+            ("assistant", "1. Clean and oil the chain\n2. Check brake pads\n3. Pump the tyres\n4. Test every gear\n\n```sh\n# tyre pressure, road bike\necho \"90 psi\"\n```"),
+        ]),
+        ("chat-week", "Week plan", "personal", &[("user", "Plan my week."), ("assistant", "Monday is for errands, and the rest is yours.")]),
+        ("chat-work", "Quarterly plan", "work", &[("user", "Outline the quarter."), ("assistant", "Three goals, one per month.")]),
+    ];
+    for (id, title, profile, msgs) in chats {
+        g.sessions.insert(
+            id.to_owned(),
+            Sess { title: title.to_owned(), profile: profile.to_owned(), status: "idle".to_owned(), ..Sess::default() },
+        );
+        g.order.push(id.to_owned());
+        for (role, text) in msgs {
+            g.add_entry(id, role, text, if *role == "assistant" { Some("stop") } else { None });
+        }
+    }
+}
+
+type AppState = (Shared, Arc<Notify>);
+
+fn authed(headers: &HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == format!("Bearer {TOKEN}"))
+        .unwrap_or(false)
+}
+
+fn refuse(st: &Shared, headers: &HeaderMap) -> Option<Response> {
+    if st.lock().unwrap().paused {
+        return Some((StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"unavailable","message":"The server is restarting"}))).into_response());
+    }
+    if !authed(headers) {
+        return Some((StatusCode::UNAUTHORIZED, Json(json!({"error":"unauthorized","message":"That token is not accepted"}))).into_response());
+    }
+    None
+}
+
+async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":false,"perChatModel":false}})).into_response()
+}
+
+async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    Json(json!({"profiles":[
+        {"id":"personal","name":"Personal","icon":"home","archived":false,"active":true,"engine":"durable"},
+        {"id":"work","name":"Work","icon":"briefcase","archived":false,"active":false,"engine":"durable"}
+    ],"active":"personal"}))
+    .into_response()
+}
+
+async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    Json(json!({"models":[
+        {"provider":"example","id":"ember-large","name":"Ember Large","reasoning":true,"thinkingLevels":["low","medium","high"]},
+        {"provider":"example","id":"ember-small","name":"Ember Small","reasoning":false,"thinkingLevels":[]}
+    ]}))
+    .into_response()
+}
+
+async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    let mut ids: Vec<&String> = g.order.iter().filter(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true)).collect();
+    ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
+    let list: Vec<Value> = ids.into_iter().map(|id| g.chat_view(id)).collect();
+    Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
+}
+
+async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let id = format!("chat-new-{}", g.order.len() + 1);
+    let ts = g.tick();
+    let profile = body.get("profile").and_then(Value::as_str).unwrap_or("personal").to_owned();
+    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, ..Sess::default() });
+    g.order.push(id.clone());
+    let view = g.chat_view(&id);
+    g.push_all(json!({"v":1,"type":"chats.changed","reason":"created","chat":view}));
+    Json(json!({"chat": view})).into_response()
+}
+
+async fn ws_upgrade(State((st, wake)): State<AppState>, headers: HeaderMap, up: WebSocketUpgrade) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    up.on_upgrade(move |sock| socket(sock, st, wake))
+}
+
+async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
+    let (mut sink, mut stream) = sock.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
+    let conn_id = CONN_IDS.fetch_add(1, Ordering::Relaxed);
+    st.lock().unwrap().conns.push(Conn { id: conn_id, tx: tx.clone(), attached: HashSet::new() });
+    let writer = tokio::spawn(async move {
+        let mut seq = 0u64;
+        while let Some(out) = rx.recv().await {
+            match out {
+                Out::Frame(mut v) => {
+                    seq += 1;
+                    v["seq"] = json!(seq);
+                    if sink.send(Message::Text(v.to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Out::Close(code) => {
+                    let _ = sink.send(Message::Close(Some(CloseFrame { code, reason: "".into() }))).await;
+                    break;
+                }
+            }
+        }
+    });
+    let mut greeted = false;
+    while let Some(Ok(msg)) = stream.next().await {
+        let Message::Text(text) = msg else { continue };
+        let Ok(m) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+        if !greeted && m["type"] != "hello" {
+            let _ = tx.send(Out::Close(4401));
+            break;
+        }
+        greeted = true;
+        on_frame(&st, &wake, conn_id, &tx, m);
+    }
+    st.lock().unwrap().conns.retain(|c| c.id != conn_id);
+    drop(tx);
+    let _ = writer.await;
+}
+
+fn ok(tx: &mpsc::UnboundedSender<Out>, id: &Value, data: Value) {
+    let _ = tx.send(Out::Frame(json!({"v":1,"type":"result","id":id,"ok":true,"data":data})));
+}
+
+fn fail(tx: &mpsc::UnboundedSender<Out>, id: &Value, code: &str, message: &str) {
+    let _ = tx.send(Out::Frame(json!({"v":1,"type":"result","id":id,"ok":false,"error":{"code":code,"message":message}})));
+}
+
+fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedSender<Out>, m: Value) {
+    let id = m["id"].clone();
+    let sid = m["sessionId"].as_str().unwrap_or("").to_owned();
+    let mut g = st.lock().unwrap();
+    match m["type"].as_str().unwrap_or("") {
+        "hello" => {
+            g.hello_count += 1;
+            let _ = tx.send(Out::Frame(json!({"v":1,"type":"hello.ok","id":id,"daemonVersion":"0.0.0-fake","piVersion":"1.5.0",
+                "user":{"login":"someone"},"workspaces":["/workspace"],
+                "features":{"durableSessions":true,"images":true,"chats":true,"deltaCoalesceMs":50}})));
+        }
+        "sessions.attach" => {
+            let since = m["since"].as_str().map(str::to_owned);
+            g.attach_log.push((sid.clone(), since.clone()));
+            let Some(s) = g.sessions.get(&sid) else {
+                return fail(tx, &id, "not_found", "no such session");
+            };
+            let (entries, replaced) = match &since {
+                None => (s.entries.clone(), false),
+                Some(cursor) => match s.entries.iter().position(|e| e["id"] == json!(cursor)) {
+                    Some(i) => (s.entries[i + 1..].to_vec(), false),
+                    None => (s.entries.clone(), true),
+                },
+            };
+            let leaf = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
+            let queue: Vec<&String> = s.queue.iter().map(|(_, t)| t).collect();
+            let snapshot = json!({"sessionId":sid,"entries":entries,"leafId":leaf,"state":{},
+                "pendingUi":s.pending_ui,"queue":{"steering":queue,"followUp":[]},
+                "status":s.status,"replacedHistory":replaced});
+            let partial = s.run.as_ref().map(|r| (r.ts, r.text.clone()));
+            if let Some(c) = g.conns.iter_mut().find(|c| c.id == conn_id) {
+                c.attached.insert(sid.clone());
+            }
+            ok(tx, &id, snapshot);
+            // 1.29: an attach during a run is followed by the whole answer so far.
+            if let Some((ts, text)) = partial {
+                let _ = tx.send(Out::Frame(json!({"v":1,"type":"pi.event","sessionId":sid,
+                    "event":{"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[{"type":"text","text":text}]}}})));
+            }
+        }
+        "sessions.detach" => {
+            if let Some(c) = g.conns.iter_mut().find(|c| c.id == conn_id) {
+                c.attached.remove(&sid);
+            }
+            ok(tx, &id, json!({"sessionId": sid}));
+        }
+        "sessions.list" => ok(tx, &id, json!({"sessions": []})),
+        "pi.ui_response" => {
+            let rid = m["response"]["id"].as_str().unwrap_or("").to_owned();
+            let known = g.sessions.get_mut(&sid).map(|s| {
+                let before = s.pending_ui.len();
+                s.pending_ui.retain(|r| r["id"] != json!(rid));
+                s.pending_ui.len() != before
+            });
+            if known != Some(true) {
+                return fail(tx, &id, "not_found", "already answered");
+            }
+            g.answers.push((rid.clone(), m["response"].clone()));
+            ok(tx, &id, json!({"accepted": true}));
+            let pending = g.sessions[&sid].pending_ui.clone();
+            let running = g.sessions[&sid].run.is_some();
+            g.push(&sid, json!({"v":1,"type":"pending_ui","sessionId":sid,"pending":pending,"changedId":rid,"reason":"answered"}));
+            g.status(&sid, if running { "streaming" } else { "idle" });
+            wake.notify_waiters();
+        }
+        "pi.command" => {
+            let attached = g.conns.iter().any(|c| c.id == conn_id && c.attached.contains(&sid));
+            if !attached {
+                return fail(tx, &id, "not_attached", "sessions.attach first");
+            }
+            let c = &m["command"];
+            let cid = c["id"].as_str().unwrap_or("").to_owned();
+            let ctype = c["type"].as_str().unwrap_or("").to_owned();
+            let answer = |data: Option<Value>| {
+                let mut r = json!({"id":cid,"type":"response","command":ctype,"success":true});
+                if let Some(d) = data {
+                    r["data"] = d;
+                }
+                json!({"response": r})
+            };
+            match ctype.as_str() {
+                "prompt" => {
+                    if g.silent_prompts {
+                        return;
+                    }
+                    if g.refuse_prompts > 0 {
+                        g.refuse_prompts -= 1;
+                        return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                    }
+                    // One command id runs once; a repeat is answered as done.
+                    if !g.seen_prompt_ids.insert(cid.clone()) {
+                        return ok(tx, &id, answer(None));
+                    }
+                    let text = c["message"].as_str().unwrap_or("").to_owned();
+                    g.prompts_run.push((sid.clone(), cid.clone(), text.clone()));
+                    ok(tx, &id, answer(None));
+                    if g.sessions[&sid].run.is_some() {
+                        g.sessions.get_mut(&sid).unwrap().queue.push((cid.clone(), text));
+                        queue_update(&g, &sid);
+                    } else {
+                        begin_turn(&mut g, st, wake, &sid, &text);
+                    }
+                }
+                "abort" => {
+                    let kept = g.sessions[&sid].queue.len();
+                    if let Some(r) = g.sessions.get_mut(&sid).and_then(|s| s.run.as_mut()) {
+                        r.abort = true;
+                    }
+                    ok(tx, &id, answer(Some(json!({"queueKept": kept}))));
+                    wake.notify_waiters();
+                }
+                "clear_queue" => {
+                    let texts: Vec<String> = g.sessions.get_mut(&sid).map(|s| s.queue.drain(..).map(|(_, t)| t).collect()).unwrap_or_default();
+                    ok(tx, &id, answer(Some(json!({"steering": texts, "followUp": []}))));
+                    queue_update(&g, &sid);
+                }
+                _ => ok(tx, &id, answer(None)),
+            }
+        }
+        _ => fail(tx, &id, "unsupported", "unknown type"),
+    }
+}
+
+fn queue_update(g: &Inner, sid: &str) {
+    let texts: Vec<&String> = g.sessions[sid].queue.iter().map(|(_, t)| t).collect();
+    g.event(sid, json!({"type":"queue_update","steering":texts,"followUp":[]}));
+}
+
+/// What the pretend assistant says. Keywords pick a shape so every kind of reply can be seen.
+fn reply_for(text: &str) -> String {
+    let low = text.to_lowercase();
+    if low.contains("table") {
+        "Here it is as a table.\n\n| Ingredient | 2 servings | 6 servings |\n|---|---|---|\n| Flour | 1 ½ cups | 4 ½ cups |\n| Butter | 2 tbsp | 6 tbsp |\n| Salt | a pinch | a pinch |\n\nA pinch stays a pinch.".to_owned()
+    } else if low.contains("code") {
+        "The rule lives in one place:\n\n```kotlin\nfun Amount.scale(from: Int, to: Int): Amount =\n    if (unit == Unit.PINCH) this\n    else copy(qty = qty * to / from)\n```\n\nNothing else needs to change.".to_owned()
+    } else if low.contains("long") {
+        "This is a long answer so that there is time to stop it. ".repeat(40)
+    } else {
+        format!("You asked about “{}”. Here is a short answer with **one bold word** and a second sentence.", text.trim())
+    }
+}
+
+fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str) {
+    let user = g.add_entry(sid, "user", text, None);
+    g.event(sid, json!({"type":"entry_appended","entry":user}));
+    let ts = g.tick();
+    g.sessions.get_mut(sid).unwrap().run = Some(Run { text: String::new(), ts, abort: false });
+    let (st, wake, sid, text) = (st.clone(), wake.clone(), sid.to_owned(), text.to_owned());
+    tokio::spawn(async move { run_turn(st, wake, sid, text, ts).await });
+}
+
+async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, ts: i64) {
+    let chunk_ms = {
+        let mut g = st.lock().unwrap();
+        g.status(&sid, "streaming");
+        g.event(&sid, json!({"type":"agent_start"}));
+        g.chunk_ms
+    };
+    let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);
+
+    // A step that needs a yes first, when the message asks for one.
+    let mut verdict: Option<bool> = None;
+    if text.to_lowercase().contains("delete") {
+        let call = format!("call-{ts}");
+        let rid = format!("ask-{ts}");
+        {
+            let mut g = st.lock().unwrap();
+            g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":"rm notes/old-draft.txt"}}));
+            ask_locked(&mut g, &sid, &rid, "Run this command?", "rm notes/old-draft.txt");
+        }
+        loop {
+            let waiting = wake.notified();
+            {
+                let g = st.lock().unwrap();
+                if let Some((_, a)) = g.answers.iter().find(|(id, _)| *id == rid) {
+                    verdict = Some(a["confirmed"] == json!(true));
+                    break;
+                }
+            }
+            if aborted(&st) {
+                break;
+            }
+            waiting.await;
+        }
+        let g = st.lock().unwrap();
+        g.event(&sid, json!({"type":"tool_execution_end","toolCallId":call,"toolName":"bash","isError":verdict != Some(true),
+            "result":{"content":[{"type":"text","text": if verdict == Some(true) { "removed" } else { "not run" }}]}}));
+    }
+
+    let full = match verdict {
+        Some(true) => "Done. The old draft is gone.".to_owned(),
+        Some(false) => "I left it alone.".to_owned(),
+        None => reply_for(&text),
+    };
+    {
+        let g = st.lock().unwrap();
+        g.event(&sid, json!({"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[]}}));
+        g.event(&sid, json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}));
+    }
+    let words: Vec<&str> = full.split_inclusive(' ').collect();
+    let mut said = String::new();
+    let mut stopped = false;
+    for chunk in words.chunks(3) {
+        if aborted(&st) {
+            stopped = true;
+            break;
+        }
+        let piece = chunk.concat();
+        said.push_str(&piece);
+        {
+            let mut g = st.lock().unwrap();
+            if let Some(r) = g.sessions.get_mut(&sid).and_then(|s| s.run.as_mut()) {
+                r.text = said.clone();
+            }
+            g.event(&sid, json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":piece}}));
+        }
+        tokio::time::sleep(Duration::from_millis(chunk_ms)).await;
+    }
+    let next = {
+        let mut g = st.lock().unwrap();
+        let stop = if stopped { "aborted" } else { "stop" };
+        g.event(&sid, json!({"type":"message_end","message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}}));
+        // The stored entry carries the same timestamp as the streamed message: that is how a client pairs them.
+        let entry = {
+            let s = g.sessions.get_mut(&sid).unwrap();
+            let parent = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
+            let id = format!("{sid}-e{}", s.entries.len() + 1);
+            let e = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),
+                "message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}});
+            s.entries.push(e.clone());
+            s.updated = ts;
+            s.run = None;
+            e
+        };
+        g.event(&sid, json!({"type":"agent_end"}));
+        g.event(&sid, json!({"type":"agent_settled"}));
+        g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+        g.status(&sid, "idle");
+        g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
+        let s = g.sessions.get_mut(&sid).unwrap();
+        if s.queue.is_empty() { None } else { Some(s.queue.remove(0)) }
+    };
+    // A waiting message goes on as the next turn, once.
+    if let Some((_, text)) = next {
+        let mut g = st.lock().unwrap();
+        queue_update(&g, &sid);
+        begin_turn(&mut g, &st, &wake, &sid, &text);
+    }
+}

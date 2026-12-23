@@ -1,0 +1,45 @@
+# The desktop app (linux/): tests on every push that touches it. Separate from ci.yml on purpose,
+# so nothing here can hold up an Android build or release.
+# Actions are pinned to a commit (the tag is in the comment). No secrets are used here.
+name: linux
+
+on:
+  pull_request:
+    paths: ["linux/**", ".github/workflows/linux.yml"]
+  push:
+    branches: [main, "agent/**"]
+    paths: ["linux/**", ".github/workflows/linux.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    # Arch: the app needs a newer GTK and libadwaita than Ubuntu ships, and Arch is the first target.
+    container: archlinux:base-devel
+    steps:
+      - name: Dependencies
+        run: |
+          for i in 1 2 3; do
+            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita libsecret && break
+            sleep 10
+          done
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            linux/target
+          key: cargo-test-${{ hashFiles('linux/Cargo.lock') }}
+          restore-keys: cargo-test-
+      - name: Tests
+        run: cd linux && cargo test --locked --workspace

@@ -1,0 +1,405 @@
+//! One open chat, against the pretend server: open, stream, send, Stop, approve, catch up.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use hearth_core::cache::Cache;
+use hearth_core::chat::{Answer, ChatOptions, OutState, Source};
+use hearth_core::draft::{merge_returned, retract_returned};
+use hearth_core::link::LinkState;
+use hearth_core::transcript::{Block, Ending, Status, StepState};
+use hearth_fakehost::{FakeHost, TOKEN};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_a_chat_shows_its_history() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-sourdough", None);
+    let mut view = chat.view();
+    let v = until(&mut view, "the server's copy", |v| v.source == Source::Server).await;
+    assert_eq!(lines(&v).len(), 2);
+    assert!(lines(&v)[0].starts_with("U:My kitchen is cold"));
+    assert_eq!(v.status, Status::Idle);
+    assert!(!v.running);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_is_sent_streamed_and_stored_once() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(20);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("What about Tuesday?");
+    // While it streams there is a live block that grows.
+    let live = until(&mut view, "a live answer", |v| v.items.iter().any(|i| i.live)).await;
+    assert!(live.running);
+    assert_eq!(count(&live, "U:What about Tuesday?"), 1);
+
+    let done = until(&mut view, "the run to settle", |v| !v.running && v.outbox.is_empty() && v.items.len() == 4).await;
+    assert_eq!(count(&done, "U:What about Tuesday?"), 1, "the message is shown once");
+    let last = done.items.last().unwrap();
+    assert!(!last.live);
+    match &last.block {
+        Block::Text { text, ending } => {
+            assert!(text.contains("What about Tuesday?") && text.contains("**one bold word**"), "{text}");
+            assert_eq!(*ending, Ending::End);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(host.prompts_run().len(), 1);
+    assert!(host.prompts_run()[0].1.starts_with("m-"));
+    // Nothing more arrives that would double a block.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(view.borrow().items.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_ends_the_run_and_says_stopped() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(30);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Give me a long answer");
+    until(&mut view, "a live answer", |v| v.items.iter().any(|i| i.live)).await;
+    chat.stop();
+    let v = until(&mut view, "the run to stop", |v| !v.running && v.items.iter().all(|i| !i.live) && v.items.len() == 4).await;
+    match &v.items.last().unwrap().block {
+        Block::Text { text, ending } => {
+            assert_eq!(*ending, Ending::Stopped);
+            assert!(text.len() < 40 * 56, "it stopped early");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(v.notice, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_sent_during_a_run_waits_and_then_runs_once() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(20);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Give me a long answer");
+    until(&mut view, "a live answer", |v| v.items.iter().any(|i| i.live)).await;
+    chat.send("And then a short one");
+    let waiting = until(&mut view, "the second message to wait", |v| v.outbox.iter().any(|o| o.state == OutState::Waiting)).await;
+    assert_eq!(count(&waiting, "U:And then a short one"), 0, "a waiting message is not in the conversation yet");
+    assert!(waiting.queued_elsewhere.is_empty(), "our own waiting message is not listed a second time");
+
+    // Stop keeps the waiting message: the server sends it on as the next turn.
+    chat.stop();
+    let v = until(&mut view, "both turns to finish", |v| !v.running && v.outbox.is_empty() && v.items.len() == 6).await;
+    assert_eq!(count(&v, "U:And then a short one"), 1);
+    let ids: Vec<String> = host.prompts_run().into_iter().map(|p| p.1).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_message_comes_back_for_the_box_and_keeps_its_id() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    host.refuse_next_prompts(1);
+    chat.send("Book the dentist");
+    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
+    let (_, returned) = v.returned.clone().unwrap();
+    assert_eq!(returned, "Book the dentist");
+    assert!(v.outbox.is_empty(), "a refused message is not shown as sent");
+    assert_eq!(count(&v, "U:Book the dentist"), 0);
+    assert_eq!(v.notice.as_deref(), Some("The server is busy. Try again."));
+    assert!(host.prompts_run().is_empty());
+
+    // Meanwhile the person typed something else: the returned words go above it, nothing is lost.
+    let the_box = merge_returned("and the optician", &returned);
+    assert_eq!(the_box, "Book the dentist\nand the optician");
+
+    // Sending the same words again reuses the id (the server runs an id once).
+    chat.send("Book the dentist");
+    let v = until(&mut view, "the resend to be stored", |v| count(v, "U:Book the dentist") == 1 && !v.running && v.outbox.is_empty()).await;
+    assert_eq!(v.notice, None);
+    assert_eq!(host.prompts_run().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_with_no_answer_comes_back_and_a_resend_is_not_run_twice() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(300) });
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    host.set_silent_prompts(true);
+    chat.send("Order the cake");
+    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
+    assert_eq!(v.notice.as_deref(), Some("The server did not answer"));
+    assert!(v.outbox.is_empty());
+    let first_serial = v.returned.clone().unwrap().0;
+
+    // It comes back a second time when it fails again: a new serial, so the screen sees a new event.
+    chat.send("Order the cake");
+    let v = until(&mut view, "it to come back again", |v| v.returned.as_ref().map(|r| r.0 != first_serial).unwrap_or(false)).await;
+    assert_eq!(v.returned.clone().unwrap().1, "Order the cake");
+
+    host.set_silent_prompts(false);
+    chat.send("Order the cake");
+    until(&mut view, "the message to be stored", |v| count(v, "U:Order the cake") == 1 && !v.running && v.outbox.is_empty()).await;
+    let runs = host.prompts_run();
+    assert_eq!(runs.len(), 1, "one message, one run: {runs:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_returned_message_that_arrived_after_all_leaves_the_box_again() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(200) });
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    host.set_silent_prompts(true);
+    chat.send("Feed the cat");
+    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
+    let the_box = merge_returned("", &v.returned.clone().unwrap().1);
+
+    // The server had taken it after all: it shows up from another route (here: stored quietly, seen on catch-up).
+    host.add_quiet_entry("chat-week", "user", "Feed the cat");
+    host.close_all(1012);
+    let v = until(&mut view, "the retraction", |v| v.retracted.is_some()).await;
+    assert_eq!(count(&v, "U:Feed the cat"), 1);
+    assert_eq!(retract_returned(&the_box, &v.retracted.clone().unwrap().1), "", "the box is emptied so it is not sent twice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sending_while_offline_hands_the_message_back() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.set_paused(true);
+    host.close_all(1012);
+    link_until(&link, "offline", |s| !s.is_online()).await;
+
+    chat.send("Are you there?");
+    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
+    assert_eq!(v.notice.as_deref(), Some("Not connected"));
+    assert!(v.outbox.is_empty());
+
+    host.set_paused(false);
+    link_until(&link, "online again", LinkState::is_online).await;
+    let v = until(&mut view, "the notice to clear on reconnect", |v| v.notice.is_none()).await;
+    assert_eq!(v.source, Source::Server);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_is_asked_answered_and_the_run_goes_on() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Please delete the old draft");
+    let asked = until(&mut view, "the question", |v| !v.approvals.is_empty() && v.status == Status::NeedsInput).await;
+    assert_eq!(asked.status, Status::NeedsInput);
+    assert!(asked.running);
+    assert_eq!(asked.approvals[0].title, "Run this command?");
+    assert_eq!(asked.approvals[0].message, "rm notes/old-draft.txt");
+    assert!(lines(&asked).contains(&"S:bash:Running".to_owned()));
+
+    chat.answer(&asked.approvals[0].id, Answer::Confirm(true));
+    let v = until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty() && v.outbox.is_empty() && v.items.iter().any(|i| matches!(&i.block, Block::Text { text, .. } if text.starts_with("Done."))))
+        .await;
+    assert_eq!(v.status, Status::Idle);
+    assert_eq!(host.answers().len(), 1);
+    assert_eq!(host.answers()[0].1["confirmed"], serde_json::json!(true));
+    let step = v.items.iter().find_map(|i| match &i.block {
+        Block::Step(s) => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(step.map(|s| s.state), Some(StepState::Done));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saying_no_leaves_things_alone_and_a_second_answer_is_harmless() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Please delete the old draft");
+    let asked = until(&mut view, "the question", |v| !v.approvals.is_empty() && v.status == Status::NeedsInput).await;
+    let id = asked.approvals[0].id.clone();
+    chat.answer(&id, Answer::Confirm(false));
+    until(&mut view, "the question to go", |v| v.approvals.is_empty()).await;
+    // A late second answer for the same question (another device was first) is refused quietly.
+    chat.answer(&id, Answer::Confirm(true));
+    let v = until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty() && v.items.iter().any(|i| matches!(&i.block, Block::Text { text, .. } if text == "I left it alone."))).await;
+    assert_eq!(v.notice, None);
+    assert_eq!(host.answers().len(), 1);
+    assert_eq!(host.answers()[0].1["confirmed"], serde_json::json!(false));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_that_was_already_waiting_is_there_on_open() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    link_until(&link, "online", LinkState::is_online).await;
+    host.ask("chat-bike", "q-early", "Allow the calendar?", "Add “Bike service” on Saturday");
+    let chat = open(&link, &host, "chat-bike", None);
+    let mut view = chat.view();
+    let v = until(&mut view, "the waiting question", |v| !v.approvals.is_empty()).await;
+    assert_eq!(v.approvals[0].id, "q-early");
+    assert_eq!(v.status, Status::NeedsInput);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_drop_it_catches_up_from_the_last_entry_only() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-lens", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    assert_eq!(host.attach_log(), vec![("chat-lens".to_owned(), None)]);
+
+    host.set_paused(true);
+    host.close_all(1012);
+    link_until(&link, "offline", |s| !s.is_online()).await;
+    host.add_quiet_entry("chat-lens", "user", "And for the moon?");
+    host.add_quiet_entry("chat-lens", "assistant", "For the moon take the longest lens you have.");
+    host.set_paused(false);
+
+    let v = until(&mut view, "the missed messages", |v| v.items.len() == 4).await;
+    assert_eq!(lines(&v)[2], "U:And for the moon?");
+    let log = host.attach_log();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[1].1.as_deref(), Some("chat-lens-e2"), "the second attach asks only for what is new");
+    assert_eq!(count(&v, "U:Which lens is better for night sky photos, a 14mm or a 24mm?"), 1, "what was there is kept, not doubled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_history_replaces_what_was_shown() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-lens", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    host.rewrite_history("chat-lens", &[("user", "A fresh start"), ("assistant", "Gladly.")]);
+    host.close_all(1012);
+    let v = until(&mut view, "the new history", |v| lines(v) == vec!["U:A fresh start".to_owned(), "A:Gladly.".to_owned()]).await;
+    assert_eq!(v.source, Source::Server);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reconnecting_mid_answer_shows_the_answer_from_its_start_and_once() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(40);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Give me a long answer");
+    until(&mut view, "a live answer", |v| v.items.iter().any(|i| i.live)).await;
+    host.close_all(1012);
+    let end = tokio::time::Instant::now() + WAIT;
+    while host.attach_log().len() < 2 {
+        assert!(tokio::time::Instant::now() < end, "it should attach again after the drop");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // After the re-attach the live text starts at the beginning of the answer, not in the middle.
+    let v = until(&mut view, "the live answer again", |v| {
+        v.source == Source::Server && v.items.iter().any(|i| i.live && matches!(&i.block, Block::Text { text, .. } if text.starts_with("This is a long answer")))
+    })
+    .await;
+    assert_eq!(count(&v, "U:Give me a long answer"), 1);
+
+    let done = until(&mut view, "the run to settle", |v| !v.running && v.items.iter().all(|i| !i.live) && v.items.len() == 4).await;
+    assert_eq!(done.items.iter().filter(|i| matches!(&i.block, Block::Text { text, .. } if text.starts_with("This is a long answer"))).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_saved_copy_is_shown_first_and_says_so() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::at(dir.path());
+
+    // First visit: the server's copy is saved.
+    {
+        let link = link_to(&host, TOKEN);
+        let chat = open(&link, &host, "chat-bike", Some(cache.clone()));
+        let mut view = chat.view();
+        until(&mut view, "attached", |v| v.source == Source::Server).await;
+        chat.close();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        link.shutdown();
+    }
+    let saved = cache.load(&host.url(), "chat-bike").expect("a saved copy");
+    assert_eq!(saved.entries.len(), 2);
+    assert_eq!(saved.last_entry_id.as_deref(), Some("chat-bike-e2"));
+
+    // Second visit with the server down: the saved copy, marked as one.
+    host.set_paused(true);
+    host.add_quiet_entry("chat-bike", "user", "Also the lights");
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-bike", Some(cache.clone()));
+    let mut view = chat.view();
+    let v = until(&mut view, "the saved copy", |v| matches!(v.source, Source::SavedCopy { .. })).await;
+    assert_eq!(v.items.len(), 2);
+    match v.source {
+        Source::SavedCopy { saved_at } => assert_eq!(saved_at, saved.saved_at),
+        other => panic!("{other:?}"),
+    }
+
+    // The server comes back: only the new entry is fetched, and the label goes.
+    host.set_paused(false);
+    let v = until(&mut view, "the server's copy", |v| v.source == Source::Server).await;
+    assert_eq!(v.items.len(), 3);
+    assert_eq!(host.attach_log().last().unwrap().1.as_deref(), Some("chat-bike-e2"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_is_gone_says_so() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-deleted-elsewhere", None);
+    let mut view = chat.view();
+    let v = until(&mut view, "the notice", |v| v.notice.is_some()).await;
+    assert_eq!(v.notice.as_deref(), Some("This chat is no longer on the server"));
+    assert_eq!(v.source, Source::Loading);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_windows_on_one_chat_see_the_same_run() {
+    let host = FakeHost::start().await;
+    let link_a = link_to(&host, TOKEN);
+    let link_b = link_to(&host, TOKEN);
+    let a = open(&link_a, &host, "chat-week", None);
+    let b = open(&link_b, &host, "chat-week", None);
+    let (mut va, mut vb) = (a.view(), b.view());
+    until(&mut va, "a attached", |v| v.source == Source::Server).await;
+    until(&mut vb, "b attached", |v| v.source == Source::Server).await;
+
+    a.send("Hello from the first window");
+    let done_a = until(&mut va, "a settled", |v| !v.running && v.outbox.is_empty() && v.items.len() == 4).await;
+    let done_b = until(&mut vb, "b settled", |v| !v.running && v.items.len() == 4).await;
+    assert_eq!(lines(&done_a), lines(&done_b));
+    assert!(done_b.outbox.is_empty());
+}

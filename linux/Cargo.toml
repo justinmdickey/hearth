@@ -8,7 +8,7 @@ members = ["core", "fakehost"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.95"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net"] }

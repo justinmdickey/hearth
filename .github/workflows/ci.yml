@@ -1,11 +1,14 @@
 # Unit tests and the minified release build on every PR, every push to main or an agent/** branch, and on demand.
+# Changes that only touch the desktop app (linux/) are left to linux.yml.
 # Actions are pinned to a commit (the tag is in the comment). No secrets are used here.
 name: ci
 
 on:
   pull_request:
+    paths-ignore: ["linux/**", ".github/workflows/linux.yml"]
   push:
     branches: [main, "agent/**"]
+    paths-ignore: ["linux/**", ".github/workflows/linux.yml"]
   workflow_dispatch:
 
 permissions:
