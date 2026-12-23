@@ -112,8 +112,9 @@ class ConnectorScreensTest {
     }
 
     @Test fun `thirty-two connectors - the profile and its default first, the sign-ins folded`() {
-        var new: Boolean? = null
-        show { ConnectorsContent(st(real()).let { it.copy(list = it.list!!.copy(newOn = false)) }, "Work", ConnectorListActions(onNew = { new = it }), who = who()) }
+        var new: Boolean? = null; var use: Boolean? = null
+        show { ConnectorsContent(st(real()).let { it.copy(list = it.list!!.copy(newOn = false)) }, "Work", ConnectorListActions(onNew = { new = it }, onUse = { use = it }), who = who()) }
+        rule.onNodeWithText("Use connectors in Work").performClick(); assertEquals(false, use)
         rule.onNodeWithContentDescription("Profile: Work").assertExists(); rule.onNodeWithText("New connectors").performClick(); assertEquals(true, new)
         gone("Sample Planning and Long Range Forecasting Workspace 1"); shoot("real")
         rule.onNodeWithText("16 need a sign-in").performScrollTo().assertHeightIsAtLeast(48.dp); shoot("real-folded")

@@ -89,6 +89,22 @@ class ConnectorsStoreTest {
         assertFalse(store.setNew("work", false)); assertFalse(st.isOn(row("Example Mail"))); assertFalse(st.isOn(row("Example Notes"))); assertTrue(st.isOn(row("Example Calendar")))
         assertEquals("kept on the phone too", false, fresh().also { down = true; it.load("work") }.state.value.getValue("work").newOn)
     }
+    @Test fun `the main switch - off empties the page at once, on brings every choice back`() = runBlocking {
+        fake.access["work"] = fake.accessOf("work", emptyList())
+        store.load("work"); store.set("work", "Example_Mail", false); assertTrue(st.used)
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Boolean>(); val w = launch(Dispatchers.Unconfined) { store.state.collect { m -> m["work"]?.let { seen += it.used } } }
+        store.use("work", false); w.cancel()
+        assertTrue(fake.bodies.any { it.toString() == """{"accountConnectors":false}""" })
+        assertFalse(st.used); assertNull(st.useMoving); assertEquals("account_connectors_off", st.list!!.reason); assertTrue(st.list!!.connectors.isEmpty()); assertTrue(st.live)
+        assertEquals("it moves once and stays", listOf(true, false), seen.fold(emptyList<Boolean>()) { a, b -> if (a.lastOrNull() == b) a else a + b })
+        store.use("work", true); assertTrue(st.used); assertFalse(st.isOn(row("Example Mail"))); assertTrue(st.isOn(row("Example Calendar")))
+    }
+    @Test fun `a refused main switch goes back and says why, and offline it does nothing`() = runBlocking {
+        store.load("work"); fake.failNext("PATCH /api/profiles/work/access", 403, "forbidden", "Only a person can do that.")
+        store.use("work", false); assertTrue(st.used); assertNull(st.useMoving); assertEquals("Only a person can do that.", st.problem); assertEquals(2, st.list!!.connectors.size); assertTrue(st.live)
+        down = true; store = fresh(); store.load("work"); val sent = fake.requests.size
+        store.use("work", false); assertTrue(st.used); assertEquals(sent, fake.requests.size)
+    }
     @Test fun `what the page of a connector shows can be used at once`() = runBlocking {
         val seen = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
         val w = launch(Dispatchers.Unconfined) { store.state.collect { m -> m["work"]?.takeIf { it.one("Example_Calendar") != null }?.let { seen += it.live } } }
@@ -143,7 +159,7 @@ class ConnectorsStoreTest {
         fake.connectorsOff["work"] = "account_connectors_off" to "Connectors are off in this profile."
         fake.access["work"] = fake.accessOf("work", emptyList())
         store.load("work"); assertFalse(st.list!!.available); assertEquals("account_connectors_off", st.list!!.reason)
-        store.allow("work")
+        store.use("work", true)
         assertEquals(listOf("""{"accountConnectors":true}"""), fake.bodies.map { it.toString() }); assertEquals(2, st.list!!.connectors.size)
     }
 

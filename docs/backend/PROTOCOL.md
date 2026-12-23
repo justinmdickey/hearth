@@ -1035,7 +1035,7 @@ per server, so every profile sees the same ones; each profile has its own switch
 | `POST .../:connector/sign-in` | `{}` answers `{"url", "message"}`. No link: 502 `no_link`. |
 | `POST .../:connector/check` | `{}` tries it again and answers `{"connector", "message"}`; the message is shown. |
 | `PUT .../:connector/always` | `{"tool", "allow"}` answers `{"connector"}`. 409 for a tool that only reads or that deletes. |
-| `PATCH /api/profiles/:id/access` | `{"accountConnectors": true}` lets the profile's Claude chats use connectors at all. |
+| `PATCH /api/profiles/:id/access` | `{"accountConnectors": bool}`: whether the profile's Claude chats use connectors at all. The switch of each connector, the default and every "always allow" are kept while it is off. |
 
 ```json
 { "profile": "work", "available": true, "reason": null, "message": null, "newConnectors": "off", "checkedAt": 1790000000000, "checking": false,
@@ -1050,8 +1050,9 @@ per server, so every profile sees the same ones; each profile has its own switch
   by hand in this profile (`followsDefault: true`), also one that is in the list already. There is no way back from by hand.
 - The list is shown in the order it comes in: on first, then ready, needing a sign-in, the rest, then by name. The app folds
   those that need a sign-in under one line; for one that is off `canSignIn` says so, as its `state` is hidden.
-- `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; it acts only on
-  `account_connectors_off`, where it offers to turn them on. An unknown `reason` is like the others.
+- `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; for
+  `account_connectors_off` it offers to turn them on, for `claude_off` and `not_signed_in` it opens the profile's Claude page.
+  An unknown `reason` is like the others.
 - With `available: true` a top-level `message` says that the list is from before.
 - Names that differ only in signs can share an `id`; they then share the switch, and neither can be always allowed.
 - Changes, sign-in and "always allow" need a person: from inside a run they answer 403 `forbidden`.

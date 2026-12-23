@@ -96,6 +96,16 @@ class ConnectorRouteTest {
         assertEquals(1, fake.bodies.count { it.toString() == """{"accountConnectors":true}""" })
     }
 
+    @Test fun `connectors can be switched off for the profile again, without a question`() {
+        show { ConnectorsScreen(container, "work", {}) { _, _ -> } }
+        until { onScreen("Example Mail") }
+        rule.onNodeWithText("Use connectors in this profile").performClick()
+        until { onScreen("Claude connectors are off in this profile.") }
+        assertFalse(onScreen("Example Mail")); assertFalse(onScreen("Use connectors in this profile")); assertEquals(1, fake.bodies.count { it.toString() == """{"accountConnectors":false}""" })
+        until { container.connectors.state.value.getValue("work").let { it.useMoving == null && !it.loading } }   // the button waits for the server's word too
+        rule.onNodeWithText("Turn on").performClick(); until { onScreen("Example Mail") }
+    }
+
     @Test fun `Claude itself is off or signed out - the way to its page`() {
         fake.connectorsOff["work"] = "claude_off" to "Claude is switched off for the Work profile. Connectors only work in Claude chats."
         var went = ""

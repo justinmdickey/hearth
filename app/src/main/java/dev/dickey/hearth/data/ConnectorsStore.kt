@@ -38,7 +38,11 @@ data class ConnectorsState(
     val busy: Set<String> = emptySet(),
     /** The profile's default on its way, with where it is going. */
     val newMoving: Boolean? = null,
+    /** The profile's main switch on its way, with where it is going. */
+    val useMoving: Boolean? = null,
 ) {
+    /** The profile uses connectors at all. */
+    val used: Boolean get() = useMoving ?: (list?.available == true)
     val newOn: Boolean? get() = newMoving ?: list?.newOn
 
     fun isOn(c: AccountConnector): Boolean = moving[c.id] ?: c.on
@@ -164,12 +168,17 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
         touch(profile, id); apply(profile, c); true
     } == true
 
-    /** Turn the account's connectors on for this profile, then read them. */
-    suspend fun allow(profile: String) {
-        if (!of(profile).live) return
-        edit(profile) { it.copy(loading = true, problem = null) }
-        try { api.allowConnectors(profile) } catch (e: Exception) { edit(profile) { it.copy(loading = false) }; failed(profile, "Couldn\u2019t turn them on", e); return }
-        load(profile)
+    /** Let this profile use the account's connectors, or not at all. The server keeps the switch of each one meanwhile. */
+    suspend fun use(profile: String, on: Boolean) {
+        val st = of(profile)
+        if (!st.live || st.useMoving != null) return
+        edit(profile) { it.copy(useMoving = on, loading = true, problem = null) }
+        try {
+            api.useConnectors(profile, on)
+            shown[profile] = clock.incrementAndGet()          // a list asked for before this answer may still say the opposite
+            if (!on) { edit(profile) { it.copy(list = ConnectorList(false, "account_connectors_off", newOn = it.list?.newOn)) }; keep(profile) }
+        } catch (e: Exception) { edit(profile) { it.copy(useMoving = null, loading = false) }; failed(profile, if (on) "Couldn\u2019t turn them on" else "Couldn\u2019t change the switch", e); return }
+        try { load(profile) } finally { edit(profile) { it.copy(useMoving = null) } }
     }
 
     private suspend fun <T> step(profile: String, id: String, what: String, f: suspend () -> T?): T? {

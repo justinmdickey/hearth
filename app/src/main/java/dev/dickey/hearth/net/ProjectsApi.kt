@@ -168,8 +168,8 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     /** Let one tool run without a question, or ask again. */
     open suspend fun setAlways(profile: String, id: String, tool: String, allow: Boolean): AccountConnector =
         one(call("PUT", "api", "profiles", profile, "connectors", id, "always", body = buildJsonObject { put("tool", tool); put("allow", allow) }))
-    /** Let this profile's Claude chats use the account's connectors at all. */
-    open suspend fun allowConnectors(profile: String) { call("PATCH", "api", "profiles", profile, "access", body = buildJsonObject { put("accountConnectors", true) }) }
+    /** Whether this profile's Claude chats use the account's connectors at all. The server keeps the switch of each connector. */
+    open suspend fun useConnectors(profile: String, on: Boolean) { call("PATCH", "api", "profiles", profile, "access", body = buildJsonObject { put("accountConnectors", on) }) }
     private fun one(o: JsonObject) = ConnectorParse.connector(o.obj("connector")) ?: bad()
 
     // ---- per-chat model

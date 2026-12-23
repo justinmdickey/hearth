@@ -362,7 +362,7 @@ class FakeProjects(private val token: String = "test-token") {
         "access" -> {
             val cur = access[profile] ?: return err(404, "not_found", "No such profile.")
             if (r.method == "GET") ok(cur) else {
-                if (body?.bool("accountConnectors") == true) { connectorsOff.remove(profile); return ok(cur) }
+                body?.bool("accountConnectors")?.let { on -> if (on) connectorsOff.remove(profile) else connectorsOff[profile] = "account_connectors_off" to "The Claude account's connectors are switched off for this profile."; return ok(cur) }
                 val want = body?.obj("providers") ?: return err(400, "bad_request", "Send the switches.")
                 if (want.keys.any { k -> cur.arr("providers")!!.none { (it as JsonObject).str("id") == k } }) return err(400, "bad_request", "No such provider.")
                 val next = JsonObject(cur + ("providers" to JsonArray(cur.arr("providers")!!.map { p -> p as JsonObject; (want[p.str("id")] as? JsonPrimitive)?.booleanOrNull?.let { JsonObject(p + ("enabled" to JsonPrimitive(it))) } ?: p })))

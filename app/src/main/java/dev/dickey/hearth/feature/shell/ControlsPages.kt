@@ -53,7 +53,7 @@ fun ControlsPage(container: AppContainer, onBack: () -> Unit, onOpen: (String) -
     Column(Modifier.fillMaxSize()) {
         AppHeader("Controls", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsSection("Connectors") {
+            SettingsSection("Tools") {
                 Connector.entries.forEach { k ->
                     val on = access?.get(k.access) == true
                     val sub = if (k == Connector.Home) (if (ha?.connected == true) "Connected" else "Not connected") else if (on) "Allowed" else "Off"

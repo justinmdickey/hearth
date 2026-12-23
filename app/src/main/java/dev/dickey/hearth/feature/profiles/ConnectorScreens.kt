@@ -72,7 +72,7 @@ import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class ConnectorListActions(val onOpen: (AccountConnector) -> Unit = {}, val onSwitch: (AccountConnector, Boolean) -> Unit = { _, _ -> }, val onFix: (ConnectorFix) -> Unit = {}, val onRefresh: () -> Unit = {}, val onNew: (Boolean) -> Unit = {})
+class ConnectorListActions(val onOpen: (AccountConnector) -> Unit = {}, val onSwitch: (AccountConnector, Boolean) -> Unit = { _, _ -> }, val onFix: (ConnectorFix) -> Unit = {}, val onRefresh: () -> Unit = {}, val onNew: (Boolean) -> Unit = {}, val onUse: (Boolean) -> Unit = {})
 
 /** What is wrong or old, over the list or the connector. Offline says so once, not twice. */
 @Composable
@@ -94,8 +94,9 @@ fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActi
     PullToRefreshBox(isRefreshing = pulled, onRefresh = a.onRefresh, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             val new = st.newOn?.takeIf { list?.available == true }
-            if (who != null || new != null) SettingsSection(null) {
+            if (who != null || list?.available == true) SettingsSection(null) {
                 who?.let { ProfileRow(it) { choosing = true } }
+                if (list?.available == true) ToggleRow("Use connectors in $profile", st.used, a.onUse, enabled = st.live)
                 new?.let { ToggleRow("New connectors", it, a.onNew, enabled = st.live, second = "Connectors you haven\u2019t switched yourself follow this", secondLines = 5) }
             }
             when {
@@ -261,7 +262,8 @@ private fun ConnectorsOf(container: AppContainer, id: String, onProfile: (String
         AppHeader("Connectors", onBack = onBack)
         ConnectorsContent(st, profiles.profiles.firstOrNull { it.id == id }?.name ?: "this profile", ConnectorListActions(
             onOpen = { onOpen(it.id) }, onSwitch = { c, v -> container.switchConnector(id, c, v) }, onRefresh = ::again, onNew = { v -> container.scope.launch { if (container.connectors.setNew(id, v)) container.snacks.tryEmit(Snack(ConnectorLogic.NEXT_MESSAGE)) } },
-            onFix = { f -> when (f) { ConnectorFix.TurnOn -> container.scope.launch { container.connectors.allow(id) }; ConnectorFix.Claude -> onClaude(); ConnectorFix.Retry -> again() } },
+            onUse = { v -> container.scope.launch { container.connectors.use(id, v) } },
+            onFix = { f -> when (f) { ConnectorFix.TurnOn -> container.scope.launch { container.connectors.use(id, true) }; ConnectorFix.Claude -> onClaude(); ConnectorFix.Retry -> again() } },
         ), order.orEmpty(), pulled, who)
     }
 }
