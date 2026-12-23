@@ -694,6 +694,7 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     app.check_update();
     until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
     // The page's least width, with the longest version text beside both buttons.
+    println!("least width of settings with an update: {}", app.settings.root.measure(gtk::Orientation::Horizontal, -1).0);
     until("the page fits the narrowest window", || app.settings.root.measure(gtk::Orientation::Horizontal, -1).0 <= super::LEAST.0).await;
     shot(app, dir, "17-update-found").await;
     click(&root, "Update to 9.9.0");
