@@ -648,6 +648,9 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     if app.update_installed().is_some() {
         fail("a quiet check installs nothing");
     }
+    // The picture is of a chat at rest (the run that made the pretend release may still be ending).
+    pause(1500).await;
+    until("the chat is at rest", || idle(app)).await;
     shot(app, dir, "17a-update-dot").await;
     app.open_settings();
     until("Settings offers what the quiet check found", || app.settings.update_text().starts_with("Version 9.8.0 is out") && pressable(&root, "Update to 9.8.0")).await;
