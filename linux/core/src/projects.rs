@@ -19,12 +19,14 @@ pub struct Features {
     pub reason: Option<String>,
     /// Shipping is asked for in words in a chat, and a project can ship by itself (auto ship).
     pub ship_chat: bool,
+    /// There is an Inbox.
+    pub inbox: bool,
 }
 
 impl Features {
     pub fn from_json(v: &Value) -> Features {
         let on = |k: &str| v.i64_at(k).unwrap_or(0) > 0 || v.bool_at(k) == Some(true);
-        Features { projects: on("projects"), ship: on("ship"), ready: v.bool_at("projectsReady") != Some(false), reason: v.str_at("projectsReason").map(str::to_owned), ship_chat: on("shipChat") }
+        Features { projects: on("projects"), ship: on("ship"), ready: v.bool_at("projectsReady") != Some(false), reason: v.str_at("projectsReason").map(str::to_owned), ship_chat: on("shipChat"), inbox: on("inbox") }
     }
 }
 

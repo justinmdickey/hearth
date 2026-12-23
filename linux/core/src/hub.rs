@@ -165,6 +165,11 @@ impl Hub {
         }
     }
 
+    /// The chats with messages on this computer that only the person can send (they were refused).
+    pub fn not_sent(&self) -> Vec<String> {
+        self.cache.iter().flat_map(|c| c.queues(&self.server)).filter(|q| !q.to_send).map(|q| q.chat).collect()
+    }
+
     /// How many chat tasks run (seen or unseen).
     pub fn running(&self) -> usize {
         let mut chats = self.chats.lock().unwrap();

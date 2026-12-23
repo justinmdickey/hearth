@@ -67,6 +67,8 @@ pub struct ChatSummary {
     pub model: Option<ModelRef>,
     /// What it was doing when the list was read: `idle`, `streaming`, `needs_input`, `error`, or empty.
     pub status: String,
+    /// Where it stands in the Inbox; `None` when it is not in it.
+    pub inbox: Option<crate::inbox::Mark>,
 }
 
 impl ChatSummary {
@@ -85,6 +87,7 @@ impl ChatSummary {
             session_id: v.str_at("sessionId").or_else(|| v.str_at("id")).unwrap_or("").to_owned(),
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
+            inbox: crate::inbox::Mark::from_json(v.get("inbox")),
         })
     }
 
@@ -406,6 +409,37 @@ impl Api {
         }
         let v = self.get("/api/chats", &query).await?;
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
+    }
+
+    /// The chat was seen: it is not unread any more.
+    pub async fn mark_read(&self, chat: &str) -> Result<(), ApiError> {
+        self.send(self.http.patch(self.server.rest(&format!("/api/chats/{}", seg(chat)))).json(&json!({ "lastRead": true }))).await.map(|_| ())
+    }
+
+    /// The Inbox of `profile`.
+    pub async fn inbox(&self, profile: &str) -> Result<crate::inbox::List, ApiError> {
+        let v = self.get("/api/inbox", &[("profile", profile)]).await?;
+        Ok(crate::inbox::List::from_json(&v, profile))
+    }
+
+    /// Settles a chat of `profile` (`None`), snoozes it until a time, or wakes it (`Some(None)`).
+    pub async fn put_away(&self, profile: &str, chat: &str, snooze: Option<Option<i64>>) -> Result<(), ApiError> {
+        let (what, body) = match snooze {
+            None => ("settle", json!({})),
+            Some(until) => ("snooze", json!({ "until": until })),
+        };
+        self.post(&format!("/api/chats/{}/{what}?profile={}", seg(chat), seg(profile)), body).await.map(|_| ())
+    }
+
+    /// Answers a pending approval by its id. `false`: it is not there any more (answered
+    /// elsewhere, or it ran out).
+    pub async fn answer_approval(&self, id: &str, allow: bool) -> Result<bool, ApiError> {
+        let body = json!({ "decision": if allow { "allow" } else { "deny" } });
+        match self.post(&format!("/api/brain/approvals/{}", seg(id)), body).await {
+            Ok(_) => Ok(true),
+            Err(ApiError::Server { status: 404, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Makes an empty chat in `profile`.

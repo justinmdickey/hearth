@@ -25,6 +25,7 @@ pub mod doc;
 pub mod draft;
 pub mod hub;
 pub mod ids;
+pub mod inbox;
 pub mod json;
 pub mod link;
 pub mod markdown;

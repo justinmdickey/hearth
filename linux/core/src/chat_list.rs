@@ -17,12 +17,12 @@ pub fn to_ms(stamp: i64) -> i64 {
     }
 }
 
-fn local_day(at_ms: i64, offset_secs: i64) -> i64 {
+pub(crate) fn local_day(at_ms: i64, offset_secs: i64) -> i64 {
     (at_ms + offset_secs * 1000).div_euclid(DAY_MS)
 }
 
 /// (year, month 1-12, day 1-31) of a day number counted from 1970-01-01.
-fn civil(day: i64) -> (i64, usize, i64) {
+pub(crate) fn civil(day: i64) -> (i64, usize, i64) {
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

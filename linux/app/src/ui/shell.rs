@@ -1,7 +1,7 @@
 //! The shell: the chat list beside the conversation. Under 720 wide the list becomes a drawer.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -14,6 +14,7 @@ use hearth_core::projects::Project;
 
 use super::agents_page::AgentsPage;
 use super::chat_pane::ChatPane;
+use super::inbox::InboxPage;
 use super::new_project::{AddRepo, MakeProject};
 use super::projects::{AllProjects, ProjectPage, WorkPanel};
 use super::scale::scaled;
@@ -42,6 +43,7 @@ pub struct Shell {
     pub add_repo: AddRepo,
     pub make_project: MakeProject,
     pub agents: AgentsPage,
+    pub inbox: Rc<InboxPage>,
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
     list: gtk::ListBox,
@@ -58,6 +60,7 @@ pub struct Shell {
     /// The profile's name at the top of the list; opens the profiles.
     profile_button: gtk::MenuButton,
     profile_label: gtk::Label,
+    profile_dot: gtk::Box,
     profile_list: gtk::ListBox,
     profile_ids: RefCell<Vec<String>>,
     dot: gtk::Box,
@@ -69,6 +72,7 @@ pub struct Shell {
 pub enum Row {
     /// A heading or a note.
     Nothing,
+    Inbox,
     Chat(String),
     Project(String),
     AllProjects,
@@ -83,6 +87,13 @@ pub struct Found {
     pub chats: Vec<ChatSummary>,
     pub messages: Vec<SearchHit>,
     pub archived: Vec<Project>,
+}
+
+/// The Inbox on top of the side list.
+pub struct SideInbox {
+    /// How many rows need the person.
+    pub needs: usize,
+    pub open: bool,
 }
 
 /// The projects part of the side list.
@@ -154,7 +165,11 @@ impl Shell {
         let profile_arrow = gtk::Image::from_icon_name("pan-down-symbolic");
         profile_arrow.add_css_class("pill-arrow");
         let profile_row = gtk::Box::builder().spacing(6).build();
+        let profile_dot = gtk::Box::builder().valign(gtk::Align::Center).visible(false).build();
+        profile_dot.add_css_class("dot");
+        profile_dot.add_css_class("warn");
         profile_row.append(&profile_label);
+        profile_row.append(&profile_dot);
         profile_row.append(&profile_arrow);
         let profile_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         profile_list.add_css_class("models");
@@ -230,6 +245,8 @@ impl Shell {
         content.add_named(&add_repo.root, Some("add-repo"));
         content.add_named(&make_project.root, Some("make-project"));
         content.add_named(&agents.root, Some("agents"));
+        let inbox = InboxPage::new();
+        content.add_named(&inbox.root, Some("inbox"));
 
         let root = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
@@ -239,6 +256,7 @@ impl Shell {
         narrow.add_setter(&root, "show-sidebar", Some(&false.to_value()));
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&project_page.menu_button, "visible", Some(&true.to_value()));
+        narrow.add_setter(&inbox.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
         bin.add_breakpoint(narrow);
 
@@ -258,6 +276,7 @@ impl Shell {
             add_repo,
             make_project,
             agents,
+            inbox,
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
@@ -269,6 +288,7 @@ impl Shell {
             results: Cell::new(0),
             profile_button: title,
             profile_label,
+            profile_dot,
             profile_list,
             profile_ids: RefCell::new(Vec::new()),
             dot,
@@ -278,7 +298,7 @@ impl Shell {
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
     /// newest status heard for each chat.
-    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, projects: Option<&SideProjects>) {
+    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, inbox: Option<&SideInbox>, projects: Option<&SideProjects>) {
         // While searching, the list belongs to the results.
         if self.searching() {
             return;
@@ -295,6 +315,22 @@ impl Shell {
             head.add_css_class("section-row");
             head
         };
+        if let Some(inbox) = inbox {
+            let line = gtk::Box::builder().spacing(8).tooltip_text("Ctrl+I").build();
+            line.append(&gtk::Label::builder().label("Inbox").xalign(0.0).hexpand(true).build());
+            if inbox.needs > 0 {
+                let n = gtk::Label::new(Some(&inbox.needs.to_string()));
+                n.add_css_class("count");
+                n.set_tooltip_text(Some("Needs you"));
+                line.append(&n);
+            }
+            let row = gtk::ListBoxRow::builder().child(&line).build();
+            self.list.append(&row);
+            if inbox.open {
+                self.list.select_row(Some(&row));
+            }
+            ids.push(Row::Inbox);
+        }
         if let Some(side) = projects {
             self.list.append(&heading("Projects"));
             ids.push(Row::Nothing);
@@ -382,6 +418,11 @@ impl Shell {
         self.state.set_label(&text);
     }
 
+    /// The side list itself (dev walk).
+    pub fn list_widget(&self) -> gtk::Widget {
+        self.list.clone().upcast()
+    }
+
     /// What each row of the side list opens (dev walk).
     pub fn rows(&self) -> Vec<Row> {
         self.ids.borrow().clone()
@@ -392,8 +433,8 @@ impl Shell {
         self.ids.borrow().iter().filter(|id| **id == Row::Nothing).count()
     }
 
-    /// The profiles and which one is shown.
-    pub fn set_profiles(&self, profiles: &[Profile], shown: &str) {
+    /// The profiles, which one is shown, and which others need the person.
+    pub fn set_profiles(&self, profiles: &[Profile], shown: &str, need: &HashSet<String>) {
         while let Some(row) = self.profile_list.first_child() {
             self.profile_list.remove(&row);
         }
@@ -405,8 +446,17 @@ impl Shell {
                 check.add_css_class("accent-text");
                 line.append(&check);
             }
+            if p.id != shown && need.contains(&p.id) {
+                let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text("Needs you").build();
+                dot.add_css_class("dot");
+                dot.add_css_class("warn");
+                line.append(&dot);
+            }
             self.profile_list.append(&gtk::ListBoxRow::builder().child(&line).build());
         }
+        let other = profiles.iter().find(|p| p.id != shown && need.contains(&p.id));
+        self.profile_dot.set_visible(other.is_some());
+        self.profile_button.set_tooltip_text(Some(&other.map(|p| format!("{} needs you", p.name)).unwrap_or_else(|| "Profile".to_owned())));
         self.profile_ids.replace(profiles.iter().map(|p| p.id.clone()).collect());
         let name = profiles.iter().find(|p| p.id == shown).map(|p| p.name.as_str()).filter(|n| !n.is_empty()).unwrap_or("Hearth");
         self.profile_label.set_label(name);
@@ -555,6 +605,11 @@ impl Shell {
         self.ids.replace(ids);
     }
 
+    /// Another profile needs the person (dev walk).
+    pub fn profile_dot_shown(&self) -> bool {
+        self.profile_dot.get_visible()
+    }
+
     /// What the footer says about the connection.
     pub fn state_text(&self) -> String {
         self.state.label().to_string()
@@ -584,6 +639,7 @@ pub fn wire(app: &Rc<App>) {
     shell.list.connect_row_activated(move |_, row| {
         let picked = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned();
         match picked {
+            Some(Row::Inbox) => app2.show_inbox(),
             Some(Row::Chat(id)) => app2.open_chat(&id, true),
             Some(Row::Project(id)) => app2.open_project(&id),
             Some(Row::AllProjects) => app2.show_all_projects(false),
@@ -651,6 +707,7 @@ pub fn wire(app: &Rc<App>) {
     shell.add_repo.wire(app);
     shell.make_project.wire(app);
     shell.agents.wire(app);
+    shell.inbox.wire(app);
     let app2 = app.clone();
     shell.pane.make_button.connect_clicked(move |_| app2.open_make_project());
     let weak = Rc::downgrade(app);

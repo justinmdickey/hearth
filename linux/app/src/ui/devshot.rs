@@ -6,6 +6,7 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod auto;
+mod inbox;
 mod making;
 mod sizes;
 
@@ -623,6 +624,7 @@ async fn walk(app: Rc<App>, dir: String) {
 
     projects_walk(&app, &dir).await;
     making::walk(&app, &dir).await;
+    inbox::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -691,6 +693,8 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     app.open_settings();
     app.check_update();
     until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
+    // The page's least width, with the longest version text beside both buttons.
+    until("the page fits the narrowest window", || app.settings.root.measure(gtk::Orientation::Horizontal, -1).0 <= super::LEAST.0).await;
     shot(app, dir, "17-update-found").await;
     click(&root, "Update to 9.9.0");
     until("a download that does not match its sha256 is not installed", || app.settings.update_text() == "The download does not match its sha256, so it was deleted. Nothing was installed.").await;
@@ -1262,6 +1266,7 @@ pub fn start(app: &Rc<App>) -> bool {
         match std::env::var("HEARTH_WALK").unwrap_or_default().as_str() {
             "sizes" => sizes::walk(app, dir).await,
             "making" => making::alone(app, dir).await,
+            "inbox" => inbox::alone(app, dir).await,
             _ => walk(app, dir).await,
         }
     });

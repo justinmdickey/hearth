@@ -11,7 +11,9 @@ use adw::prelude::*;
 pub const APP_ID: &str = "dev.dickey.Hearth";
 
 fn main() -> gtk::glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    // A walk is a run of its own: it never hands over to a Hearth that is open already.
+    let flags = if ui::devshot::headless() { gtk::gio::ApplicationFlags::NON_UNIQUE } else { gtk::gio::ApplicationFlags::default() };
+    let app = adw::Application::builder().application_id(APP_ID).flags(flags).build();
     app.connect_startup(|_| ui::setup_style());
     app.connect_activate(ui::activate);
     app.run()

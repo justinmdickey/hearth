@@ -46,7 +46,7 @@ fn group(title: &str) -> (gtk::Box, gtk::Box) {
 fn row(title: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {
     let line = gtk::Box::builder().spacing(12).build();
     line.add_css_class("setting");
-    line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).build());
+    line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).wrap(true).build());
     end.set_valign(gtk::Align::Center);
     line.append(end);
     line

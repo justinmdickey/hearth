@@ -56,6 +56,8 @@ pub enum Push {
     SessionsChanged,
     /// One project changed (`projects.changed`) or a ship step moved (`projects.ship`); the whole frame.
     Projects(Value),
+    /// The Inbox of a profile changed (`inbox.changed`); the whole frame.
+    Inbox(Value),
     /// The answer to a request made with `Link::request_ordered`, in its place among the
     /// frames: whoever reads pushes sees it after everything the server sent before it and
     /// before everything it sent after.
@@ -106,6 +108,7 @@ pub fn parse(text: &str) -> Option<(u64, Incoming)> {
         "sessions.status" => Incoming::Push(Push::Status { session: session(), status: v.str_at("status").unwrap_or("idle").to_owned() }),
         "chats.changed" => Incoming::Push(Push::ChatsChanged(v.clone())),
         "sessions.changed" => Incoming::Push(Push::SessionsChanged),
+        "inbox.changed" => Incoming::Push(Push::Inbox(v.clone())),
         "projects.changed" | "projects.ship" => Incoming::Push(Push::Projects(v.clone())),
         _ => Incoming::Push(Push::Other(v.clone())),
     };
