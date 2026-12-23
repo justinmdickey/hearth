@@ -94,6 +94,23 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }).open() },
         { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
     )
+    /** 1.32: the server's speech models and what each profile dictates with. */
+    val sttModels = dev.dickey.hearth.data.SttModelsRepository(dev.dickey.hearth.net.VoiceApi(web) { settings.serverNow() }, settings) { line -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) }
+    /** Does the server take a speech model? Null = it has not said yet. */
+    fun voiceModels(): Boolean? = projects.state.value.let { s -> if (s.features.voiceModels) true else if (s.loaded && !s.saved) false else null }
+    /** Dictation for the chats of a profile: the model it chose, its own address, or the server's default. */
+    fun sttFor(profile: () -> String?): dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.ChosenSttConnector(
+        choice = { dev.dickey.hearth.voice.SttModelLogic.effective(voiceModels(), settings.sttChoiceFor(profile()).first(), settings.stt.first().enabled) },
+        choosing = { voiceModels() == true },
+        own = { sttLive.open() },
+        live = { m -> dev.dickey.hearth.voice.WsSttConnector(http, m) { settings.serverNow() }.open() },
+        onGone = { m -> sttModels.letGo(profile(), m) },
+    )
+    /** The last words of a dictation whose chat was left before they came. */
+    val lateWords = dev.dickey.hearth.feature.chat.LateWords { chat, change ->
+        composerCarry.computeIfPresent(chat) { _, (t, imgs) -> change(t) to imgs }
+        composerDisk.load(chat).let { k -> composerDisk.save(chat, change(k.text), k.outbox, k.ids, k.failed) }
+    }
     val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(web) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
@@ -243,7 +260,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
     val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
         .stateIn(scope, SharingStarted.Eagerly, false)
-    val recorder = Recorder()
+    /** The phone's microphone; tests put a fake one here before a chat opens. */
+    @Volatile var recorder: dev.dickey.hearth.voice.MicInput = Recorder()
     val stt = RemoteStt(http) { settings.stt.first() }
     val speech = RemoteSpeech(http, app.cacheDir, config = { settings.tts.first() })
 

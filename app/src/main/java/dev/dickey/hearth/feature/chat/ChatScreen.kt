@@ -76,9 +76,13 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** Slider and stepper positions, table sort, the picked chart point: kept while the chat screen lives. */
     val replyState = androidx.compose.runtime.mutableStateMapOf<String, String>()
     /** Batch dictation transcribes one clip after you stop, so it gets more patience than the live model's last words. */
-    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttLive, doneWaitMs = 60_000)
-    private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
-    private var stopping = false
+    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttFor { profile()?.id }, doneWaitMs = 60_000)
+    @Volatile private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
+    /** The person stopped; the last words are on their way and still show as they come. */
+    @Volatile private var stopping = false
+    /** One ending at a time: Send during it waits for the words instead of going without them. */
+    private val finishing = kotlinx.coroutines.sync.Mutex()
+    private val letGoLate: () -> Unit
     private val jobs = mutableListOf<Job>()
 
     init {
@@ -133,6 +137,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             }
             boxed.filter { e -> inBox.none { it.id == e.id } }.forEach { ledger.remove(it.id) }
         }
+        letGoLate = container.lateWords.hold(id) { had, now -> _composer.update { it.copy(text = LateWords.settle(it.text, had, now)) } }
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(_composer.map { Triple(it.text, it.outbox, it.outboxIds) }.distinctUntilChanged(), failed) { c, f -> c to f }.collect { saveBox() }
         }
@@ -205,7 +210,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     fun setMicDenied(v: Boolean) = _composer.update { if (it.micDenied == v) it else it.copy(micDenied = v, notice = if (!v && it.notice == ChatLogic.MIC_OFF) null else it.notice) }
 
     fun send() {
-        if (_composer.value.dict != null) { container.scope.launch { finishDictation(null); sendNow() }; return }
+        if (_composer.value.dict != null) { container.scope.launch { if (finishDictation(null)) sendNow() }; return }
         sendNow()
     }
 
@@ -297,6 +302,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                     else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
                     else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
+                // The project became plain chats a moment ago (on another device, too): this chat is a plain one, and the list learns it.
+                if (inProject != null && r.chat.projectId == null && container.projects.state.value.features.projectToChats) container.scope.launch { container.projects.refresh() }
                 if (images.isNotEmpty()) {
                     // With pictures the message goes over the socket once the new chat's screen is open. Its copy for the new
                     // chat is written before the new-chat copy goes, so the hand-over is never in memory only.
@@ -396,9 +403,10 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         private set
     fun retire() {
         if (retired) return; retired = true
+        leaveDictation()
         container.chatTurns.merge(id, 1, Int::plus)
         _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty()) container.composerCarry[id] = c.text to c.attachments }
-        controller.persist(); voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
+        controller.persist(); voice.end(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
     }
     /** The model the chat runs (or, for the new chat, will run). */
     fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
@@ -501,7 +509,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         val at = cursor.coerceIn(0, t.length)
         stopping = false
         dictSession = t.take(at) to t.drop(at)
-        _composer.update { it.copy(dictating = true, dict = DictView(t.take(at), "", "", t.drop(at)), notice = null, edit = false) }
+        _composer.update { it.copy(dictating = true, dict = DictView(t.take(at), "", "", t.drop(at), status = dictStatus(dev.dickey.hearth.voice.DictPhase.Live)), notice = null, edit = false) }
         dictation.start()
     }
 
@@ -512,28 +520,48 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun cancelDictation() { dictation.cancel(); dictSession = null; _composer.update { it.copy(dict = null, dictating = false) } }
 
+    private fun dictStatus(phase: dev.dickey.hearth.voice.DictPhase) = dev.dickey.hearth.voice.SttModelLogic.status(phase, stopping, container.voiceModels() == true)
+
+    /** Whoever takes it puts the words in the box: exactly one of finishing and leaving. */
+    @Synchronized private fun takeSession(): Pair<String, String>? = dictSession.also { dictSession = null }
+
     private fun onDictation(u: dev.dickey.hearth.voice.DictationUi) {
         val (b, a) = dictSession ?: return
-        if (stopping) return
-        if (!u.active && u.state.done) { container.scope.launch { finishDictation(null) }; return }
-        _composer.update { it.copy(dict = DictView(b, u.state.settled, u.state.partial, a, u.level, u.state.fallback)) }
+        if (!stopping && !u.active && u.state.done) { stopDictation(); return }
+        _composer.update { if (it.dict == null) it else it.copy(dict = DictView(b, u.state.settled, u.state.partial, a, u.level, u.state.fallback, dictStatus(u.state.phase))) }
     }
 
-    private suspend fun finishDictation(offset: Int?) {
-        val (b, a) = dictSession ?: return
-        if (stopping) return
+    /** Ends the dictation and puts its words in the box. True when all of them came: only then may a waiting Send go. */
+    private suspend fun finishDictation(offset: Int?): Boolean = finishing.withLock {
+        val (b, a) = dictSession ?: return@withLock _composer.value.notice == null
         stopping = true
+        _composer.update { c -> c.copy(dict = c.dict?.copy(level = 0f, status = dictStatus(dev.dickey.hearth.voice.DictPhase.Live))) }
         val st = dictation.stop()
-        dictSession = null
+        // The screen was let go meanwhile: [leaveDictation] has the words.
+        takeSession() ?: return@withLock false
         val view = DictView(b, st.settled, "", a)
         _composer.update {
-            it.copy(text = view.text, dict = null, dictating = false, cursor = (offset ?: view.spokenEnd).coerceIn(0, view.text.length), cursorSeq = it.cursorSeq + 1, edit = offset != null,
+            // Something came back into the box meanwhile (a message that was not sent): the words go after it.
+            val same = it.text == b + a
+            val text = if (same) view.text else dev.dickey.hearth.voice.joinWords(it.text, st.settled)
+            it.copy(text = text, dict = null, dictating = false, cursor = (if (same) offset ?: view.spokenEnd else text.length).coerceIn(0, text.length), cursorSeq = it.cursorSeq + 1, edit = offset != null,
                 notice = st.error ?: if (st.settled.isBlank() && !st.fallback) "Couldn't hear you" else null)
         }
         stopping = false
+        st.error == null
     }
 
-    override fun onCleared() { voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; controller.stop() }
+    /** This screen goes for good while someone is dictating: what was heard goes into the box now, the last words follow when they come. */
+    private fun leaveDictation() {
+        letGoLate()
+        val (b, a) = takeSession() ?: return
+        val had = dictation.ui.value.state.spoken
+        _composer.update { it.copy(text = if (it.text == b + a) DictView(b, had, "", a).text else dev.dickey.hearth.voice.joinWords(it.text, had), dict = null, dictating = false) }
+        saveBox()
+        container.scope.launch { container.lateWords.deliver(id, had, dictation.stop().settled) }
+    }
+
+    override fun onCleared() { if (!retired) leaveDictation(); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
 
     class Factory(private val c: AppContainer, private val id: String, private val session: String = id) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id, session) as T
@@ -584,7 +612,13 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var voiceOpen by remember { mutableStateOf(false) }
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
-    LaunchedEffect(stt.enabled) { vm.setDictationAvailable(stt.enabled) }
+    val served by container.projects.state.collectAsState()
+    val canDictate = dev.dickey.hearth.voice.SttModelLogic.available(served.features.voiceModels, stt.enabled)
+    LaunchedEffect(vm, canDictate) { vm.setDictationAvailable(canDictate) }
+    // Leaving the chat or the app ends a dictation; its words land in this chat's box. Turning the phone does not.
+    val turning = { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.isChangingConfigurations == true }
+    androidx.compose.runtime.DisposableEffect(vm) { onDispose { if (!turning()) vm.stopDictation() } }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (!turning()) vm.stopDictation() }
     val gone by container.library.gone.collectAsState()
     val libVersion by container.library.version.collectAsState()
     LaunchedEffect(id, libVersion, link) { if (link == LinkState.Connected) container.library.refreshGone(id) }
@@ -769,7 +803,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onDictate = { cursor ->
             when {
                 composer.dict != null -> vm.toggleDictation(cursor)
-                !stt.enabled -> onOpenStt()
+                !canDictate -> onOpenStt()
                 link != LinkState.Connected -> vm.notice("Dictation needs the server")
                 !hasMic() && composer.micDenied -> vm.notice(ChatLogic.MIC_OFF)
                 !hasMic() -> { pendingCursor = cursor; micPermission.launch(Manifest.permission.RECORD_AUDIO) }

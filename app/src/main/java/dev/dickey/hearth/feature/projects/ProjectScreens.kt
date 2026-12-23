@@ -213,18 +213,24 @@ private fun PageChatRow(chat: ChatSummary, today: LocalDate, onClick: () -> Unit
 
 /** Long press on a project, or the page's ⋯: rename, archive or restore. Nothing here deletes a file. */
 @Composable
-fun ProjectOptionsSheet(p: Project, onPage: (() -> Unit)?, onRename: () -> Unit, onArchive: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit) {
+fun ProjectOptionsSheet(p: Project, onPage: (() -> Unit)?, onRename: () -> Unit, onArchive: () -> Unit, onRestore: () -> Unit, onDismiss: () -> Unit, onToChats: (() -> Unit)? = null) {
     HSheet(onDismiss) {
         Column(Modifier.padding(bottom = 16.dp)) {
             Text(p.name, style = HearthType.title, color = Hearth.colors.text, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (onPage != null) SheetItem(HIcons.Folder, "Open project page", onPage)
             SheetItem(HIcons.Edit, "Rename…", onRename)
+            if (onToChats != null) SheetItem(HIcons.Chat, "Turn back into chats…", onToChats, enabled = p.archived || ProjectLogic.canArchive(p), small = if (p.archived || ProjectLogic.canArchive(p)) null else "Not while it is working")
             if (p.archived) SheetItem(HIcons.Retry, "Restore", onRestore)
             else if (ProjectLogic.canArchive(p)) SheetItem(HIcons.Download, "Archive", onArchive, small = "Hides it from the list. Files and chats stay.")
             else SheetItem(HIcons.Download, "Archive", {}, enabled = false, small = "Not while it is working")
         }
     }
 }
+
+/** Before a project becomes plain chats again. Nothing is deleted, so it is asked calmly. */
+@Composable
+fun ToChatsDialog(p: Project, onConfirm: () -> Unit, onDismiss: () -> Unit) =
+    dev.dickey.hearth.ui.components.HDialog("Turn ${p.name} back into chats?", onDismiss, text = ProjectLogic.toChatsAsk(p), confirm = { TextAction("Turn back", { onDismiss(); onConfirm() }) })
 
 /** A full-page editor for one text (AGENTS.md, instructions). Typed text is never dropped: see [DocEditor]. Back leaves at once; the text is there next time. */
 @Composable

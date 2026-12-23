@@ -223,6 +223,14 @@ class FakeProjects(private val token: String = "test-token") {
                 if (b.str("baseVersion") != agentsVersion(id)) return err(409, "conflict", "AGENTS.md changed on the server since you opened it.", buildJsonObject { put("current", agentsJson(id)) })
                 writeAgents(id, text); ok(agentsJson(id))
             }
+            "to-chats" -> {
+                if (p.str("state") == "working") return err(409, "busy", "A chat in this project is working. Try again when it has finished.")
+                if (p.obj("clone") != null) return err(409, "conflict", "This project never finished downloading. Remove it instead.")
+                val mine = chats.filter { it.str("projectId") == id }.map { JsonObject(it + ("projectId" to JsonNull)) }
+                chats.removeAll { it.str("projectId") == id }; chats.addAll(mine)
+                val next = JsonObject(p + ("archived" to JsonPrimitive(true)) + ("chatCount" to JsonPrimitive(0)) + ("updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
+                projects[id] = next; ok(buildJsonObject { put("project", next); put("chats", JsonArray(mine)) })
+            }
             "clone" -> if (p.obj("clone")?.str("status") != "failed") err(409, "conflict", "This project is already downloaded.") else {
                 val next = JsonObject(p + mapOf("state" to JsonPrimitive("cloning"), "stateDetail" to JsonNull, "clone" to buildJsonObject { put("status", "running"); put("stage", "Preparing"); put("percent", 0) }, "updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
                 projects[id] = next; json(202, buildJsonObject { put("project", next) })

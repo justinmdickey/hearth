@@ -64,7 +64,9 @@ import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.ui.theme.HearthType
 
 /** The words being dictated, drawn in the field: what was typed before the cursor, the spoken words, what was typed after it. */
-data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false) {
+data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false,
+    /** What the dictation is doing, in a few words. Shown in the empty box; beside words only when it is not plain listening. */
+    val status: String = "Listening") {
     private val spoken get() = dev.dickey.hearth.voice.joinWords(settled, partial)
     private val lead get() = if (spoken.isNotEmpty() && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
     private val trail get() = if (spoken.isNotEmpty() && after.isNotEmpty() && !after.first().isWhitespace()) " " else ""
@@ -359,7 +361,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
                 ContextRing(usage, compacting) { sheet = true }
                 if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel, a.modelFamily) } else Spacer(Modifier.weight(1f))
-                val listening = dict != null
+                val listening = dict != null && dict.status != dev.dickey.hearth.voice.SttModelLogic.WORKING
                 Box(
                     Modifier.size(46.dp).padding(3.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
@@ -523,11 +525,12 @@ private fun DictatedText(d: DictView, a: ChatActions) {
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (d.text.isEmpty()) Text("Listening", style = HearthType.rowTitle, color = c.textMuted)
+        if (d.text.isEmpty()) Text(d.status, style = HearthType.rowTitle, color = c.textMuted)
         else Text(
             text, style = HearthType.rowTitle, color = c.text, onTextLayout = { layout = it },
             modifier = Modifier.fillMaxWidth().pointerInput(d.text) { detectTapGestures { p -> a.onEditDictation(layout?.getOffsetForPosition(p) ?: d.text.length) } },
         )
+        if (d.text.isNotEmpty() && d.status != "Listening") Text(d.status, style = HearthType.caption, color = c.textMuted)
         val k by androidx.compose.animation.core.animateFloatAsState((0.12f + d.level * 6f).coerceIn(0.12f, 1f), label = "level")
         Box(Modifier.fillMaxWidth().height(2.dp).background(c.track)) { Box(Modifier.fillMaxWidth(k).height(2.dp).background(c.accent)) }
     }

@@ -474,7 +474,7 @@ Alongside `/ws`, the daemon exposes a small HTTP surface on the same origin — 
 
 All use the same bearer token as `/ws`.
 
-- `WS /api/voice/stt`: live dictation. Client sends `{"type":"start","sample_rate":16000}`, then binary PCM16 mono little-endian frames (about 100 ms each), then `{"type":"stop"}`. Server sends `{"type":"partial","text"}` (replaces the current segment), `{"type":"final","text"}` (appended; the server cuts a segment after about 0.8 s of silence, so several arrive per session), `{"type":"done","text"}` (the whole transcript; the socket then closes) and `{"type":"error","message","fallback"}`. `fallback:true` means the live model is down: the server buffers the audio and transcribes at stop, and the client keeps streaming. 60 s per session at most.
+- `WS /api/voice/stt`: live dictation. Client sends `{"type":"start","sample_rate":16000}`, then binary PCM16 mono little-endian frames (about 100 ms each), then `{"type":"stop"}`. Server sends `{"type":"partial","text"}` (replaces the current segment), `{"type":"final","text"}` (appended; the server cuts a segment after about 0.8 s of silence, so several arrive per session), `{"type":"done","text"}` (the whole transcript; the socket then closes) and `{"type":"error","message","fallback"}`. `fallback:true` means the live model is down: the server buffers the audio and transcribes at stop, and the client keeps streaming. 60 s per session at most. A server with `features.voiceModels` also takes a `model`: see "Speech to text models".
 - `GET /api/brain/checks?session=<id>` returns `{"checks":{"<entryId>:<listIndex>":[bool,...]}}`; `PUT /api/brain/checks` with `{session, entry, list, index, checked}` returns `{"ok":true}`. `list` is the n-th run (from 0) of consecutive `- [ ]` / `- [x]` lines in that assistant message, code fences skipped; `index` is the item in that run.
 - `GET /api/files/<path>` returns a file the assistant made. In replies, links and images that start with `files/` are resolved against `/api/files/`.
 - New fenced blocks in assistant text: ```` ```chart bar|line ````, ```` ```card ````, ```` ```calc ````, ```` ```artifact <Title> ````, plus the existing mermaid, math, callout, table and checklist forms. A block that does not parse is shown as code.
@@ -846,6 +846,10 @@ Everything here is additive and behind `features` in `GET /api/server-info` (`pr
 - **Models and logins**: `GET/PATCH /api/profiles/:id/access` (`?refresh=1`). A switch shows where it is going while the request is out and goes back if the server refuses. `chatsUsing` feeds the "n chats were using it" line.
 - **Notifications and widget**: no new calls. A chat with `projectId` is titled after its project; the finished-run text uses the project's `changes` and `checks` as last pushed.
 
+- **Back into chats** (`features.projectToChats: 1`): `POST /api/projects/:id/to-chats` with `{}` answers `{"project", "chats"}`: the project, now archived, and every chat it had, each with `projectId: null`. No file is moved or deleted. The app puts the chats in its list from the answer, without waiting for a push. Refused with `busy` (something in it is working or waiting for an answer) or `conflict` (its download never finished); `message` is shown as it is. Without the feature the menu item is not there.
+- **`projectId: null` in an answer** takes the chat out of its project in the app, whatever the app believed. `POST /api/chats` with a `project` that was turned into chats a moment ago answers this way; the app then reads its projects again.
+- **A chat's files** in `project-draft`: `files.complete: false` means there may be files the server cannot see, also when `count` is 0. `files.agentsMd` (only when there is one) is the path of an AGENTS.md the chat wrote: it is not copied and not counted, because the project has its own. The app says both before the project is made.
+
 ### One command id per message (1.29)
 
 The server runs a `prompt` command id once and answers a repeat of the same id as success without running it again. The app
@@ -853,6 +857,46 @@ therefore gives each message one id for its whole life (`m-<uuid>`): a send that
 queue going out again, and Retry on a queued message all reuse it, and the id is kept on disk beside the queue. Two cases get
 a new id on purpose, because the server did take the first one: Retry on a message a Stop dropped ("Not sent"), and Retry
 under a failed answer.
+
+## Speech to text models
+
+Present when `GET /api/server-info` has `features.voiceModels: 1`. Without it the app neither asks for the list nor names a
+model, and dictation is as in "Hearth 1.6 additions". Fake: `FakePiHost` (`voiceModels`, `sttFor`); tests under `app/src/test/.../voice/`.
+
+`GET /api/voice/models?profile=<id>`:
+
+```json
+{
+  "models": [
+    { "id": "house", "label": "House", "provider": "This server", "live": true },
+    { "id": "gateway:some-asr", "label": "Some ASR", "provider": "Example Gateway", "live": false }
+  ],
+  "unreachable": []
+}
+```
+
+- `id` is opaque and goes back unchanged. `live: true` can be used for dictation; `live: false` cannot, and is listed only to be seen.
+- `unreachable` names the providers that could not be asked. The app does not call a model of such a provider gone.
+- The choice is kept on the phone, one for each profile: nothing chosen, the server default, the app's own speech address, or a model.
+  Nothing chosen means the own address when there is one, else the server default. The own address answers once, after the person stops.
+
+Dictation with a model: `{"type":"start","sample_rate":16000,"model":"house"}` on `WS /api/voice/stt`. Added to the messages of 1.6:
+
+- `{"type":"ready","model"}`: the model listens. Audio may be sent before it; until it comes the app says that it is connecting.
+- Errors carry a `code` and have `fallback: false`. No other model takes the place of a chosen one.
+
+| `code` | Then | The app |
+|---|---|---|
+| `model_unavailable` | `done` (empty), close 1000 | shows `message` |
+| `model_dropped` | `done` with the text so far, close 1000 | turns the mic off, keeps the words, shows `message` |
+| `unknown_model`, `model_not_live` | close 1008, no `done` | goes back to the server default for this profile, says so once, and starts again without a model, with all the audio so far |
+| `bad_request` | close 1008, no `done` | shows `message` |
+
+Without a `model` an error has no `code`, and `fallback: true` means what it always did.
+
+After `stop` the app keeps the socket open until `done`, and shows a `partial` or `final` that still comes. A socket that closes without `done` or an
+error ends the dictation with the words so far and a line that says the connection dropped. When the chat is left meanwhile, the
+words so far are already in its box and the last ones follow.
 
 ## Inbox
 

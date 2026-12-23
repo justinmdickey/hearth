@@ -22,13 +22,17 @@ data class ServerFeatures(
     val projectsReady: Boolean = true, val projectsReason: String? = null,
     /** The Inbox calls exist (PROTOCOL.md "Inbox"). Without it no Inbox shows anywhere. */
     val inbox: Boolean = false,
+    /** The server lists its speech to text models and a dictation may name one (PROTOCOL.md "Speech to text models"). */
+    val voiceModels: Boolean = false,
+    /** A project can be turned back into plain chats. */
+    val projectToChats: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"))
         }
     }
 }
@@ -82,6 +86,8 @@ data class ProjectDraft(
     val name: String, val slug: String, val folderLabel: String, val agentsMd: String, val drafted: String,
     /** Files the chat made that could be copied into the project. [filesComplete] false: it also ran commands that may have made files the server cannot see. */
     val filesCount: Int = 0, val filesSkipped: List<String> = emptyList(), val filesComplete: Boolean = true, val filesFolder: String? = null,
+    /** The chat wrote its own AGENTS.md here. It is not copied: the project has its own. */
+    val filesAgents: String? = null,
 )
 
 data class RepoSource(val id: String, val name: String, val status: String, val account: String?, val message: String?)
@@ -175,7 +181,7 @@ object ProjectParse {
     fun agents(o: JsonObject?): AgentsFile? = o?.let { AgentsFile(it.bool("exists") == true, it.str("text").orEmpty(), it.str("version") ?: "none", it.int("lines") ?: 0, it.int("bytes") ?: 0) }
 
     fun draft(o: JsonObject) = ProjectDraft(o.str("name").orEmpty(), o.str("slug").orEmpty(), o.str("folderLabel").orEmpty(), o.str("agentsMd").orEmpty(), o.str("drafted") ?: "template",
-        o.obj("files")?.int("count") ?: 0, o.obj("files")?.strs("skipped").orEmpty(), o.obj("files")?.bool("complete") != false, o.obj("files")?.str("folder"))
+        o.obj("files")?.int("count") ?: 0, o.obj("files")?.strs("skipped").orEmpty(), o.obj("files")?.bool("complete") != false, o.obj("files")?.str("folder"), o.obj("files")?.str("agentsMd"))
 
     fun repos(o: JsonObject) = RepoSearch(
         o.objs("sources").mapNotNull { s -> s.str("id")?.let { RepoSource(it, s.str("name") ?: it, s.str("status") ?: "error", s.str("account"), s.str("message")) } },

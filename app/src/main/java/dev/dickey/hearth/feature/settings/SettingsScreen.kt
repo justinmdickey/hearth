@@ -39,6 +39,7 @@ import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.ui.theme.ThemeChoice
+import dev.dickey.hearth.voice.SttModelLogic
 import kotlinx.coroutines.launch
 
 object SettingsLogic {
@@ -57,6 +58,8 @@ data class SettingsUi(
     val update: dev.dickey.hearth.update.UpdateState = dev.dickey.hearth.update.UpdateState.Idle, val version: String = BuildConfig.VERSION_NAME,
     /** How many profiles there are, as the row's small text; null on a server without profiles (the row is then left out). */
     val profiles: String? = null,
+    /** The speech model of the profile on screen; null on a server that does not list its models (the row then says only whether an address is set). */
+    val sttModel: String? = null,
 )
 
 class SettingsActions(
@@ -85,7 +88,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
                 OpenRow("Models", ui.providers, onClick = a.onModels)
             }
             SettingsSection("Voice") {
-                OpenRow("Speech to text", if (ui.stt.enabled) "Set" else "Not set", onClick = a.onStt)
+                OpenRow("Speech to text", ui.sttModel ?: if (ui.stt.enabled) "Set" else "Not set", onClick = a.onStt)
                 OpenRow("Text to speech", if (ui.tts.enabled) "Set" else "Not set", onClick = a.onTts)
             }
             SettingsSection("Notifications") {
@@ -124,6 +127,8 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
     val link by container.client.state.collectAsState()
     val upd by container.updates.state.collectAsState()
     val ps by container.profiles.state.collectAsState()
+    val feats by container.projects.state.collectAsState()
+    val sttChoice by remember(ps.active) { container.sttModels.choice(ps.active) }.collectAsState(null)
     androidx.compose.runtime.LaunchedEffect(Unit) { container.profiles.loadProviders() }
     // Opening Settings is the ask for an update check (not more often than UpdateLogic allows).
     val updates = container.updates
@@ -132,6 +137,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
         if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, upd,
         profiles = SettingsLogic.profilesNote(ps.available == true, ps.profiles.count { !it.archived }),
+        sttModel = if (feats.features.voiceModels) SttModelLogic.label(SttModelLogic.effective(true, sttChoice, stt.enabled)) else null,
     )
     SettingsContent(ui, SettingsActions(
         onServer, onStt, onTts,

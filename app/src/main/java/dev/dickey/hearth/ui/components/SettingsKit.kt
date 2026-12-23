@@ -64,9 +64,9 @@ private fun RowShell(
 }
 
 @Composable
-private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false) {
+private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false, titleLines: Int = 1) {
     Column(modifier) {
-        Text(title, style = if (medium) HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else HearthType.rowTitle, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = if (medium) HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else HearthType.rowTitle, color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
         if (second != null) Text(second, style = HearthType.body, color = secondColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -112,7 +112,7 @@ fun OpenRow(title: String, value: String? = null, second: String? = null, onClic
 private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?, chevron: Boolean, second: String? = null) {
     val c = Hearth.colors
     RowShell(onClick = onClick) {
-        TitleBlock(title, second, c.text, c.textSecondary, Modifier.weight(1f))
+        TitleBlock(title, second, c.text, c.textSecondary, Modifier.weight(1f), titleLines = 2)
         if (value != null) {
             Spacer(Modifier.width(12.dp))
             Text(value, style = HearthType.body, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))

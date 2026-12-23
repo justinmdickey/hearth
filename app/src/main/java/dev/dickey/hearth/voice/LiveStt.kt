@@ -4,6 +4,8 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.net.bool
 import dev.dickey.hearth.net.parseObject
 import dev.dickey.hearth.net.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -16,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -32,10 +36,14 @@ sealed interface SttEvent {
     /** After stop: the full settled transcript. */
     data class Done(val text: String) : SttEvent
     /** [fallback]: the live model is down; the server keeps the audio and transcribes it in one go on stop. Keep streaming. */
-    data class Error(val message: String, val fallback: Boolean) : SttEvent
+    data class Error(val message: String, val fallback: Boolean, val code: String? = null) : SttEvent
+    /** How the words will come now: the chosen model is still connecting, words are live, or they come after the person stops. */
+    data class Phase(val phase: DictPhase) : SttEvent
     /** The socket ended (after done, or a failure). */
     data object Closed : SttEvent
 }
+
+enum class DictPhase { Live, Connecting, AfterStop }
 
 interface SttLink {
     val events: kotlinx.coroutines.flow.Flow<SttEvent>
@@ -47,29 +55,36 @@ interface SttLink {
 
 interface SttConnector { suspend fun open(): SttLink }
 
-/** Live STT over the agent server's own socket and token. */
-class WsSttConnector(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) : SttConnector {
+/** Live STT over the agent server's own socket and token. [model]: a live model of the server's list; null = the server chooses. */
+class WsSttConnector(private val http: OkHttpClient, private val model: String? = null, private val server: suspend () -> ServerConfig?) : SttConnector {
     override suspend fun open(): SttLink {
         val cfg = server() ?: throw IllegalStateException("No server set")
         val url = cfg.address.trimEnd('/') + "/api/voice/stt"
         val events = Channel<SttEvent>(Channel.UNLIMITED)
         val ws = http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer ${cfg.token}").build(), object : WebSocketListener() {
+            @Volatile private var opened = false
+            override fun onOpen(webSocket: WebSocket, response: Response) { opened = true }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val o = parseObject(text) ?: return
                 when (o.str("type")) {
+                    "ready" -> events.trySend(SttEvent.Phase(DictPhase.Live))
                     "partial" -> events.trySend(SttEvent.Partial(o.str("text").orEmpty()))
                     "final" -> events.trySend(SttEvent.Final(o.str("text").orEmpty()))
                     "done" -> events.trySend(SttEvent.Done(o.str("text").orEmpty()))
-                    "error" -> events.trySend(SttEvent.Error(o.str("message") ?: "Couldn't transcribe", o.bool("fallback") == true))
+                    "error" -> events.trySend(SttEvent.Error(SttModelLogic.errorLine(o.str("code"), o.str("message")), o.bool("fallback") == true, o.str("code")))
                 }
             }
+            // The server is done talking. OkHttp reports only this until the app closes its side too.
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { events.trySend(SttEvent.Closed); events.close(); webSocket.close(1000, null) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.trySend(SttEvent.Closed); events.close() }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val refused = response?.code == 401 || response?.code == 403
-                events.trySend(SttEvent.Error(if (refused) "The server refused the token" else "Can't reach the speech service", false)); events.trySend(SttEvent.Closed); events.close()
+                // Lost in the middle: that is not "can't reach", and what was heard stays.
+                if (!opened) events.trySend(SttEvent.Error(if (refused) "The server refused the token" else "Can't reach the speech service", false))
+                events.trySend(SttEvent.Closed); events.close()
             }
         })
-        ws.send("""{"type":"start","sample_rate":16000}""")          // queued first: audio sent before the socket is open must come after it
+        ws.send(buildJsonObject { put("type", "start"); put("sample_rate", 16000); model?.let { put("model", it) } }.toString())          // queued first: audio sent before the socket is open must come after it
         return object : SttLink {
             override val events = events.receiveAsFlow()
             override fun audio(pcm: ByteArray, len: Int) { ws.send(pcm.toByteString(0, len)) }
@@ -121,19 +136,27 @@ class RoutedSttConnector(
 }
 
 /** The words so far: settled segments plus the one hypothesis still changing (drawn grey). */
-data class DictState(val settled: String = "", val partial: String = "", val fallback: Boolean = false, val done: Boolean = false, val error: String? = null) {
+data class DictState(val settled: String = "", val partial: String = "", val fallback: Boolean = false, val done: Boolean = false, val error: String? = null, val phase: DictPhase = DictPhase.Live) {
     val spoken get() = joinWords(settled, partial)
 }
 
 fun joinWords(a: String, b: String): String = if (a.isBlank()) b.trim() else if (b.isBlank()) a.trim() else a.trim() + " " + b.trim()
 
 object DictReducer {
+    const val DROPPED = "The connection dropped. What was heard so far is kept."
+    const val DROPPED_EMPTY = "The connection dropped. Try again."
+    /** After these the server still sends its `done`; the others end the dictation themselves. */
+    private val DONE_FOLLOWS = setOf("model_unavailable", "model_dropped")
+
     fun apply(s: DictState, e: SttEvent): DictState = when (e) {
-        is SttEvent.Partial -> if (s.fallback) s else s.copy(partial = e.text.trim())
-        is SttEvent.Final -> s.copy(settled = joinWords(s.settled, e.text), partial = "")
+        is SttEvent.Phase -> s.copy(phase = e.phase)
+        is SttEvent.Partial -> if (s.fallback) s else s.copy(partial = e.text.trim(), phase = DictPhase.Live)
+        is SttEvent.Final -> s.copy(settled = joinWords(s.settled, e.text), partial = "", phase = if (s.fallback) s.phase else DictPhase.Live)
         is SttEvent.Done -> s.copy(settled = e.text.trim().ifEmpty { joinWords(s.settled, s.partial) }, partial = "", done = true)
-        is SttEvent.Error -> if (e.fallback) s.copy(fallback = true, partial = "") else s.copy(error = e.message, done = true, partial = "")
-        SttEvent.Closed -> s.copy(done = true, settled = joinWords(s.settled, s.partial), partial = "")
+        // The words on screen stay: with [SttEvent.Error.fallback] until the server's own version of them comes, else for good.
+        is SttEvent.Error -> if (e.fallback) s.copy(fallback = true, phase = DictPhase.AfterStop)
+            else s.copy(error = e.message, done = e.code !in DONE_FOLLOWS, settled = joinWords(s.settled, s.partial), partial = "")
+        SttEvent.Closed -> joinWords(s.settled, s.partial).let { t -> s.copy(done = true, settled = t, partial = "", error = s.error ?: if (s.done) null else if (t.isEmpty()) DROPPED_EMPTY else DROPPED) }
     }
 }
 
@@ -141,64 +164,100 @@ data class DictationUi(val active: Boolean = false, val state: DictState = DictS
 
 /**
  * Inline dictation: mic frames go to the server as they are heard, the words come back into [ui]. It never sends a message.
- * [stop] ends the recording and waits (briefly) for the server's last words; [cancel] throws them away.
+ * [stop] ends the recording and waits for the server's last words; [cancel] throws them away.
  */
 class Dictation(
     private val scope: CoroutineScope,
     private val mic: MicInput,
     private val connector: SttConnector,
     private val doneWaitMs: Long = 10_000,
+    /** How long the server's `done` may take after it said the model failed. */
+    private val endWaitMs: Long = 3_000,
 ) {
+    /** One recording. The jobs belong to it, so a late one never touches the next recording. */
+    private class Run {
+        @Volatile var link: SttLink? = null
+        @Volatile var mic: Job? = null
+        @Volatile var events: Job? = null
+        @Volatile var stopAsked = false
+        val opened = CompletableDeferred<Unit>()
+        val finished = CompletableDeferred<Unit>()
+    }
+
     private val _ui = MutableStateFlow(DictationUi())
     val ui: StateFlow<DictationUi> = _ui.asStateFlow()
-    private var link: SttLink? = null
-    private var micJob: Job? = null
-    private var eventJob: Job? = null
-    private var finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+    @Volatile private var run: Run? = null
 
     val active get() = _ui.value.active
 
     fun start() {
         if (_ui.value.active) return
-        finished = kotlinx.coroutines.CompletableDeferred()
+        val r = Run(); run = r
         _ui.value = DictationUi(active = true)
         scope.launch {
             val l = try { connector.open() } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _ui.update { it.copy(active = false, state = DictState(error = "Can't reach the speech service", done = true)) }; finished.complete(Unit); return@launch
+                if (e is CancellationException) throw e
+                if (run === r) fail(r, "Can't reach the speech service"); r.opened.complete(Unit); return@launch
             }
-            if (!_ui.value.active) { l.close(); return@launch }
-            link = l
-            eventJob = launch {
-                l.events.collect { e ->
-                    _ui.update { it.copy(state = DictReducer.apply(it.state, e)) }
-                    if (_ui.value.state.done) { micJob?.cancel(); _ui.update { it.copy(active = false, level = 0f) }; finished.complete(Unit) }
-                }
-                finished.complete(Unit)
+            if (run !== r) { l.close(); r.opened.complete(Unit); return@launch }
+            r.link = l
+            r.events = scope.launch { listen(r, l) }
+            // Stopped before the socket was there: nothing is recorded, the socket only says goodbye.
+            if (!r.stopAsked) r.mic = scope.launch {
+                try { mic.stream({ pcm, n -> l.audio(pcm, n) }, { lv -> if (run === r) _ui.update { it.copy(level = lv) } }) }
+                catch (e: Exception) { if (e is CancellationException) throw e; if (run === r) fail(r, "Couldn't hear you") }
             }
-            micJob = launch {
-                try { mic.stream({ pcm, n -> l.audio(pcm, n) }, { lv -> _ui.update { it.copy(level = lv) } }) }
-                catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; _ui.update { it.copy(state = it.state.copy(error = "Couldn't hear you", done = true), active = false) }; finished.complete(Unit) }
+            r.opened.complete(Unit)
+            if (run !== r) { r.mic?.cancel(); r.events?.cancel(); l.close() }
+            // It ended before the mic was even open.
+            else if (r.finished.isCompleted) r.mic?.cancel()
+        }
+    }
+
+    private suspend fun listen(r: Run, l: SttLink) {
+        l.events.collect { e ->
+            if (run !== r) return@collect
+            _ui.update { it.copy(state = DictReducer.apply(it.state, e)) }
+            val s = _ui.value.state
+            if (s.done) end(r)
+            else if (s.error != null && r.mic?.isCancelled != true) {
+                // The model failed; its last words and `done` are on the way. Nothing more is recorded.
+                r.mic?.cancel(); _ui.update { it.copy(level = 0f) }
+                scope.launch { delay(endWaitMs); if (run === r && !_ui.value.state.done) { _ui.update { it.copy(state = it.state.copy(done = true)) }; end(r) } }
             }
         }
+        r.finished.complete(Unit)
+    }
+
+    private fun end(r: Run) { r.mic?.cancel(); _ui.update { it.copy(active = false, level = 0f) }; r.finished.complete(Unit) }
+    private fun fail(r: Run, line: String) {
+        _ui.update { it.copy(active = false, level = 0f, state = it.state.copy(settled = it.state.spoken, partial = "", error = line, done = true)) }
+        r.finished.complete(Unit)
     }
 
     /** Stop listening and wait for the last words. Returns the final state. */
     suspend fun stop(): DictState {
-        if (!_ui.value.active && link == null) return _ui.value.state
-        micJob?.cancel()
+        val r = run ?: return _ui.value.state
+        r.stopAsked = true
+        withTimeoutOrNull(OPEN_WAIT_MS) { r.opened.await() }
+        // The last sound the mic took goes out before the server is told to stop.
+        r.mic?.let { it.cancel(); withTimeoutOrNull(MIC_WAIT_MS) { it.join() } }
         _ui.update { it.copy(level = 0f) }
-        link?.stop()
-        withTimeoutOrNull(doneWaitMs) { finished.await() }
-        return finish()
-    }
-
-    private fun finish(): DictState {
-        eventJob?.cancel(); link?.close(); link = null
-        val s = _ui.value.state.let { it.copy(settled = joinWords(it.settled, it.partial), partial = "") }
+        val before = _ui.value.state
+        if (!before.done && before.error == null) r.link?.stop()
+        val ended = withTimeoutOrNull(doneWaitMs) { r.finished.await() } != null
+        r.events?.cancel(); r.link?.close(); run = null
+        val s = _ui.value.state.let { it.copy(settled = it.spoken, partial = "", error = it.error ?: if (ended) null else if (it.spoken.isEmpty()) NO_ANSWER else NO_LAST) }
         _ui.value = DictationUi(active = false, state = s)
         return s
     }
 
-    fun cancel() { micJob?.cancel(); eventJob?.cancel(); link?.close(); link = null; _ui.value = DictationUi() }
+    fun cancel() { val r = run; run = null; r?.mic?.cancel(); r?.events?.cancel(); r?.link?.close(); _ui.value = DictationUi() }
+
+    companion object {
+        const val NO_LAST = "The last words didn't arrive. What was heard so far is kept."
+        const val NO_ANSWER = "The speech service didn't answer. Try again."
+        private const val OPEN_WAIT_MS = 10_000L
+        private const val MIC_WAIT_MS = 1_000L
+    }
 }

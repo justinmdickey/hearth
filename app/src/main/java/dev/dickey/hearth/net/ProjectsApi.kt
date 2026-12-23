@@ -42,6 +42,7 @@ class ProjectsException(message: String, val status: Int = 0, val code: String? 
 
 data class ProjectDetail(val project: Project, val chats: List<ChatSummary>, val git: GitInfo?)
 data class CreatedProject(val project: Project, val chat: ChatSummary?, val repoError: String?, val filesCopied: Int? = null, val filesSkipped: List<String> = emptyList(), val filesError: String? = null)
+data class PlainChats(val project: Project?, val chats: List<ChatSummary>)
 data class AgentsDraft(val agentsMd: String, val drafted: String, val version: String)
 data class ModelSwitch(val chat: ChatSummary, val switched: Boolean, val handoff: Handoff?)
 
@@ -106,6 +107,11 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
 
     open suspend fun patch(id: String, name: String? = null, archived: Boolean? = null, model: ModelRef? = null): Project =
         ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { name?.let { put("name", it) }; archived?.let { put("archived", it) }; model?.let { put("model", modelJson(it)) } }).obj("project")) ?: bad()
+
+    /** Take every chat out of the project and archive it. No file is touched. */
+    open suspend fun toChats(id: String): PlainChats = call("POST", "api", "projects", id, "to-chats", body = buildJsonObject { }).let { o ->
+        PlainChats(ProjectParse.project(o.obj("project")), o.arr("chats")?.mapNotNull { ChatParse.chat(it as? JsonObject) }.orEmpty())
+    }
 
     // ---- AGENTS.md
     open suspend fun agents(id: String): AgentsFile = ProjectParse.agents(call("GET", "api", "projects", id, "agents")) ?: bad()

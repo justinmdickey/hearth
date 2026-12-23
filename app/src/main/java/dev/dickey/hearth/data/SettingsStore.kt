@@ -109,6 +109,19 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     suspend fun setNotifyApproval(v: Boolean) = store.edit { it[K.notifyApproval] = v }
     suspend fun setNotifyAutomation(v: Boolean) = store.edit { it[K.notifyAutomation] = v }
     suspend fun setListen(v: Boolean) = store.edit { it[K.listen] = v }
+    /** What a profile dictates with (null = never chosen). Kept per profile like the recent models. */
+    private fun sttChoiceKey(profile: String?) = stringPreferencesKey(if (profile == null || profile == "personal") "stt_choice" else "stt_choice.$profile")
+    fun sttChoiceFor(profile: String?): Flow<dev.dickey.hearth.voice.SttChoice?> = sttChoiceKey(profile).let { k -> store.data.map { p -> dev.dickey.hearth.voice.SttChoice.unpack(p[k]) } }
+    suspend fun setSttChoice(profile: String?, c: dev.dickey.hearth.voice.SttChoice) { store.edit { it[sttChoiceKey(profile)] = dev.dickey.hearth.voice.SttChoice.pack(c) } }
+    /** Back to the server default, but only while [id] is still the choice. True for exactly one caller, who tells the person. */
+    suspend fun dropSttChoice(profile: String?, id: String): Boolean {
+        val k = sttChoiceKey(profile); var dropped = false
+        store.edit { p ->
+            dropped = (dev.dickey.hearth.voice.SttChoice.unpack(p[k]) as? dev.dickey.hearth.voice.SttChoice.Model)?.id == id
+            if (dropped) p[k] = dev.dickey.hearth.voice.SttChoice.pack(dev.dickey.hearth.voice.SttChoice.Default)
+        }
+        return dropped
+    }
     suspend fun setSttAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v }
     suspend fun setSttKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v) }
     suspend fun setSttModel(v: String) = store.edit { it[K.sttModel] = v.ifBlank { "whisper-1" } }

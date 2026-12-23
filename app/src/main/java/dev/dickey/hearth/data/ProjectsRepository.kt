@@ -64,7 +64,8 @@ class ProjectsCache(private val dir: File) {
             tmp.writeText(buildJsonObject {
                 put("features", buildJsonObject {
                     put("projects", if (features.projects) 1 else 0); put("perChatModel", if (features.perChatModel) 1 else 0); put("profileAccess", if (features.profileAccess) 1 else 0)
-                    put("ship", if (features.ship) 1 else 0); put("handoff", if (features.handoff) 1 else 0); put("projectsReady", features.projectsReady); features.projectsReason?.let { put("projectsReason", it) }
+                    put("ship", if (features.ship) 1 else 0); put("handoff", if (features.handoff) 1 else 0); put("projectsReady", features.projectsReady)
+                    put("voiceModels", if (features.voiceModels) 1 else 0); put("projectToChats", if (features.projectToChats) 1 else 0); features.projectsReason?.let { put("projectsReason", it) }
                 })
                 put("projects", JsonArray(projects.map { it.raw }))
             }.toString())
@@ -234,6 +235,13 @@ class ProjectsRepository(
 
     suspend fun rename(id: String, name: String): String? = patch(id) { api.patch(id, name = name.trim()) }
     suspend fun setArchived(id: String, archived: Boolean): String? = patch(id) { api.patch(id, archived = archived) }
+    /** Every chat of the project becomes a plain chat again; the project ends up archived. The chats as they are now, or why not. */
+    suspend fun toChats(id: String): Result<List<ChatSummary>> = try {
+        val r = api.toChats(id)
+        _state.update { s -> s.copy(projects = s.projects.filter { it.id != id }, archived = s.archived?.filter { it.id != id }) }
+        r.project?.let { apply(it.copy(archived = true)) } ?: save()
+        Result.success(r.chats)
+    } catch (e: ProjectsException) { Result.failure(e) }
     suspend fun setModel(id: String, model: ModelRef): String? = patch(id) { api.patch(id, model = model) }
     private suspend fun patch(id: String, call: suspend () -> Project): String? = try {
         val p = call()

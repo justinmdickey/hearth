@@ -58,6 +58,17 @@ object ProjectDo {
     fun restore(c: AppContainer, p: Project, quiet: Boolean = false) {
         c.scope.launch { val err = c.projects.setArchived(p.id, false); if (err != null) c.snacks.tryEmit(Snack(err)) else if (!quiet) c.snacks.tryEmit(Snack("${p.name} restored")) }
     }
+    /** The chats go to Chats at once, the project to the archive. A refusal is the server's own sentence. */
+    fun toChats(c: AppContainer, p: Project, after: () -> Unit = {}) {
+        c.scope.launch {
+            c.projects.toChats(p.id).onSuccess { chats ->
+                chats.forEach { c.chatIndex.accept(it) }
+                // A new chat that was about to start in it starts as a plain one.
+                if (c.draftProjectNow() == p.id) c.sessions.blank()
+                after(); c.snacks.tryEmit(Snack(ProjectLogic.toChatsDone(p, chats.size)))
+            }.onFailure { c.snacks.tryEmit(Snack(it.message ?: "Couldn't turn it back into chats. Try again.")) }
+        }
+    }
     fun rename(c: AppContainer, p: Project, name: String) {
         val problem = ProjectLogic.nameProblem(name)
         if (problem != null) { c.snacks.tryEmit(Snack(problem)); return }
@@ -72,15 +83,18 @@ object ProjectDo {
 
 /** The long-press sheet of a project, and its rename dialog. [project] null = nothing shown. */
 @Composable
-fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project) -> Unit)?, onDismiss: () -> Unit, afterArchive: () -> Unit = {}) {
+fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project) -> Unit)?, onDismiss: () -> Unit, afterArchive: () -> Unit = {}, afterToChats: () -> Unit = {}) {
     var renaming by remember { mutableStateOf<Project?>(null) }
-    if (project != null && renaming == null) ProjectOptionsSheet(
+    var plain by remember { mutableStateOf<Project?>(null) }
+    val features = container.projects.state.collectAsState().value.features
+    if (project != null && renaming == null && plain == null) ProjectOptionsSheet(
         project, onPage = onPage?.let { f -> { onDismiss(); f(project) } },
         onRename = { renaming = project },
         onArchive = { onDismiss(); ProjectDo.archive(container, project, afterArchive) },
         onRestore = { onDismiss(); ProjectDo.restore(container, project) },
-        onDismiss = onDismiss,
+        onDismiss = onDismiss, onToChats = if (ProjectLogic.canToChats(project, features)) ({ plain = project }) else null,
     )
+    plain?.let { p -> ToChatsDialog(p, onConfirm = { ProjectDo.toChats(container, p, afterToChats) }, onDismiss = { plain = null; onDismiss() }) }
     renaming?.let { p -> EditDialog("Rename project", p.name, onSave = { t -> renaming = null; onDismiss(); ProjectDo.rename(container, p, t) }, onDismiss = { renaming = null; onDismiss() }, placeholder = "Project name") }
 }
 
@@ -139,7 +153,7 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     )
     output?.let { dev.dickey.hearth.feature.chat.CodeFullScreen("", it) { output = null } }
     p?.let { ShipSheetHost(container, it, go) }
-    ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack)
+    ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack, afterToChats = onBack)
 }
 
 /** AGENTS.md of a project, as a full page. */

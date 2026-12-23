@@ -108,6 +108,22 @@ object ProjectLogic {
     /** Archive is off while something runs in the project. */
     fun canArchive(p: Project) = !p.archived && p.state != ProjectState.Working && !(p.state == ProjectState.Cloning && p.clone?.failed != true) && p.ship?.running != true
 
+    /** Turning back into chats is not offered for a download that never finished: it has no chats, and the server refuses. */
+    fun canToChats(p: Project, features: dev.dickey.hearth.model.ServerFeatures) = features.projectToChats && p.state != ProjectState.Cloning && p.clone?.failed != true && p.stateDetail != "clone_failed"
+    /** What happens to the chats and the files, before the person agrees. */
+    fun toChatsAsk(p: Project): String = when (p.chatCount) {
+        0 -> "There are no chats in it."
+        1 -> "Its chat moves to Chats with everything in it."
+        else -> "Its ${p.chatCount} chats move to Chats with everything in them."
+    } + " The files stay on the server." + if (p.archived) "" else " The project goes to the archive."
+    fun toChatsDone(p: Project, moved: Int): String = when (moved) { 0 -> "${p.name} archived"; 1 -> "1 chat moved to Chats"; else -> "$moved chats moved to Chats" }
+
+    /** What the person should know about a chat's files before it becomes a project. */
+    fun fileNotes(d: dev.dickey.hearth.model.ProjectDraft?): List<String> = listOfNotNull(
+        "The AGENTS.md this chat wrote is not brought along. The project has its own.".takeIf { d?.filesAgents != null },
+        "There may be files Hearth can't see. Those are not brought along.".takeIf { d?.filesComplete == false },
+    )
+
     /** A search of the side menu: projects whose name matches, then archived ones that do. A project is never in both. */
     fun search(query: String, all: List<Project>, archived: List<Project>): Pair<List<Project>, List<Project>> {
         val q = query.trim()

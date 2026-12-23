@@ -81,7 +81,9 @@ fun SttScreen(container: AppContainer, onBack: () -> Unit) {
     EndpointContent("Speech to text", if (saved.enabled) ok else null, if (checking) "Checking…" else if (!saved.enabled) "Not set" else if (ok == true) "Connected" else "Saved",
         address, { address = it }, model, { model = it }, null, {}, key, { key = it }, saved.apiKey.isNotBlank(), checking, error,
         onConnect = { scope.launch { checking = true; error = null; error = EndpointCheck.stt(container.http, draft()); ok = error == null
-            if (error == null) { val d = draft(); s.setSttAddress(d.address); s.setSttModel(d.model); s.setSttKey(d.apiKey) }; checking = false } },
+            if (error == null) { val d = draft(); s.setSttAddress(d.address); s.setSttModel(d.model); s.setSttKey(d.apiKey)
+                // Connecting an address is choosing it, for the profile on screen.
+                if (container.voiceModels() == true) container.sttModels.choose(container.profiles.state.value.active, dev.dickey.hearth.voice.SttChoice.Own) }; checking = false } },
         onLocal = { scope.launch { val l = LocalDefaults.stt; s.setSttAddress(l.address); s.setSttModel(l.model); s.setSttKey(l.apiKey); error = null; ok = null } }, onBack = onBack)
 }
 

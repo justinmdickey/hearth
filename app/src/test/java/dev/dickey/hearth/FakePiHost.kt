@@ -153,6 +153,7 @@ class FakePiHost(val token: String = "test-token") {
                     projects.enabled && projects.owns(request) -> projects.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
+                    request.url.encodedPath == "/api/voice/models" -> voiceList(request)
                     else -> super.dispatch(request)
                 }
         }
@@ -175,24 +176,56 @@ class FakePiHost(val token: String = "test-token") {
         val script: Map<Int, String> = emptyMap(), val done: String = """{"type":"done","text":""}""",
         /** Sent right after `start`. */
         val onStart: String? = null, val failUpgrade: Int? = null,
+        /** Everything sent right after [onStart], then the socket closes with this code, `done` or not. */
+        val then: List<String> = emptyList(), val closeWith: Int? = null,
+        /** The connection breaks, without a goodbye, when this audio frame arrives. */
+        val breakAt: Int? = null,
+        /** `stop` gets no answer until [sttAnswer] sends it. */
+        val holdDone: Boolean = false,
     )
     @Volatile var sttScript = SttScript()
+    /** What a dictation with this model meets (null = no model named); [sttScript] when null. */
+    @Volatile var sttFor: ((model: String?) -> SttScript)? = null
     val sttFrames = CopyOnWriteArrayList<String>()           // "start", "audio:<bytes>", "stop"
+    /** The `start` messages as they came, and the audio bytes that followed each. */
+    val sttStarts = CopyOnWriteArrayList<JsonObject>()
+    val sttAudio = CopyOnWriteArrayList<java.io.ByteArrayOutputStream>()
+    @Volatile private var sttSocket: WebSocket? = null
+    fun sttAnswer(vararg messages: String) { val ws = sttSocket!!; messages.forEach { ws.send(it) }; ws.close(1000, "done") }
+    /** `GET /api/voice/models`: null = a server without it. */
+    @Volatile var voiceModels: JsonObject? = null
+    val voiceAsked = CopyOnWriteArrayList<String?>()
+    private fun voiceList(r: RecordedRequest): MockResponse {
+        voiceAsked.add(r.url.queryParameter("profile"))
+        val o = voiceModels ?: return MockResponse.Builder().code(404).build()
+        return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
+    }
     @Volatile var sttAuth: String? = null
     private fun sttUpgrade(r: RecordedRequest): MockResponse {
         sttAuth = r.headers["Authorization"]
         if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
         sttScript.failUpgrade?.let { return MockResponse.Builder().code(it).build() }
-        val sc = sttScript
+        var sc = sttScript
         return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
             var n = 0
+            val heard = java.io.ByteArrayOutputStream()
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val t = parseObject(text)?.str("type")
+                val o = parseObject(text); val t = o?.str("type")
+                if (t == "start") {
+                    sttSocket = webSocket; sttFor?.let { sc = it(o.str("model")) }
+                    sttAudio.add(heard); sttStarts.add(o)
+                }
                 sttFrames.add(t ?: "?")
-                if (t == "start") sc.onStart?.let { webSocket.send(it) }
-                if (t == "stop") { webSocket.send(sc.done); webSocket.close(1000, "done") }
+                if (t == "start") {
+                    sc.onStart?.let { webSocket.send(it) }; sc.then.forEach { webSocket.send(it) }
+                    sc.closeWith?.let { webSocket.close(it, "bye") }
+                }
+                if (t == "stop" && !sc.holdDone) { webSocket.send(sc.done); webSocket.close(1000, "done") }
             }
-            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { n++; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) } }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                n++; synchronized(heard) { heard.write(bytes.toByteArray()) }; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) }
+                if (n == sc.breakAt) webSocket.cancel()
+            }
         }).build()
     }
 

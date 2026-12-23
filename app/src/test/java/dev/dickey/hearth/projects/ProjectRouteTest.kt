@@ -27,6 +27,7 @@ import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.HearthTheme
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -92,6 +93,54 @@ class ProjectRouteTest {
         rule.onNodeWithText("Fix the checks").performClick()
         assertNull(container.chatAsk.value)
         assertEquals(listOf("c1"), opened)
+    }
+
+    /** The project page of p1 with one chat in it, its options open. */
+    private fun options(state: String = "idle"): () -> Boolean {
+        fake.features["projectToChats"] = 1
+        fake.project("p1", "Soda tracker", state = state, chatCount = 1)
+        runBlocking { container.projects.refresh(); container.chatIndex.refresh() }
+        var back = false
+        rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { ProjectRoute(container, "p1", { back = true }, { opened += it }, {}, {}) } }
+        until { onScreen("One-page layout") }
+        rule.onNodeWithContentDescription("Project options").performClick()
+        return { back }
+    }
+    private fun snacks(): List<String> { val l = java.util.concurrent.CopyOnWriteArrayList<String>(); container.scope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { container.snacks.collect { l += it.text } }; return l }
+
+    @Test fun `turned back into chats - asked first, then the chat is a plain one and the project is gone`() {
+        val said = snacks(); val back = options()
+        rule.onNodeWithText("Turn back into chats…").performClick()
+        rule.onNodeWithText("Its chat moves to Chats with everything in it. The files stay on the server. The project goes to the archive.").assertExists()
+        assertEquals("nothing happened yet", 0, fake.requests.count { it.contains("to-chats") })
+        rule.onNodeWithText("Turn back").performClick()
+        until { back() }
+        assertNull(container.chatIndex.chats.value.first { it.id == "c1" }.projectId)
+        assertNull(container.projects.state.value.projects.firstOrNull { it.id == "p1" })
+        until { said.toList() == listOf("1 chat moved to Chats") }
+    }
+
+    @Test fun `turned back into chats - Cancel does nothing`() {
+        val back = options()
+        rule.onNodeWithText("Turn back into chats…").performClick()
+        rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle()
+        assertEquals(false, back()); assertEquals(0, fake.requests.count { it.contains("to-chats") })
+    }
+
+    @Test fun `turned back into chats - a refusal is the server's sentence and nothing changes`() {
+        val said = snacks(); val back = options()
+        fake.failNext("POST /api/projects/p1/to-chats", 409, "busy", "A chat in this project is waiting for your answer.")
+        rule.onNodeWithText("Turn back into chats…").performClick(); rule.onNodeWithText("Turn back").performClick()
+        until { said.toList() == listOf("A chat in this project is waiting for your answer.") }
+        assertEquals(false, back()); assertEquals("p1", container.chatIndex.chats.value.first { it.id == "c1" }.projectId)
+        assertNotNull(container.projects.state.value.projects.firstOrNull { it.id == "p1" })
+    }
+
+    @Test fun `a new chat whose project was just turned into chats is a plain chat in the app`() {
+        fake.project("p1", "Soda tracker", chatCount = 1); runBlocking { container.chatIndex.refresh() }
+        assertEquals("p1", container.chatIndex.chats.value.first { it.id == "c1" }.projectId)
+        container.chatIndex.accept(dev.dickey.hearth.net.ChatParse.chat(fake.chat("c1", "One-page layout", project = null, updatedAt = 1_798_003_700_000))!!)
+        assertNull(container.chatIndex.chats.value.first { it.id == "c1" }.projectId)
     }
 
     @Test fun `opening the page again reads the changes and the checks again`() {

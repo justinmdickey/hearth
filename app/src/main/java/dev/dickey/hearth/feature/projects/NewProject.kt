@@ -199,8 +199,8 @@ fun MakeProjectContent(ui: MakeProjectUi, a: MakeProjectActions) {
             }
             val skipped = ui.draft?.filesSkipped.orEmpty()
             if (ui.copyFiles && skipped.isNotEmpty()) Text("Left out because they look like secrets: " + skipped.joinToString(", "), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp))
-            if (ui.draft?.filesComplete == false) Text("This chat also ran commands, which may have made files the server can\u2019t see. Those are not brought along.", style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp))
         }
+        ProjectLogic.fileNotes(ui.draft).forEach { Text(it, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)) }
         if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PlainButton("Cancel", a.onCancel, Modifier.weight(1f), enabled = !ui.creating)

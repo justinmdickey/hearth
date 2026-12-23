@@ -86,8 +86,10 @@ fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructiv
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (icon != null) HIcon(icon, null, if (destructive) c.error else c.textSecondary, size = 22.dp)
-        Text(label, style = HearthType.rowTitle, color = if (destructive) c.error else if (selected) c.accentText else c.text, modifier = Modifier.weight(1f))
-        if (small != null) Text(small, style = HearthType.caption, color = c.textMuted)
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(label, style = HearthType.rowTitle, color = if (destructive) c.error else if (selected) c.accentText else c.text)
+            if (small != null) Text(small, style = HearthType.caption, color = c.textMuted)
+        }
         if (selected) HIcon(HIcons.Check, null, c.accentText, size = 20.dp)
     }
 }
