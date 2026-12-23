@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -66,6 +67,7 @@ class EngineSwitchScreenTest {
     @Volatile private var opusUsable = true
     private fun models() = buildJsonArray {
         add(buildJsonObject { put("id", "opus"); put("name", "Opus"); put("provider", "claude-code"); put("contextWindow", 200000); put("engine", "claude-code"); put("usable", opusUsable); if (!opusUsable) put("reasonCode", "off_for_profile") })
+        add(buildJsonObject { put("id", "sonnet"); put("name", "Sonnet"); put("provider", "claude-code"); put("contextWindow", 200000); put("engine", "claude-code"); put("usable", true) })
         add(buildJsonObject { put("id", "qwen4-35b"); put("name", "Qwen4 35B"); put("provider", "llm-collective"); put("contextWindow", 128000); put("engine", "durable"); put("usable", true) })
     }
     private fun json(o: JsonObject) = MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
@@ -141,6 +143,20 @@ class EngineSwitchScreenTest {
         rule.onNodeWithContentDescription("Send").performClick()
         until { prompts("c1-s1").isNotEmpty() }
         assertEquals(listOf("half a thought"), prompts("c1-s1")); assertTrue(prompts("c1").isEmpty())
+    }
+
+    @Test fun `another model of the same engine stays in the same session and says so in one line`() {
+        open()
+        box().performTextInput("still here")
+        until { rule.onAllNodes(clickLabel("Change model")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(clickLabel("Change model")).performClick()
+        until { rule.onAllNodes(clickLabel("Use Sonnet")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(clickLabel("Use Sonnet")).performClick()
+        until { rule.onAllNodes(hasText("Now with Sonnet", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(rule.onAllNodes(hasText("same chat, same files", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        assertEquals("c1", host.projects.chats.first { it.str("id") == "c1" }.str("sessionId"))
+        assertEquals("c1", container.sessions.open.value)
+        box().assertTextContains("still here")
     }
 
     @Test fun `a switch made on another device while typing here is followed, and late news about the old session is not`() {

@@ -263,6 +263,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
         projectWatcher.start()
+        // The widget names a project that is shipping or ready to ship when no chat is working.
+        projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
         scope.launch { projects.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.

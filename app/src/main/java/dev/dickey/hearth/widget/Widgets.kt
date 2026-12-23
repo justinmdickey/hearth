@@ -117,7 +117,7 @@ class LiveWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(DpSize(110.dp, 110.dp), DpSize(250.dp, 110.dp), DpSize(250.dp, 250.dp)))
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val flow = WidgetStore(context).flow()
-        provideContent { val st by flow.collectAsState(); val open = WidgetIntents.open(context, st.sessionId); LiveContent(st, open, timeText = { DateFormat.getTimeFormat(context).format(java.util.Date(it)) }) { ms -> Elapsed(ms) } }
+        provideContent { val st by flow.collectAsState(); val open = WidgetIntents.open(context, WidgetShow.work(st)?.let { it.chatId } ?: st.sessionId); LiveContent(st, open, timeText = { DateFormat.getTimeFormat(context).format(java.util.Date(it)) }) { ms -> Elapsed(ms) } }
     }
 }
 
@@ -144,15 +144,17 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
     val wide = size.width >= 200.dp
     val accent = WColors.accent(st.accent)
     val running = st.phase == WidgetState.Phase.Running || st.phase == WidgetState.Phase.NeedsInput
-    val done = st.phase == WidgetState.Phase.Idle && !st.replyLine.isNullOrBlank()
+    val work = WidgetShow.work(st)
+    val done = work == null && st.phase == WidgetState.Phase.Idle && !st.replyLine.isNullOrBlank()
     Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(WColors.bg).cornerRadius(22.dp).padding(12.dp).clickable(actionStartActivity(open))) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(GlanceModifier.size(8.dp).background(if (running) accent else if (done) WColors.muted else WColors.track).cornerRadius(4.dp)) {}
+            Box(GlanceModifier.size(8.dp).background(if (running || work?.kind == "shipping") accent else if (done) WColors.muted else WColors.track).cornerRadius(4.dp)) {}
             Spacer(GlanceModifier.width(6.dp))
-            Text(dev.dickey.hearth.notify.NotifyLogic.widgetTop(st.profile, st.project.takeIf { st.phase != WidgetState.Phase.None }), style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+            Text(dev.dickey.hearth.notify.NotifyLogic.widgetTop(st.profile, work?.project ?: st.project.takeIf { st.phase != WidgetState.Phase.None }), style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1, modifier = GlanceModifier.defaultWeight())
             when {
-                st.phase == WidgetState.Phase.NeedsInput -> Chip("Waiting on you", true, st.accent)
+                st.phase == WidgetState.Phase.NeedsInput -> Chip("Needs you", true, st.accent)
                 st.phase == WidgetState.Phase.Running -> Chip("Working", false, st.accent)
+                work != null -> Chip(work.chip, false, st.accent, muted = true)
                 done -> Chip("Done", false, st.accent, muted = true)
             }
         }
@@ -193,6 +195,11 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
                     elapsed(st.startedAt)
                 }
             }
+            work != null -> {
+                Text(work.main, style = TextStyle(color = WColors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+                Spacer(GlanceModifier.defaultWeight())
+                Text(work.small, style = TextStyle(color = WColors.muted, fontSize = 12.sp), maxLines = 2)
+            }
             st.phase == WidgetState.Phase.Idle && !st.replyLine.isNullOrBlank() -> {
                 Text(st.replyLine, style = TextStyle(color = WColors.text, fontSize = 15.sp), maxLines = if (big) 8 else if (wide) 4 else 3)
                 Spacer(GlanceModifier.defaultWeight())
@@ -205,6 +212,11 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
             }
         }
     }
+}
+
+/** A chat that is working or asking comes first; then a project that is shipping or ready to ship. */
+object WidgetShow {
+    fun work(st: WidgetState): WidgetWork? = st.work.takeIf { st.phase != WidgetState.Phase.Running && st.phase != WidgetState.Phase.NeedsInput }
 }
 
 @Composable

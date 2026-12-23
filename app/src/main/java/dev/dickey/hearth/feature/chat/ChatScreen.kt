@@ -268,7 +268,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (container.profiles.state.value.models.isEmpty()) container.profiles.loadServer()
         // 1.29: first among this engine's models, then among every model this profile may use (the chat then changes engine).
         val m = ModelLogic.resolve(arg, pickerModels(), engine()) ?: allowedModels()?.filter { it.usable != false }?.let { ModelLogic.resolve(arg, it, null) } ?: return notice("No model called ${arg.trim().take(32)}")
-        if (pickModel(m)) quiet("Model: " + (dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id))
+        if (pickModel(m)) { if (!perChat() || draft) quiet("Model: " + (dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id)) }
         else { notice(container.profiles.state.value.error ?: "Couldn't switch the model"); container.profiles.clearError() }
     }
 
@@ -288,7 +288,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 r.handoff?.let { container.chatParts.switched(id, it) }
                 sheet.value = null
                 if (r.chat.sessionId != session) retire()
-            } else controller.modelChanged(m.ref, m.name)
+            } else {
+                controller.modelChanged(m.ref, m.name)
+                // Same engine: no card, one quiet line. Nothing else about the chat changed.
+                quiet(HandoffLogic.sameEngine(dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id))
+            }
             container.chatIndex.accept(r.chat)
             true
         } catch (e: dev.dickey.hearth.net.ProjectsException) { pickError.value = HandoffLogic.refused(e.code, e.message, e.offline); false }
