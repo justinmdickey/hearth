@@ -71,9 +71,36 @@ impl Cache {
         })
     }
 
-    /// Removes one chat's saved copy.
+    fn queue_file(&self, server: &str, chat: &str) -> PathBuf {
+        self.file(server, chat).with_extension("queue")
+    }
+
+    /// Keeps the messages of a chat that wait for a connection, each with the id it is sent
+    /// under. An empty list removes the file. `clear` leaves these alone: they are the person's
+    /// own words, not a copy of anything.
+    pub fn save_queue(&self, server: &str, chat: &str, waiting: &[(String, String)]) {
+        let path = self.queue_file(server, chat);
+        if waiting.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        let list: Vec<Value> = waiting.iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
+        let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "waiting": list}).to_string().as_bytes());
+    }
+
+    /// The waiting messages of a chat, oldest first.
+    pub fn load_queue(&self, server: &str, chat: &str) -> Vec<(String, String)> {
+        let Some(v) = std::fs::read_to_string(self.queue_file(server, chat)).ok().and_then(|t| crate::json::parse_object(&t)) else { return Vec::new() };
+        if v.i64_at("format") != Some(FORMAT) {
+            return Vec::new();
+        }
+        v.arr_at("waiting").iter().filter_map(|m| Some((m.str_at("id")?.to_owned(), m.str_at("text")?.to_owned()))).filter(|(id, text)| !id.is_empty() && !text.is_empty()).collect()
+    }
+
+    /// Removes one chat's saved copy and its waiting messages.
     pub fn forget(&self, server: &str, chat: &str) {
         let _ = std::fs::remove_file(self.file(server, chat));
+        let _ = std::fs::remove_file(self.queue_file(server, chat));
     }
 
     /// Removes every saved copy (only the files this cache wrote).
@@ -107,6 +134,28 @@ mod tests {
 
     fn sample() -> SavedChat {
         SavedChat { entries: vec![json!({"type":"message","id":"e1"}), json!({"type":"message","id":"e2"})], last_entry_id: Some("e2".into()), saved_at: 1234 }
+    }
+
+    #[test]
+    fn waiting_messages_are_kept_apart_from_the_saved_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::at(dir.path().join("chats"));
+        let (server, chat) = ("https://hearth.example.com", "chat-1");
+        assert!(cache.load_queue(server, chat).is_empty());
+        let waiting = vec![("m-1".to_owned(), "First".to_owned()), ("m-2".to_owned(), "Second\nline".to_owned())];
+        cache.save_queue(server, chat, &waiting);
+        cache.save(server, chat, &sample());
+        assert_eq!(cache.load_queue(server, chat), waiting);
+        assert!(cache.load_queue(server, "chat-2").is_empty());
+        // Clearing the saved copies leaves the person's own unsent words.
+        cache.clear();
+        assert_eq!(cache.load(server, chat), None);
+        assert_eq!(cache.load_queue(server, chat), waiting);
+        cache.save_queue(server, chat, &[]);
+        assert!(cache.load_queue(server, chat).is_empty());
+        cache.save_queue(server, chat, &waiting);
+        cache.forget(server, chat);
+        assert!(cache.load_queue(server, chat).is_empty());
     }
 
     #[test]

@@ -192,6 +192,11 @@ impl Shell {
         self.profile_button.set_sensitive(profiles.len() > 1);
     }
 
+    /// What the footer says about the connection.
+    pub fn state_text(&self) -> String {
+        self.state.label().to_string()
+    }
+
     /// The name at the top of the list.
     pub fn profile_name(&self) -> String {
         self.profile_label.label().to_string()

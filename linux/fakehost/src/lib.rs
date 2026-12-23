@@ -67,6 +67,9 @@ struct Inner {
     answers: Vec<(String, Value)>,
     refuse_prompts: u32,
     refuse_marker: Option<String>,
+    /// A prompt with these words makes the server go away for so many ms, once per message.
+    drop_marker: Option<(String, u64)>,
+    dropped: std::collections::HashSet<String>,
     silent_prompts: bool,
     paused: bool,
     chunk_ms: u64,
@@ -220,6 +223,12 @@ impl FakeHost {
             let _ = c.tx.send(Out::Close(code));
         }
         g.conns.clear();
+    }
+
+    /// A message containing `marker` makes the server drop every connection, unanswered, and
+    /// stay away for `ms`. The same message sent again afterwards is taken.
+    pub fn drop_on_prompts_containing(&self, marker: &str, ms: u64) {
+        self.inner.lock().unwrap().drop_marker = Some((marker.to_owned(), ms));
     }
 
     /// While paused the server refuses new sockets and REST calls (it is "down").
@@ -620,6 +629,21 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     if let Some(marker) = &g.refuse_marker {
                         if c["message"].as_str().unwrap_or("").contains(marker.as_str()) {
                             return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                        }
+                    }
+                    if let Some((marker, ms)) = g.drop_marker.clone() {
+                        if c["message"].as_str().unwrap_or("").contains(marker.as_str()) && g.dropped.insert(cid.clone()) {
+                            g.paused = true;
+                            for c in &g.conns {
+                                let _ = c.tx.send(Out::Close(1012));
+                            }
+                            g.conns.clear();
+                            let st = st.clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                st.lock().unwrap().paused = false;
+                            });
+                            return;
                         }
                     }
                     // One command id runs once; a repeat is answered as done.

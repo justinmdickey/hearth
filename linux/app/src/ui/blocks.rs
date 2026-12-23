@@ -153,6 +153,7 @@ fn answer(text: &str, ending: Ending) -> gtk::Widget {
 fn bubble(text: &str, caption: Option<gtk::Widget>) -> gtk::Widget {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
     l.add_css_class("bubble");
+    l.set_halign(gtk::Align::End);
     let out = column(4);
     out.set_halign(gtk::Align::End);
     out.set_margin_start(48);
@@ -169,9 +170,27 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
         OutState::Sending => Some(plain_label("Sending", "outstate").upcast()),
         OutState::Waiting => Some(plain_label("Waiting", "outstate").upcast()),
         OutState::Sent => None,
+        OutState::Offline => {
+            let line = gtk::Box::builder().spacing(6).build();
+            let waits = plain_label("Waiting to send", "outstate");
+            waits.set_wrap(false);
+            line.append(&waits);
+            let cancel = gtk::Button::with_label("Cancel");
+            cancel.add_css_class("quiet");
+            let (weak, id) = (Rc::downgrade(pane), o.id.clone());
+            cancel.connect_clicked(move |_| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.with_chat(|chat| chat.cancel(&id));
+                }
+            });
+            line.append(&cancel);
+            Some(line.upcast())
+        }
         OutState::NotSent => {
             let line = gtk::Box::builder().spacing(6).build();
-            line.append(&plain_label("Not sent", "outstate"));
+            let not_sent = plain_label("Not sent", "outstate");
+            not_sent.set_wrap(false);
+            line.append(&not_sent);
             let retry = gtk::Button::with_label("Send again");
             retry.add_css_class("quiet");
             let (weak, id) = (Rc::downgrade(pane), o.id.clone());

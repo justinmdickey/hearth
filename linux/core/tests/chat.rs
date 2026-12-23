@@ -184,7 +184,7 @@ async fn a_returned_message_that_arrived_after_all_leaves_the_box_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sending_while_offline_hands_the_message_back() {
+async fn a_message_typed_offline_waits_and_goes_out_once_on_reconnect() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);
     let chat = open(&link, &host, "chat-week", None);
@@ -195,14 +195,80 @@ async fn sending_while_offline_hands_the_message_back() {
     link_until(&link, "offline", |s| !s.is_online()).await;
 
     chat.send("Are you there?");
-    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
-    assert_eq!(v.notice.as_deref(), Some("Not connected"));
-    assert!(v.outbox.is_empty());
+    chat.send("And a second one");
+    let v = until(&mut view, "both to wait in the chat", |v| v.outbox.len() == 2).await;
+    assert!(v.outbox.iter().all(|o| o.state == OutState::Offline));
+    assert!(v.returned.is_none() && v.notice.is_none(), "nothing comes back to the box, nothing is an error");
+    let ids: Vec<String> = v.outbox.iter().map(|o| o.id.clone()).collect();
 
     host.set_paused(false);
     link_until(&link, "online again", LinkState::is_online).await;
-    let v = until(&mut view, "the notice to clear on reconnect", |v| v.notice.is_none()).await;
-    assert_eq!(v.source, Source::Server);
+    let v = until(&mut view, "both stored and answered", |v| !v.running && v.outbox.is_empty() && count(v, "U:And a second one") == 1 && v.status == Status::Idle).await;
+    assert_eq!(count(&v, "U:Are you there?"), 1);
+    let ran: Vec<(String, String)> = host.prompts_run().into_iter().map(|(_, id, text)| (id, text)).collect();
+    assert_eq!(ran, vec![(ids[0].clone(), "Are you there?".to_owned()), (ids[1].clone(), "And a second one".to_owned())], "in the order typed, each under the id it got then");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_message_can_be_canceled_and_its_words_come_back() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.set_paused(true);
+    host.close_all(1012);
+    link_until(&link, "offline", |s| !s.is_online()).await;
+
+    chat.send("Never mind this");
+    let v = until(&mut view, "it to wait", |v| v.outbox.len() == 1).await;
+    let id = v.outbox[0].id.clone();
+    chat.cancel(&id);
+    let v = until(&mut view, "it to leave the chat", |v| v.outbox.is_empty()).await;
+    assert_eq!(v.returned.as_ref().map(|r| r.1.as_str()), Some("Never mind this"));
+    assert!(v.notice.is_none());
+
+    host.set_paused(false);
+    link_until(&link, "online again", LinkState::is_online).await;
+    until(&mut view, "caught up", |v| v.source == Source::Server).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(host.prompts_run().is_empty(), "a canceled message is never sent");
+
+    // Sent again by hand, the same words keep their id.
+    chat.send("Never mind this");
+    until(&mut view, "it to be stored", |v| !v.running && v.outbox.is_empty() && count(v, "U:Never mind this") == 1).await;
+    assert_eq!(host.prompts_run()[0].1, id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_messages_survive_a_restart_with_their_ids() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::at(dir.path().join("chats"));
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", Some(cache.clone()));
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.set_paused(true);
+    host.close_all(1012);
+    link_until(&link, "offline", |s| !s.is_online()).await;
+    chat.send("Remember me");
+    let v = until(&mut view, "it to wait", |v| v.outbox.len() == 1).await;
+    let id = v.outbox[0].id.clone();
+    chat.close();
+    link.shutdown();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // The app starts again, still without a connection, then finds one.
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", Some(cache.clone()));
+    let mut view = chat.view();
+    let v = until(&mut view, "it to wait again", |v| v.outbox.len() == 1).await;
+    assert_eq!((v.outbox[0].id.as_str(), v.outbox[0].state), (id.as_str(), OutState::Offline));
+    host.set_paused(false);
+    until(&mut view, "it to be stored", |v| !v.running && v.outbox.is_empty() && count(v, "U:Remember me") == 1).await;
+    assert_eq!(host.prompts_run().iter().map(|p| p.1.clone()).collect::<Vec<_>>(), vec![id]);
+    assert!(cache.load_queue(&host.url(), "chat-week").is_empty(), "nothing waits on disk once it went out");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

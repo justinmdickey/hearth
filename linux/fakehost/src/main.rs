@@ -10,6 +10,8 @@ async fn main() {
     host.spread_over_days(now);
     // A message with these words is refused, to see a message come back into the box.
     host.refuse_prompts_containing("refuse this");
+    // And one with these makes the server go away for a few seconds, to see a message wait.
+    host.drop_on_prompts_containing("drop the line", 4000);
     println!("Pretend Hearth server on {} (token: {})", host.url(), hearth_fakehost::TOKEN);
     std::future::pending::<()>().await;
 }

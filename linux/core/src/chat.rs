@@ -16,7 +16,7 @@
 //! - the first answer to a question wins; ours may not be it, so the question only goes when
 //!   the server says so
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,6 +53,9 @@ pub enum OutState {
     Waiting,
     /// A Stop dropped it. It can be sent again.
     NotSent,
+    /// Typed without a connection: it waits here and goes out by itself, under the same id,
+    /// when the connection is back. It can be canceled until then.
+    Offline,
 }
 
 /// One of the person's messages that is not a stored entry yet.
@@ -147,6 +150,7 @@ enum Cmd {
     Answer(String, Answer),
     Retry(String),
     DismissNotice,
+    Cancel(String),
     SetEffort(String),
     KnowModel(ModelRef),
     Close,
@@ -198,6 +202,8 @@ impl Chat {
             serial: 0,
             model: None,
             effort: String::new(),
+            tried: HashSet::new(),
+            kept: Vec::new(),
             rt: rt.clone(),
         };
         rt.spawn(task.run());
@@ -245,6 +251,11 @@ impl Chat {
         let _ = self.cmd.send(Cmd::KnowModel(model));
     }
 
+    /// Takes back a message that still waits for the connection. Its words return to the box.
+    pub fn cancel(&self, id: &str) {
+        let _ = self.cmd.send(Cmd::Cancel(id.to_owned()));
+    }
+
     pub fn dismiss_notice(&self) {
         let _ = self.cmd.send(Cmd::DismissNotice);
     }
@@ -280,6 +291,10 @@ struct Task {
     serial: u64,
     model: Option<ModelRef>,
     effort: String,
+    /// Ids that went out at least once: the server may have taken them even with no answer.
+    tried: HashSet<String>,
+    /// The waiting messages as last written to disk.
+    kept: Vec<(String, String)>,
     rt: tokio::runtime::Handle,
 }
 
@@ -292,6 +307,11 @@ impl Task {
         if let Some(saved) = self.cache.as_ref().and_then(|c| c.load(&self.server, &self.chat)) {
             self.source = Source::SavedCopy { saved_at: saved.saved_at };
             self.transcript = Transcript::from_entries(saved.entries);
+        }
+        // Messages typed without a connection in an earlier run wait again, each under its own id.
+        if let Some(cache) = &self.cache {
+            self.kept = cache.load_queue(&self.server, &self.chat);
+            self.outbox = self.kept.iter().map(|(id, text)| Outgoing { id: id.clone(), text: text.clone(), state: OutState::Offline }).collect();
         }
         let online = self.link_state.borrow_and_update().is_online();
         if online {
@@ -338,6 +358,13 @@ impl Task {
     }
 
     fn publish(&mut self) {
+        let waiting: Vec<(String, String)> = self.outbox.iter().filter(|o| o.state == OutState::Offline).map(|o| (o.id.clone(), o.text.clone())).collect();
+        if waiting != self.kept {
+            if let Some(cache) = &self.cache {
+                cache.save_queue(&self.server, &self.chat, &waiting);
+            }
+            self.kept = waiting;
+        }
         let mine: Vec<&str> = self.outbox.iter().map(|o| o.text.as_str()).collect();
         let mut queued_elsewhere = Vec::new();
         let mut used = vec![false; mine.len()];
@@ -404,7 +431,9 @@ impl Task {
     /// back leaves the box again.
     fn arrived(&mut self, texts: Vec<String>) {
         for text in texts {
-            if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent) {
+            // One that never left this machine cannot be the one that was stored.
+            let tried = &self.tried;
+            if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent && (o.state != OutState::Offline || tried.contains(&o.id))) {
                 self.outbox.remove(i);
             } else if self.unanswered.remove(&text).is_some() {
                 self.serial += 1;
@@ -448,11 +477,13 @@ impl Task {
                 }
                 // One id for the whole life of a message: a resend of words that came back reuses theirs.
                 let id = self.unanswered.remove(&text).unwrap_or_else(ids::message_id);
-                if !self.attached || !self.link_state.borrow().is_online() {
-                    self.hand_back(id, text, WireError::Offline.plain());
+                self.notice = None;
+                // No connection: it waits in the conversation and goes out when there is one.
+                if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| o.state == OutState::Offline) {
+                    self.outbox.push(Outgoing { id, text, state: OutState::Offline });
+                    self.flush();
                     return;
                 }
-                self.notice = None;
                 self.prompt(id, text);
             }
             Cmd::Retry(id) => {
@@ -460,7 +491,7 @@ impl Task {
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
                     let text = self.outbox.remove(i).text;
                     if !self.attached {
-                        self.hand_back(ids::message_id(), text, WireError::Offline.plain());
+                        self.outbox.push(Outgoing { id: ids::message_id(), text, state: OutState::Offline });
                     } else {
                         self.prompt(ids::message_id(), text);
                     }
@@ -488,6 +519,15 @@ impl Task {
                 });
             }
             Cmd::DismissNotice => self.notice = None,
+            Cmd::Cancel(id) => {
+                // Only one that still waits here; its words go back to the box, with its id.
+                if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::Offline) {
+                    let o = self.outbox.remove(i);
+                    self.unanswered.insert(o.text.clone(), o.id);
+                    self.serial += 1;
+                    self.returned = Some((self.serial, o.text));
+                }
+            }
             Cmd::KnowModel(model) => self.model = Some(model),
             Cmd::SetEffort(level) => {
                 // Shown at once; put back if the server says no.
@@ -503,9 +543,27 @@ impl Task {
         }
     }
 
+    /// Sends the oldest waiting message, when there is a connection and nothing else is on its
+    /// way. One at a time, so they arrive in the order they were typed.
+    fn flush(&mut self) {
+        if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| o.state == OutState::Sending) {
+            return;
+        }
+        if let Some(o) = self.outbox.iter_mut().find(|o| o.state == OutState::Offline) {
+            o.state = OutState::Sending;
+            let (id, text) = (o.id.clone(), o.text.clone());
+            self.dispatch(id, text);
+        }
+    }
+
     fn prompt(&mut self, id: String, text: String) {
-        let busy = self.transcript.running();
         self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), state: OutState::Sending });
+        self.dispatch(id, text);
+    }
+
+    fn dispatch(&mut self, id: String, text: String) {
+        let busy = self.transcript.running();
+        self.tried.insert(id.clone());
         let mut command = json!({"id": id, "type": "prompt", "message": text});
         if busy {
             command["streamingBehavior"] = json!("steer");
@@ -539,6 +597,7 @@ impl Task {
                     self.notice = None;
                 }
                 self.save();
+                self.flush();
             }
             Done::Attached(_, Err(WireError::Offline)) => self.attached = false,
             Done::Attached(_, Err(e)) => {
@@ -550,11 +609,20 @@ impl Task {
                 if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
                     o.state = if busy { OutState::Waiting } else { OutState::Sent };
                 }
+                self.flush();
+            }
+            // The connection went while it was on its way: it waits and goes again under the same
+            // id, which the server runs once however often it hears it.
+            Done::Prompt { id, result: Err(WireError::Offline), .. } => {
+                if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
+                    o.state = OutState::Offline;
+                }
             }
             Done::Prompt { id, text, result: Err(e), .. } => {
                 if self.outbox.iter().any(|o| o.id == id) {
                     self.hand_back(id, text, e.plain());
                 }
+                self.flush();
             }
             Done::Abort { waiting, result } => match result {
                 Ok(data) => {

@@ -12,7 +12,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::glib;
 
-use hearth_core::chat::Source;
+use hearth_core::chat::{OutState, Source};
 use hearth_core::transcript::{Block, Ending};
 
 use super::App;
@@ -32,19 +32,31 @@ fn save(app: &App, dir: &str, name: &str) -> bool {
 fn save_widget(app: &App, w: &gtk::Widget, dir: &str, name: &str) -> bool {
     let (width, height) = (w.width(), w.height());
     if width <= 0 || height <= 0 {
+        eprintln!("shot {name}: nothing laid out yet");
         return false;
     }
     let paintable = gtk::WidgetPaintable::new(Some(w));
     let snap = gtk::Snapshot::new();
     paintable.snapshot(&snap, width as f64, height as f64);
-    let Some(node) = snap.to_node() else { return false };
-    let Some(renderer) = app.window.renderer() else { return false };
+    let Some(node) = snap.to_node() else {
+        eprintln!("shot {name}: nothing drawn");
+        return false;
+    };
+    let Some(renderer) = app.window.renderer() else {
+        eprintln!("shot {name}: no renderer");
+        return false;
+    };
     let path = format!("{dir}/{name}.png");
-    if renderer.render_texture(&node, None).save_to_png(&path).is_ok() {
-        println!("shot: {path}");
-        return true;
+    match renderer.render_texture(&node, None).save_to_png(&path) {
+        Ok(()) => {
+            println!("shot: {path}");
+            true
+        }
+        Err(e) => {
+            eprintln!("shot {name}: {e}");
+            false
+        }
     }
-    false
 }
 
 async fn pause(ms: u64) {
@@ -70,7 +82,7 @@ async fn frames(app: &App, n: u32) {
 async fn shot(app: &App, dir: &str, name: &str) {
     // Two frames: one lays out what just changed, the next has it on screen.
     frames(app, 2).await;
-    for _ in 0..10 {
+    for _ in 0..40 {
         if save(app, dir, name) {
             return;
         }
@@ -248,6 +260,27 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the refused message is back in the box above the newer words", || app.shell.pane.text() == "refuse this message\ntyped since").await;
     until("and nothing of it stays on the page", || app.shell.pane.current().map(|v| v.outbox.is_empty() && v.notice.is_some()).unwrap_or(false)).await;
     shot(&app, &dir, "09-returned").await;
+
+    // The connection goes while a message is on its way: it waits in the chat, a second one
+    // behind it, one is canceled, the other goes out by itself when the server is back.
+    app.shell.pane.set_text("");
+    let waiting = || app.shell.pane.current().map(|v| v.outbox.iter().filter(|o| o.state == OutState::Offline).count()).unwrap_or(0);
+    say(&app, "drop the line now");
+    until("a message caught by the drop waits in the chat", || waiting() == 1).await;
+    say(&app, "and this one goes later");
+    until("a second one waits behind it", || waiting() == 2).await;
+    until("the footer says the connection is gone", || !app.shell.state_text().contains("Connected")).await;
+    shot(&app, &dir, "09b-waiting").await;
+    if !click(app.window.upcast_ref(), "Cancel") {
+        fail("no Cancel on a waiting message");
+    }
+    until("a canceled one leaves the chat and its words return to the box", || waiting() == 1 && app.shell.pane.text() == "drop the line now").await;
+    app.shell.pane.set_text("");
+    until("the other goes out by itself when the server is back", || {
+        idle(&app) && app.shell.pane.current().is_some_and(|v| v.items.iter().any(|i| matches!(&i.block, Block::User { text, .. } if text == "and this one goes later")))
+    })
+    .await;
+    shot(&app, &dir, "09c-caught-up").await;
 
     // The list: in a narrow window it is a drawer.
     if !wide {
