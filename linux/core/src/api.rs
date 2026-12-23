@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::auto_ship::{self, ReleaseFiles};
 use crate::doc::{Doc, Saved};
 use crate::json::JsonExt;
 use crate::new_project::{Made, MakeWish, ProjectDraft, RepoList};
@@ -462,6 +463,20 @@ impl Api {
     /// The model new chats of the project start with; `None` = the profile's own.
     pub async fn set_project_model(&self, id: &str, model: Option<&ModelRef>) -> Result<Project, ApiError> {
         self.patch_project(id, json!({ "model": model.map(|m| json!({"provider": m.provider, "modelId": m.id})) })).await
+    }
+
+    /// Switches auto ship. On (and going on after a pause) is a yes to the release files as they
+    /// were seen, so it carries their version; the server refuses when they changed since.
+    pub async fn set_auto_ship(&self, id: &str, wish: &auto_ship::Wish) -> Result<auto_ship::Answer, ApiError> {
+        let request = self.http.patch(self.server.rest(&format!("/api/projects/{}", seg(id)))).json(&wish.body());
+        let (status, json) = self.exchange(request).await?;
+        if status == 409 {
+            if let Some(files) = ReleaseFiles::from_json(json.as_ref().and_then(|j| j.get("releaseFiles"))) {
+                return Ok(auto_ship::Answer::Changed(files));
+            }
+        }
+        let v = read_reply(status, json)?;
+        v.get("project").and_then(Project::from_json).map(|p| auto_ship::Answer::Done(Box::new(p))).ok_or(ApiError::NotHearth)
     }
 
     /// The repos this profile's sign-ins can see, by name.

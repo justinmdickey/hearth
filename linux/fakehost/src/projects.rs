@@ -47,9 +47,30 @@ pub(crate) struct Proj {
     /// source, full name.
     pub repo: Option<(String, String)>,
     pub model: Option<String>,
+    pub auto_ship: bool,
+    /// The version of the release files the person said yes to.
+    pub approved: Option<String>,
+    /// The version they have now, and what changed since that yes.
+    pub release_rev: u64,
+    pub release_changed: Vec<String>,
+}
+
+impl Proj {
+    fn release_version(&self) -> String {
+        format!("r{}", self.release_rev)
+    }
 }
 
 impl Inner {
+    /// A release file changes, as a run of a chat or a push from elsewhere would change it.
+    pub(crate) fn change_release_file(&mut self, id: &str, name: &str) {
+        if let Some(p) = self.projects.get_mut(id) {
+            p.release_rev += 1;
+            p.release_changed.push(name.to_owned());
+        }
+        self.project_changed(id);
+    }
+
     pub(crate) fn project_view(&self, id: &str) -> Value {
         let p = &self.projects[id];
         let (add, del) = p.files.iter().fold((0, 0), |(a, d), f| (a + f.2, d + f.3));
@@ -69,6 +90,11 @@ impl Inner {
         v["agents"] = json!({"exists": agents["exists"], "version": agents["version"], "lines": agents["lines"]});
         v["model"] = p.model.as_deref().map(crate::model_json).unwrap_or(Value::Null);
         v["repo"] = p.repo.as_ref().map(|(source, full)| json!({"source": source, "fullName": full, "private": true, "url": null, "defaultBranch": "main"})).unwrap_or(Value::Null);
+        if !self.old_ship {
+            v["autoShip"] = json!(p.auto_ship);
+            v["autoShipPaused"] = json!(p.auto_ship && p.approved != Some(p.release_version()));
+            v["releaseFiles"] = json!({"version": p.release_version(), "changed": if p.auto_ship { p.release_changed.as_slice() } else { &[] }});
+        }
         if let Some(c) = &p.clone {
             v["clone"] = c.clone();
         }
@@ -318,6 +344,22 @@ pub(crate) async fn patch(State((st, _)): State<AppState>, headers: HeaderMap, P
             return conflict("conflict", "The project is busy");
         }
         p.archived = archived;
+    }
+    if let Some(on) = body.get("autoShip").and_then(Value::as_bool) {
+        let p = g.projects.get_mut(&id).unwrap();
+        if on {
+            // A yes to anything but what is there now is no yes.
+            let Some(seen) = body.get("releaseFiles").and_then(Value::as_str) else {
+                return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"Say which release files you saw"}))).into_response();
+            };
+            if seen != p.release_version() {
+                let files = json!({"version": p.release_version(), "changed": p.release_changed});
+                return (StatusCode::CONFLICT, Json(json!({"error":"conflict","message":"The release files changed","releaseFiles":files}))).into_response();
+            }
+            p.approved = Some(seen.to_owned());
+            p.release_changed.clear();
+        }
+        p.auto_ship = on;
     }
     if let Some(wanted) = body.get("model") {
         if let Some(refused) = crate::make::set_model(g.projects.get_mut(&id).unwrap(), wanted) {

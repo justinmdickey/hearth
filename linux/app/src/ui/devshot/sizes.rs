@@ -221,6 +221,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
         let work = &app.shell.project_page.work;
         until("the project is open", || text_of(root, "changes-total").is_some()).await;
         page(&app, &dir, &format!("project-{z}")).await;
+        let auto = &app.shell.project_page.auto;
+        auto.switch.emit_activate();
+        until("auto ship asks", || has_text(root, "Turn on auto ship?")).await;
+        page(&app, &dir, &format!("project-auto-{z}")).await;
+        click(root, "Cancel");
         for tab in ["Checks", "Ship"] {
             work.show_tab(tab);
             page(&app, &dir, &format!("project-{}-{z}", tab.to_lowercase())).await;

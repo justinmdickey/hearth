@@ -393,7 +393,7 @@ pub struct MakeProject {
 }
 
 /// A switch with its title and a line under it that says what it does.
-fn choice(title: &gtk::Label, note: &gtk::Label, switch: &gtk::Switch) -> gtk::Box {
+pub(super) fn choice(title: &gtk::Label, note: &gtk::Label, switch: &gtk::Switch) -> gtk::Box {
     let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
     words.append(title);
     words.append(note);

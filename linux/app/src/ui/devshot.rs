@@ -5,6 +5,7 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod auto;
 mod making;
 mod sizes;
 
@@ -921,6 +922,10 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     if roomy {
         let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
         until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
+        if app.shell.chat_work.ship_tab_shown() {
+            fail("shipping is asked for in words: no Ship beside a chat");
+        }
+        println!("check ok: no Ship beside a chat");
         let least = app.shell.pane.root.measure(gtk::Orientation::Horizontal, -1).0;
         if least > super::ROOMY - 260 - 320 {
             fail(&format!("the chat fits beside the list and the work: it needs {least}"));
@@ -980,14 +985,12 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     }
     println!("check ok: the open project keeps its row in the side list");
     shot(app, dir, "14-shipping").await;
-    if !roomy {
-        // In the project's chat, narrow: the one line, with Stop, while it ships.
-        app.open_chat("chat-shopping", true);
-        until("a ship that runs is one line above the message box, with Stop", || app.shell.pane.project_bar.is_visible() && has_text(&root, "Shipping") && pressable(&root, "Stop")).await;
-        shot(app, dir, "14a-shipping-line").await;
-        app.open_project("proj-recipes");
-        until("back on the project's page", || has_text(&page_root, "Shipping 1.1.1") || has_text(&page_root, "Shipped 1.1.1")).await;
-    }
+    // In the project's chat: the one line, with Stop, while it ships.
+    app.open_chat("chat-shopping", true);
+    until("a ship that runs is one line above the message box, with Stop", || app.shell.pane.project_bar.is_visible() && has_text(&root, "Shipping") && pressable(&root, "Stop")).await;
+    shot(app, dir, "14a-shipping-line").await;
+    app.open_project("proj-recipes");
+    until("back on the project's page", || has_text(&page_root, "Shipping 1.1.1") || has_text(&page_root, "Shipped 1.1.1")).await;
     same_columns("while it ships");
     for _ in 0..4 {
         if has_text(&page_root, "Shipped 1.1.1") {
@@ -1000,6 +1003,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     })
     .await;
     shot(app, dir, "14b-shipped").await;
+    auto::walk(app, dir).await;
 
     // A check command from AGENTS.md runs only after it was accepted as written.
     app.open_project("proj-notes");

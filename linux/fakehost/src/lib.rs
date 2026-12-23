@@ -109,6 +109,8 @@ struct Inner {
     checks_runs: Vec<String>,
     /// A server from before projects: says so and has none of their calls.
     no_projects: bool,
+    /// A server from before shipping in words and auto ship.
+    old_ship: bool,
     releases: releases::Releases,
 }
 
@@ -476,6 +478,16 @@ impl FakeHost {
         self.inner.lock().unwrap().no_projects = on;
     }
 
+    /// Behaves as a server from before shipping in words.
+    pub fn set_old_ship(&self, on: bool) {
+        self.inner.lock().unwrap().old_ship = on;
+    }
+
+    /// Changes a release file of a project, which pauses its auto ship.
+    pub fn change_release_file(&self, project: &str, name: &str) {
+        self.inner.lock().unwrap().change_release_file(project, name);
+    }
+
     /// Changes a file of a project behind the app's back, as a run of a chat would.
     pub fn touch_project(&self, project: &str) {
         self.inner.lock().unwrap().touch_project(project);
@@ -632,8 +644,11 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let on = if st.lock().unwrap().no_projects { 0 } else { 1 };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"perChatModel":false}})).into_response()
+    let (on, ship_chat) = {
+        let g = st.lock().unwrap();
+        (i32::from(!g.no_projects), i32::from(!g.old_ship))
+    };
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"perChatModel":false}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1247,6 +1262,9 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         // A run in a project's chat that was asked to change a file leaves one changed.
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change a file")) {
             g.touch_project(&project);
+        }
+        if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change the workflow")) {
+            g.change_release_file(&project, ".github/workflows/release.yml");
         }
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("edit the agents file")) {
             g.write_agents(&project, "# Recipe box\n\nA run of the chat wrote this.\n".to_owned());

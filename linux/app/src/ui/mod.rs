@@ -5,6 +5,7 @@
 //! [`ChatView`](hearth_core::chat::ChatView); the files in this folder only turn it into widgets.
 
 mod agents_page;
+mod auto_ship;
 mod blocks;
 mod chat_pane;
 mod connect;
@@ -776,8 +777,11 @@ impl App {
         self.shell.draw_side();
         let (now, offset) = shell::clock();
         // Above the message box, in a narrow window: only a ship that is running, with Stop.
+        // Where shipping is asked for in words, the work beside the chat has no Ship, so the line is
+        // there at every width.
+        let beside = roomy && !self.features().ship_chat;
         let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line, hearth_core::projects::stopping(p))));
-        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state, stopping)| (name.as_str(), state.as_str(), *stopping)));
+        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !beside).map(|(name, state, stopping)| (name.as_str(), state.as_str(), *stopping)));
         self.shell.chat_work.set_project(chat_project);
         match view {
             View::Project(_) => match page {
@@ -930,6 +934,15 @@ impl App {
 
     fn shows_profile(&self, profile: &str) -> bool {
         self.session.borrow().as_ref().is_some_and(|s| s.profile == profile)
+    }
+
+    /// Something to say on a project's page, until the next call about it goes well.
+    pub fn note_project(&self, id: &str, what: String) {
+        self.project_notes.borrow_mut().insert(id.to_owned(), what);
+    }
+
+    pub fn forget_note(&self, id: &str) {
+        self.project_notes.borrow_mut().remove(id);
     }
 
     /// A project as the server just answered it, ahead of the push.

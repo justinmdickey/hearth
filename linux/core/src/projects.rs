@@ -3,6 +3,7 @@
 //! quiet default, and an unknown value of a status never becomes "passed" or "done".
 
 use crate::api::{ApiError, ChatSummary, ModelRef};
+use crate::auto_ship::{self, ReleaseFiles};
 use crate::chat_list::{clock_label, day_word};
 use crate::json::JsonExt;
 use serde_json::Value;
@@ -16,12 +17,14 @@ pub struct Features {
     /// False when the code is there but project chats cannot run yet; `reason` says why.
     pub ready: bool,
     pub reason: Option<String>,
+    /// Shipping is asked for in words in a chat, and a project can ship by itself (auto ship).
+    pub ship_chat: bool,
 }
 
 impl Features {
     pub fn from_json(v: &Value) -> Features {
         let on = |k: &str| v.i64_at(k).unwrap_or(0) > 0 || v.bool_at(k) == Some(true);
-        Features { projects: on("projects"), ship: on("ship"), ready: v.bool_at("projectsReady") != Some(false), reason: v.str_at("projectsReason").map(str::to_owned) }
+        Features { projects: on("projects"), ship: on("ship"), ready: v.bool_at("projectsReady") != Some(false), reason: v.str_at("projectsReason").map(str::to_owned), ship_chat: on("shipChat") }
     }
 }
 
@@ -222,6 +225,12 @@ pub struct Project {
     pub has_repo: bool,
     /// The lines and the version of its AGENTS.md; `None` when it has none, or it is not known.
     pub agents: Option<(i64, String)>,
+    /// It ships by itself when AGENTS.md says so and the checks pass.
+    pub auto_ship: bool,
+    /// A release file changed, so it waits for the person's yes.
+    pub auto_ship_paused: bool,
+    /// The files that say yes is for. `None`: this server has none.
+    pub release_files: Option<ReleaseFiles>,
 }
 
 impl Project {
@@ -248,6 +257,9 @@ impl Project {
             ship: ShipRun::from_json(v.get("ship")),
             has_repo: v.get("repo").is_some_and(|r| r.str_at("fullName").is_some()),
             agents: v.get("agents").filter(|a| a.bool_at("exists") == Some(true)).map(|a| (a.i64_at("lines").unwrap_or(0), a.str_at("version").unwrap_or("").to_owned())),
+            auto_ship: v.bool_at("autoShip") == Some(true),
+            auto_ship_paused: v.bool_at("autoShipPaused") == Some(true),
+            release_files: ReleaseFiles::from_json(v.get("releaseFiles")),
         })
     }
 
@@ -371,6 +383,9 @@ pub fn state_line(p: &Project, now: i64, offset: i64) -> Line {
         ),
         State::ReadyToShip => ("Ready to ship".to_owned(), Tone::Act),
         State::Idle => {
+            if auto_ship::paused(p) {
+                return ("Auto ship paused".to_owned(), Tone::Act);
+            }
             let no_changes = p.changes.as_ref().map_or(0, |c| c.files) == 0;
             match (&p.last_shipped, p.last_worked_at) {
                 (Some((version, at)), worked) if no_changes && worked.is_none_or(|w| *at >= w) => (format!("Shipped {version} · {}", upper_first(&day_word(*at, now, offset))), Tone::Quiet),
