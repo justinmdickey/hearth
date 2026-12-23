@@ -1108,7 +1108,7 @@ The agent can ask the person something and end its turn; the answer starts the n
   has the same request id, so a repeat after a lost reply, or after the app was closed, counts once.
 - `notify/QuestionWatcher.kt` says it once per question (kept on disk) and takes the notification back when it is settled
   anywhere or the chat is snoozed. It follows the "Approval needed" switch; in quiet hours it makes no sound. A run that ends
-  with a question does not also say that it finished.
+  with a question does not also say that it finished. When a snooze ends the question is said again, once.
 - The notification has the answers as buttons, on an unlocked phone only. Android shows three: with four answers there are the
   first two and Open, and the text lists all four.
 - "Something else" is the message box of the chat.

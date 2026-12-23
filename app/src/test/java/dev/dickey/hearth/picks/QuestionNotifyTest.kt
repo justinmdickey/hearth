@@ -97,6 +97,13 @@ class QuestionNotifyTest {
         watch(File(tmp.root, "noted"))
         state.value = QuestionsState(waiting(ask()), loaded = true); eventually { said.size == 1 }
         state.value = QuestionsState(waiting(ask()), snoozed = setOf("c1"), loaded = true); eventually { "clear q1" in said }
+        // The snooze is over: said again, once.
+        state.value = QuestionsState(waiting(ask()), loaded = true); eventually { said.size == 3 }
+        state.value = QuestionsState(waiting(ask(), ask("q2", "c2")), snoozed = setOf("c2"), loaded = true); delay(100)
+        assertEquals(listOf("ask q1", "clear q1", "ask q1"), said.toList())
+        // One that was put off before this phone heard of it is said when the snooze ends.
+        state.value = QuestionsState(waiting(ask(), ask("q2", "c2")), loaded = true); eventually { said.size == 4 }
+        assertEquals("ask q2", said.last())
     }
 
     private fun labels(n: Notification) = n.actions.orEmpty().map { it.title.toString() }

@@ -103,7 +103,9 @@ class QuestionsRepository(
             val all = profiles()
             if (all.isEmpty()) return@withLock false
             val now = all.flatMap { p -> api.questions(p).filter { it.waiting }.map { Asked(p, it) } }.associateBy { it.q.id }
-            _state.update { old -> old.with(now).copy(loaded = true) }
+            // Whether a chat is snoozed is not in the list, and a snooze can have ended while nobody was listening.
+            val marks = now.values.map { it.q.chatId }.distinct().associateWith { c -> try { api.get(c).inbox?.snoozed == true } catch (_: ChatsException) { null } }
+            _state.update { old -> old.with(now).copy(loaded = true, snoozed = old.snoozed - marks.filterValues { it == false }.keys + marks.filterValues { it == true }.keys) }
             true
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (_: Exception) { false }
