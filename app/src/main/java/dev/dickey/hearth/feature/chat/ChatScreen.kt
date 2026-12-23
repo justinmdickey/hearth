@@ -90,6 +90,14 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         }
         if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it) } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
+        // A send that got no answer in time put its text back in the field. If the message arrived after all, the field lets go of it,
+        // so it is not sent a second time.
+        jobs += container.scope.launch { controller.lateSent.collect { t -> _composer.update { ComposerLogic.afterLateSend(it, t) } } }
+    }
+
+    /** Try the chat again: reconnect when the link is down, else attach. */
+    fun reconnect() {
+        if (!container.client.isConnected) container.client.reconnectNow() else if (!draft) container.scope.launch { controller.attach() }
     }
 
     fun text(t: String) = _composer.update { it.copy(text = t, notice = null, quiet = null) }
@@ -231,6 +239,9 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 
     /** The levels of the chat's model, for the effort sheet and `/effort <level>`. */
     fun effortLevels(): List<String> = EffortLogic.levels(ModelLogic.find(currentModel(), pickerModels()), engine())
+    /** The effort in a word for the context sheet ("High", "Default" when nothing is set), or null when this model has no levels to choose. */
+    fun effortLabel(): String? = if (effortLevels().isEmpty()) null else currentEffort()?.let(EffortLogic::label) ?: "Default"
+
     /** The effort now: what was just set, else what the stats said, else the profile's. */
     fun currentEffort(): String? = (if (draft) draftEffort.value else controller.state.value.thinkingLevel) ?: profile()?.thinking
 
@@ -314,8 +325,6 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 }
 
 /** What the chat screen asks of the shell around it. */
-val NEW_CHAT_SUGGESTIONS = listOf("Is the backup drive mounted?", "Weather this afternoon", "Show guest memory", "Is the garage closed?")
-
 class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {}, val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val openProfiles: () -> Unit = {})
 
 /** Home: the open chat, or the empty new chat when nothing is open. */
@@ -350,6 +359,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     LaunchedEffect(id, libVersion, link) { if (link == LinkState.Connected) container.library.refreshGone(id) }
     val focus by container.chatFocus.collectAsState()
 
+    // About three seconds without the chat: from then on it is a reconnect, whatever the socket calls it.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(chat.attached) { slow = false; if (!chat.attached) { delay(3000); slow = true } }
+    val saved = SavedCopyLogic.line(chat.attached, vm.draft, link, slow, chat.failed, chat.errorCode, chat.transcript.items.isNotEmpty(), chat.savedAt)
     val connection = when (link) {
         LinkState.Connected, LinkState.Connecting, LinkState.Idle -> null
         is LinkState.Reconnecting -> if (chat.transcript.items.isEmpty() && !chat.attached) "Offline" else "Reconnecting…"
@@ -381,6 +394,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
 
     val ps by container.profiles.state.collectAsState()
     val accents by container.profiles.accents.collectAsState()
+    // What the chat list knew about this chat when it was last open: the header says it before the server answers.
+    val known = remember(id) { if (id.isEmpty()) emptyMap<String, String>() else container.transcripts.loadMeta(id) }
     // The model picker: the short name sits in the composer row; a pick switches this conversation, then offers the profile default.
     val recentKeys by container.settings.recentModelsFor(ps.active).collectAsState(emptyList())
     val sheet by vm.sheet.collectAsState()
@@ -394,6 +409,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     fun listedName(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed)?.name ?: ps.models.firstOrNull { it.ref == m }?.name
     val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) } else null) ?: dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(chat.model) ?: chat.modelName, chat.model?.modelId)
         ?: ps.current?.model?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.short(listedName(m), m.modelId) }
+        ?: known["model"]
     val modelFam = (if (vm.draft) dm else chat.model ?: ps.current?.model).let { m -> dev.dickey.hearth.ui.components.ModelFamilies.of(m?.modelId, m?.let { r -> ps.models.firstOrNull { it.ref == r }?.name } ?: chat.modelName, m?.provider) }
     if (modelSheet) {
         // 1.15: only the models of this profile's engine (the server filters with ?profile=; an older one is filtered here).
@@ -412,7 +428,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     when (sheet) {
         ChatSheet.Effort -> EffortSheet(vm.effortLevels(), vm.currentEffort(), modelLabel, onPick = vm::pickEffort, onDismiss = { vm.sheet.value = null })
         ChatSheet.Context -> ContextSheet(chat.usage, canCompact = link == LinkState.Connected && !vm.draft && !chat.transcript.running && chat.compactingSince == null,
-            onCompact = { vm.sheet.value = null; vm.compactNow() }, onDismiss = { vm.sheet.value = null }, model = modelLabel, modelFamily = modelFam, onModel = { vm.sheet.value = ChatSheet.Model })
+            onCompact = { vm.sheet.value = null; vm.compactNow() }, onDismiss = { vm.sheet.value = null }, model = modelLabel, modelFamily = modelFam, onModel = { vm.sheet.value = ChatSheet.Model },
+            effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort })
         is ChatSheet.Panel -> { val p by vm.panel.collectAsState(); p?.let { PanelSheet(it, onDismiss = { vm.sheet.value = null }) } }
         else -> {}
     }
@@ -420,11 +437,23 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // ---- 1.13 header: menu, title (tap: Pin / Rename / Delete), New chat ----
     val chats by container.chatIndex.chats.collectAsState()
     val me = chats.firstOrNull { it.id == id }
+    val accentNow = Hearth.colors.accent
+    val knownProfile = remember(known, accents, accentNow) {
+        ChatMeta.profile(known)?.let { (pid, name, icon) ->
+            val item = dev.dickey.hearth.feature.profiles.ProfileItem(pid, name, accents[pid]?.let { androidx.compose.ui.graphics.Color(it.value) } ?: accentNow, 0, icon)
+            dev.dickey.hearth.feature.profiles.ProfileUi(item, listOf(item))
+        }
+    }
+    val activeProfile = shell.profile?.active
+    LaunchedEffect(id, me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon) {
+        val meta = ChatMeta.of(me?.title, modelLabel, activeProfile?.id, activeProfile?.name, activeProfile?.icon)
+        if (id.isNotEmpty() && me != null && meta != known) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.transcripts.saveMeta(id, meta) }
+    }
     var titleSheet by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     val header = dev.dickey.hearth.feature.shell.ChatHeaderUi(
-        id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
-        unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile, onProfile = shell.openProfiles,
+        id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: known["title"] ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
+        unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile ?: knownProfile, onProfile = shell.openProfiles,
         onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
     )
     // Opening a chat reads it.
@@ -440,15 +469,16 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // Read aloud: one message at a time; tap again to stop.
     var speaking by remember { mutableStateOf<String?>(null) }
     var speakJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    // New chat: the profile chips and four things to ask.
+    // New chat: just the mark. No canned questions: they were never the person's own.
     val draftProfile by vm.draftProfile.collectAsState()
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
         // 1.14: a new chat always goes into the active profile; no profile chips here.
-        dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, NEW_CHAT_SUGGESTIONS, { vm.text(it); vm.send() }, Modifier.fillMaxSize())
+        dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
     })
 
     val actions = ChatActions(
-        header = header, empty = empty, onReconnect = { container.client.reconnectNow() }, onResendOutbox = vm::resendOutbox,
+        header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,
+        saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
             if (speaking == key) { speakJob?.cancel(); speaking = null } else {
                 speakJob?.cancel(); speaking = key
@@ -528,4 +558,28 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
                 onOpenSettings = { vm.voice.end(); voiceOpen = false; onOpenSettings() }, onInterrupt = vm.voice::interrupt)
         }
     }
+}
+
+/** What a chat's header needs before the server answers (title, model, profile), as kept beside its saved copy. Pure. */
+object ChatMeta {
+    fun of(title: String?, model: String?, profileId: String?, profileName: String?, profileIcon: String?): Map<String, String> = buildMap {
+        if (!title.isNullOrBlank()) put("title", title)
+        if (!model.isNullOrBlank()) put("model", model)
+        if (!profileId.isNullOrBlank() && !profileName.isNullOrBlank()) { put("profileId", profileId); put("profileName", profileName); put("profileIcon", profileIcon.orEmpty()) }
+    }
+
+    /** The profile kept in [meta] as (id, name, icon), or null when none was. */
+    fun profile(meta: Map<String, String>): Triple<String, String, String>? {
+        val id = meta["profileId"]?.takeIf { it.isNotBlank() } ?: return null
+        val name = meta["profileName"]?.takeIf { it.isNotBlank() } ?: return null
+        return Triple(id, name, meta["profileIcon"].orEmpty())
+    }
+}
+
+object ComposerLogic {
+    const val SENT_AFTER_ALL = "That message was sent after all"
+
+    /** A message whose send timed out has arrived: if the field still holds exactly that text, it is cleared so it is not sent twice. */
+    fun afterLateSend(s: ComposerState, arrived: String): ComposerState =
+        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), notice = null, quiet = SENT_AFTER_ALL) else s
 }

@@ -798,7 +798,7 @@ Existing fields kept; filled or added:
 - `rateLimit?`: the latest normalised info, same shape as `claude_rate_limit.info`, plus `at` (ms, when it was seen). `utilization` is 0..1, `resetsAt` epoch seconds.
 - `thinkingLevel`: the current effort.
 
-App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption line with the warning dot sits above the composer, e.g. "Weekly limit 92% · resets Thu 9:00" or "5-hour limit reached · resets Mon 6:00"; nothing otherwise. The line goes once its reset time has passed (checked each minute); with no reset time, once `at` is older than the window. A missing `at` (older server) is fine.
+App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption line with the warning dot sits above the composer, e.g. "Weekly limit 92% · resets Thu 9:00 AM" or "5-hour limit reached · resets Mon 6:00 AM"; nothing otherwise. The line goes once its reset time has passed (checked each minute); with no reset time, once `at` is older than the window. A missing `at` (older server) is fine.
 
 ### Bridge commands (Claude Code)
 
@@ -810,6 +810,19 @@ App: while `rateLimit.status` is `allowed_warning` or `rejected`, one caption li
 
 ### Thinking level
 
-The app sets `set_thinking_level "high"` once before the first prompt of a **confirmed durable** chat (unchanged for those). Before deciding it reads `get_session_stats` if it has not yet: the stats' `model.provider` says which engine runs the chat, else the chat's profile engine when the chat list knows it. A Claude Code chat is never forced; when the engine is still unknown nothing is forced (and the check runs again on the next prompt). Claude Code chats keep the profile's effort or `auto` until `/effort` changes it. A level picked with `/effort` in any chat replaces that one-time default, and a stats answer to a request sent before that change does not overwrite it.
+The app sends no `set_thinking_level` of its own before a prompt: the profile's thinking setting decides, on both engines. The level changes only when the person picks one (`/effort`, or the Effort row of the context sheet).
 
 Profile settings: a Claude Code profile's Thinking choices are `low` .. `max` and "Server default" (no level, which is `auto`); the app never sends `thinking: "auto"` in a profile PATCH.
+
+## A long chat that does not mislead
+
+What the app relies on, all of it optional (an older server leaves it out and the app falls back as noted). Fixture: `docs/fixtures/events-claude-run.json`; tests: `ChatTruthLogicTest`, `ChatTruthControllerTest`.
+
+- **`run_status`** (Claude Code, about every 15 s of a live run): `{type:"run_status", text, elapsedMs, tool?:{callId,name,ageMs}, subagents, backgroundTasks}`. The app sets its one run timer from `elapsedMs` and adds the tool (in plain words) and the counts to the line above the field: "Working · 6 min · Running a command · 1 subagent". It does not show `text`. Without the event the timer counts from `agent_start`, or from the person's last message when the chat was opened mid-run.
+- **`agent_settled.subagentsRunning`**: more than 0 means the run paused while subagents work and starts again by itself. The app says "Waiting for 1 subagent to finish" and not "Ended without a reply".
+- **`stopReason`** on assistant messages: `"stop"` = this text ended the turn, so it is never folded into a Work card; `"toolUse"` = a note between steps; `"aborted"` = the person stopped the run ("Stopped"). Without one (or on older Claude Code turns that marked every text `"stop"`, told by tool results with no stored call) text of 300 characters or more is never folded, and the last text of a turn never is.
+- **`message_start`** for an assistant message may already carry text (Hearth's own engine sends what it has, then only what is added as `text_delta`). The app starts the live text from it.
+- **Attach during a streaming answer**: the server does not replay the text sent so far, so the app shows "… " before what arrives until the finished message replaces it. Showing it from the beginning needs the server to send the partial with the attach answer.
+- **Messages sent during a run**: the app shows each once, in the queue row, matching its own send against `queue_update` by text, until the message's `entry_appended` arrives; it is then drawn where it arrived. `clear_queue` answers with the cleared texts as the command's `data` (`{steering, followUp}`); the app puts them back in the field (with an older server: the texts of its own queue row).
+- **A prompt that got no answer in 20 s** is not echoed and its text stays in the field. If its `entry_appended` arrives after all, the app clears the field so it is not sent twice.
+- **Saved copy**: until `sessions.attach` answers, the transcript on screen is the phone's copy and says so ("Saved copy from 1:51 PM · connecting…"). An attach error is shown there; `not_found` reads "This chat is no longer on the server". The copy is written on attach, when a run settles, when the chat closes, and during a run after 20 new entries or 30 s.

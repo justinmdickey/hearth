@@ -78,15 +78,14 @@ class Release115ControllerTest {
         c.stop()
     }
 
-    @Test fun `a Hearth chat still sets high thinking once`() = runBlocking {
+    @Test fun `a Hearth chat no longer has high thinking forced on it`() = runBlocking {
         val c = controller("durable"); c.start(); eventually { c.state.value.attached }
         assertTrue(c.send("one")); assertTrue(c.send("two"))
-        assertEquals(listOf("set_thinking_level", "prompt", "prompt"), commands().map { it.str("type") })
-        assertEquals("high", commands().first().str("level"))
+        assertEquals(listOf("prompt", "prompt"), commands().map { it.str("type") })
         c.stop()
     }
 
-    @Test fun `effort sets the level, and Hearth's default does not override it`() = runBlocking {
+    @Test fun `effort sets the level, and sending does not override it`() = runBlocking {
         val c = controller("durable"); c.start(); eventually { c.state.value.attached }
         assertNull(c.setThinking("low"))
         assertEquals("low", c.state.value.thinkingLevel)
@@ -125,7 +124,7 @@ class Release115ControllerTest {
         val c = controller(); c.start(); eventually { c.state.value.attached }
         c.refreshUsage()
         assertEquals("medium", c.state.value.thinkingLevel)
-        assertEquals("Weekly limit 92% · resets Thu 9:00", RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC, beforeReset))
+        assertEquals("Weekly limit 92% · resets Thu 9:00 AM", RateLimitLogic.line(c.state.value.rateLimit, ZoneOffset.UTC, beforeReset))
         // The limit eases: the line goes.
         host.statsExtra = buildJsonObject { put("model", claudeModel); put("rateLimit", parseObject("""{"status":"allowed","utilization":0.2}""")!!) }
         c.refreshUsage()
@@ -136,13 +135,12 @@ class Release115ControllerTest {
     private val beforeReset = 1_795_600_000_000L   // a day before the Thu 9:00 reset above
     private val hearthModel = buildJsonObject { put("provider", "llm-collective"); put("modelId", "qwen4-35b-a3b"); put("name", "Qwen4") }
 
-    @Test fun `an unknown chat asks the stats before the first prompt and forces high only for a Hearth model`() = runBlocking {
+    @Test fun `an unknown chat on a Hearth model is not forced to high either`() = runBlocking {
         host.statsExtra = buildJsonObject { put("model", hearthModel) }
         val c = controller(null); c.start(); eventually { c.state.value.attached }
         assertTrue(c.send("one"))
         val all = host.requestsOfType("pi.command").mapNotNull { it.obj("command")?.str("type") }
-        assertEquals(listOf("set_thinking_level", "prompt"), all.filter { it != "get_session_stats" })
-        assertTrue("the stats were read before deciding", all.indexOf("get_session_stats") in 0 until all.indexOf("set_thinking_level"))
+        assertEquals(listOf("prompt"), all.filter { it != "get_session_stats" })
         c.stop()
     }
 

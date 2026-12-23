@@ -130,6 +130,10 @@ class ChatActions(
     val speaking: String? = null, val onSpeak: (key: String, text: String) -> Unit = { _, _ -> },
     /** 1.15: a popup row that runs at once (no arguments to type). */
     val onRunCommand: (dev.dickey.hearth.model.CommandEntry) -> Unit = {},
+    /** The chat is not attached: the line that says the transcript is a saved copy. Null while it is current. */
+    val saved: SavedLine? = null,
+    /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
+    val effort: String? = null, val onEffort: () -> Unit = {},
 )
 
 @Composable
@@ -160,8 +164,10 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox) {
-        ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
+    val stale = a.saved != null
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale) {
+        ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
@@ -169,8 +175,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = -1
     Column(Modifier.fillMaxSize()) {
-        ChatHeader(a.header.copy(running = chat.transcript.running))
-        OfflineBar(connection, a.onReconnect)
+        ChatHeader(a.header.copy(running = chat.transcript.running && !stale))
+        if (a.saved != null) dev.dickey.hearth.feature.shell.SavedCopyBar(a.saved, a.onReconnect) else OfflineBar(connection, a.onReconnect)
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
         val tail = rows.lastOrNull().let { r -> (r as? Row.Message)?.item.let { (it as? AssistantItem)?.text?.length ?: 0 } }
@@ -224,6 +230,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Earlier -> EarlierRow(r.title, r.open) { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }
                     is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
+                    is Row.Note -> NoteLine(r.text)
                     is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
                     is Row.Queued -> if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
@@ -247,17 +254,20 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
             ) { Text("Jump to latest", style = HearthType.label, color = c.text) }
         }
-        val running = chat.transcript.running
+        // A saved copy cannot say a run is live: no "Working" line, no Stop, until the chat is attached again.
+        val running = chat.transcript.running && !stale
         var runStart by remember { mutableLongStateOf(now) }
         // Use the real clock, not `now`: it only ticks while a run is live, so it is frozen at the
         // previous run's end when a new run starts, and the timer would start from the last message.
         LaunchedEffect(running) { if (running) runStart = System.currentTimeMillis() }
-        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null, composer.quiet)
+        // One timer: it counts from when the run began (the controller keeps that across reconnects), not from when this screen saw it.
+        val since = chat.compactingSince ?: chat.runSince ?: runStart
+        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((maxOf(now, runStart) - since) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null && !stale, composer.quiet, status = chat.runStatus?.line())
         // The limit line goes by itself once its reset time passes (checked each minute while it shows).
         var limitTick by remember { mutableLongStateOf(0L) }
         val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
         LaunchedEffect(limit, limitTick) { if (limit != null) { delay(60_000); limitTick++ } }
-        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size, rateLimit = limit)
+        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queueTexts().size, rateLimit = limit)
     }
 }
 
@@ -306,7 +316,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
         }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
         if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (queued == 1) "1 message waits for the run" else "$queued messages wait for the run", style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
+            Text(ChatLogic.queueLine(queued), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
             Text("Clear", style = HearthType.label, color = c.accentText, modifier = Modifier.heightIn(min = 40.dp).clickable { a.onClearQueue() }.padding(horizontal = 8.dp))
         }
         // Two rows in one rounded box. Row 1: the field, full width. Row 2: Plus and the context ring at the left, mic, wave and Send at the right.
@@ -344,7 +354,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
         }
-        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false }, model = a.modelName, modelFamily = a.modelFamily, onModel = { sheet = false; a.onModel() })
+        if (sheet) ContextSheet(usage, canCompact = !offline && !running && !compacting, onCompact = { sheet = false; a.onCompact() }, onDismiss = { sheet = false }, model = a.modelName, modelFamily = a.modelFamily, onModel = { sheet = false; a.onModel() }, effort = a.effort, onEffort = { sheet = false; a.onEffort() })
     }
 }
 
@@ -381,19 +391,19 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other) {
+fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, effort: String? = null, onEffort: () -> Unit = {}) {
     val c = Hearth.colors
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusManager.clearFocus(); keyboard?.hide() }   // 1.13.1: no keyboard over the sheet
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
-        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel, modelFamily)
+        ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel, modelFamily, effort, onEffort)
     }
 }
 
 /** Data only: the meter with a tick where it compacts by itself, the numbers, what fills it, when it last compacted, and the button. */
 @Composable
-fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier, model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other) {
+fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, now: Long, modifier: Modifier = Modifier, model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, effort: String? = null, onEffort: () -> Unit = {}) {
     val c = Hearth.colors
     val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
     val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
@@ -403,6 +413,11 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
             if (model != null) HIcon(dev.dickey.hearth.ui.components.ModelLogos.of(modelFamily), null, c.accentText, size = 16.dp, modifier = Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+        }
+        // How hard the model thinks, one tap away: the same sheet /effort opens.
+        if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
+            Text("Effort", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
+            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {

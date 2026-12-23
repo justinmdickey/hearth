@@ -1,0 +1,6 @@
+[
+  {"type":"agent_start"},
+  {"type":"run_status","text":"bash · running 6 min · 1 subagent · 6 min so far","elapsedMs":372000,"tool":{"callId":"toolu_01","name":"bash","ageMs":361000},"subagents":1,"backgroundTasks":0},
+  {"type":"run_status","text":"2 background tasks · 7 min so far","elapsedMs":420000,"subagents":0,"backgroundTasks":2},
+  {"type":"agent_settled","subagentsRunning":1}
+]

@@ -27,7 +27,7 @@ class ChatLogicTest {
         val group = rows.filterIsInstance<Row.Working>().single()
         assertEquals(9, group.steps.size)
         assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
-        assertEquals("Work done", ChatLogic.workingLabel(group.steps))
+        assertEquals("Work done", ChatLogic.workingLabel(group.state))
     }
 
     @Test fun `opening the Working row expands the one card, steps inside it`() {
@@ -42,17 +42,18 @@ class ChatLogicTest {
     }
 
     @Test fun `a live step stays inside the Working row, labelled Working`() {
-        val t = Transcript(items = (1..5).map { step(it) } + step(6, StepStatus.Running))
+        val t = Transcript(items = (1..5).map { step(it) } + step(6, StepStatus.Running), running = true)
         val rows = ChatLogic.rows(t, null)
         val group = rows.filterIsInstance<Row.Working>().single()
         assertEquals(6, group.steps.size)
-        assertEquals("Work", ChatLogic.workingLabel(group.steps))
+        assertEquals("Working", ChatLogic.workingLabel(group.state))
         assertEquals(0, rows.count { it is Row.Message && it.item is StepItem })
     }
 
-    @Test fun `a failed step is named in the Worked label`() {
-        assertEquals("Work done · 1 failed", ChatLogic.workingLabel(listOf(step(1), step(2, StepStatus.Failed))))
-        assertEquals("Work", ChatLogic.workingLabel(listOf(step(1, StepStatus.Running))))
+    @Test fun `a failed step is counted beside the steps, and the label stays Work done`() {
+        val failed = ChatLogic.rows(Transcript(items = listOf(step(1), step(2, StepStatus.Failed))), null).filterIsInstance<Row.Working>().single()
+        assertEquals("Work done", ChatLogic.workingLabel(failed.state))
+        assertEquals("2 steps · 1 error", ChatLogic.workingMeta(failed.items, failed.state))
         assertEquals("2 steps · 42s", ChatLogic.workingMeta(listOf(step(1).copy(startedAt = 0L), step(2).copy(endedAt = 42_000L)), now = 42_000L))
         assertEquals("2 steps", ChatLogic.workingMeta(listOf(step(1), step(2))))
     }
@@ -62,21 +63,21 @@ class ChatLogicTest {
         assertEquals(1, rows.filterIsInstance<Row.Working>().size)
     }
 
-    @Test fun `intermediate assistant text between steps joins the Working group`() {
-        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
+    @Test fun `a short note between steps joins the Working group, the reply stays out`() {
+        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2), AssistantItem("a:2", "Done.")))
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
         assertEquals(listOf("t:1", "a:1", "t:2"), group.items.map { it.key })
-        assertEquals(0, ChatLogic.rows(t, null).count { it is Row.Message && it.item is AssistantItem })
+        assertEquals(listOf("a:2"), ChatLogic.rows(t, null).filterIsInstance<Row.Message>().map { it.key })
     }
 
     @Test fun `opening then closing the Working row re-collapses it`() {
-        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2)))
+        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2), AssistantItem("a:2", "Done.")))
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
         assertTrue(ChatLogic.rows(t, null, setOf(group.key)).filterIsInstance<Row.Working>().single().expanded)
         val closed = ChatLogic.rows(t, null, emptySet())
         assertEquals(1, closed.filterIsInstance<Row.Working>().size)
         assertTrue(!closed.filterIsInstance<Row.Working>().single().expanded)
-        assertEquals(0, closed.count { it is Row.Message })
+        assertEquals(1, closed.count { it is Row.Message })
     }
 
     @Test fun `the opening ack and the final reply stay outside the Working group`() {

@@ -13,11 +13,25 @@ class TranscriptCache(private val dir: File) {
         file(id).takeIf { it.exists() }?.let { (HJson.parseToJsonElement(it.readText()) as? JsonArray)?.mapNotNull { e -> e as? JsonObject } } ?: emptyList()
     } catch (_: Exception) { emptyList() }
 
-    fun save(id: String, entries: List<JsonObject>) {
+    /** When the copy of [id] was last written (epoch ms), or null when there is none. */
+    fun savedAt(id: String): Long? = file(id).takeIf { it.exists() }?.lastModified()?.takeIf { it > 0 }
+
+    private fun metaFile(id: String) = File(dir, file(id).name.removeSuffix(".json") + ".meta")
+
+    /** What the chat list knew about this chat (title, model, profile), kept so the header can say it before the server answers. */
+    fun loadMeta(id: String): Map<String, String> = try {
+        metaFile(id).takeIf { it.exists() }?.let { f -> (HJson.parseToJsonElement(f.readText()) as? JsonObject)?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { k to it } }?.toMap() } ?: emptyMap()
+    } catch (_: Exception) { emptyMap() }
+
+    @Synchronized fun saveMeta(id: String, meta: Map<String, String>) {
+        try { dir.mkdirs(); metaFile(id).writeText(JsonObject(meta.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }).toString()) } catch (_: Exception) {}
+    }
+
+    @Synchronized fun save(id: String, entries: List<JsonObject>) {
         dir.mkdirs()
         val tmp = File(dir, "${file(id).name}.tmp")
         tmp.writeText(JsonArray(entries).toString()); tmp.renameTo(file(id))
     }
 
-    fun delete(id: String) { file(id).delete() }
+    fun delete(id: String) { file(id).delete(); metaFile(id).delete() }
 }

@@ -317,20 +317,22 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
 }
 
 @Composable
-fun StepRowView(step: StepItem, now: Long) {
+fun StepRowView(step: StepItem, now: Long, frozen: Boolean = false) {
     val c = Hearth.colors
     var open by remember { mutableStateOf(false) }
-    val live = step.status == StepStatus.Running
+    // A saved copy does not know whether a step is still going: no pulse, no timer.
+    val live = step.status == StepStatus.Running && !frozen
     val failed = step.status == StepStatus.Failed
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 live -> Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { RunDot() }
-                failed -> HIcon(HIcons.Close, "Failed", c.error, size = 16.dp)
+                // A command that failed is routine work, not an alarm: grey, like the rest of the card.
+                failed -> HIcon(HIcons.Close, "Failed", c.textMuted, size = 16.dp)
                 else -> HIcon(when (step.kind) { StepKind.Search -> HIcons.Search; StepKind.Read -> HIcons.Globe; StepKind.Thought -> HIcons.Thought; StepKind.Tool -> HIcons.Tool }, null, c.textSecondary, size = 16.dp)
             }
-            Text(StepText.title(step), style = HearthType.body, color = if (live) c.text else if (failed) c.error else if (step.status == StepStatus.Stopped) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (failed) Text("Failed", style = HearthType.body, color = c.error)
+            Text(StepText.title(step), style = HearthType.body, color = if (live) c.text else if (step.status == StepStatus.Stopped) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (failed) Text("Failed", style = HearthType.body, color = c.textMuted)
             if (step.status == StepStatus.Stopped) Text("Stopped", style = HearthType.body, color = c.textMuted)
             if (live) StepText.elapsed(step, now)?.let { Text(it, style = HearthType.caption, color = c.textMuted) }
             HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
@@ -346,6 +348,7 @@ fun StepRowView(step: StepItem, now: Long) {
 /**
  * The work card (mockup B): a surface card with a kicker header. Collapsed it is just the header;
  * expanded it holds the steps inside the card, so the header stays tappable to collapse again.
+ * A long card draws its newest rows only; the rest come a page at a time.
  */
 @Composable
 fun WorkingCard(
@@ -362,35 +365,54 @@ fun WorkingCard(
     onSpeak: (String, String) -> Unit = { _, _ -> },
 ) {
     val c = Hearth.colors
-    val running = group.steps.any { it.status == StepStatus.Running }
-    val failed = group.steps.any { it.status == StepStatus.Failed }
+    val meta = ChatLogic.workingMeta(group.items, group.state, now)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(12.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                running -> RunDot()
-                failed -> Dot(c.error)
-                else -> Dot(c.success)
+            when (group.state) {
+                WorkState.Live -> RunDot()
+                WorkState.Unknown -> Dot(c.textMuted)
+                WorkState.Done -> Dot(c.success)
             }
-            Text(ChatLogic.workingLabel(group.steps).uppercase(), style = HearthType.captionHeading, color = c.textSecondary)
-            Text(ChatLogic.workingMeta(group.steps, now), style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ChatLogic.workingLabel(group.state).uppercase(), style = HearthType.captionHeading, color = c.textSecondary)
+            Text(meta, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             HIcon(if (group.expanded) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
         }
         if (group.expanded) {
-            HorizontalDivider(color = c.hairline)
-            group.items.forEachIndexed { idx, item ->
-                if (idx > 0) HorizontalDivider(color = c.hairline)
-                when (item) {
-                    is StepItem -> {
-                        val sub = subagentStatuses[item.key.removePrefix("t:")]
-                        if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { onSendText(sub.description) }) else StepRowView(item, now)
+            var shown by remember(group.key) { mutableStateOf(ChatLogic.CARD_PAGE) }
+            val rows = remember(group.items, shown) { ChatLogic.cardRows(group.items, shown) }
+            rows.forEach { row ->
+                HorizontalDivider(color = c.hairline)
+                when (row) {
+                    is CardRow.Earlier -> Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button) { shown += ChatLogic.CARD_PAGE }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show earlier steps", style = HearthType.label, color = c.accentText, modifier = Modifier.weight(1f))
+                        Text("${row.hidden} more", style = HearthType.caption, color = c.textMuted)
                     }
-                    is AssistantItem -> AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) })
-                    else -> {}
+                    is CardRow.Unnamed -> Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HIcon(HIcons.Tool, null, c.textMuted, size = 16.dp)
+                        Text(ChatLogic.unnamedLine(row.count), style = HearthType.body, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    is CardRow.One -> {
+                        val item = row.item
+                        when (item) {
+                            is StepItem -> {
+                                val sub = subagentStatuses[item.key.removePrefix("t:")]
+                                if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { onSendText(sub.description) }) else StepRowView(item, now, frozen = group.state == WorkState.Unknown)
+                            }
+                            is AssistantItem -> AssistantBlock(item, onRetry, last = false, canRetry = canRetry, speaking = speaking == item.key, onSpeak = { onSpeak(item.key, item.text) })
+                            else -> {}
+                        }
+                        approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }) }
+                    }
                 }
-                approvals.filter { it.after == item.key }.forEach { ApprovalCardView(it, { onApprove(it.id, true) }, { onApprove(it.id, false) }) }
             }
         }
     }
+}
+
+/** One quiet grey line that is not a message: "Stopped", "Ended without a reply". */
+@Composable
+fun NoteLine(text: String) {
+    Text(text, style = HearthType.caption, color = Hearth.colors.textMuted, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
 }
 
 @Composable

@@ -54,6 +54,12 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var contextUsage: JsonObject = buildJsonObject { put("tokens", 42000); put("maxTokens", 200000); put("percent", 21.0) }
     /** 1.15: more get_session_stats fields (model, rateLimit, thinkingLevel, cost), merged into the answer as given. */
     @Volatile var statsExtra: JsonObject = JsonObject(emptyMap())
+    /** What `clear_queue` answers as its data: the cleared queue (null = no data, like an older server). */
+    @Volatile var clearData: JsonObject? = null
+    /** True: prompts are taken but never answered, like a server that is too busy to say so. */
+    @Volatile var silentPrompts = false
+    /** The status the attach answer carries ("streaming" = a run is live). */
+    @Volatile var attachStatus = "idle"
     /** 1.15: what `compact` answers as its data (null = no data, like before). */
     @Volatile var compactData: JsonObject? = null
     /** 1.15: hold get_session_stats answers this long (on another thread), so a later command can overtake them. */
@@ -198,7 +204,7 @@ class FakePiHost(val token: String = "test-token") {
                     val replaced = replaceHistory || (since != null && idx < 0)
                     val delta = if (replaced || since == null) all else all.drop(idx + 1)
                     reply(webSocket, id, buildJsonObject {
-                        put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", "idle")
+                        put("sessionId", sid); put("entries", JsonArray(delta)); put("leafId", all.lastOrNull()?.str("id")); put("status", attachStatus)
                         put("replacedHistory", replaced); put("pendingUi", JsonArray(synchronized(pendingUi) { pendingUi[sid].orEmpty().toList() })); put("queue", buildJsonObject { put("steering", JsonArray(emptyList())); put("followUp", JsonArray(emptyList())) })
                     })
                     }
@@ -209,9 +215,10 @@ class FakePiHost(val token: String = "test-token") {
                     val answer: () -> Unit = { reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
                         if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
                         if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }
+                        if (cmd?.str("type") == "clear_queue") clearData?.let { put("data", it) }
                     }) }) }
                     val wait = statsDelayMs
-                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else answer()
+                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

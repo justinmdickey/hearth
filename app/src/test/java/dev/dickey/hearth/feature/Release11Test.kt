@@ -82,17 +82,16 @@ class Release11Test {
         assertEquals("high", host.requestsOfType("sessions.create").last().str("thinkingLevel"))
     }
 
-    @Test fun `the first prompt sets thinking high before it is sent, once`() = runBlocking {
+    @Test fun `the first prompt goes out as it is, with no thinking level forced`() = runBlocking {
         host.session("s1", "Chat")
-        // 1.15: high is set only on a confirmed Hearth chat; the stats say which model (and so which engine) runs it.
+        // The profile's thinking level decides (the server applies it); the app used to force "high" here.
         host.statsExtra = kotlinx.serialization.json.buildJsonObject { put("model", kotlinx.serialization.json.buildJsonObject { put("provider", "llm-collective"); put("modelId", "qwen4-35b-a3b"); put("name", "Qwen4") }) }
         val sessions = SessionsRepository(client, settings, scope)
         val c = ChatController("s1", client, sessions, TranscriptCache(tmp.newFolder("tc")), scope)
         c.start(); eventually { c.state.value.attached }
         assertTrue(c.send("one")); assertTrue(c.send("two"))
         val cmds = host.requestsOfType("pi.command").mapNotNull { it.obj("command") }.filter { it.str("type") != "get_session_stats" }
-        assertEquals(listOf("set_thinking_level", "prompt", "prompt"), cmds.map { it.str("type") })
-        assertEquals("high", cmds.first().str("level"))
+        assertEquals(listOf("prompt", "prompt"), cmds.map { it.str("type") })
         c.stop()
     }
 

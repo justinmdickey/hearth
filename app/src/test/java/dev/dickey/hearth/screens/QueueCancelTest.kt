@@ -39,14 +39,14 @@ class QueueCancelTest {
     @Test fun `one queued message says so and offers Clear`() {
         var cleared = 0
         rule.setContent(host(1, ChatActions(onClearQueue = { cleared++ })))
-        rule.onNodeWithText("1 message waits for the run").assertExists()
+        rule.onNodeWithText("1 message waiting for the next step").assertExists()
         rule.onNodeWithText("Clear").performClick()
         assertEquals(1, cleared)
     }
 
     @Test fun `several queued messages are counted`() {
         rule.setContent(host(3, ChatActions()))
-        rule.onNodeWithText("3 messages wait for the run").assertExists()
+        rule.onNodeWithText("3 messages waiting for the next step").assertExists()
         rule.onNodeWithText("Clear").assertExists()
     }
 

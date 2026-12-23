@@ -21,7 +21,17 @@ data class CompactItem(override val key: String, val summary: String, val tokens
 
 /** [automation] is the automation's name when this message came from one, not from the person. */
 data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false) : ChatItem
-data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null) : ChatItem
+/**
+ * [stop] is the server's stop reason for the message this text came from ("stop" = the turn ended here, "toolUse" = more work follows,
+ * "aborted" = the person stopped it); null when the server did not say. An item with no text, no error and stop "aborted" only marks the stop.
+ */
+data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null) : ChatItem {
+    /** No words of its own: it only says the run was stopped here. */
+    val stopMark: Boolean get() = stop == "aborted" && text.isBlank() && error == null
+}
+
+/** A message sent while a run was busy: it waits in the queue row until the server's own entry for it arrives. */
+data class WaitingSend(val n: Int, val text: String, val images: List<ImageData> = emptyList())
 
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
@@ -48,7 +58,10 @@ data class StepItem(
     val status: StepStatus = StepStatus.Running,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
-) : ChatItem
+) : ChatItem {
+    /** A result whose call was never stored (older Claude Code chats): there is no name and no input to show. */
+    val nameless: Boolean get() = kind == StepKind.Tool && (toolName.isBlank() || toolName == "tool") && input.isBlank()
+}
 
 /**
  * Seam for the later observability view (subagents, the actual work): one record per thing the agent did, in order.
@@ -65,7 +78,26 @@ data class Transcript(
     val activity: List<ActivityEvent> = emptyList(),
     /** Subagent cards keyed by tool call id. An absent entry means the plain step row renders instead. */
     val subagentStatuses: Map<String, SubagentStatus> = emptyMap(),
+    /** Sent from here while a run was busy and not yet in the transcript: shown once, in the queue row. */
+    val waiting: List<WaitingSend> = emptyList(),
+    /** The chat was opened while a run was live, and no message has started since: live text that arrives now has lost its beginning. */
+    val joinedLate: Boolean = false,
+    /** The run paused while this many subagents still work in the background (Claude Code's `agent_settled.subagentsRunning`); it starts again by itself. */
+    val subagentsLeft: Int = 0,
 ) {
+    /**
+     * What the queue row shows: the server's queue, plus what was sent from here and the server has not listed yet.
+     * A text in both is one message, so it shows once.
+     */
+    fun queueTexts(): List<String> {
+        val left = queued.toMutableList()
+        val extra = waiting.filter { w -> val i = left.indexOfFirst { it.trim() == w.text.trim() }; if (i >= 0) { left.removeAt(i); false } else true }
+        return queued + extra.map { it.text }
+    }
+
+    fun withWaiting(n: Int, text: String, images: List<ImageData>) = copy(waiting = waiting + WaitingSend(n, text, images))
+    fun withoutWaiting(n: Int) = copy(waiting = waiting.filterNot { it.n == n })
+
     fun withItem(item: ChatItem): Transcript {
         val i = items.indexOfFirst { it.key == item.key }
         return copy(items = if (i >= 0) items.toMutableList().also { it[i] = item } else items + item)
@@ -80,8 +112,11 @@ data class Transcript(
 
     /** Anything still "running" while no run is live was stopped, not lost. */
     fun settled(): Transcript = copy(
-        running = false,
-        items = items.map { if (it is StepItem && it.status == StepStatus.Running) it.copy(status = StepStatus.Stopped) else if (it is AssistantItem && it.streaming) it.copy(streaming = false) else it },
+        running = false, joinedLate = false,
+        // A message still waiting when the run ends was not lost: it becomes an ordinary echo until its entry arrives.
+        items = items.map { if (it is StepItem && it.status == StepStatus.Running) it.copy(status = StepStatus.Stopped) else if (it is AssistantItem && it.streaming) it.copy(streaming = false) else it } +
+            (if (queued.isEmpty()) waiting.map { UserItem("u:local:${it.n}", it.text, it.images) } else emptyList()),
+        waiting = if (queued.isEmpty()) emptyList() else waiting,
     )
 
     /** Optimistic echo of what the user just sent; replaced by the real entry when it arrives. */
@@ -91,10 +126,17 @@ data class Transcript(
 }
 
 object TranscriptReducer {
-    fun fromEntries(entries: List<JsonObject>, running: Boolean = false): Transcript {
+    /** [settle] false keeps unfinished steps as they are: a saved copy does not know whether the run went on. */
+    fun fromEntries(entries: List<JsonObject>, running: Boolean = false, settle: Boolean = true): Transcript {
         var t = Transcript()
         entries.forEach { t = applyEntry(t, it) }
-        return if (running) t.copy(running = true) else t.settled()
+        return if (running) t.copy(running = true) else if (settle) t.settled() else t
+    }
+
+    /** The text of a user message entry, or null when [entry] is something else. */
+    fun userText(entry: JsonObject): String? {
+        val m = entry.obj("message")?.takeIf { entry.str("type") == "message" && it.str("role") == "user" } ?: return null
+        return blocks(m["content"]).filterIsInstance<Block.Text>().joinToString("\n") { it.text }
     }
 
     fun applyEntry(t: Transcript, entry: JsonObject, now: Long = System.currentTimeMillis()): Transcript {
@@ -129,15 +171,20 @@ object TranscriptReducer {
                 val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && it.text == text }
                 val (clean, marked) = stripMarker(text)
                 val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked)
-                t = if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
+                // Sent while the run was busy: it leaves the queue row and lands here, where the assistant got it.
+                val wait = if (local < 0) t.waiting.firstOrNull { it.text.trim() == text.trim() } else null
+                t = if (wait != null) t.withoutWaiting(wait.n).withItem(if (images.isEmpty()) item.copy(images = wait.images) else item)
+                else if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
                 else t.withItem(item)
             }
             "assistant" -> {
-                t = t.without("a:live").without("k:live")
+                t = t.without("a:live").without("k:live").copy(joinedLate = false)
+                val stop = m.str("stopReason")
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId))
-                        is Block.Thinking -> t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop))
+                        // Thinking with nothing in it (Claude Code keeps its own) would be an empty "Thought" row: left out.
+                        is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
                             val old = t.step("t:${b.id}")
                             t.withItem(old?.copy(input = b.args, toolName = b.name, kind = kindOf(b.name)) ?: StepItem("t:${b.id}", kindOf(b.name), b.name, input = b.args, startedAt = null))
@@ -148,6 +195,7 @@ object TranscriptReducer {
                 }
                 val err = if (m.str("stopReason") == "error") (m.str("errorMessage") ?: "The model didn't answer") else null
                 if (err != null) t = t.withItem(AssistantItem("a:$ts:err", "", error = err))
+                if (stop == "aborted") t = t.withItem(AssistantItem("a:$ts:stop", "", stop = "aborted"))
             }
             "toolResult" -> {
                 val id = m.str("toolCallId")
@@ -175,10 +223,11 @@ object TranscriptReducer {
     /** Live `pi.event` frames. Unknown events change nothing and never throw. */
     fun applyEvent(t: Transcript, event: JsonObject, now: Long = System.currentTimeMillis()): Transcript {
         return when (event.str("type")) {
-            "agent_start" -> t.copy(running = true)
-            "agent_settled" -> t.settled()
+            "agent_start" -> t.copy(running = true, joinedLate = false, subagentsLeft = 0)
+            "agent_settled" -> t.settled().copy(subagentsLeft = (event.long("subagentsRunning") ?: 0L).toInt().coerceAtLeast(0))
             "entry_appended" -> event.obj("entry")?.let { applyEntry(t, it, now) } ?: t
             "message_end" -> event.obj("message")?.let { applyMessage(t, it, null, now) } ?: t
+            "message_start" -> event.obj("message")?.let { seedLive(t, it) } ?: t
             "queue_update" -> t.copy(queued = (event.arr("steering").orEmpty() + event.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content })
             "message_update" -> applyDelta(t, event.obj("assistantMessageEvent") ?: return t, now)
             "tool_execution_start" -> {
@@ -226,14 +275,30 @@ object TranscriptReducer {
         return t.copy(subagentStatuses = t.subagentStatuses + (callId to SubagentStatus(callId, description, state, event.long("elapsedMs"), opt("step"), opt("result"), opt("error"))))
     }
 
+    /**
+     * The start of a streamed assistant message. Hearth's own engine sends the text it already has here and only what is added
+     * after it as deltas, so the live text starts from this. An empty start (pi, Claude Code) changes nothing.
+     */
+    private fun seedLive(t0: Transcript, m: JsonObject): Transcript {
+        if (m.str("role") != "assistant") return t0
+        val texts = blocks(m["content"]).mapIndexedNotNull { i, b -> (b as? Block.Text)?.takeIf { it.text.isNotEmpty() }?.let { i to it.text } }
+        var t = t0.without("a:live").without("k:live").copy(joinedLate = false)
+        texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation())) }
+        return t
+    }
+
+    /** Put in front of live text whose beginning was sent before this phone was listening. */
+    const val MISSED_START = "… "
+
     private fun applyDelta(t: Transcript, e: JsonObject, now: Long): Transcript {
         val idx = e.long("contentIndex") ?: 0
         return when (e.str("type")) {
-            "text_start" -> t.withItem(AssistantItem("a:live:$idx", "", streaming = true, automation = t.currentAutomation()))
+            "text_start" -> t.withItem(AssistantItem("a:live:$idx", "", streaming = true, automation = t.currentAutomation())).copy(joinedLate = false)
             "text_delta" -> {
                 val key = "a:live:$idx"
                 val cur = t.items.firstOrNull { it.key == key } as? AssistantItem
-                t.withItem(AssistantItem(key, (cur?.text.orEmpty()) + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation()))
+                // No start was seen for this text: the chat was opened in the middle of it. Say so; the whole text replaces it when the message ends.
+                t.withItem(AssistantItem(key, (cur?.text ?: if (t.joinedLate) MISSED_START else "") + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation()))
             }
             "thinking_start", "thinking_delta" -> {
                 val key = "k:live:$idx"
@@ -293,7 +358,7 @@ object StepText {
             StepKind.Search -> (if (running) "Searching" else "Searched") + (subject?.let { " · $it" } ?: "")
             StepKind.Read -> (if (running) "Reading" else "Read") + (subject?.let { " · $it" } ?: "")
             StepKind.Thought -> if (running) "Thinking" else "Thought"
-            StepKind.Tool -> (if (running) "Using " else "Used ") + s.toolName.replace('_', ' ')
+            StepKind.Tool -> if (s.nameless) (if (running) "Working" else "Earlier step") else (if (running) "Using " else "Used ") + s.toolName.replace('_', ' ')
         }
     }
 

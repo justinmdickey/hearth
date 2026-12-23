@@ -104,9 +104,9 @@ fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRe
     }
 }
 
-/** The empty new chat: the Hearth mark, one chip per profile, and four things to ask. */
+/** The empty new chat: the Hearth mark and, when asked for, one chip per profile. [suggestions] are drawn only when given; the app gives none. */
 @Composable
-fun NewChatEmpty(profiles: List<Pair<String, String>>, selected: String?, onProfile: (String) -> Unit, suggestions: List<String>, onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
+fun NewChatEmpty(profiles: List<Pair<String, String>>, selected: String?, onProfile: (String) -> Unit, suggestions: List<String> = emptyList(), onSuggestion: (String) -> Unit = {}, modifier: Modifier = Modifier) {
     val c = Hearth.colors
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.sectionTitle, color = c.accentText) }
@@ -118,7 +118,7 @@ fun NewChatEmpty(profiles: List<Pair<String, String>>, selected: String?, onProf
                 }
             }
         }
-        Column(Modifier.padding(top = 28.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (suggestions.isNotEmpty()) Column(Modifier.padding(top = 28.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             suggestions.forEach { s ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).background(c.surface).clickable { onSuggestion(s) }.padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                     Text(s, style = HearthType.rowTitle, color = c.textSecondary)
@@ -137,6 +137,19 @@ fun OfflineBar(text: String?, onRetry: () -> Unit) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(c.warning))
         Text(text, style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
         if (text == "Offline") Box(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = "Try again", onClick = onRetry).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { Text("Try again", style = HearthType.label, color = c.accentText) }
+    }
+}
+
+/**
+ * Under the header while an open chat is not attached: one quiet line that says the transcript is a saved copy and what is
+ * happening ("Saved copy from 1:51 PM · connecting…"). A tap anywhere on it tries again.
+ */
+@Composable
+fun SavedCopyBar(line: dev.dickey.hearth.feature.chat.SavedLine, onRetry: () -> Unit) {
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().background(c.surface).heightIn(min = 40.dp).clickable(role = Role.Button, onClickLabel = "Try again", onClick = onRetry).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(line.text, style = HearthType.caption, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (line.action != null) Text(line.action, style = HearthType.label, color = c.accentText)
     }
 }
 

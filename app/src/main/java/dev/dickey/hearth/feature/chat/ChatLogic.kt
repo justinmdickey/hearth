@@ -11,9 +11,11 @@ sealed interface Row {
      * collapsed to one "Working" row until opened. The opening ack (text before the first step) and the final
      * reply (text after the last step) stay as plain messages outside the group.
      */
-    data class Working(override val key: String, val items: List<ChatItem>, val expanded: Boolean = false) : Row {
+    data class Working(override val key: String, val items: List<ChatItem>, val expanded: Boolean = false, val state: WorkState = WorkState.Done) : Row {
         val steps: List<StepItem> get() = items.filterIsInstance<StepItem>()
     }
+    /** One quiet grey line that is not a message: "Stopped", "Ended without a reply". */
+    data class Note(override val key: String, val text: String) : Row
     /** The start of the conversation after /new (or the very first launch). [time] is epoch ms of the first message, or null. */
     data class Fresh(val time: Long?, override val key: String = "fresh") : Row
     /** A topic before the current one, folded to one line: "Earlier: <title>". Tap opens it. */
@@ -27,80 +29,178 @@ sealed interface Row {
     data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
 }
 
-object ChatLogic {
+/** What is known about a run of work: still going, finished, or (a saved copy, the connection is down) not known. */
+enum class WorkState { Live, Unknown, Done }
 
-    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false): List<Row> =
+/** One line inside an opened Work card. */
+sealed interface CardRow {
+    data class One(val item: ChatItem) : CardRow
+    /** Steps whose name and input were never stored (older Claude Code chats), folded into one line. */
+    data class Unnamed(val key: String, val count: Int) : CardRow
+    /** The card is long: only its newest rows are drawn, [hidden] more wait behind a tap. */
+    data class Earlier(val hidden: Int) : CardRow
+}
+
+object ChatLogic {
+    /** Assistant text this long or longer is an answer, never a note inside a Work card. */
+    const val FOLD_MAX = 300
+    /** How many rows of an opened Work card are drawn at once. */
+    const val CARD_PAGE = 40
+    const val STOPPED = "Stopped"
+    const val NO_REPLY = "Ended without a reply"
+
+    fun rows(t: Transcript, awayKey: String?, expanded: Set<String> = emptySet(), history: List<Transcript> = emptyList(), approvals: List<ApprovalCard> = emptyList(), freshAt: Long? = null, liveMarks: List<LiveMark> = emptyList(), titles: List<String> = emptyList(), more: Boolean = false, stale: Boolean = false): List<Row> =
         (if (more) listOf(Row.MoreEarlier()) else emptyList()) +
         history.flatMapIndexed { n, h ->
             if (titles.size != history.size) segment(h, null, expanded, "fresh:h$n", queue = false)
             else { val open = "earlier:$n" in expanded; listOf<Row>(Row.Earlier(titles[n], open, "earlier:$n")) + (if (open) segment(h, null, expanded, "fresh:h$n", queue = false) else emptyList()) }
-        } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks) +
+        } + segment(t, awayKey, expanded, "fresh", queue = true, approvals = approvals, marks = liveMarks, stale = stale) +
             // Right after /new the new conversation has nothing yet, but the line must be there: it is how /new is seen.
             (if (history.isNotEmpty() && t.items.isEmpty()) listOf(Row.Fresh(freshAt, "fresh")) else emptyList()) +
             approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) }
 
-    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList(), marks: List<LiveMark> = emptyList()): List<Row> {
+    /**
+     * Keys of the assistant texts that may sit inside a Work card: short notes between steps. An answer never does:
+     * the last text of a turn, anything of [FOLD_MAX] characters or more, and a text the server says ended the turn all stay outside.
+     * Older Claude Code turns marked every text as the end of the turn; there (told by steps with no name, or by three such
+     * texts with work after them) only the length decides.
+     */
+    fun folded(items: List<ChatItem>): Set<String> {
+        val out = HashSet<String>()
+        var a = 0
+        while (a < items.size) {
+            var b = a
+            while (b < items.size && (b == a || (items[b] !is UserItem && items[b] !is CompactItem))) b++
+            val turn = items.subList(a, b)
+            val lastStep = turn.indexOfLast { it is StepItem }
+            val texts = turn.withIndex().filter { (_, it) -> it is AssistantItem && it.text.isNotBlank() && it.error == null }
+            val lastText = texts.lastOrNull()?.index ?: -1
+            val mid = texts.filter { (i, _) -> i < lastStep && i != lastText }
+            val legacy = turn.any { it is StepItem && it.nameless } || mid.count { (_, it) -> (it as AssistantItem).stop == "stop" } >= 3
+            mid.forEach { (_, it) ->
+                it as AssistantItem
+                if (!it.streaming && it.text.length < FOLD_MAX && (legacy || it.stop != "stop")) out += it.key
+            }
+            a = b
+        }
+        return out
+    }
+
+    private fun segment(t: Transcript, awayKey: String?, expanded: Set<String>, freshKey: String, queue: Boolean, approvals: List<ApprovalCard> = emptyList(), marks: List<LiveMark> = emptyList(), stale: Boolean = false): List<Row> {
         val out = ArrayList<Row>()
         fun cards(vararg keys: String) { approvals.filter { it.after != null && it.after in keys }.forEach { out += Row.Approval(it) } }
         var i = 0
         val items = t.items
+        val fold = folded(items)
+        var stopNoted = false
         if (items.isNotEmpty()) out += Row.Fresh(items.firstNotNullOfOrNull { it.key.substringAfter(":", "").substringBefore(":").toLongOrNull() }, freshKey)
         while (i < items.size) {
             val it = items[i]
             marks.firstOrNull { m -> m.index == i }?.let { m -> out += Row.Live(m.minutes, "live:${m.index}") }
             if (it.key == awayKey) out += Row.Away()
             if (it is StepItem) {
-                // A run of work: steps, plus intermediate assistant messages that are followed by more steps.
-                // An assistant message with no step after it (before the next user message) is the final reply: it stays outside.
-                fun hasStepAfter(idx: Int): Boolean {
-                    var k = idx + 1
-                    while (k < items.size && items[k] !is UserItem && items[k] !is CompactItem) {
-                        if (items[k] is StepItem) return true
-                        k++
-                    }
-                    return false
-                }
+                // A run of work: steps, plus the short notes between them. Answers stay outside (see [folded]).
                 var j = i
                 while (j < items.size) {
                     val next = items[j]
                     if (next is StepItem && (j == i || next.key != awayKey)) j++
-                    else if (next is AssistantItem && j > i && next.error == null && next.key != awayKey && hasStepAfter(j)) j++
+                    else if (next is AssistantItem && j > i && next.key != awayKey && next.key in fold) j++
                     else break
                 }
                 val run = items.subList(i, j)
                 val groupKey = "working:${run.first().key}"
+                // A saved copy cannot say whether work that reaches its end, or was still going, has finished.
+                val state = if (stale && (j == items.size || run.any { s -> s is StepItem && s.status == StepStatus.Running })) WorkState.Unknown else WorkState.Done
                 // Expanded is one card row: the card renders the header and the steps inside it, so it can be tapped to collapse again.
-                if (groupKey in expanded) out += Row.Working(groupKey, run, expanded = true)
+                if (groupKey in expanded) out += Row.Working(groupKey, run, expanded = true, state = state)
                 else {
-                    out += Row.Working(groupKey, run)
+                    out += Row.Working(groupKey, run, state = state)
                     cards(*run.map { it.key }.toTypedArray())
                 }
                 i = j
                 continue
             }
-            out += Row.Message(it)
+            if (it is UserItem || it is CompactItem) stopNoted = false
+            if (it is AssistantItem && it.stopMark) {
+                // One "Stopped" line for a stopped turn, however many marks it left.
+                if (!stopNoted) out += Row.Note(it.key, STOPPED)
+                stopNoted = true
+            } else out += Row.Message(it)
             cards(it.key)
             i++
         }
-        if (queue) t.queued.forEachIndexed { n, q -> out += Row.Queued(n, q) }
+        if (queue && !stale) {
+            val lastWork = out.indexOfLast { it is Row.Working }
+            val userAfter = lastWork >= 0 && out.drop(lastWork + 1).any { it is Row.Message && it.item is UserItem }
+            // The run is live: its newest card says so.
+            if (t.running && lastWork >= 0 && !userAfter) out[lastWork] = (out[lastWork] as Row.Working).copy(state = WorkState.Live)
+            if (!t.running && items.isNotEmpty()) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
+        }
+        if (queue) t.queueTexts().forEachIndexed { n, q -> out += Row.Queued(n, q) }
         return out
     }
 
-    /** The card's kicker: ambiguous on purpose, no tool names. "Work" while live, "Work done" after. */
-    fun workingLabel(steps: List<StepItem>): String = when {
-        steps.any { it.status == StepStatus.Running } -> "Work"
-        steps.any { it.status == StepStatus.Failed } -> "Work done · ${steps.count { it.status == StepStatus.Failed }} failed"
-        else -> "Work done"
+    /**
+     * The line under a finished last turn that did work and then said nothing (no text and no error after its last step):
+     * "Stopped" when a step was cut off, else "Ended without a reply". Null when the turn has its reply, or already says it was stopped.
+     */
+    fun tailNote(items: List<ChatItem>): String? {
+        val from = items.indexOfLast { it is UserItem || it is CompactItem } + 1
+        val turn = items.subList(from, items.size)
+        val lastStep = turn.indexOfLast { it is StepItem }
+        if (lastStep < 0) return null
+        if (turn.any { it is AssistantItem && it.stopMark }) return null
+        if (turn.drop(lastStep + 1).any { it is AssistantItem && (it.text.isNotBlank() || it.error != null) }) return null
+        return if (turn.any { it is StepItem && it.status == StepStatus.Stopped }) STOPPED else NO_REPLY
     }
 
-    /** "4 steps · 42s" when a duration is known, else just the step count. */
-    fun workingMeta(steps: List<StepItem>, now: Long = System.currentTimeMillis()): String {
-        val start = steps.firstNotNullOfOrNull { it.startedAt } ?: return "${steps.size} steps"
-        val end = steps.lastOrNull { it.endedAt != null }?.endedAt ?: now
-        val sec = ((end - start) / 1000).coerceAtLeast(0)
-        val dur = if (sec < 60) "${sec}s" else "${sec / 60}:${"%02d".format(sec % 60)}"
-        return "${steps.size} steps · $dur"
+    /** The run paused with subagents still working: it goes on by itself when they finish. */
+    fun waitingLine(n: Int): String = "Waiting for " + plural(n, "subagent") + " to finish"
+
+    /** The card's kicker, no tool names: "Working" only while the run is live, "Work" when that is not known, "Work done" after. */
+    fun workingLabel(state: WorkState): String = when (state) { WorkState.Live -> "Working"; WorkState.Unknown -> "Work"; WorkState.Done -> "Work done" }
+
+    /**
+     * "4 steps · 1 error · 42s". Only tool calls count as steps (not thoughts, not notes). A finished card adds how long it took
+     * when that is known; a live one leaves the time to the one timer above the field.
+     */
+    fun workingMeta(items: List<ChatItem>, state: WorkState = WorkState.Done, now: Long = System.currentTimeMillis()): String {
+        val steps = items.filterIsInstance<StepItem>()
+        val tools = steps.count { it.kind != StepKind.Thought }
+        val errors = steps.count { it.status == StepStatus.Failed }
+        val start = steps.firstNotNullOfOrNull { it.startedAt }
+        val end = steps.lastOrNull { it.endedAt != null }?.endedAt
+        val dur = if (state == WorkState.Done && start != null && end != null) ((end - start) / 1000).coerceAtLeast(0).let { sec -> if (sec < 60) "${sec}s" else "${sec / 60}:${"%02d".format(sec % 60)}" } else null
+        return listOfNotNull(
+            if (tools > 0) plural(tools, "step") else null,
+            if (errors > 0) plural(errors, "error") else null,
+            dur,
+        ).joinToString(" · ")
     }
+
+    fun plural(n: Int, word: String): String = if (n == 1) "1 $word" else "$n ${word}s"
+
+    /**
+     * The rows of an opened card. Steps with no name fold into one line each run; of a long card only the newest [shown] rows
+     * are returned, under one "earlier" row that says how many more there are.
+     */
+    fun cardRows(items: List<ChatItem>, shown: Int = CARD_PAGE): List<CardRow> {
+        val rows = ArrayList<CardRow>()
+        var i = 0
+        while (i < items.size) {
+            val it = items[i]
+            if (it is StepItem && it.nameless && it.status != StepStatus.Running) {
+                var j = i
+                while (j < items.size && (items[j] as? StepItem)?.let { s -> s.nameless && s.status != StepStatus.Running } == true) j++
+                rows += CardRow.Unnamed(it.key, j - i)
+                i = j
+            } else { rows += CardRow.One(it); i++ }
+        }
+        val keep = shown.coerceAtLeast(1)
+        return if (rows.size <= keep) rows else listOf<CardRow>(CardRow.Earlier(rows.size - keep)) + rows.takeLast(keep)
+    }
+
+    fun unnamedLine(count: Int): String = plural(count, "earlier step") + " · details weren't saved"
 
     /** "42 tok/s · 1,240 tokens · 29s" for the line under the last reply. */
     fun lastRunLine(run: LastRun): String = "${run.tokPerSec} tok/s · ${"%,d".format(run.tokens)} tokens · ${run.seconds}s"
@@ -149,14 +249,17 @@ object ChatLogic {
 
     const val MIC_OFF = "The microphone is off for Hearth"
 
+    /** "1 message waiting for the next step": what was sent while the run was busy and has not been read yet. */
+    fun queueLine(n: Int): String = if (n == 1) "1 message waiting for the next step" else "$n messages waiting for the next step"
+
     /** The one line above the field. One thing at a time: a notice you just caused, else offline, else a run in progress. */
-    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?, compacting: Boolean = false, quiet: String? = null): ComposerLine? = when {
+    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?, compacting: Boolean = false, quiet: String? = null, status: String? = null): ComposerLine? = when {
         notice == MIC_OFF -> ComposerLine(LineKind.Mic, MIC_OFF, "Open settings")
         notice != null -> ComposerLine(LineKind.Error, notice, null)
         quiet != null -> ComposerLine(LineKind.Quiet, quiet, null)
         connection != null -> ComposerLine(LineKind.Offline, connection, null)
         compacting -> ComposerLine(LineKind.Run, "Compacting · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
-        running -> ComposerLine(LineKind.Run, "Working · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
+        running -> ComposerLine(LineKind.Run, "Working · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min") + (status?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), "Stop")
         else -> null
     }
 }
