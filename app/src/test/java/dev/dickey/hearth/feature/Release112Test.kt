@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
 import java.util.Collections
 
 private class Sink : WidgetSink {
-    val log = Collections.synchronizedList(mutableListOf<String>())
+    val log = java.util.concurrent.CopyOnWriteArrayList<String>()
     override fun hasWidgets() = true
     override fun running(sessionId: String, startedAt: Long, needsInput: Boolean) { log += "run:$sessionId:$needsInput" }
     override fun step(sessionId: String, title: String, kind: String, tool: String) { log += "step:$title:$kind:$tool" }
