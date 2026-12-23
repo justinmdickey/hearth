@@ -10,11 +10,13 @@
 //! - after an attach the snapshot's entries, questions, queue and status are taken as they are
 //! - anything unknown is skipped, never an error
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
 use crate::json::JsonExt;
+use crate::pictures::Picture;
 
 /// What a chat is doing, as the server derives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -84,8 +86,8 @@ pub struct Step {
 /// One block of the conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    /// Something the person said, with the number of images attached.
-    User { text: String, images: usize },
+    /// Something the person said, with the pictures attached.
+    User { text: String, images: Vec<Picture> },
     /// Assistant text (markdown).
     Text { text: String, ending: Ending },
     /// A work step.
@@ -170,6 +172,8 @@ struct LiveMessage {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Transcript {
     entries: Vec<Value>,
+    /// The pictures of each message that has some, by the message's key.
+    pictures: RefCell<HashMap<String, Vec<Picture>>>,
     ids: HashSet<String>,
     /// Messages that finished streaming and are not stored entries yet.
     settled: Vec<Value>,
@@ -291,6 +295,7 @@ impl Transcript {
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> Effect {
         let mut effect = Effect::default();
         if snapshot.bool_at("replacedHistory") == Some(true) {
+            self.pictures.borrow_mut().clear();
             self.entries.clear();
             self.ids.clear();
             effect.replaced = true;
@@ -482,7 +487,13 @@ impl Transcript {
             let role = message.str_at("role").unwrap_or("");
             match role {
                 "user" => {
-                    let images = message.arr_at("content").iter().filter(|p| p.str_at("type") == Some("image")).count();
+                    // Read once per message: the data is large and this runs for every word that streams.
+                    let has_images = message.arr_at("content").iter().any(|p| p.str_at("type") == Some("image"));
+                    let images = if has_images {
+                        self.pictures.borrow_mut().entry(key_base.clone()).or_insert_with(|| message.arr_at("content").iter().filter_map(Picture::from_json).collect()).clone()
+                    } else {
+                        Vec::new()
+                    };
                     out.push(Item { key: format!("{key_base}:0"), block: Block::User { text: message_text(message), images }, live: false });
                 }
                 "assistant" => {
@@ -853,7 +864,13 @@ mod tests {
     #[test]
     fn images_on_a_message_are_counted() {
         let t = Transcript::from_entries(vec![json!({"type":"message","id":"e1","message":{"role":"user","timestamp":1,
-            "content":[{"type":"text","text":"What is this?"},{"type":"image","data":"…","mimeType":"image/png"}]}})]);
-        assert_eq!(t.items()[0].block, Block::User { text: "What is this?".into(), images: 1 });
+            "content":[{"type":"text","text":"What is this?"},{"type":"image","data":"QUJD","mimeType":"image/png"}]}})]);
+        let items = t.items();
+        let Block::User { text, images } = &items[0].block else { panic!("a user item") };
+        assert_eq!((text.as_str(), images.len(), images[0].mime.as_str(), &*images[0].data), ("What is this?", 1, "image/png", "QUJD"));
+        // Asked again, it is the same data, not a second copy.
+        let again = t.items();
+        let Block::User { images: second, .. } = &again[0].block else { panic!("a user item") };
+        assert!(std::sync::Arc::ptr_eq(&images[0].data, &second[0].data));
     }
 }

@@ -285,7 +285,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
 fn item(i: &Item) -> gtk::Widget {
     match &i.block {
         Block::User { text, images } => {
-            let caption = (*images > 0).then(|| plain_label(if *images == 1 { "1 image" } else { "Images" }, "outstate").upcast());
+            let caption = (!images.is_empty()).then(|| plain_label(if images.len() == 1 { "1 picture" } else { "Pictures" }, "outstate").upcast());
             bubble(text, caption)
         }
         Block::Text { text, ending } => answer(text, *ending),

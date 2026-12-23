@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::json::JsonExt;
+use crate::pictures::Picture;
 
 /// A chat as it was last saved.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,23 +79,25 @@ impl Cache {
     /// Keeps the messages of a chat that wait for a connection, each with the id it is sent
     /// under. An empty list removes the file. `clear` leaves these alone: they are the person's
     /// own words, not a copy of anything.
-    pub fn save_queue(&self, server: &str, chat: &str, waiting: &[(String, String)]) {
+    pub fn save_queue(&self, server: &str, chat: &str, waiting: &[(String, String, Vec<Picture>)]) {
         let path = self.queue_file(server, chat);
         if waiting.is_empty() {
             let _ = std::fs::remove_file(path);
             return;
         }
-        let list: Vec<Value> = waiting.iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
+        let list: Vec<Value> = waiting.iter().map(|(id, text, images)| json!({"id": id, "text": text, "images": images.iter().map(Picture::to_json).collect::<Vec<_>>()})).collect();
         let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "waiting": list}).to_string().as_bytes());
     }
 
     /// The waiting messages of a chat, oldest first.
-    pub fn load_queue(&self, server: &str, chat: &str) -> Vec<(String, String)> {
+    pub fn load_queue(&self, server: &str, chat: &str) -> Vec<(String, String, Vec<Picture>)> {
         let Some(v) = std::fs::read_to_string(self.queue_file(server, chat)).ok().and_then(|t| crate::json::parse_object(&t)) else { return Vec::new() };
         if v.i64_at("format") != Some(FORMAT) {
             return Vec::new();
         }
-        v.arr_at("waiting").iter().filter_map(|m| Some((m.str_at("id")?.to_owned(), m.str_at("text")?.to_owned()))).filter(|(id, text)| !id.is_empty() && !text.is_empty()).collect()
+        v.arr_at("waiting").iter().filter_map(|m| Some((m.str_at("id")?.to_owned(), m.str_at("text")?.to_owned(), m.arr_at("images").iter().filter_map(Picture::from_json).collect::<Vec<_>>())))
+            .filter(|(id, text, images)| !id.is_empty() && (!text.is_empty() || !images.is_empty()))
+            .collect()
     }
 
     /// Removes one chat's saved copy and its waiting messages.
@@ -142,7 +145,7 @@ mod tests {
         let cache = Cache::at(dir.path().join("chats"));
         let (server, chat) = ("https://hearth.example.com", "chat-1");
         assert!(cache.load_queue(server, chat).is_empty());
-        let waiting = vec![("m-1".to_owned(), "First".to_owned()), ("m-2".to_owned(), "Second\nline".to_owned())];
+        let waiting = vec![("m-1".to_owned(), "First".to_owned(), Vec::new()), ("m-2".to_owned(), "Second\nline".to_owned(), vec![Picture::new("image/jpeg", "QUJD")])];
         cache.save_queue(server, chat, &waiting);
         cache.save(server, chat, &sample());
         assert_eq!(cache.load_queue(server, chat), waiting);

@@ -28,6 +28,7 @@ use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
 use crate::api::ModelRef;
+use crate::pictures::Picture;
 use crate::transcript::{Approval, Item, Status, Transcript};
 use crate::wire::{Push, WireError};
 
@@ -65,6 +66,8 @@ pub struct Outgoing {
     pub id: String,
     /// Its words.
     pub text: String,
+    /// The pictures on it.
+    pub images: Vec<Picture>,
     /// Where it stands.
     pub state: OutState,
 }
@@ -90,6 +93,8 @@ pub struct ChatView {
     pub notice: Option<String>,
     /// A message that came back for the box: a serial number (so the same text twice is two events) and its words.
     pub returned: Option<(u64, String)>,
+    /// The pictures of the message that came back, to go beside the box again.
+    pub returned_pictures: Vec<Picture>,
     /// A returned message that arrived after all and should leave the box again.
     pub retracted: Option<(u64, String)>,
     /// More than 0 when the run paused for subagents and goes on by itself.
@@ -112,6 +117,7 @@ impl ChatView {
             source: Source::Loading,
             notice: None,
             returned: None,
+            returned_pictures: Vec::new(),
             retracted: None,
             waiting_subagents: 0,
             model: None,
@@ -145,7 +151,7 @@ impl Default for ChatOptions {
 }
 
 enum Cmd {
-    Send(String),
+    Send(String, Vec<Picture>),
     Stop,
     Answer(String, Answer),
     Retry(String),
@@ -198,6 +204,7 @@ impl Chat {
             unanswered: HashMap::new(),
             notice: None,
             returned: None,
+            returned_pictures: Vec::new(),
             retracted: None,
             serial: 0,
             model: None,
@@ -222,7 +229,7 @@ impl Chat {
 
     /// Sends a message. During a run it waits behind it.
     pub fn send(&self, text: &str) {
-        let _ = self.cmd.send(Cmd::Send(text.to_owned()));
+        let _ = self.cmd.send(Cmd::Send(text.to_owned(), Vec::new()));
     }
 
     /// Stops the current run. Messages that wait are sent on as the next turn.
@@ -249,6 +256,11 @@ impl Chat {
     /// Tells the chat which model it runs on (after a switch, or from the chat list).
     pub fn know_model(&self, model: ModelRef) {
         let _ = self.cmd.send(Cmd::KnowModel(model));
+    }
+
+    /// Sends words with pictures. Either may be empty, not both.
+    pub fn send_with(&self, text: &str, images: Vec<Picture>) {
+        let _ = self.cmd.send(Cmd::Send(text.to_owned(), images));
     }
 
     /// Takes back a message that still waits for the connection. Its words return to the box.
@@ -287,6 +299,7 @@ struct Task {
     unanswered: HashMap<String, String>,
     notice: Option<String>,
     returned: Option<(u64, String)>,
+    returned_pictures: Vec<Picture>,
     retracted: Option<(u64, String)>,
     serial: u64,
     model: Option<ModelRef>,
@@ -294,7 +307,7 @@ struct Task {
     /// Ids that went out at least once: the server may have taken them even with no answer.
     tried: HashSet<String>,
     /// The waiting messages as last written to disk.
-    kept: Vec<(String, String)>,
+    kept: Vec<(String, String, Vec<Picture>)>,
     rt: tokio::runtime::Handle,
 }
 
@@ -311,7 +324,7 @@ impl Task {
         // Messages typed without a connection in an earlier run wait again, each under its own id.
         if let Some(cache) = &self.cache {
             self.kept = cache.load_queue(&self.server, &self.chat);
-            self.outbox = self.kept.iter().map(|(id, text)| Outgoing { id: id.clone(), text: text.clone(), state: OutState::Offline }).collect();
+            self.outbox = self.kept.iter().map(|(id, text, images)| Outgoing { id: id.clone(), text: text.clone(), images: images.clone(), state: OutState::Offline }).collect();
         }
         let online = self.link_state.borrow_and_update().is_online();
         if online {
@@ -358,7 +371,7 @@ impl Task {
     }
 
     fn publish(&mut self) {
-        let waiting: Vec<(String, String)> = self.outbox.iter().filter(|o| o.state == OutState::Offline).map(|o| (o.id.clone(), o.text.clone())).collect();
+        let waiting: Vec<(String, String, Vec<Picture>)> = self.outbox.iter().filter(|o| o.state == OutState::Offline).map(|o| (o.id.clone(), o.text.clone(), o.images.clone())).collect();
         if waiting != self.kept {
             if let Some(cache) = &self.cache {
                 cache.save_queue(&self.server, &self.chat, &waiting);
@@ -384,6 +397,7 @@ impl Task {
             source: self.source,
             notice: self.notice.clone(),
             returned: self.returned.clone(),
+            returned_pictures: self.returned_pictures.clone(),
             retracted: self.retracted.clone(),
             waiting_subagents: self.transcript.waiting_subagents(),
             model: self.model.clone(),
@@ -443,8 +457,12 @@ impl Task {
     }
 
     fn hand_back(&mut self, id: String, text: String, why: String) {
+        let images = self.outbox.iter().find(|o| o.id == id).map(|o| o.images.clone()).unwrap_or_default();
         self.outbox.retain(|o| o.id != id);
-        self.unanswered.insert(text.clone(), id);
+        if images.is_empty() {
+            self.unanswered.insert(text.clone(), id);
+        }
+        self.returned_pictures = images;
         self.serial += 1;
         self.returned = Some((self.serial, text));
         self.notice = Some(why);
@@ -470,30 +488,32 @@ impl Task {
 
     fn on_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Send(text) => {
+            Cmd::Send(text, images) => {
                 let text = text.trim().to_owned();
-                if text.is_empty() {
+                if text.is_empty() && images.is_empty() {
                     return;
                 }
-                // One id for the whole life of a message: a resend of words that came back reuses theirs.
-                let id = self.unanswered.remove(&text).unwrap_or_else(ids::message_id);
+                // One id for the whole life of a message: a resend of words that came back reuses
+                // theirs. With pictures it is a new message (as on the phone): the words alone do
+                // not say it is the same one.
+                let id = if images.is_empty() { self.unanswered.remove(&text) } else { None }.unwrap_or_else(ids::message_id);
                 self.notice = None;
                 // No connection: it waits in the conversation and goes out when there is one.
                 if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| o.state == OutState::Offline) {
-                    self.outbox.push(Outgoing { id, text, state: OutState::Offline });
+                    self.outbox.push(Outgoing { id, text, images, state: OutState::Offline });
                     self.flush();
                     return;
                 }
-                self.prompt(id, text);
+                self.prompt(id, text, images);
             }
             Cmd::Retry(id) => {
                 // The server took the first one and a Stop dropped it: this is a new message to it.
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
-                    let text = self.outbox.remove(i).text;
+                    let o = self.outbox.remove(i);
                     if !self.attached {
-                        self.outbox.push(Outgoing { id: ids::message_id(), text, state: OutState::Offline });
+                        self.outbox.push(Outgoing { id: ids::message_id(), text: o.text, images: o.images, state: OutState::Offline });
                     } else {
-                        self.prompt(ids::message_id(), text);
+                        self.prompt(ids::message_id(), o.text, o.images);
                     }
                 }
             }
@@ -523,9 +543,12 @@ impl Task {
                 // Only one that still waits here; its words go back to the box, with its id.
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::Offline) {
                     let o = self.outbox.remove(i);
-                    self.unanswered.insert(o.text.clone(), o.id);
+                    if o.images.is_empty() {
+                        self.unanswered.insert(o.text.clone(), o.id);
+                    }
                     self.serial += 1;
                     self.returned = Some((self.serial, o.text));
+                    self.returned_pictures = o.images;
                 }
             }
             Cmd::KnowModel(model) => self.model = Some(model),
@@ -556,8 +579,8 @@ impl Task {
         }
     }
 
-    fn prompt(&mut self, id: String, text: String) {
-        self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), state: OutState::Sending });
+    fn prompt(&mut self, id: String, text: String, images: Vec<Picture>) {
+        self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), images, state: OutState::Sending });
         self.dispatch(id, text);
     }
 
@@ -565,6 +588,9 @@ impl Task {
         let busy = self.transcript.running();
         self.tried.insert(id.clone());
         let mut command = json!({"id": id, "type": "prompt", "message": text});
+        if let Some(o) = self.outbox.iter().find(|o| o.id == id).filter(|o| !o.images.is_empty()) {
+            command["images"] = Value::Array(o.images.iter().map(Picture::to_json).collect());
+        }
         if busy {
             command["streamingBehavior"] = json!("steer");
         }

@@ -651,13 +651,14 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         return ok(tx, &id, answer(None));
                     }
                     let text = c["message"].as_str().unwrap_or("").to_owned();
+                    let images = c["images"].as_array().cloned().unwrap_or_default();
                     g.prompts_run.push((sid.clone(), cid.clone(), text.clone()));
                     ok(tx, &id, answer(None));
                     if g.sessions[&sid].run.is_some() {
                         g.sessions.get_mut(&sid).unwrap().queue.push((cid.clone(), text));
                         queue_update(&g, &sid);
                     } else {
-                        begin_turn(&mut g, st, wake, &sid, &text);
+                        begin_turn(&mut g, st, wake, &sid, &text, images);
                     }
                 }
                 "set_thinking_level" => {
@@ -710,8 +711,18 @@ fn reply_for(text: &str) -> String {
     }
 }
 
-fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str) {
-    let user = g.add_entry(sid, "user", text, None);
+fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str, images: Vec<Value>) {
+    let n = images.len();
+    let mut user = g.add_entry(sid, "user", text, None);
+    if n > 0 {
+        // The pictures are stored on the message, after its words.
+        let s = g.sessions.get_mut(sid).unwrap();
+        if let Some(parts) = s.entries.last_mut().and_then(|e| e.pointer_mut("/message/content")).and_then(Value::as_array_mut) {
+            parts.extend(images);
+        }
+        user = s.entries.last().cloned().unwrap_or(user);
+    }
+    let text = &if n > 0 { format!("{text} [{n} picture{}]", if n == 1 { "" } else { "s" }) } else { text.to_owned() };
     g.event(sid, json!({"type":"entry_appended","entry":user}));
     let ts = g.tick();
     g.sessions.get_mut(sid).unwrap().run = Some(Run { text: String::new(), ts, abort: false });
@@ -829,6 +840,6 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     if let Some((_, text)) = next {
         let mut g = st.lock().unwrap();
         queue_update(&g, &sid);
-        begin_turn(&mut g, &st, &wake, &sid, &text);
+        begin_turn(&mut g, &st, &wake, &sid, &text, Vec::new());
     }
 }

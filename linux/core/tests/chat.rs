@@ -514,3 +514,42 @@ async fn an_effort_the_model_does_not_take_goes_back_with_a_reason() {
     assert_eq!(v.effort, "medium");
     assert_eq!(v.notice.as_deref(), Some("This model does not take that level"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_go_with_the_message_and_come_back_stored() {
+    use hearth_core::pictures::Picture;
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    let pictures = vec![Picture::new("image/jpeg", "QUJD"), Picture::new("image/jpeg", "REVG")];
+    chat.send_with("What are these?", pictures.clone());
+    let v = until(&mut view, "stored and answered", |v| !v.running && v.outbox.is_empty() && v.items.len() == 4).await;
+    let Block::User { text, images } = &v.items[2].block else { panic!("the person's message") };
+    assert_eq!(text, "What are these?");
+    assert_eq!(images, &pictures, "both pictures, in order");
+    let Block::Text { text: answer, .. } = &v.items[3].block else { panic!("the answer") };
+    assert!(answer.contains("[2 pictures]"), "the server saw them: {answer}");
+
+    // A picture alone is a message too.
+    chat.send_with("", vec![Picture::new("image/png", "R0hJ")]);
+    let v = until(&mut view, "the second one stored", |v| !v.running && v.outbox.is_empty() && v.items.len() == 6).await;
+    assert!(matches!(&v.items[4].block, Block::User { text, images } if text.is_empty() && images.len() == 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_message_gives_its_pictures_back_too() {
+    use hearth_core::pictures::Picture;
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.refuse_next_prompts(1);
+    chat.send_with("Look at this", vec![Picture::new("image/jpeg", "QUJD")]);
+    let v = until(&mut view, "it to come back", |v| v.returned.is_some()).await;
+    assert_eq!(v.returned_pictures, vec![Picture::new("image/jpeg", "QUJD")]);
+    assert!(v.outbox.is_empty());
+}
