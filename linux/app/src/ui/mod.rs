@@ -149,7 +149,7 @@ pub struct App {
     /// Dev walk: notifications are kept here only and never handed to a desktop.
     quiet_notes: bool,
     /// Dev walk: a headless window is never "in front"; the walk says when it is looked at.
-    pub pretend_active: Cell<bool>,
+    pub pretend_active: Cell<Option<bool>>,
     /// Sessions seen working, so only a run that ended here is said as finished.
     was_running: RefCell<std::collections::HashSet<String>>,
     /// Dev walk: the minute of the day to take for quiet hours.
@@ -200,7 +200,7 @@ pub fn activate(application: &adw::Application) {
         dev: dev_server(),
         notes: RefCell::new(Vec::new()),
         quiet_notes: devshot::headless(),
-        pretend_active: Cell::new(false),
+        pretend_active: Cell::new(None),
         was_running: RefCell::new(Default::default()),
         pretend_minute: Cell::new(None),
         update: update::Update::new(dev_server().is_some()),

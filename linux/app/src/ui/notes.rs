@@ -33,7 +33,7 @@ impl App {
     /// The chat of `session` is the one on screen, in a window that is in front.
     fn looking_at(&self, session: &str) -> bool {
         let shown = self.session.borrow().as_ref().is_some_and(|s| s.view == View::Chat && s.open_session.as_deref() == Some(session));
-        shown && !self.settings_open() && (self.window.is_active() || self.pretend_active.get())
+        shown && !self.settings_open() && self.pretend_active.get().unwrap_or_else(|| self.window.is_active())
     }
 
     /// `session` asks something: say so, unless its chat is being looked at.

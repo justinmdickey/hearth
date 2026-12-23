@@ -692,7 +692,7 @@ async fn notes_walk(app: &Rc<App>) {
     };
     let status = |session: &str| app.session.borrow().as_ref().and_then(|s| s.statuses.get(session).cloned()).unwrap_or_default();
     // A headless window is never in front: the walk says it is looked at.
-    app.pretend_active.set(true);
+    app.pretend_active.set(Some(true));
 
     // A finished answer. Looked at: nothing. Window not in front: said once, by its first
     // sentence. Inside the profile's quiet hours (10 PM to 7 AM in the pretend data): nothing.
@@ -701,15 +701,17 @@ async fn notes_walk(app: &Rc<App>) {
     app.clear_done_notes();
     // Only the chat on screen is judged here: runs started by earlier steps may end meanwhile
     // in other chats, and those are said, rightly.
-    let here = app.session.borrow().as_ref().and_then(|s| s.open_session.clone()).unwrap_or_default();
-    let done = || app.notes_up().iter().filter(|(n, _)| n.key == format!("done:{here}")).map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let done = || {
+        let here = app.session.borrow().as_ref().and_then(|s| s.open_session.clone()).unwrap_or_default();
+        app.notes_up().iter().filter(|(n, _)| n.session == here).map(|(n, _)| n.clone()).filter(|n| n.key.starts_with("done:")).collect::<Vec<_>>()
+    };
     say(app, "hello there");
     until("an answer finishes in the chat on screen", || idle(app)).await;
     pause(600).await;
     if !done().is_empty() {
         fail("no finished notice for the chat being looked at");
     }
-    app.pretend_active.set(false);
+    app.pretend_active.set(Some(false));
     app.pretend_minute.set(Some(23 * 60));
     say(app, "hello again");
     until("an answer finishes during quiet hours", || idle(app)).await;
@@ -720,6 +722,7 @@ async fn notes_walk(app: &Rc<App>) {
     println!("check ok: no finished notice while looking or inside quiet hours");
     app.pretend_minute.set(Some(12 * 60));
     say(app, "hello once more");
+    until("a finished answer is said", || idle(app) && !done().is_empty()).await;
     until("a finished answer is said once, with its first sentence, and offers only Open", || {
         idle(app)
             && done().len() == 1
@@ -734,7 +737,7 @@ async fn notes_walk(app: &Rc<App>) {
     let note = done()[0].clone();
     press("note-open", &note);
     until("opening it takes it down", || done().is_empty()).await;
-    app.pretend_active.set(true);
+    app.pretend_active.set(Some(true));
 
     // The chat on screen asks: its card is there, and no notification.
     say(app, "ask in chat-lens: ls -la notes");
@@ -1179,7 +1182,7 @@ pub fn start(app: &Rc<App>) -> bool {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
         // A headless window is never in front: the walk says it is looked at, except where it tests the opposite.
-        app.pretend_active.set(true);
+        app.pretend_active.set(Some(true));
     }
     let app = app.clone();
     glib::spawn_future_local(async move {
