@@ -183,7 +183,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         }
         _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
         container.scope.launch {
-            if (!sendKeepingId(text, s.attachments, SendIds.forSend(failed.value, text, s.attachments))) _composer.update { it.copy(text = text, attachments = s.attachments, notice = controller.state.value.error ?: "Couldn't send") }
+            if (!sendKeepingId(text, s.attachments, SendIds.forSend(failed.value, text, s.attachments))) _composer.update { ComposerLogic.giveBack(it, text, s.attachments).copy(notice = controller.state.value.error ?: "Couldn't send") }
         }
     }
 
@@ -206,7 +206,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 container.sessions.openChat(r.chat.id)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _composer.update { it.copy(text = text, attachments = images, notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
+                _composer.update { ComposerLogic.giveBack(it, text, images).copy(notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
             }
         }
     }
@@ -716,7 +716,13 @@ object ChatMeta {
 object ComposerLogic {
     const val SENT_AFTER_ALL = "That message was sent after all"
 
-    /** A message whose send timed out has arrived: if the field still holds exactly that text, it is cleared so it is not sent twice. */
+    /** A message that did not go out returns to the box, above anything typed or added since. */
+    fun giveBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
+        s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images + s.attachments)
+
+    /** A message whose send timed out has arrived: it leaves the field, so it is not sent twice; what was typed under it stays. */
     fun afterLateSend(s: ComposerState, arrived: String): ComposerState =
-        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), notice = null, quiet = SENT_AFTER_ALL) else s
+        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), notice = null, quiet = SENT_AFTER_ALL)
+        else if (arrived.isNotBlank() && s.text.startsWith(arrived + "\n\n")) s.copy(text = s.text.removePrefix(arrived + "\n\n"), notice = null, quiet = SENT_AFTER_ALL)
+        else s
 }
