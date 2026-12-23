@@ -150,9 +150,10 @@ object ChatLogic {
     const val MIC_OFF = "The microphone is off for Hearth"
 
     /** The one line above the field. One thing at a time: a notice you just caused, else offline, else a run in progress. */
-    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?, compacting: Boolean = false): ComposerLine? = when {
+    fun composerLine(connection: String?, running: Boolean, runSeconds: Long, notice: String?, compacting: Boolean = false, quiet: String? = null): ComposerLine? = when {
         notice == MIC_OFF -> ComposerLine(LineKind.Mic, MIC_OFF, "Open settings")
         notice != null -> ComposerLine(LineKind.Error, notice, null)
+        quiet != null -> ComposerLine(LineKind.Quiet, quiet, null)
         connection != null -> ComposerLine(LineKind.Offline, connection, null)
         compacting -> ComposerLine(LineKind.Run, "Compacting · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
         running -> ComposerLine(LineKind.Run, "Working · " + (if (runSeconds < 60) "$runSeconds s" else "${runSeconds / 60} min"), "Stop")
@@ -160,5 +161,6 @@ object ChatLogic {
     }
 }
 
-enum class LineKind { Run, Offline, Error, Mic }
+/** [Quiet] (1.15): a command did what was asked; grey, no dot. */
+enum class LineKind { Run, Offline, Error, Mic, Quiet }
 data class ComposerLine(val kind: LineKind, val text: String, val action: String?)

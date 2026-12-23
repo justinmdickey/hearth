@@ -53,6 +53,7 @@ class Release1131Test {
 
     @Test fun `choosing Claude Code sends the engine with an opus model`() = runBlocking {
         server.enqueue(json("""{"profile":{"id":"work","name":"Work","engine":"claude-code","model":{"provider":"claude-code","modelId":"opus"}}}"""))
+        server.enqueue(json("""{"models":[]}"""))   // 1.15: the engine's model list is read again after the switch
         assertTrue(repo.setEngine("work", ProfileEngines.CLAUDE))
         val r = server.takeRequest(); assertEquals("PATCH", r.method)
         assertEquals("""{"engine":"claude-code","model":{"provider":"claude-code","modelId":"opus"}}""", r.body!!.utf8())
@@ -67,6 +68,7 @@ class Release1131Test {
 
     @Test fun `going back to Hearth clears the model`() = runBlocking {
         server.enqueue(json("""{"profile":{"id":"work","name":"Work","engine":"durable"}}"""))
+        server.enqueue(json("""{"models":[]}"""))
         assertTrue(repo.setEngine("work", ProfileEngines.HEARTH))
         assertEquals("""{"engine":"durable","model":null}""", server.takeRequest().body!!.utf8())
     }

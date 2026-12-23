@@ -95,6 +95,10 @@ data class ComposerState(
     val outbox: List<String> = emptyList(),
     /** The last dictation ended with a tap on the words: show the keyboard. */
     val edit: Boolean = false,
+    /** 1.15: the slash commands of this chat's profile (the server's catalogue, else /new and /compact). */
+    val commands: List<dev.dickey.hearth.model.CommandEntry> = SlashCommands.BUILTIN,
+    /** 1.15: one quiet line after a command did what was asked ("Effort: high"). */
+    val quiet: String? = null,
 )
 
 class ChatActions(
@@ -124,6 +128,8 @@ class ChatActions(
     val empty: (@Composable () -> Unit)? = null,
     /** Read aloud: the message key that is being spoken (or null) and what a tap does. */
     val speaking: String? = null, val onSpeak: (key: String, text: String) -> Unit = { _, _ -> },
+    /** 1.15: a popup row that runs at once (no arguments to type). */
+    val onRunCommand: (dev.dickey.hearth.model.CommandEntry) -> Unit = {},
 )
 
 @Composable
@@ -246,13 +252,17 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         // Use the real clock, not `now`: it only ticks while a run is live, so it is frozen at the
         // previous run's end when a new run starts, and the timer would start from the last message.
         LaunchedEffect(running) { if (running) runStart = System.currentTimeMillis() }
-        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null)
-        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size)
+        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((now - runStart) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null, composer.quiet)
+        // The limit line goes by itself once its reset time passes (checked each minute while it shows).
+        var limitTick by remember { mutableLongStateOf(0L) }
+        val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
+        LaunchedEffect(limit, limitTick) { if (limit != null) { delay(60_000); limitTick++ } }
+        Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queued.size, rateLimit = limit)
     }
 }
 
 @Composable
-fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions, usage: ContextUsage? = null, running: Boolean = false, compacting: Boolean = false, queued: Int = 0) {
+fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatActions, usage: ContextUsage? = null, running: Boolean = false, compacting: Boolean = false, queued: Int = 0, rateLimit: String? = null) {
     val c = Hearth.colors
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -277,16 +287,13 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
     val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || (dict?.hasWords == true)
     val micGrey = !s.dictationAvailable || offline || s.micDenied
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 1.15: Claude's plan limit, only while it warns or refuses.
+        if (rateLimit != null) RateLimitLine(rateLimit)
         if (line != null) ComposerLineRow(line, a)
-        val suggestions = SlashCommands.suggest(s.text)
-        if (suggestions.isNotEmpty() && dict == null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.raised)) {
-            suggestions.forEach { cmd ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { a.onText(cmd.primary) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(cmd.primary, style = HearthType.label, color = c.accentText)
-                    Text(cmd.hint, style = HearthType.body, color = c.textSecondary)
-                }
-            }
-        }
+        val suggestions = remember(s.text, s.commands) { SlashCommands.suggest(s.text, s.commands) }
+        if (suggestions.isNotEmpty() && dict == null) SlashPopup(suggestions, { cmd ->
+            when (val t = SlashCommands.tap(cmd)) { is SlashTap.Fill -> a.onText(t.text); is SlashTap.Run -> a.onRunCommand(t.command) }
+        })
         if (s.attachments.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             s.attachments.forEachIndexed { i, img ->
                 Box {

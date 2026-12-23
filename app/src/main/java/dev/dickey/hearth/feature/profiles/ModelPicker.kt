@@ -57,6 +57,10 @@ object ModelFormat {
         else -> usd(m.costIn ?: 0.0) + " / " + usd(m.costOut ?: 0.0) + " per M"
     }
     fun line(m: ModelInfo): String = listOfNotNull(window(m.contextWindow) ?: "—", price(m)).joinToString(" · ")
+    /** 1.15: the small line under the name: the full id the alias ran as when known, else the full name when it differs from the short one. */
+    fun caption(m: ModelInfo): String? = m.resolvedModel?.takeIf { it.isNotBlank() && it != m.id } ?: m.name.takeIf { shortModelName(m.id, m.name) != it }
+    /** The second line: "Most capable · 200K" for a described model, else the window and price. */
+    fun detail(m: ModelInfo): String = if (m.description != null) listOfNotNull(m.description, window(m.contextWindow)).joinToString(" · ") else line(m)
     /** "just now", "12 min ago", "3 h ago", "2 d ago"; "never" when unknown. */
     fun ago(iso: String?, now: Long = System.currentTimeMillis()): String {
         val t = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return "never"
@@ -72,16 +76,25 @@ object ModelFormat {
         // "Vendor: Model" (OpenRouter display names) and "vendor/model" (ids).
         if (": " in n) n = n.substringAfter(": ").trim()
         n = n.substringAfterLast('/').trim()
+        // Claude Code's long-context suffix: opus[1m], claude-opus-5-5[1m] read "Opus 1M", "Opus 5.5 1M".
+        val oneM = n.endsWith("[1m]", ignoreCase = true)
+        if (oneM) n = n.dropLast(4).trim()
+        val tail = if (oneM) " 1M" else ""
+        CLAUDE_ALIASES[n.lowercase()]?.let { return it + tail }
         val lower = n.lowercase()
         if (lower.startsWith("claude")) {
             val rest = n.drop(6).trimStart('-', ' ', '_')
+            // "Claude (best available)": what is in the brackets, as a phrase.
+            if (rest.startsWith("(") && rest.endsWith(")")) return rest.trim('(', ')').trim().replaceFirstChar { it.uppercase() }.ifBlank { null }?.plus(tail)
             // Ids come as claude-opus-5.5 / claude-3.5-sonnet / claude-opus-4-1; names as "Claude Opus 5.5".
             n = rest.split('-', ' ').filter { it.isNotEmpty() }.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }.replace(Regex("(\\d) (\\d)"), "$1.$2")
         } else if (n.all { it.isLowerCase() || it.isDigit() || it == '-' || it == '.' || it == '_' } && n.isNotEmpty() && n.length <= 8 && !n.any { it.isDigit() }) {
             n = n.replaceFirstChar { it.uppercase() }    // opus, sonnet, haiku, fable, auto
         }
-        return n.ifBlank { null }
+        return n.ifBlank { null }?.plus(tail)
     }
+    /** Claude Code aliases that are not a plain family name. */
+    private val CLAUDE_ALIASES = mapOf("best" to "Best available", "opusplan" to "Opus Plan")
     /** The name for the chat bar: no vendor prefix, 18 letters at most. */
     fun short(name: String?, id: String?): String? {
         val n = shortModelName(id, name) ?: return null
@@ -155,16 +168,19 @@ private fun Header(t: String) {
 private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
     val c = Hearth.colors
     val on = current == m.ref
+    // 1.15: a model that failed with a model error stays tappable (it may work again), muted, with the reason.
+    val off = m.available == false
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
             .clickable(role = Role.Button, onClickLabel = "Use ${m.name}") { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, c.textSecondary, 20.dp)
+        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp)
         Column(Modifier.weight(1f)) {
-            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (ModelFormat.shortModelName(m.id, m.name) != m.name) Text(m.name, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ModelFormat.line(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(ModelFormat.shortModelName(m.id, m.name) ?: m.name, style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ModelFormat.caption(m)?.let { Text(it, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (off) Text(m.reason ?: "Didn't work last time", style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else ModelFormat.detail(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         if (m.images) HIcon(HIcons.Image, "Takes images", c.textSecondary, size = 18.dp)
         if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)

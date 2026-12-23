@@ -67,7 +67,13 @@ data class TimelinePage(val topics: List<Topic>, val nextBefore: String?)
 data class EngineInfo(val id: String, val name: String, val available: Boolean, val reason: String?)
 data class ModelInfo(val id: String, val name: String, val provider: String, val contextWindow: Long?, val images: Boolean = false, val costIn: Double? = null, val costOut: Double? = null,
     /** The thinking levels this model supports, in order (1.13). Empty = the server did not say. */
-    val thinkingLevels: List<String> = emptyList(), val reasoning: Boolean = false) {
+    val thinkingLevels: List<String> = emptyList(), val reasoning: Boolean = false,
+    /** 1.15, Claude Code (`/api/models?profile=`): true = a run on it worked, false = it failed with a model error ([reason] says why), null = not tried yet or an older server. */
+    val available: Boolean? = null, val reason: String? = null,
+    /** The full model id the alias ran as (e.g. claude-opus-5-5), when the server has seen one. */
+    val resolvedModel: String? = null,
+    /** A few words about the model ("Most capable"). */
+    val description: String? = null) {
     val ref get() = ModelRef(provider, id)
     /** Free when both prices are zero; unknown when neither is given. */
     val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0

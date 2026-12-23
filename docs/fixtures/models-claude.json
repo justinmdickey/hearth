@@ -1,0 +1,153 @@
+{
+  "models": [
+    {
+      "id": "opus",
+      "name": "Claude Opus",
+      "api": "claude-code",
+      "provider": "claude-code",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 64000,
+      "thinkingLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "available": true,
+      "resolvedModel": "claude-opus-5-5",
+      "description": "Most capable"
+    },
+    {
+      "id": "sonnet",
+      "name": "Claude Sonnet",
+      "api": "claude-code",
+      "provider": "claude-code",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 64000,
+      "thinkingLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "available": true,
+      "resolvedModel": "claude-sonnet-5-5",
+      "description": "Fast and capable"
+    },
+    {
+      "id": "haiku",
+      "name": "Claude Haiku",
+      "api": "claude-code",
+      "provider": "claude-code",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 200000,
+      "maxTokens": 64000,
+      "thinkingLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "available": null,
+      "description": "Fastest"
+    },
+    {
+      "id": "fable",
+      "name": "Claude Fable",
+      "api": "claude-code",
+      "provider": "claude-code",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 64000,
+      "thinkingLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "available": false,
+      "reason": "Not available on this plan",
+      "description": "Claude Fable"
+    },
+    {
+      "id": "opusplan",
+      "name": "Claude Opus Plan",
+      "api": "claude-code",
+      "provider": "claude-code",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 64000,
+      "thinkingLevels": [
+        "auto",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "available": null,
+      "description": "Opus plans, Sonnet does the work"
+    }
+  ],
+  "cachedAt": "2026-12-03T09:00:00.000Z"
+}

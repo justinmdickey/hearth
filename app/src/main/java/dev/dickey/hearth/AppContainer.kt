@@ -86,6 +86,8 @@ class AppContainer(val app: Application) {
     val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(http) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
+    /** 1.15: slash commands per profile and the usage/status panels. */
+    val commands = dev.dickey.hearth.data.CommandsRepository(profilesApi)
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
     val chatsApi = dev.dickey.hearth.net.ChatsApi(http, activeProfile) { settings.serverNow() }
@@ -171,7 +173,11 @@ class AppContainer(val app: Application) {
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
+        engine = { profileOf(id)?.engine },
     )
+
+    /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */
+    fun profileOf(chatId: String): dev.dickey.hearth.model.Profile? = profiles.state.value.let { st -> dev.dickey.hearth.data.ChatProfiles.of(chatId, chatIndex.chats.value, st.profiles, st.current) }
 
     fun start() {
         // The socket is up while the app is visible or a run is live; otherwise it is closed to save battery.
