@@ -39,6 +39,9 @@ impl Inner {
         if let Some(p) = self.projects.get_mut(id) {
             p.agents = Some(text);
             p.agents_rev += 1;
+            // It is a release file too.
+            p.release_rev += 1;
+            p.release_changed.push("AGENTS.md".to_owned());
         }
         self.project_changed(id);
     }

@@ -16,6 +16,7 @@ use hearth_core::approval as rules;
 use hearth_core::chat_list;
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
 
+use super::auto_ship::AutoShip;
 use super::scale::scaled;
 use super::shell::clock;
 use super::App;
@@ -88,7 +89,7 @@ pub fn section(text: &str) -> gtk::Label {
 
 /// Puts a button that starts something to sleep for a moment, as with an approval: a press
 /// aimed at whatever was drawn there before does not start it.
-fn asleep_at_first(button: &gtk::Button) {
+pub(super) fn asleep_at_first(button: &gtk::Button) {
     button.set_sensitive(false);
     let wake = button.downgrade();
     glib::timeout_add_local_once(rules::GUARD, move || {
@@ -173,7 +174,8 @@ impl WorkPanel {
         diff_head.append(&back);
         diff_head.append(&diff_title);
         diff_head.append(&diff_counts);
-        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::None).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::None).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        diff_view.add_css_class("mono");
         diff_view.add_css_class("diff");
         let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).vscrollbar_policy(gtk::PolicyType::Never).build();
         diff_scroll.add_css_class("approval-box");
@@ -329,8 +331,10 @@ impl WorkPanel {
     }
 
     fn draw(self: &Rc<Self>) {
-        // Ship is a tab only for a project that can be shipped at all.
-        let ships = self.project.borrow().as_ref().is_none_or(projects::offers_ship);
+        // Ship is a tab only for a project that can be shipped at all. Beside a chat there is none
+        // where shipping is asked for in words.
+        let in_words = self.titled && self.app.borrow().upgrade().is_some_and(|a| a.features().ship_chat);
+        let ships = !in_words && self.project.borrow().as_ref().is_none_or(projects::offers_ship);
         if let Some(chip) = self.chips.get(2) {
             chip.set_visible(ships);
         }
@@ -941,6 +945,7 @@ pub struct ProjectPage {
     live: gtk::Box,
     notes: gtk::Box,
     model_box: gtk::Box,
+    pub auto: Rc<AutoShip>,
     pub model: gtk::MenuButton,
     model_name: gtk::Label,
     model_list: gtk::ListBox,
@@ -1006,7 +1011,9 @@ impl ProjectPage {
         let model_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(14).build();
         model_box.append(&section("Model"));
         model_box.append(&model);
+        let auto = AutoShip::new();
         info.append(&live);
+        info.append(&auto.root);
         info.append(&model_box);
         info.append(&notes);
         let work = WorkPanel::new(false);
@@ -1029,6 +1036,7 @@ impl ProjectPage {
             live,
             notes,
             model_box,
+            auto,
             model,
             model_name,
             model_list,
@@ -1047,6 +1055,7 @@ impl ProjectPage {
     }
 
     pub fn wire(&self, app: &Rc<App>) {
+        self.auto.bind(app);
         let weak = Rc::downgrade(app);
         let rename = move || {
             let Some(app) = weak.upgrade() else { return };
@@ -1293,6 +1302,7 @@ impl ProjectPage {
             }
         });
         self.live.append(&new);
+        self.auto.show(app, p);
         self.own_model.replace(p.model.clone());
         self.model_name.set_label(&p.model.as_ref().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_else(|| OWN_MODEL.to_owned()));
         self.model_box.set_visible(p.has_files());

@@ -1,0 +1,107 @@
+//! The Inbox: its rows, answering in them, settle with Undo, snooze, wake, another profile's
+//! dot, what ran out, and nothing left.
+
+use std::rc::Rc;
+
+use adw::prelude::*;
+
+use super::super::{App, View};
+use super::sizes::ctrl;
+use super::{click, fail, find, frames, has_text, idle, making, pause, pressable, save_widget, say, shot, text_of, until};
+
+/// A button with this label is on screen.
+fn seen(root: &gtk::Widget, label: &str) -> bool {
+    find(root, &|w| w.is_mapped() && w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))).is_some()
+}
+
+/// Presses the button named `name` in the row `key`.
+fn tool(app: &App, key: &str, name: &str) {
+    let Some(row) = app.shell.inbox.line(key) else { fail(&format!("no row {key}")) };
+    let Some(b) = find(&row, &|w| w.is::<gtk::Button>() && w.tooltip_text().as_deref() == Some(name)) else { fail(&format!("no {name} in {key}")) };
+    b.downcast::<gtk::Button>().unwrap().emit_clicked();
+}
+
+pub(super) async fn alone(app: Rc<App>, dir: String) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    let _ = std::fs::create_dir_all(&dir);
+    app.connect.fill(&server, &token);
+    app.connect_with(server, token).await;
+    until("connected", || app.session.borrow().as_ref().is_some_and(|s| !s.chats.is_empty()) && idle(&app)).await;
+    walk(&app, &dir).await;
+    println!("walk done");
+    app.end_session();
+    std::process::exit(0);
+}
+
+pub(super) async fn walk(app: &Rc<App>, dir: &str) {
+    app.open_chat("chat-lens", true);
+    until("a chat is open", || idle(app)).await;
+    say(app, "fill the inbox");
+    until("the pretend server is told", || !idle(app)).await;
+    let list: gtk::Widget = app.shell.list_widget();
+    let count = || text_of(&list, "count");
+    until("the list counts what needs the person", || idle(app) && count().as_deref() == Some("4")).await;
+    until("another profile that needs the person has a dot", || app.shell.profile_dot_shown()).await;
+
+    ctrl(app, gtk::gdk::Key::i);
+    let page: gtk::Widget = app.shell.inbox.root.clone().upcast();
+    let row = |key: &str| app.shell.inbox.line(key);
+    let whole = |id: &str| app.shell.inbox.drawn().into_iter().find(|(k, _)| k.ends_with(id)).and_then(|r| r.1);
+    until("Ctrl+I opens the Inbox", || app.shows(&View::Inbox) && app.shell.inbox.drawn().len() >= 7).await;
+    until("a short text has Allow, a long one Open", || whole("inb-1") == Some(false) && whole("inb-2") == Some(true)).await;
+    if !row("chat-beds:inb-1").is_some_and(|r| seen(&r, "Open") && !seen(&r, "Allow")) {
+        fail("Allow beside a text that is not all on the row");
+    }
+    until("its buttons wake", || row("chat-beds:inb-2").is_some_and(|r| pressable(&r, "Allow"))).await;
+    shot(app, dir, "16-inbox").await;
+
+    let gone = |key: &str| !app.shell.inbox.drawn().iter().any(|(k, _)| k == key);
+    click(&row("chat-beds:inb-2").unwrap(), "Allow");
+    until("an answered question leaves", || gone("chat-beds:inb-2") && count().as_deref() == Some("3")).await;
+    // The rows moved up under the pointer: they sleep a moment first.
+    until("the next one wakes", || row("chat-units:inb-3").is_some_and(|r| pressable(&r, "Deny"))).await;
+    click(&row("chat-units:inb-3").unwrap(), "Deny");
+    until("so does a denied one", || gone("chat-units:inb-3") && count().as_deref() == Some("2")).await;
+
+    // Settle waits for Undo, and is sent when the page is left.
+    row("chat-week").and_then(|r| find(&r, &|w| w.has_css_class("inbox-row"))).unwrap().grab_focus();
+    tool(app, "chat-week", "Settle");
+    until("a settled chat leaves at once, with Undo", || gone("chat-week") && app.shell.inbox.said().as_deref() == Some("Settled")).await;
+    until("the keyboard is on the next row", || gtk::prelude::GtkWindowExt::focus(&app.window).is_some_and(|f| f.has_css_class("inbox-row"))).await;
+    shot(app, dir, "16b-inbox-undo").await;
+    ctrl(app, gtk::gdk::Key::z);
+    until("Ctrl+Z brings it back", || !gone("chat-week") && app.shell.inbox.said().is_none()).await;
+    tool(app, "chat-week", "Settle");
+    app.open_chat("chat-lens", true);
+    until("the chat is open again", || app.shows(&View::Chat) && idle(app)).await;
+    until("leaving the page settled it", || count().as_deref() == Some("1") && app.session.borrow().as_ref().is_some_and(|s| s.inbox.held.is_none() && s.chats.iter().any(|c| c.id == "chat-week" && c.inbox.is_none()))).await;
+    ctrl(app, gtk::gdk::Key::i);
+    until("it stays away", || app.shows(&View::Inbox) && gone("chat-week")).await;
+
+    let snooze = row("chat-sourdough").and_then(|r| find(&r, &|w| w.is::<gtk::MenuButton>())).and_downcast::<gtk::MenuButton>().unwrap();
+    snooze.popup();
+    pause(400).await;
+    let Some(pop) = snooze.popover() else { fail("no choices for Snooze") };
+    if !save_widget(app, pop.upcast_ref(), dir, "16c-snooze") {
+        fail("no picture of the choices");
+    }
+    making::press_row(pop.upcast_ref(), "Tomorrow");
+    until("a snoozed chat says until when", || app.shell.inbox.said().is_some_and(|s| s.starts_with("Snoozed until")) && has_text(&page, "Snoozed")).await;
+    until("and is sent after the wait", || app.shell.inbox.said().is_none()).await;
+    until("it is listed as snoozed", || row("chat-sourdough").is_some_and(|r| find(&r, &|w| w.tooltip_text().as_deref() == Some("Wake")).is_some())).await;
+    tool(app, "chat-bike", "Wake");
+    until("a woken chat leaves", || gone("chat-bike")).await;
+
+    say(app, "the inbox runs out");
+    until("a question past its time has no buttons", || row("chat-beds:inb-1").is_some_and(|r| has_text(&r, "Expired") && !seen(&r, "Deny"))).await;
+    shot(app, dir, "16d-inbox-expired").await;
+    until("the chat is idle", || idle(app)).await;
+    say(app, "empty the inbox");
+    until("nothing is left", || app.shell.inbox.drawn().is_empty() && has_text(&page, "Nothing waiting") && count().is_none() && !app.shell.profile_dot_shown()).await;
+    frames(app, 2).await;
+    shot(app, dir, "16e-inbox-empty").await;
+
+    // Opening a chat with news reads it: it leaves Done, here and on the phone.
+    app.open_chat("chat-lens", true);
+    until("the chat is idle", || idle(app)).await;
+}

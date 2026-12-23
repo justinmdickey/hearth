@@ -17,6 +17,7 @@
 
 pub mod api;
 pub mod approval;
+pub mod auto_ship;
 pub mod backoff;
 pub mod cache;
 pub mod chat;
@@ -25,6 +26,7 @@ pub mod doc;
 pub mod draft;
 pub mod hub;
 pub mod ids;
+pub mod inbox;
 pub mod json;
 pub mod link;
 pub mod markdown;

@@ -5,10 +5,12 @@
 //! [`ChatView`](hearth_core::chat::ChatView); the files in this folder only turn it into widgets.
 
 mod agents_page;
+mod auto_ship;
 mod blocks;
 mod chat_pane;
 mod connect;
-mod devshot;
+pub(crate) mod devshot;
+mod inbox;
 mod new_project;
 mod notes;
 mod picture;
@@ -132,6 +134,9 @@ pub struct Session {
     pub archived: Option<Vec<hearth_core::projects::Project>>,
     /// The projects the side list showed when it was last drawn: the open one keeps its row.
     side_shown: Vec<String>,
+    pub inbox: hearth_core::inbox::Inbox,
+    /// Chats of this profile with a message that was not sent: id and title.
+    pub not_sent: Vec<(String, String)>,
     /// The questions a notification was shown for.
     said: hearth_core::notify::Said,
 }
@@ -141,6 +146,7 @@ pub struct Session {
 pub enum View {
     #[default]
     Chat,
+    Inbox,
     Project(String),
     AllProjects,
     /// Looking for a repo to make a project of.
@@ -193,6 +199,13 @@ pub struct App {
     project_notes: RefCell<HashMap<String, String>>,
     /// Projects whose GitHub repo could not be made with them, and what was said.
     repo_failed: RefCell<HashMap<String, String>>,
+    /// A look at the Inbox is due; how many were asked for, and which answer is drawn.
+    inbox_queued: Cell<bool>,
+    inbox_asked: Cell<u64>,
+    inbox_drawn: Cell<u64>,
+    inbox_ticks: Cell<bool>,
+    /// Counts settles and snoozes, so that only the newest one's wait ends.
+    held_serial: Cell<u64>,
 }
 
 fn dev_server() -> Option<(String, String)> {
@@ -206,6 +219,8 @@ pub const LEAST: (i32, i32) = (360, 400);
 /// From this width inside, a project's work sits beside its chat: the side list (260), the chat
 /// (340) and the work (320). A window of 1024 has it at the default size.
 pub const ROOMY: i32 = 920;
+/// From this width on something opened in a chat has a place beside it.
+const WIDE: i32 = 1100;
 
 pub fn activate(application: &adw::Application) {
     if let Some(w) = application.active_window() {
@@ -260,25 +275,29 @@ pub fn activate(application: &adw::Application) {
         update_checked: Cell::new(None),
         project_notes: Default::default(),
         repo_failed: Default::default(),
+        inbox_queued: Cell::new(false),
+        inbox_asked: Cell::new(0),
+        inbox_drawn: Cell::new(0),
+        inbox_ticks: Cell::new(false),
+        held_serial: Cell::new(0),
     });
     notes::wire(&app, application);
     connect::wire(&app);
     shell::wire(&app);
     // From `ROOMY` on a project's work sits beside its chat; under that it has a page of its own.
     let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {ROOMY}px")).expect("breakpoint"));
+    let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {WIDE}px")).expect("breakpoint"));
+    bin.add_breakpoint(roomy.clone());
+    // One at a time applies, the last one that fits: `wide` is `roomy` too.
+    bin.add_breakpoint(wide.clone());
     let weak = Rc::downgrade(&app);
-    roomy.connect_apply(move |_| {
+    bin.connect_current_breakpoint_notify(move |bin| {
         if let Some(app) = weak.upgrade() {
-            app.set_roomy(true);
+            let now = bin.current_breakpoint();
+            app.shell.wide.set(now.as_ref() == Some(&wide));
+            app.set_roomy(now.as_ref() == Some(&wide) || now.as_ref() == Some(&roomy));
         }
     });
-    let weak = Rc::downgrade(&app);
-    roomy.connect_unapply(move |_| {
-        if let Some(app) = weak.upgrade() {
-            app.set_roomy(false);
-        }
-    });
-    bin.add_breakpoint(roomy);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -290,9 +309,21 @@ pub fn activate(application: &adw::Application) {
     window.connect_close_request(move |_| {
         if let Some(app) = weak.upgrade() {
             app.shell.pane.keep_now(true);
+            app.flush_inbox_last(true);
         }
         glib::Propagation::Proceed
     });
+
+    // A chat that waited unread behind another window or behind Settings is read when it is
+    // looked at again.
+    let weak = Rc::downgrade(&app);
+    app.stack.connect_visible_child_notify(move |_| {
+        // Later: whoever turned the page may still hold the session.
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || weak.upgrade().into_iter().for_each(|app| app.read_open()));
+    });
+    let weak = Rc::downgrade(&app);
+    window.connect_is_active_notify(move |_| weak.upgrade().into_iter().for_each(|app| app.read_open()));
 
     app.show_connect(None);
     app.start_quiet_checks();
@@ -384,6 +415,8 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::n if ctrl => app2.new_chat(),
             gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
             gdk::Key::k if ctrl => app2.toggle_search(),
+            gdk::Key::i if ctrl => app2.show_inbox(),
+            gdk::Key::z if ctrl && app2.undo_put_away() => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave => return glib::Propagation::Proceed,
@@ -542,6 +575,8 @@ impl App {
             page_chats: Vec::new(),
             archived: None,
             side_shown: Vec::new(),
+            inbox: Default::default(),
+            not_sent: Vec::new(),
             said: Default::default(),
         });
         self.connect.clear_token();
@@ -558,6 +593,7 @@ impl App {
                     break;
                 }
                 app.shell.set_link_state(&state);
+                app.inbox_link(&state);
                 match state {
                     LinkState::Online(_) => {
                         let app2 = app.clone();
@@ -594,9 +630,12 @@ impl App {
                                 apply_chat_change(&mut s.chats, &frame, &profile);
                             }
                         }
+                        app.inbox_news(&frame);
                         app.show_chats();
                         app.follow_move();
+                        app.read_open();
                     }
+                    Ok(Push::Inbox(frame)) => app.inbox_pushed(&frame),
                     Ok(Push::Projects(frame)) => {
                         let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
                         match pushed {
@@ -651,6 +690,7 @@ impl App {
 
     /// Closes the open chat and the connection.
     pub fn end_session(&self) {
+        self.flush_inbox_last(false);
         self.generation.set(self.generation.get() + 1);
         self.search_serial.set(self.search_serial.get() + 1);
         self.shell.close_search();
@@ -659,11 +699,12 @@ impl App {
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
         }
-        self.shell.set_chats(&[], None, &HashMap::new(), None);
-        self.shell.set_profiles(&[], "");
+        self.shell.set_chats(&[], None, &HashMap::new(), None, None);
+        self.shell.set_profiles(&[], "", &Default::default());
         self.shell.content.set_visible_child_name("chat");
         self.shell.chat_work.set_project(None);
-        self.shell.chat_split.set_show_sidebar(false);
+        self.shell.project_side.set(false);
+        self.shell.draw_side();
         self.shell.pane.set_project_bar(None);
         self.shell.pane.make_button.set_visible(false);
         self.shell.add_repo.reset();
@@ -743,7 +784,10 @@ impl App {
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
-            self.shell.set_profiles(&s.profiles, &s.profile);
+            if s.inbox.profile != s.profile {
+                s.inbox = hearth_core::inbox::Inbox::of(&s.profile);
+            }
+            self.shell.set_profiles(&s.profiles, &s.profile, &s.inbox.others);
             // Messages kept on disk for chats nobody has open go out now, each to the session
             // its chat lives in today.
             let (hub, places) = (s.hub.clone(), s.chats.iter().filter(|c| !c.session_id.is_empty()).map(|c| (c.id.clone(), c.session_id.clone())).collect::<Vec<_>>());
@@ -755,6 +799,9 @@ impl App {
         self.show_chats();
         self.follow_move();
         self.tell_model();
+        self.read_open();
+        self.request_inbox();
+        self.ask_other_inboxes();
         // A wide window opens on the newest chat; a narrow one stays on the list it shows.
         if nothing_open {
             if let Some(id) = first {
@@ -776,14 +823,15 @@ impl App {
             let marked = match &s.view {
                 View::Chat => chat_project.as_ref().map(|p| p.id.clone()),
                 View::Project(id) | View::Agents(id) => Some(id.clone()),
-                View::AllProjects | View::AddRepo | View::MakeProject => None,
+                View::Inbox | View::AllProjects | View::AddRepo | View::MakeProject => None,
             };
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
             shown = rows.iter().map(|p| p.id.clone()).collect();
             let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref() };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
-            self.shell.set_chats(&plain, chat_shown, &s.statuses, on.then_some(&side));
+            let inbox = s.features.inbox.then(|| shell::SideInbox { needs: s.inbox.needs_you(&s.not_sent), open: s.view == View::Inbox });
+            self.shell.set_chats(&plain, chat_shown, &s.statuses, inbox.as_ref(), on.then_some(&side));
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
@@ -799,11 +847,15 @@ impl App {
         }
         let (view, chat_project, page, all, archived) = drawn;
         let roomy = self.shell.roomy.get();
-        self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());
+        self.shell.project_side.set(roomy && chat_project.is_some());
+        self.shell.draw_side();
         let (now, offset) = shell::clock();
         // Above the message box, in a narrow window: only a ship that is running, with Stop.
+        // Where shipping is asked for in words, the work beside the chat has no Ship, so the line is
+        // there at every width.
+        let beside = roomy && !self.features().ship_chat;
         let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line, hearth_core::projects::stopping(p))));
-        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state, stopping)| (name.as_str(), state.as_str(), *stopping)));
+        self.shell.pane.set_project_bar(line.as_ref().filter(|_| !beside).map(|(name, state, stopping)| (name.as_str(), state.as_str(), *stopping)));
         self.shell.chat_work.set_project(chat_project);
         match view {
             View::Project(_) => match page {
@@ -820,7 +872,15 @@ impl App {
                 }
                 None => self.show_all_projects(false),
             },
+            View::Inbox => self.draw_inbox(),
             View::Chat | View::AddRepo | View::MakeProject => {}
+        }
+    }
+
+    /// The dots of the profiles that need the person.
+    fn mark_profiles(&self) {
+        if let Some(s) = self.session.borrow().as_ref() {
+            self.shell.set_profiles(&s.profiles, &s.profile, &s.inbox.others);
         }
     }
 
@@ -837,12 +897,16 @@ impl App {
     fn set_view(self: &Rc<Self>, view: View) {
         let name = match &view {
             View::Chat => "chat",
+            View::Inbox => "inbox",
             View::Project(_) => "project",
             View::AllProjects => "projects",
             View::AddRepo => "add-repo",
             View::MakeProject => "make-project",
             View::Agents(_) => "agents",
         };
+        if view != View::Inbox {
+            self.flush_inbox();
+        }
         if let Some(s) = self.session.borrow_mut().as_mut() {
             if s.view != view {
                 s.page_chats.clear();
@@ -956,6 +1020,15 @@ impl App {
 
     fn shows_profile(&self, profile: &str) -> bool {
         self.session.borrow().as_ref().is_some_and(|s| s.profile == profile)
+    }
+
+    /// Something to say on a project's page, until the next call about it goes well.
+    pub fn note_project(&self, id: &str, what: String) {
+        self.project_notes.borrow_mut().insert(id.to_owned(), what);
+    }
+
+    pub fn forget_note(&self, id: &str) {
+        self.project_notes.borrow_mut().remove(id);
     }
 
     /// A project as the server just answered it, ahead of the push.
@@ -1149,6 +1222,7 @@ impl App {
         } else if was_elsewhere {
             self.show_chats();
         }
+        self.read_open();
         if by_hand {
             self.end_search();
             self.shell.close_drawer();
@@ -1428,6 +1502,7 @@ impl App {
     /// Shows another profile: its chats, and new chats go into it.
     pub fn switch_profile(self: &Rc<Self>, id: &str) {
         self.end_search();
+        self.flush_inbox();
         {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -1441,7 +1516,13 @@ impl App {
             s.archived = None;
             s.open_id = None;
             s.open_session = None;
-            self.shell.set_profiles(&s.profiles, id);
+            // This profile's own count is on its row from here on, and the one left is asked for.
+            let mut others = std::mem::take(&mut s.inbox.others);
+            others.remove(id);
+            s.inbox = hearth_core::inbox::Inbox::of(id);
+            s.inbox.others = others;
+            s.not_sent.clear();
+            self.shell.set_profiles(&s.profiles, id, &s.inbox.others);
         }
         self.set_view(View::Chat);
         self.shell.pane.set_chat(None, "", "");

@@ -69,6 +69,15 @@ list.chats > row.section-row:hover { background: transparent; }
 button.icon { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: transparent; box-shadow: none; color: {{text2}}; }
 button.icon:hover { background: {{raised}}; color: {{text}}; }
 
+.count { font-size: 12px; font-weight: 700; color: {{accent_text}}; font-variant-numeric: tabular-nums; }
+
+/* Inbox */
+button.inbox-row { background: transparent; box-shadow: none; border-radius: 8px; padding: 8px; min-height: 20px; font-weight: 400; }
+button.inbox-row:hover { background: {{raised}}; }
+menubutton.icon > button { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: transparent; box-shadow: none; color: {{text2}}; }
+menubutton.icon > button:hover { background: {{raised}}; color: {{text}}; }
+.undo-bar { background: {{raised}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 6px 8px 6px 16px; min-height: 30px; }
+
 /* conversation */
 .chat-title { font-weight: 700; }
 .bubble { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 10px 14px; }
@@ -157,6 +166,6 @@ button.project-name { background: transparent; box-shadow: none; padding: 0; min
 button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
 menubutton.project-model > button { margin-left: -10px; }
-textview.doc { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; }
+.doc { line-height: 1.45; }
 textview.doc, textview.doc text { background: transparent; color: {{text}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }

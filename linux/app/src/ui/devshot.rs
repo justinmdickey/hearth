@@ -5,6 +5,8 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod auto;
+mod inbox;
 mod making;
 mod pick;
 mod rich;
@@ -625,6 +627,7 @@ async fn walk(app: Rc<App>, dir: String) {
 
     projects_walk(&app, &dir).await;
     making::walk(&app, &dir).await;
+    inbox::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -693,6 +696,8 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     app.open_settings();
     app.check_update();
     until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
+    // The page's least width, with the longest version text beside both buttons.
+    until("the page fits the narrowest window", || app.settings.root.measure(gtk::Orientation::Horizontal, -1).0 <= super::LEAST.0).await;
     shot(app, dir, "17-update-found").await;
     click(&root, "Update to 9.9.0");
     until("a download that does not match its sha256 is not installed", || app.settings.update_text() == "The download does not match its sha256, so it was deleted. Nothing was installed.").await;
@@ -924,6 +929,10 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     if roomy {
         let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
         until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
+        if app.shell.chat_work.ship_tab_shown() {
+            fail("shipping is asked for in words: no Ship beside a chat");
+        }
+        println!("check ok: no Ship beside a chat");
         let least = app.shell.pane.root.measure(gtk::Orientation::Horizontal, -1).0;
         if least > super::ROOMY - 260 - 320 {
             fail(&format!("the chat fits beside the list and the work: it needs {least}"));
@@ -983,14 +992,12 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     }
     println!("check ok: the open project keeps its row in the side list");
     shot(app, dir, "14-shipping").await;
-    if !roomy {
-        // In the project's chat, narrow: the one line, with Stop, while it ships.
-        app.open_chat("chat-shopping", true);
-        until("a ship that runs is one line above the message box, with Stop", || app.shell.pane.project_bar.is_visible() && has_text(&root, "Shipping") && pressable(&root, "Stop")).await;
-        shot(app, dir, "14a-shipping-line").await;
-        app.open_project("proj-recipes");
-        until("back on the project's page", || has_text(&page_root, "Shipping 1.1.1") || has_text(&page_root, "Shipped 1.1.1")).await;
-    }
+    // In the project's chat: the one line, with Stop, while it ships.
+    app.open_chat("chat-shopping", true);
+    until("a ship that runs is one line above the message box, with Stop", || app.shell.pane.project_bar.is_visible() && has_text(&root, "Shipping") && pressable(&root, "Stop")).await;
+    shot(app, dir, "14a-shipping-line").await;
+    app.open_project("proj-recipes");
+    until("back on the project's page", || has_text(&page_root, "Shipping 1.1.1") || has_text(&page_root, "Shipped 1.1.1")).await;
     same_columns("while it ships");
     for _ in 0..4 {
         if has_text(&page_root, "Shipped 1.1.1") {
@@ -1003,6 +1010,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     })
     .await;
     shot(app, dir, "14b-shipped").await;
+    auto::walk(app, dir).await;
 
     // A check command from AGENTS.md runs only after it was accepted as written.
     app.open_project("proj-notes");
@@ -1268,6 +1276,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "rich-again" => rich::again(app, dir).await,
             "stream" => stream::walk(app, dir).await,
             "making" => making::alone(app, dir).await,
+            "inbox" => inbox::alone(app, dir).await,
             _ => walk(app, dir).await,
         }
     });

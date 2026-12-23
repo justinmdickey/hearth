@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::auto_ship::{self, ReleaseFiles};
 use crate::doc::{Doc, Saved};
 use crate::json::JsonExt;
 use crate::new_project::{Made, MakeWish, ProjectDraft, RepoList};
@@ -66,6 +67,8 @@ pub struct ChatSummary {
     pub model: Option<ModelRef>,
     /// What it was doing when the list was read: `idle`, `streaming`, `needs_input`, `error`, or empty.
     pub status: String,
+    /// Where it stands in the Inbox; `None` when it is not in it.
+    pub inbox: Option<crate::inbox::Mark>,
 }
 
 impl ChatSummary {
@@ -84,6 +87,7 @@ impl ChatSummary {
             session_id: v.str_at("sessionId").or_else(|| v.str_at("id")).unwrap_or("").to_owned(),
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
+            inbox: crate::inbox::Mark::from_json(v.get("inbox")),
         })
     }
 
@@ -411,6 +415,37 @@ impl Api {
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
     }
 
+    /// The chat was seen: it is not unread any more.
+    pub async fn mark_read(&self, chat: &str) -> Result<(), ApiError> {
+        self.send(self.http.patch(self.server.rest(&format!("/api/chats/{}", seg(chat)))).json(&json!({ "lastRead": true }))).await.map(|_| ())
+    }
+
+    /// The Inbox of `profile`.
+    pub async fn inbox(&self, profile: &str) -> Result<crate::inbox::List, ApiError> {
+        let v = self.get("/api/inbox", &[("profile", profile)]).await?;
+        Ok(crate::inbox::List::from_json(&v, profile))
+    }
+
+    /// Settles a chat of `profile` (`None`), snoozes it until a time, or wakes it (`Some(None)`).
+    pub async fn put_away(&self, profile: &str, chat: &str, snooze: Option<Option<i64>>) -> Result<(), ApiError> {
+        let (what, body) = match snooze {
+            None => ("settle", json!({})),
+            Some(until) => ("snooze", json!({ "until": until })),
+        };
+        self.post(&format!("/api/chats/{}/{what}?profile={}", seg(chat), seg(profile)), body).await.map(|_| ())
+    }
+
+    /// Answers a pending approval by its id. `false`: it is not there any more (answered
+    /// elsewhere, or it ran out).
+    pub async fn answer_approval(&self, id: &str, allow: bool) -> Result<bool, ApiError> {
+        let body = json!({ "decision": if allow { "allow" } else { "deny" } });
+        match self.post(&format!("/api/brain/approvals/{}", seg(id)), body).await {
+            Ok(_) => Ok(true),
+            Err(ApiError::Server { status: 404, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Makes an empty chat in `profile`.
     pub async fn create_chat(&self, profile: &str) -> Result<ChatSummary, ApiError> {
         let v = self.send(self.http.post(self.server.rest("/api/chats")).json(&json!({ "profile": profile }))).await?;
@@ -466,6 +501,20 @@ impl Api {
     /// The model new chats of the project start with; `None` = the profile's own.
     pub async fn set_project_model(&self, id: &str, model: Option<&ModelRef>) -> Result<Project, ApiError> {
         self.patch_project(id, json!({ "model": model.map(|m| json!({"provider": m.provider, "modelId": m.id})) })).await
+    }
+
+    /// Switches auto ship. On (and going on after a pause) is a yes to the release files as they
+    /// were seen, so it carries their version; the server refuses when they changed since.
+    pub async fn set_auto_ship(&self, id: &str, wish: &auto_ship::Wish) -> Result<auto_ship::Answer, ApiError> {
+        let request = self.http.patch(self.server.rest(&format!("/api/projects/{}", seg(id)))).json(&wish.body());
+        let (status, json) = self.exchange(request).await?;
+        if status == 409 {
+            if let Some(files) = ReleaseFiles::from_json(json.as_ref().and_then(|j| j.get("releaseFiles"))) {
+                return Ok(auto_ship::Answer::Changed(files));
+            }
+        }
+        let v = read_reply(status, json)?;
+        v.get("project").and_then(Project::from_json).map(|p| auto_ship::Answer::Done(Box::new(p))).ok_or(ApiError::NotHearth)
     }
 
     /// The repos this profile's sign-ins can see, by name.

@@ -14,12 +14,13 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod inbox;
 mod make;
 mod projects;
 mod releases;
@@ -66,6 +67,7 @@ struct Sess {
     session: String,
     /// The project it belongs to.
     project: Option<String>,
+    kept: inbox::Kept,
 }
 
 #[derive(Default)]
@@ -110,6 +112,13 @@ struct Inner {
     checks_runs: Vec<String>,
     /// A server from before projects: says so and has none of their calls.
     no_projects: bool,
+    /// A server from before shipping in words and auto ship.
+    old_ship: bool,
+    /// A server from before the Inbox.
+    no_inbox: bool,
+    /// The chats settled and snoozed, and how many of those calls fail before one is taken.
+    put_away: Vec<(String, Option<i64>)>,
+    fail_put_away: u32,
     releases: releases::Releases,
     rich: rich::Rich,
 }
@@ -172,6 +181,9 @@ impl Inner {
             s.status = status.to_owned();
         }
         self.push_all(json!({"v":1,"type":"sessions.status","sessionId":sid,"status":status,"running":true}));
+        if let Some(profile) = self.sessions.get(sid).map(|s| s.profile.clone()) {
+            self.inbox_changed(&profile);
+        }
     }
     fn add_entry(&mut self, sid: &str, role: &str, text: &str, stop: Option<&str>) -> Value {
         let ts = self.tick();
@@ -209,7 +221,7 @@ impl Inner {
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
-            "status": s.status, "projectId": s.project,
+            "status": s.status, "projectId": s.project, "inbox": self.mark(id),
         })
     }
 }
@@ -259,6 +271,11 @@ impl FakeHost {
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
+            .route("/api/chats/{id}", patch(inbox::patch_chat))
+            .route("/api/chats/{id}/settle", post(inbox::settle))
+            .route("/api/chats/{id}/snooze", post(inbox::snooze))
+            .route("/api/inbox", get(inbox::list))
+            .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
             .route("/api/projects/{id}/clone/retry", post(make::retry))
@@ -482,6 +499,16 @@ impl FakeHost {
         self.inner.lock().unwrap().no_projects = on;
     }
 
+    /// Behaves as a server from before shipping in words.
+    pub fn set_old_ship(&self, on: bool) {
+        self.inner.lock().unwrap().old_ship = on;
+    }
+
+    /// Changes a release file of a project, which pauses its auto ship.
+    pub fn change_release_file(&self, project: &str, name: &str) {
+        self.inner.lock().unwrap().change_release_file(project, name);
+    }
+
     /// Changes a file of a project behind the app's back, as a run of a chat would.
     pub fn touch_project(&self, project: &str) {
         self.inner.lock().unwrap().touch_project(project);
@@ -537,7 +564,8 @@ fn ask_locked(g: &mut Inner, chat: &str, request_id: &str, title: &str, message:
     ask_request(g, chat, req);
 }
 
-fn ask_request(g: &mut Inner, chat: &str, req: Value) {
+fn ask_request(g: &mut Inner, chat: &str, mut req: Value) {
+    req["askedAt"] = json!(g.clock);
     let request_id = req["id"].as_str().unwrap_or("").to_owned();
     let request_id = request_id.as_str();
     if let Some(s) = g.sessions.get_mut(chat) {
@@ -638,8 +666,11 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let on = if st.lock().unwrap().no_projects { 0 } else { 1 };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"perChatModel":false}})).into_response()
+    let (on, ship_chat, inbox) = {
+        let g = st.lock().unwrap();
+        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox))
+    };
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"perChatModel":false}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1310,8 +1341,18 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         g.status(&sid, "idle");
         g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
         // A run in a project's chat that was asked to change a file leaves one changed.
+        if text == "fill the inbox" {
+            g.fill_inbox();
+        } else if text == "the inbox runs out" {
+            g.run_out();
+        } else if text == "empty the inbox" {
+            g.empty_inbox();
+        }
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change a file")) {
             g.touch_project(&project);
+        }
+        if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("change the workflow")) {
+            g.change_release_file(&project, ".github/workflows/release.yml");
         }
         if let Some(project) = g.sessions[&sid].project.clone().filter(|_| text.to_lowercase().contains("edit the agents file")) {
             g.write_agents(&project, "# Recipe box\n\nA run of the chat wrote this.\n".to_owned());

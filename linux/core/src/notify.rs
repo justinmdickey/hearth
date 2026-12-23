@@ -105,7 +105,8 @@ pub fn is_test(name: &str) -> bool {
 /// automation chats; never a test chat, and never one the server does not list (`None`).
 pub fn may_say_done(chat: Option<&ChatSummary>, current: Option<&str>) -> bool {
     let Some(chat) = chat else { return false };
-    if is_test(&chat.title) {
+    // A snoozed chat was put away on purpose: it says nothing before its time.
+    if is_test(&chat.title) || chat.inbox.as_ref().is_some_and(|m| m.state == "snoozed") {
         return false;
     }
     current == Some(chat.id.as_str()) || chat.kind == "auto"
@@ -266,7 +267,13 @@ pub fn done_text(project: Option<&Project>, answer: &str) -> (String, String) {
 /// with the chat's own name.
 pub fn done_note(chat: &ChatSummary, session: &str, project: Option<&Project>, answer: &str) -> Note {
     let said = summary(answer);
-    let (title, body) = if chat.kind == "auto" { (if chat.title.trim().is_empty() { "Automation".to_owned() } else { approval::visible(&chat.title).replace('\n', " ") }, said) } else { done_text(project, &said) };
+    let (title, body) = if chat.inbox.as_ref().is_some_and(|m| m.failed()) {
+        (project.map(|p| approval::visible(&p.name)).unwrap_or_else(|| "Hearth".to_owned()), "Failed".to_owned())
+    } else if chat.kind == "auto" {
+        (if chat.title.trim().is_empty() { "Automation".to_owned() } else { approval::visible(&chat.title).replace('\n', " ") }, said)
+    } else {
+        done_text(project, &said)
+    };
     Note {
         key: format!("done:{session}"),
         title,
@@ -424,6 +431,19 @@ mod tests {
         assert!(said.fresh(false, vec![n.clone()]).is_empty(), "once");
         assert_eq!(said.settled("s1"), std::slice::from_ref(&n.key));
         assert!(said.settled("s2").is_empty());
+    }
+
+    #[test]
+    fn a_failed_run_says_so_and_a_snoozed_chat_says_nothing() {
+        let mark = |state: &str, reason: &str| crate::inbox::Mark::from_json(Some(&serde_json::json!({"state": state, "reason": reason, "since": 1, "snoozedUntil": 2})));
+        let mut c = ChatSummary { inbox: mark("needs_you", "failed"), ..chat() };
+        let project = Project { name: "Recipe box".into(), ..Project::default() };
+        let n = done_note(&c, "s1", Some(&project), "Half an answer.");
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Recipe box", "Failed"));
+        assert_eq!(done_note(&c, "s1", None, "").title, "Hearth");
+        assert!(may_say_done(Some(&c), Some("chat-1")));
+        c.inbox = mark("snoozed", "");
+        assert!(!may_say_done(Some(&c), Some("chat-1")));
     }
 
     #[test]

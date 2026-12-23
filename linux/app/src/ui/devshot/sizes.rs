@@ -54,7 +54,7 @@ async fn page(app: &App, dir: &str, name: &str) {
 }
 
 /// Presses a key with Ctrl held, through the window's own key handler.
-fn ctrl(app: &App, key: gtk::gdk::Key) {
+pub(super) fn ctrl(app: &App, key: gtk::gdk::Key) {
     use gtk::glib::translate::IntoGlib;
     let list = app.window.observe_controllers();
     for c in (0..list.n_items()).filter_map(|i| list.item(i)).filter_map(|c| c.downcast::<gtk::EventControllerKey>().ok()) {
@@ -221,6 +221,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
         let work = &app.shell.project_page.work;
         until("the project is open", || text_of(root, "changes-total").is_some()).await;
         page(&app, &dir, &format!("project-{z}")).await;
+        let auto = &app.shell.project_page.auto;
+        auto.switch.emit_activate();
+        until("auto ship asks", || has_text(root, "Turn on auto ship?")).await;
+        page(&app, &dir, &format!("project-auto-{z}")).await;
+        click(root, "Cancel");
         for tab in ["Checks", "Ship"] {
             work.show_tab(tab);
             page(&app, &dir, &format!("project-{}-{z}", tab.to_lowercase())).await;
@@ -240,6 +245,21 @@ pub async fn walk(app: Rc<App>, dir: String) {
         let make: gtk::Widget = app.shell.make_project.root.clone().upcast();
         until("the draft is there", || pressable(&make, "Create project")).await;
         page(&app, &dir, &format!("make-project-{z}")).await;
+    }
+    say(&app, "fill the inbox");
+    until("the Inbox is filled", || idle(&app)).await;
+    for z in AT {
+        sized(&app, z).await;
+        app.show_inbox();
+        until("the Inbox is listed", || app.shell.inbox.drawn().len() >= 7).await;
+        until("a short text has Allow, a long one Open", || {
+            let rows = app.shell.inbox.drawn();
+            let of = |id: &str| rows.iter().find(|(k, _)| k.ends_with(id)).and_then(|r| r.1);
+            of("inb-1") == Some(false) && of("inb-2") == Some(true)
+        })
+        .await;
+        page(&app, &dir, &format!("inbox-{z}")).await;
+        app.open_chat("chat-lens", true);
     }
     println!("walk done");
     app.end_session();
