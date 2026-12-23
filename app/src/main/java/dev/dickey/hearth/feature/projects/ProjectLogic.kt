@@ -4,10 +4,7 @@ import dev.dickey.hearth.model.ChangeTotals
 import dev.dickey.hearth.model.CheckStatus
 import dev.dickey.hearth.model.CheckSummary
 import dev.dickey.hearth.model.Project
-import dev.dickey.hearth.model.ProjectChecks
 import dev.dickey.hearth.model.ProjectState
-import dev.dickey.hearth.model.ShipRun
-import dev.dickey.hearth.model.ShipStep
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -86,7 +83,8 @@ object ProjectLogic {
                 else -> StateLine("Needs you · waiting for your OK", Tone.Act)
             }
             ProjectState.ReadyToShip -> StateLine("Ready to ship", Tone.Act)
-            ProjectState.Idle -> {
+            // Nothing more urgent to say: it waits for the person's yes.
+            ProjectState.Idle -> if (isPaused(p)) StateLine("Auto ship paused", Tone.Act) else {
                 val shipped = p.lastShipped; val worked = p.lastWorkedAt
                 when {
                     shipped != null && (p.changes?.files ?: 0) == 0 && (worked == null || shipped.at >= worked) -> StateLine("Shipped ${shipped.version} · " + day(shipped.at, today, zone).replaceFirstChar { it.uppercase() })
@@ -110,6 +108,20 @@ object ProjectLogic {
 
     /** Turning back into chats is not offered for a download that never finished: it has no chats, and the server refuses. */
     fun canToChats(p: Project, features: dev.dickey.hearth.model.ServerFeatures) = features.projectToChats && p.state != ProjectState.Cloning && p.clone?.failed != true && p.stateDetail != "clone_failed"
+    // ---- auto ship
+
+    /** The switch is where a server can do it and AGENTS.md can say when; one that is on can always be switched off. */
+    fun showsAutoShip(p: Project, features: dev.dickey.hearth.model.ServerFeatures): Boolean =
+        features.shipChat && p.releaseFiles != null && !p.archived && hasFiles(p) && (p.agents.exists || p.autoShip)
+    private fun isPaused(p: Project) = p.autoShip && p.autoShipPaused
+    private fun names(files: List<String>) = if (files.size < 2) files.joinToString() else files.dropLast(1).joinToString() + " and " + files.last()
+    /** Every changed file is named: Resume is a yes to all of them. */
+    fun autoShipPaused(p: Project): String? = if (!isPaused(p)) null else "Auto ship is paused: ${names(p.releaseFiles?.changed.orEmpty()).ifEmpty { "a release file" }} changed"
+    fun autoShipTitle(ask: AutoShipAsk): String = if (ask.resume) "Resume auto ship?" else "Turn on auto ship?"
+    fun autoShipText(ask: AutoShipAsk): String =
+        if (ask.changed) names(ask.files.changed).ifEmpty { "The release files" } + " changed since you looked. Read what changed before you say yes."
+        else "You say yes to the release files as they are now: AGENTS.md, the workflows, and the scripts and build files its steps name. If one changes, auto ship pauses."
+
     /** What happens to the chats and the files, before the person agrees. */
     fun toChatsAsk(p: Project): String = when (p.chatCount) {
         0 -> "There are no chats in it."
@@ -178,21 +190,6 @@ object ProjectLogic {
         return if (what == null) who else "$who · $what"
     }
 
-    /** The checks row. Unknown is said as unknown; it is never the passed line. */
-    fun checksLine(status: CheckStatus, summary: String?, source: String = "command", stale: Boolean = false): StateLine {
-        val tail = summary?.let { " · $it" } ?: ""
-        return when {
-            stale && status != CheckStatus.Running -> StateLine("Checks are out of date · files changed since", Tone.Quiet)
-            status == CheckStatus.Passed -> StateLine("Checks passed$tail", Tone.Good)
-            status == CheckStatus.Failed -> StateLine("Checks failed$tail", Tone.Bad)
-            status == CheckStatus.Running -> StateLine("Checks running$tail", Tone.Live)
-            source == "none" -> StateLine("No checks set up", Tone.Quiet)
-            else -> StateLine("Checks not run yet", Tone.Quiet)
-        }
-    }
-    fun checksLine(c: CheckSummary) = checksLine(c.status, c.summary, c.source)
-    fun checksLine(c: ProjectChecks) = checksLine(c.status, c.summary, c.source, c.stale)
-
     /** One word for the project page's Checks row. */
     fun checksWord(c: CheckSummary): StateLine = when (c.status) {
         CheckStatus.Passed -> StateLine("Passed", Tone.Good)
@@ -200,47 +197,6 @@ object ProjectLogic {
         CheckStatus.Running -> StateLine("Running", Tone.Live)
         CheckStatus.Unknown -> StateLine(if (c.source == "none") "Not set up" else "Not run yet")
     }
-
-    /** May the Ship button be pressed? Only with changes, passed checks and nothing running. Unknown checks keep it off. */
-    fun canAskToShip(p: Project): Boolean = !p.archived && p.state != ProjectState.Cloning && p.ship?.running != true && p.checks.status == CheckStatus.Passed && (p.changes?.files ?: 0) > 0
-
-    /** Why Ship is off, in one line; null when it is on. */
-    fun shipOffReason(p: Project): String? = when {
-        p.archived -> "This project is archived. Restore it to ship."
-        p.ship?.running == true -> null
-        p.state == ProjectState.Cloning -> "Ship is off until the download finishes."
-        p.changes == null -> "Ship is off until the changes are read."
-        p.changes.files == 0 -> "Nothing to ship yet."
-        p.checks.status == CheckStatus.Failed -> "Ship stays off until the checks pass."
-        p.checks.status == CheckStatus.Running -> "Ship is off while the checks run."
-        p.checks.status == CheckStatus.Unknown -> if (p.checks.source == "none") "Ship is off: this project has no checks set up." else "Ship is off until the checks have run."
-        else -> null
-    }
-
-    /** The head line of a ship card. */
-    fun shipTitle(run: ShipRun, zone: ZoneId = ZoneId.systemDefault()): StateLine {
-        val v = run.version?.let { " $it" } ?: ""
-        return when (run.status) {
-            "running" -> StateLine(if (run.stopRequested) "Stopping$v" else "Shipping$v", Tone.Live)
-            "done" -> StateLine("Shipped$v" + (run.finishedAt?.let { " · " + clock(it, zone) } ?: ""), Tone.Good)
-            "failed" -> StateLine("Ship failed$v", Tone.Bad)
-            "stopped" -> StateLine("Ship stopped$v", Tone.Quiet)
-            "interrupted" -> StateLine("Ship was cut short$v", Tone.Bad)
-            else -> StateLine("Ship: ${run.status}$v", Tone.Quiet)
-        }
-    }
-
-    /** What to do after a ship that did not finish. */
-    fun shipNext(run: ShipRun): String? = when (run.status) {
-        "failed" -> "Nothing after the failed step ran. Read the step, fix it in the chat, then ship again."
-        "stopped" -> "You stopped it. Steps already done stay done; ship again to carry on."
-        "interrupted" -> "The server restarted while shipping. Check the steps, then ship again."
-        else -> null
-    }
-
-    /** A step's mark: done, running, failed, skipped or waiting. An unknown status is waiting, never done. */
-    fun stepTone(s: ShipStep): Tone = when (s.status) { "done" -> Tone.Good; "running" -> Tone.Live; "failed" -> Tone.Bad; else -> Tone.Quiet }
-    fun stepWord(s: ShipStep): String = when (s.status) { "done" -> "Done"; "running" -> "Running"; "failed" -> "Failed"; "skipped" -> "Skipped"; else -> "Waiting" }
 
     /** A name the server will take: 1 to 60 characters once trimmed. Returns what to say, or null when fine. */
     fun nameProblem(name: String): String? = name.trim().let { if (it.isEmpty()) "Give it a name" else if (it.length > 60) "Keep the name under 60 characters" else null }

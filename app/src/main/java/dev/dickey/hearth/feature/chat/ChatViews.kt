@@ -369,20 +369,20 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
-                DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
+                if (!item.server) DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
                 DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
         }
-        if (last && !item.streaming && lastRun != null) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
-        // Under the last reply only: Copy, Retry, Read aloud.
+        if (last && !item.streaming && lastRun != null && !item.server) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
+        // Under the last reply only: Copy, Retry, Read aloud. What the server said itself has no model to try again with.
         if (last && !item.streaming && item.text.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             IconTap(HIcons.Copy, "Copy", c.textSecondary, { clip.setText(AnnotatedString(item.text)) })
-            IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
+            if (!item.server) IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
             IconTap(HIcons.Speak, "Read aloud", if (speaking) c.accentText else c.textSecondary, onSpeak)
         }
         if (item.error != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(item.error, style = HearthType.body, color = c.error)
-            TextAction("Retry", onRetry)
+            if (!item.server) TextAction("Retry", onRetry)
         }
     }
 }

@@ -26,13 +26,15 @@ data class ServerFeatures(
     val voiceModels: Boolean = false,
     /** A project can be turned back into plain chats. */
     val projectToChats: Boolean = false,
+    /** Shipping is agreed in the chat by words, and a project can ship by itself (PROTOCOL.md "Auto ship"). */
+    val shipChat: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
         fun of(o: JsonObject?): ServerFeatures {
             o ?: return None
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"))
         }
     }
 }
@@ -57,6 +59,12 @@ data class ShipStep(val n: Int, val title: String, val status: String, val start
     /** "command", or "wait" for the step that watches the release run. [files]: exactly what a "save the changes" step puts in. */
     val kind: String = "command", val files: List<String> = emptyList())
 
+/**
+ * The files that decide how a project ships. [version] names exactly the text they have now: it goes back with a yes, so a yes is
+ * never to files the person did not see. [changed] are the ones that differ from the last yes, which is why auto ship is paused.
+ */
+data class ReleaseFiles(val version: String, val changed: List<String> = emptyList())
+
 /** One ship run. [status]: running, done, failed, stopped, interrupted. Anything else is shown as its own word, never as done. */
 data class ShipRun(
     val id: String, val planId: String?, val version: String?, val status: String, val startedAt: Long?, val finishedAt: Long?,
@@ -73,6 +81,8 @@ data class Project(
     val lastWorkedAt: Long? = null, val lastChatId: String? = null, val chatCount: Int = 0, val model: ModelRef? = null,
     val repo: ProjectRepo? = null, val clone: CloneState? = null, val changes: ChangeTotals? = null, val checks: CheckSummary = CheckSummary(),
     val lastShipped: Shipped? = null, val ship: ShipRun? = null, val agents: AgentsInfo = AgentsInfo(),
+    /** [releaseFiles] is null on a server without auto ship. */
+    val autoShip: Boolean = false, val autoShipPaused: Boolean = false, val releaseFiles: ReleaseFiles? = null,
     /** The object as the server sent it, kept for the copy on disk. */
     val raw: JsonObject = JsonObject(emptyMap()),
 )
@@ -161,9 +171,13 @@ object ProjectParse {
             changes = totals(o.obj("changes")), checks = checkSummary(o.obj("checks")),
             lastShipped = o.obj("lastShipped")?.let { s -> s.str("version")?.let { Shipped(it, s.long("at") ?: 0L) } },
             ship = ship(o.obj("ship")), agents = o.obj("agents")?.let { a -> AgentsInfo(a.bool("exists") == true, a.str("version") ?: "none", a.int("lines") ?: 0) } ?: AgentsInfo(),
+            autoShip = o.bool("autoShip") == true, autoShipPaused = o.bool("autoShipPaused") == true, releaseFiles = releaseFiles(o.obj("releaseFiles")),
             raw = o,
         )
     }
+
+    /** Without a version there is nothing a yes could be to. */
+    fun releaseFiles(o: JsonObject?): ReleaseFiles? = o?.str("version")?.takeIf { it.isNotBlank() }?.let { ReleaseFiles(it, o.strs("changed")) }
 
     fun totals(o: JsonObject?): ChangeTotals? = o?.let { ChangeTotals(it.int("files") ?: 0, it.int("additions") ?: 0, it.int("deletions") ?: 0, it.int("untracked") ?: 0, it.long("at")) }
     fun checkSummary(o: JsonObject?): CheckSummary = o?.let { CheckSummary(CheckStatus.of(it.str("status")), it.str("source") ?: "none", it.str("summary")?.takeIf { s -> s.isNotBlank() }, it.long("at")) } ?: CheckSummary()

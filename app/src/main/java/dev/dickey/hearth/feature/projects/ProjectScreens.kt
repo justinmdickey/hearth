@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,7 @@ import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.ToggleRow
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import java.time.LocalDate
@@ -71,12 +73,19 @@ data class ProjectPageUi(
     val stopping: Boolean = false, val shipNotice: String? = null,
     /** The project was made but its repo was not: the server's sentence. [repoBusy] while it is tried again. */
     val repoProblem: String? = null, val repoBusy: Boolean = false,
+    /** The auto ship switch; null = not offered here. */
+    val autoShip: AutoShipUi? = null,
 )
+
+/** [busy] while the server is asked; [notice] when it did not work. */
+data class AutoShipUi(val busy: Boolean = false, val notice: String? = null)
 
 class ProjectPageActions(
     val onBack: () -> Unit = {}, val onRetry: () -> Unit = {}, val onAgents: () -> Unit = {}, val onOpenChat: (String) -> Unit = {}, val onNewChat: () -> Unit = {},
     val onChanges: () -> Unit = {}, val onChecks: () -> Unit = {}, val onMore: () -> Unit = {}, val onRestore: () -> Unit = {}, val onArchive: () -> Unit = {}, val onRetryClone: () -> Unit = {}, val onRemove: () -> Unit = {},
     val onRetryRepo: () -> Unit = {}, val onShip: () -> Unit = {}, val onFix: () -> Unit = {}, val onOutput: (String) -> Unit = {}, val onStop: () -> Unit = {},
+    /** The switch, with the release files as they are on screen. */
+    val onAutoShip: (Boolean, dev.dickey.hearth.model.ReleaseFiles?) -> Unit = { _, _ -> }, val onResume: (dev.dickey.hearth.model.ReleaseFiles) -> Unit = {},
 )
 
 /** The project page: AGENTS.md, its chats, what changed, checks, where it lives. What changed goes above the chats when there is something to act on. */
@@ -159,8 +168,18 @@ private fun ChangesPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
             if (ui.offer.fix && ui.fixIn != null) ActionRow("Fix the checks", a.onFix, second = "Sends what failed to \u201c${ui.fixIn}\u201d")
         }
         ui.offer.note?.let { Text(it, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+        ui.autoShip?.let { AutoShipPart(p, it, ui.offline, a) }
         p.lastShipped?.let { PageRow("Last shipped", value = it.version + " · " + ProjectLogic.day(it.at, ui.today)) }
     }
+}
+
+/** The auto ship switch and, when a release file changed, what paused it and Resume. */
+@Composable
+private fun AutoShipPart(p: Project, auto: AutoShipUi, offline: Boolean, a: ProjectPageActions) {
+    val can = !offline && !auto.busy
+    ToggleRow("Auto ship", p.autoShip, { a.onAutoShip(it, p.releaseFiles) }, enabled = can, second = "Ships by itself when AGENTS.md says so and the checks pass", secondLines = 4)
+    ProjectLogic.autoShipPaused(p)?.let { t -> Notice(t, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Act, actions = p.releaseFiles?.takeIf { can }?.let { f -> listOf("Resume" to { a.onResume(f) }) }.orEmpty()) }
+    auto.notice?.let { Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) }
 }
 
 @Composable
@@ -226,6 +245,11 @@ fun ProjectOptionsSheet(p: Project, onPage: (() -> Unit)?, onRename: () -> Unit,
         }
     }
 }
+
+/** The yes to the release files. */
+@Composable
+fun AutoShipDialog(ask: AutoShipAsk, onYes: (String) -> Unit, onDismiss: () -> Unit) =
+    dev.dickey.hearth.ui.components.HDialog(ProjectLogic.autoShipTitle(ask), onDismiss, text = ProjectLogic.autoShipText(ask), confirm = { TextAction(if (ask.resume) "Resume" else "Turn on", { onYes(ask.files.version) }) })
 
 /** Before a project becomes plain chats again. Nothing is deleted, so it is asked calmly. */
 @Composable

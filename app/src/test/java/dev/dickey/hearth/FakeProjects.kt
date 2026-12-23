@@ -100,6 +100,14 @@ class FakeProjects(private val token: String = "test-token") {
         put("agents", buildJsonObject { put("exists", agentsLines > 0); put("version", if (agentsLines > 0) "v1" else "none"); put("lines", agentsLines) })
     }.also { projects[id] = it }
 
+    /** Auto ship on project [id] as the server writes it. [version] is what the release files are now; the PATCH refuses a yes to another one. */
+    fun autoShip(id: String, on: Boolean = false, version: String = "rf1", changed: List<String> = emptyList()): JsonObject {
+        val p = projects[id]!!
+        return JsonObject(p + mapOf("autoShip" to JsonPrimitive(on), "autoShipPaused" to JsonPrimitive(on && changed.isNotEmpty()), "releaseFiles" to releaseFiles(version, changed),
+            "updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000))).also { projects[id] = it }
+    }
+    private fun releaseFiles(version: String, changed: List<String>) = buildJsonObject { put("version", version); put("changed", JsonArray(changed.map(::JsonPrimitive))) }
+
     /** One changed file as the contract lists it. */
     fun file(path: String, additions: Int = 1, deletions: Int = 0, status: String = "modified", binary: Boolean = false, oldPath: String? = null): JsonObject = buildJsonObject {
         put("path", path); put("status", status); put("additions", additions); put("deletions", deletions); put("binary", binary); put("oldPath", prim(oldPath))
@@ -211,6 +219,14 @@ class FakeProjects(private val token: String = "test-token") {
                     val b = body ?: return err(400, "bad_request", "Nothing to change.")
                     if (b.bool("archived") == true && p.str("state") in setOf("working", "cloning")) return err(409, "busy", "This project is working. Archive it when it has finished.")
                     b.str("name")?.let { if (it.isBlank() || it.length > 60) return err(400, "bad_request", "A name is 1 to 60 characters.") }
+                    b["autoShip"]?.let { v ->
+                        val on = (v as? JsonPrimitive)?.booleanOrNull ?: return err(400, "bad_request", "autoShip is true or false")
+                        val files = p.obj("releaseFiles") ?: return err(400, "bad_request", "unknown field autoShip")
+                        val seen = b.str("releaseFiles")
+                        if (!on && seen != null) return err(400, "bad_request", "releaseFiles goes with a yes")
+                        if (on && seen != files.str("version")) return err(409, "conflict", "The files that decide how this ships changed since you looked. Look again, then switch it on.", buildJsonObject { put("releaseFiles", files) })
+                        return ok(buildJsonObject { put("project", autoShip(id, on, files.str("version")!!)) })
+                    }
                     val next = JsonObject(p + b.filterKeys { it in setOf("name", "archived", "model") } + ("updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
                     projects[id] = next; ok(buildJsonObject { put("project", next) })
                 }

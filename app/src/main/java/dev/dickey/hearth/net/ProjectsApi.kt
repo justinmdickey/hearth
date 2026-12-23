@@ -108,6 +108,10 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun patch(id: String, name: String? = null, archived: Boolean? = null, model: ModelRef? = null): Project =
         ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { name?.let { put("name", it) }; archived?.let { put("archived", it) }; model?.let { put("model", modelJson(it)) } }).obj("project")) ?: bad()
 
+    /** Auto ship on or off. On (and on again after a pause) carries [seen], the version of the release files the person was shown. */
+    open suspend fun setAutoShip(id: String, on: Boolean, seen: String?): Project =
+        ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { put("autoShip", on); if (on) seen?.let { put("releaseFiles", it) } }).obj("project")) ?: bad()
+
     /** Take every chat out of the project and archive it. No file is touched. */
     open suspend fun toChats(id: String): PlainChats = call("POST", "api", "projects", id, "to-chats", body = buildJsonObject { }).let { o ->
         PlainChats(ProjectParse.project(o.obj("project")), o.arr("chats")?.mapNotNull { ChatParse.chat(it as? JsonObject) }.orEmpty())

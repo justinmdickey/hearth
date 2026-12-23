@@ -210,8 +210,8 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
 }
 
 /**
- * The work board: three lanes side by side (wrapping on a narrow screen), a count in each lane header, and a Ship it
- * button on every ready item that sends that item's own message, never a bare "ship it".
+ * The work board: three lanes side by side (wrapping on a narrow screen), and a count in each lane header. It only shows:
+ * shipping is said in words, so a ready item has no button.
  */
 @Composable
 fun BoardView(b: BoardBlock) {
@@ -248,16 +248,11 @@ private fun BoardLane(name: String, rows: List<BoardRow>, dot: @Composable () ->
 
 @Composable
 private fun BoardItem(r: BoardRow) {
-    val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
-    val send = r.send
-    val live = send != null && env.userAfter(msg.key).isEmpty() && !msg.streaming
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            T(r.title, HearthType.rowTitle)
-            r.detail?.let { T(it, HearthType.body, c.textSecondary) }
-            r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
-        }
-        if (send != null) PillButton("Ship it", { env.send(send) }, enabled = live)
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        T(r.title, HearthType.rowTitle)
+        r.detail?.let { T(it, HearthType.body, c.textSecondary) }
+        r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
     }
 }
 

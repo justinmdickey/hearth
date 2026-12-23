@@ -24,8 +24,9 @@ data class UserItem(override val key: String, val text: String, val images: List
 /**
  * [stop] is the server's stop reason for the message this text came from ("stop" = the turn ended here, "toolUse" = more work follows,
  * "aborted" = the person stopped it); null when the server did not say. An item with no text, no error and stop "aborted" only marks the stop.
+ * [server]: the server said this itself (how a ship ended, for one), not a model.
  */
-data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null) : ChatItem {
+data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null, val server: Boolean = false) : ChatItem {
     /** No words of its own: it only says the run was stopped here. */
     val stopMark: Boolean get() = stop == "aborted" && text.isBlank() && error == null
 }
@@ -159,6 +160,9 @@ object TranscriptReducer {
     fun automationOf(m: JsonObject): String? =
         m.str("automation")?.takeIf { it.isNotBlank() } ?: if (m.str("source") == "automation") (m.str("automationName") ?: m.str("name") ?: "Automation") else null
 
+    /** The server speaks for itself under its own provider name; no model wrote it. */
+    private fun byServer(m: JsonObject) = m.str("provider") == "hearth"
+
     private val markerLine = Regex("""^\s*\[\[automation:([^\]\n]+)]]\s*\n?""")
 
     /** Live events may still carry the raw `[[automation:Name]]` first line; history has it stripped by the server. */
@@ -190,10 +194,10 @@ object TranscriptReducer {
             }
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)
-                val stop = m.str("stopReason")
+                val stop = m.str("stopReason"); val server = byServer(m)
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop))
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop, server = server))
                         // Thinking with nothing in it (Claude Code keeps its own) would be an empty "Thought" row: left out.
                         is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
@@ -205,7 +209,7 @@ object TranscriptReducer {
                     }
                 }
                 val err = if (m.str("stopReason") == "error") (m.str("errorMessage") ?: "The model didn't answer") else null
-                if (err != null) t = t.withItem(AssistantItem("a:$ts:err", "", error = err))
+                if (err != null) t = t.withItem(AssistantItem("a:$ts:err", "", error = err, server = server))
                 if (stop == "aborted") t = t.withItem(AssistantItem("a:$ts:stop", "", stop = "aborted"))
             }
             "toolResult" -> {
@@ -294,7 +298,7 @@ object TranscriptReducer {
         if (m.str("role") != "assistant") return t0
         val texts = blocks(m["content"]).mapIndexedNotNull { i, b -> (b as? Block.Text)?.takeIf { it.text.isNotEmpty() }?.let { i to it.text } }
         var t = t0.without("a:live").without("k:live").copy(joinedLate = false)
-        texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation())) }
+        texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation(), server = byServer(m))) }
         return t
     }
 
@@ -309,7 +313,7 @@ object TranscriptReducer {
                 val key = "a:live:$idx"
                 val cur = t.items.firstOrNull { it.key == key } as? AssistantItem
                 // No start was seen for this text: the chat was opened in the middle of it. Say so; the whole text replaces it when the message ends.
-                t.withItem(AssistantItem(key, (cur?.text ?: if (t.joinedLate) MISSED_START else "") + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation()))
+                t.withItem(AssistantItem(key, (cur?.text ?: if (t.joinedLate) MISSED_START else "") + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation(), server = cur?.server == true))
             }
             "thinking_start", "thinking_delta" -> {
                 val key = "k:live:$idx"

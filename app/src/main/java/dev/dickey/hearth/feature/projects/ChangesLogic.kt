@@ -121,6 +121,9 @@ object ChangesLogic {
      */
     fun shipFailed(p: Project, seen: String?): Boolean = !p.archived && shipEnded(p)?.let { it.status != "stopped" && it.id != seen } == true
 
+    /** The line above the message box: a running ship. How it ended is a line only on a server that does not say it in the chat itself. */
+    fun chatLine(p: Project, features: dev.dickey.hearth.model.ServerFeatures, seen: String?): Boolean = p.ship?.running == true || (!features.shipChat && shipFailed(p, seen))
+
     /**
      * What the project page offers. [changes] and [checks] are the full answers when they are held (else the project's own summary is used);
      * [noPlan] = the server said it has no way to ship this AGENTS.md.

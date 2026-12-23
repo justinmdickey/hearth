@@ -718,7 +718,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val projectsNow by container.projects.state.collectAsState()
     val draftProject by container.draftProject.collectAsState()
     val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
-    val projectLine = projectNow?.takeIf { it.ship?.running == true || dev.dickey.hearth.feature.projects.ChangesLogic.shipFailed(it, null) }
+    val projectLine = projectNow?.takeIf { dev.dickey.hearth.feature.projects.ChangesLogic.chatLine(it, projectsNow.features, null) }
     // The project page's "Fix the checks": sent once, by the chat it is for and no other.
     val asked by container.chatAsk.collectAsState()
     LaunchedEffect(asked, id) { asked?.let { a -> if (id.isNotEmpty() && a.isFor(id, System.currentTimeMillis()) && container.chatAsk.compareAndSet(a, null)) vm.sendBlock(a.text) } }

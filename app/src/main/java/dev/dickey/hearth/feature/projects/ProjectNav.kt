@@ -140,19 +140,23 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     ProjectPage(
         ProjectPageUi(p, pageChats, detail?.git, loading, problem, preview, now, LocalDate.now(),
             offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title, stopping = ws.stopping, shipNotice = ws.notice,
-            repoProblem = repoProblems[id], repoBusy = repoBusy),
+            repoProblem = repoProblems[id], repoBusy = repoBusy,
+            autoShip = p?.takeIf { ProjectLogic.showsAutoShip(it, st.features) }?.let { AutoShipUi(ws.autoBusy, ws.autoNotice) }),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
             onRestore = { p?.let { ProjectDo.restore(container, it) } }, onArchive = { p?.let { ProjectDo.archive(container, it, onBack) } },
             onShip = { container.scope.launch { work.plan() } }, onOutput = { output = it }, onStop = { container.scope.launch { work.stop() } },
             onFix = { fixIn?.takeIf { !fixSent }?.let { fixSent = true; container.chatAsk.value = ChatAsk(it.id, ChangesLogic.fixMessage(ws.checks, p?.checks?.summary), System.currentTimeMillis()); openChat(it.id) } },
+            onAutoShip = { on, files -> if (on) files?.let(work::askAutoShip) else container.scope.launch { work.autoShip(false) } },
+            onResume = { files -> container.scope.launch { work.autoShip(true, files.version) } },
             onRetryRepo = { if (!repoBusy) { repoBusy = true; container.scope.launch { container.projects.retryRepo(id); repoBusy = false } } },
             onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
         ),
     )
     output?.let { dev.dickey.hearth.feature.chat.CodeFullScreen("", it) { output = null } }
     p?.let { ShipSheetHost(container, it, go) }
+    ws.autoAsk?.let { ask -> AutoShipDialog(ask, onYes = { seen -> container.scope.launch { work.autoShip(true, seen) } }, onDismiss = work::closeAutoShip) }
     ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack, afterToChats = onBack)
 }
 

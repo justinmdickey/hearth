@@ -64,21 +64,21 @@ private fun RowShell(
 }
 
 @Composable
-private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false, titleLines: Int = 1) {
+private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false, titleLines: Int = 1, secondLines: Int = 1) {
     Column(modifier) {
         Text(title, style = if (medium) HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else HearthType.rowTitle, color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-        if (second != null) Text(second, style = HearthType.body, color = secondColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (second != null) Text(second, style = HearthType.body, color = secondColor, maxLines = secondLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true, second: String? = null) {
+fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true, second: String? = null, secondLines: Int = 1) {
     val c = Hearth.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TitleBlock(title, second, if (enabled) c.text else c.textMuted, c.textSecondary, Modifier.weight(1f))
+        TitleBlock(title, second, if (enabled) c.text else c.textMuted, c.textSecondary, Modifier.weight(1f).padding(end = if (secondLines > 1) 12.dp else 0.dp), secondLines = secondLines)
         HSwitch(checked, enabled)
     }
 }
