@@ -67,6 +67,8 @@ data class ProjectPageUi(
     val offer: ShipOffer = ShipOffer(), val offline: Boolean = false,
     /** The title of the chat "Fix the checks" is sent to; null = no chat, so it is not offered. */
     val fixIn: String? = null,
+    /** A stop was asked for and not answered yet; and one line when it did not work. */
+    val stopping: Boolean = false, val shipNotice: String? = null,
     /** The project was made but its repo was not: the server's sentence. [repoBusy] while it is tried again. */
     val repoProblem: String? = null, val repoBusy: Boolean = false,
 )
@@ -74,10 +76,10 @@ data class ProjectPageUi(
 class ProjectPageActions(
     val onBack: () -> Unit = {}, val onRetry: () -> Unit = {}, val onAgents: () -> Unit = {}, val onOpenChat: (String) -> Unit = {}, val onNewChat: () -> Unit = {},
     val onChanges: () -> Unit = {}, val onChecks: () -> Unit = {}, val onMore: () -> Unit = {}, val onRestore: () -> Unit = {}, val onArchive: () -> Unit = {}, val onRetryClone: () -> Unit = {}, val onRemove: () -> Unit = {},
-    val onRetryRepo: () -> Unit = {}, val onShip: () -> Unit = {}, val onFix: () -> Unit = {}, val onOutput: (String) -> Unit = {},
+    val onRetryRepo: () -> Unit = {}, val onShip: () -> Unit = {}, val onFix: () -> Unit = {}, val onOutput: (String) -> Unit = {}, val onStop: () -> Unit = {},
 )
 
-/** The project page: AGENTS.md, its chats, what changed, checks, where it lives. */
+/** The project page: AGENTS.md, its chats, what changed, checks, where it lives. What changed goes above the chats when there is something to act on. */
 @Composable
 fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
     val c = Hearth.colors
@@ -96,7 +98,7 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             if (ui.repoProblem != null && p.repo == null && !p.archived) Notice(ProjectLogic.repoNotMade(ui.repoProblem, ui.repoBusy), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Act,
                 actions = if (ui.repoBusy) emptyList() else listOf("Try again" to a.onRetryRepo))
 
-            ui.offer.run?.let { ShipPart(it, ui.now, a.onShip, a.onOutput) }
+            ui.offer.run?.let { ShipPart(it, ui.now, ui.stopping, ui.shipNotice, a.onStop, a.onShip, a.onOutput) }
 
             // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
             if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
@@ -113,33 +115,16 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 }
             }
 
+            val changesFirst = (p.changes?.files ?: 0) > 0 || ui.offer.run != null
+            if (changesFirst) ChangesPart(p, ui, a)
+
             if (ProjectLogic.hasFiles(p) || ui.chats.isNotEmpty()) SettingsSection("Chats") {
                 if (ui.chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 ui.chats.forEach { chat -> PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } }
                 if (ProjectLogic.canNewChat(p)) ActionRow("New chat", a.onNewChat)
             }
 
-            // Nothing to show until the files are on the server; an archived project runs no checks.
-            if (ProjectLogic.hasFiles(p) || p.lastShipped != null) SettingsSection("Changes") {
-                if (ProjectLogic.hasFiles(p)) PageRow(ProjectLogic.changesLine(p.changes), value = p.changes?.takeIf { it.files > 0 }?.let { "+${it.additions} −${it.deletions}" }, enabled = (p.changes?.files ?: 0) > 0, onClick = a.onChanges)
-                val word = ProjectLogic.checksWord(p.checks)
-                if (ProjectLogic.showsChecks(p)) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Open checks", onClick = a.onChecks).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Checks, ${word.text}" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Checks", style = HearthType.rowTitle, color = c.text)
-                        p.checks.summary?.let { Text(it, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
-                    ToneDot(word.tone)
-                    Text(word.text, style = HearthType.body, color = if (word.tone == Tone.Bad) c.error else c.textSecondary)
-                    HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
-                }
-                if (!ui.offline) {
-                    if (ui.offer.ship) ActionRow("Ship", a.onShip, second = "Opens the plan first; nothing happens yet")
-                    if (ui.offer.setUpShipping) ActionRow("Set up shipping", a.onShip)
-                    if (ui.offer.fix && ui.fixIn != null) ActionRow("Fix the checks", a.onFix, second = "Sends what failed to \u201c${ui.fixIn}\u201d")
-                }
-                ui.offer.note?.let { Text(it, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                p.lastShipped?.let { PageRow("Last shipped", value = it.version + " · " + ProjectLogic.day(it.at, ui.today)) }
-            }
+            if (!changesFirst) ChangesPart(p, ui, a)
 
             SettingsSection("Where it lives") {
                 val repo = p.repo
@@ -148,6 +133,33 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
             }
         }
+    }
+}
+
+/** What changed, its checks, and what can be done with it. */
+@Composable
+private fun ChangesPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
+    val c = Hearth.colors
+    // Nothing to show until the files are on the server; an archived project runs no checks.
+    if (ProjectLogic.hasFiles(p) || p.lastShipped != null) SettingsSection("Changes") {
+        if (ProjectLogic.hasFiles(p)) PageRow(ProjectLogic.changesLine(p.changes), value = p.changes?.takeIf { it.files > 0 }?.let { "+${it.additions} −${it.deletions}" }, enabled = (p.changes?.files ?: 0) > 0, onClick = a.onChanges)
+        val word = ProjectLogic.checksWord(p.checks)
+        if (ProjectLogic.showsChecks(p)) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Open checks", onClick = a.onChecks).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = "Checks, ${word.text}" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Checks", style = HearthType.rowTitle, color = c.text)
+                p.checks.summary?.let { Text(it, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+            ToneDot(word.tone)
+            Text(word.text, style = HearthType.body, color = if (word.tone == Tone.Bad) c.error else c.textSecondary)
+            HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+        }
+        if (!ui.offline) {
+            if (ui.offer.ship) ActionRow("Ship", a.onShip, second = "Shows the plan first")
+            if (ui.offer.setUpShipping) ActionRow("Set up shipping", a.onShip)
+            if (ui.offer.fix && ui.fixIn != null) ActionRow("Fix the checks", a.onFix, second = "Sends what failed to \u201c${ui.fixIn}\u201d")
+        }
+        ui.offer.note?.let { Text(it, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+        p.lastShipped?.let { PageRow("Last shipped", value = it.version + " · " + ProjectLogic.day(it.at, ui.today)) }
     }
 }
 

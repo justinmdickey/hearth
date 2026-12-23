@@ -143,7 +143,7 @@ class ProjectWork(val id: String, private val api: ProjectsApi, private val proj
         return try {
             val run = api.shipRun(id, plan.planId)
             projects.applyShip(id, run)
-            state.update { it.copy(sheet = null) }
+            state.update { it.copy(sheet = null, notice = null) }
             true
         } catch (e: ProjectsException) {
             val stale = ChangesLogic.staleReason(e.code)

@@ -148,9 +148,10 @@ object InboxLogic {
     /**
      * What you approve is what runs: Allow only when the row shows the whole text. [lines] is how many lines the text takes at
      * the row's width and font size (null = not measured yet). Text the server cut, an empty text, and anything that needs more
-     * than [WHOLE_LINES] lines can only be opened or denied.
+     * than [WHOLE_LINES] lines can only be opened or denied. So can a text that cannot be on screen together with its button ([fits]).
      */
-    fun offer(a: InboxApproval, lines: Int?): Offer = when {
+    fun offer(a: InboxApproval, lines: Int?, fits: Boolean = true): Offer = when {
+        !fits -> Offer.Part
         a.truncated || a.detail.isEmpty() -> Offer.Part
         (a.detailLength ?: 0) > a.detail.length -> Offer.Part
         shown(a).count { it == '\n' } + 1 > WHOLE_LINES -> Offer.Part

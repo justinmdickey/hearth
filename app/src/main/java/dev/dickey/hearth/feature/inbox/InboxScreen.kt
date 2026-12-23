@@ -41,8 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
@@ -125,19 +128,21 @@ fun inboxActions(inbox: dev.dickey.hearth.data.InboxRepository, onMenu: () -> Un
 /**
  * One list of the chats that want something from the person, for one profile. Nothing here decides: [InboxLogic] does.
  * [snoozing] opens the snooze sheet for that row at once (screenshots). [covered] = something of the app lies over the page
- * (the drawer): what comes out from under it is new to the person, like a row that moved.
+ * (the drawer): what comes out from under it is new to the person, like a row that moved. [landed] = when a finger came down,
+ * on the clock of [uptime]: a busy app hears of it later.
  */
 @Composable
 fun InboxScreen(
     state: InboxState, connected: Boolean, notSent: List<ChatSummary>, now: Long, a: InboxActions,
-    zone: ZoneId = ZoneId.systemDefault(), uptime: () -> Long = { android.os.SystemClock.uptimeMillis() }, snoozing: String? = null, covered: Boolean = false,
+    zone: ZoneId = ZoneId.systemDefault(), uptime: () -> Long = { android.os.SystemClock.uptimeMillis() }, landed: (PointerInputChange) -> Long = { it.uptimeMillis },
+    snoozing: String? = null, covered: Boolean = false,
 ) {
     // Another profile is another page: no row, finger or sheet of the one before is carried over.
-    androidx.compose.runtime.key(state.profile) { InboxPage(state, connected, notSent, now, a, zone, uptime, snoozing, covered) }
+    androidx.compose.runtime.key(state.profile) { InboxPage(state, connected, notSent, now, a, zone, uptime, landed, snoozing, covered) }
 }
 
 @Composable
-private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatSummary>, now: Long, a: InboxActions, zone: ZoneId, uptime: () -> Long, snoozing: String?, covered: Boolean) {
+private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatSummary>, now: Long, a: InboxActions, zone: ZoneId, uptime: () -> Long, landed: (PointerInputChange) -> Long, snoozing: String?, covered: Boolean) {
     val c = Hearth.colors
     val offline = state.offline || !connected
     val rows = remember(state.items, state.profile, state.expired, notSent, now, zone, state.skew) { InboxLogic.rows(state.items, state.profile, state.expired, notSent, now, zone, state.skew) }
@@ -148,14 +153,15 @@ private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatS
     var snoozeFor by remember { mutableStateOf(snoozing) }
     val window = LocalWindowInfo.current
     // What lies over the rows: the drawer, a sheet, another window.
-    val taps = Taps(uptime) { Triple(covered, snoozeFor != null, window.isWindowFocused) }
+    val taps = Taps(uptime, landed) { Triple(covered, snoozeFor != null, window.isWindowFocused) }
     Column(Modifier.fillMaxSize().background(c.background).testTag("inbox")) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(HIcons.Menu, "Menu", c.text, a.onMenu)
             Text("Inbox", style = HearthType.title, color = c.text, maxLines = 1)
         }
         if (offline && state.list != null) ConnectionLine("Offline")
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val room = constraints.maxHeight
             when {
                 state.list == null && state.asked && offline -> StateBlock("Couldn't reach the server", action = "Try again", onAction = a.onRetry)
                 state.list == null -> QuietRing()
@@ -178,7 +184,7 @@ private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatS
                                 SwipeRow(row, enabled = !offline, onSwipe = { s ->
                                     when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
                                 }) {
-                                    RowView(row, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
+                                    RowView(row, room, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
                                 }
                             }
                         }
@@ -275,36 +281,51 @@ private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, 
 }
 
 /** What the [TapGuard]s of the page share: the clock, and what lies over the rows now. */
-private class Taps(val uptime: () -> Long, val over: () -> Any)
+private class Taps(val uptime: () -> Long, val landed: (PointerInputChange) -> Long, val over: () -> Any)
 
 /** A tap target of a row: [modifier] goes before its `clickable`, [onClick] into it. */
 private class Target(val modifier: Modifier, val onClick: () -> Unit)
 
-/** [act] gets the item that was drawn under the finger when it went down, if that had been there for a moment; else nothing happens. */
+/** Where the command of a row is. */
+private class Whole {
+    var at: LayoutCoordinates? = null
+    /** All of it is in view: nothing is cut off by the list it scrolls in. */
+    fun inView(): Boolean {
+        val p = at?.takeIf { it.isAttached } ?: return false
+        val seen = p.boundsInWindow()
+        return seen.height > p.size.height - 1f && seen.width > p.size.width - 1f
+    }
+}
+
+/**
+ * [act] gets the item, if [what] the tap acts on is what was drawn under the finger when it went down and had been there for a
+ * moment; else nothing happens. The rest of the item (a preview, a time) may change meanwhile. [may] = it can be tapped at all now.
+ */
 @Composable
-private fun Taps.target(item: InboxItem, act: (InboxItem) -> Unit): Target {
-    val guard = remember { TapGuard<Pair<InboxItem, Any>>() }
+private fun Taps.target(item: InboxItem, what: Any, may: () -> Boolean = { true }, act: (InboxItem) -> Unit): Target {
+    val guard = remember { TapGuard<Any>() }
     // Looked at when it is drawn and again when a finger comes down: what lies over the rows can go in between.
-    val look by rememberUpdatedState({ guard.shown(item to over(), uptime()) })
+    val look by rememberUpdatedState({ guard.shown(Triple(what, over(), may()), uptime()) })
     look()
     val time by rememberUpdatedState(uptime)
-    val modifier = Modifier.onGloballyPositioned { guard.place(it.positionInWindow() to it.boundsInWindow(), time()) }.pointerInput(guard) {
+    val cameDown by rememberUpdatedState(landed)
+    val modifier = Modifier.onGloballyPositioned { look(); guard.place(it.positionInWindow() to it.boundsInWindow(), time()) }.pointerInput(guard) {
         awaitPointerEventScope {
             while (true) {
                 val e = awaitPointerEvent(PointerEventPass.Initial)
-                if (e.changes.any { it.changedToDownIgnoreConsumed() }) { look(); guard.down(time()) }
+                e.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.let { look(); guard.down(cameDown(it)) }
                 // The click itself comes between the two passes.
                 if (e.changes.none { it.pressed }) { awaitPointerEvent(PointerEventPass.Final); guard.up() }
             }
         }
     }
-    return Target(modifier) { guard.tapped(time())?.let { act(it.first) } }
+    return Target(modifier) { look(); if (guard.tapped(time()) != null && may()) act(item) }
 }
 
 @Composable
-private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
+private fun RowView(row: InboxRow, room: Int, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
-    val open = taps.target(row.item, a.onOpen)
+    val open = taps.target(row.item, row.item.chat.id, act = a.onOpen)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).then(open.modifier).clickable(onClickLabel = "Open", onClick = open.onClick).padding(horizontal = 12.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -324,41 +345,48 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a
                 if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
             }
             if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, taps, a)
-            if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
+            if (row.kind == RowKind.Approval) ApprovalPart(row, room, online, busy, taps, a)
+            if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
         }
     }
 }
 
 /**
  * The exact text that runs, and what may be done about it from here. Allow is drawn only when the whole text is on the row:
- * it is measured at the row's own width and font size, and a text that would be cut gets Open instead.
+ * it is measured at the row's own width and font size, and a text that would be cut gets Open instead. So does one that is too
+ * tall to be seen together with its button in [room], the height of the list. Allow works only while all of the text is in view.
  */
 @Composable
-private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
+private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
     val approval = row.item.approval ?: return
     val shown = remember(approval.detail) { InboxLogic.shown(approval) }
     val measurer = rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val command = remember { Whole() }
+    var inView by remember { mutableStateOf(true) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        val inner = (constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }).coerceAtLeast(1)
-        val lines = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)).lineCount }
+        val inner = (constraints.maxWidth - with(density) { 24.dp.roundToPx() }).coerceAtLeast(1)
+        val text = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)) }
+        // The text with its padding, and the button under it.
+        val fits = text == null || text.size.height + with(density) { (24.dp + 48.dp).roundToPx() } <= room
         // What was drawn has the last word: text that did not fit after all is never beside Allow.
         var cut by remember(shown, inner) { mutableStateOf(false) }
-        val offer = if (cut) Offer.Part else InboxLogic.offer(approval, lines)
+        val offer = if (cut) Offer.Part else InboxLogic.offer(approval, text?.lineCount, fits)
         Column(Modifier.fillMaxWidth()) {
             if (shown.isNotEmpty()) Text(
                 shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (offer == Offer.Whole && it.hasVisualOverflow) cut = true },
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
+                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.inView() }.clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
             )
             if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (row.expired) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("Expired", style = HearthType.label, color = c.textSecondary) }
             else Buttons {
-                val deny = taps.target(row.item, a.onDeny)
+                val asked = Triple(row.item.chat.id, approval.id, approval.detail)
+                val deny = taps.target(row.item, asked, act = a.onDeny)
                 Pill("Deny", filled = false, enabled = online && !busy, onClick = deny.onClick, modifier = Modifier.weight(1f).testTag("deny-" + row.key).then(deny.modifier))
-                if (offer == Offer.Whole) { val t = taps.target(row.item, a.onAllow); Pill("Allow", filled = true, enabled = online && !busy, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
-                else { val t = taps.target(row.item, a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
+                if (offer == Offer.Whole) { val t = taps.target(row.item, asked, may = command::inView, act = a.onAllow); Pill("Allow", filled = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
+                else { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
             }
         }
     }

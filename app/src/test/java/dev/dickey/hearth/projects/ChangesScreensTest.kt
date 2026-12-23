@@ -56,6 +56,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.assertIsEnabled
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -90,8 +93,8 @@ class ChangesScreensTest {
 
     private fun ready(checks: String = "passed", source: String = "command") = p(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = 5, additions = 212, deletions = 40, checks = checks, checksSummary = "42 tests · 2 min", checksSource = source, shipped = "1.3.2"))
     private fun changes() = ProjectParse.changes(fake.changesOf("p1", fake.file("screens/Tracker.kt", 148, 31), fake.file("app/src/main/java/dev/example/feature/settings/NotificationQuiet.kt", 40, 0, status = "added"), fake.file("logo.png", 0, 0, binary = true), fake.file("screens/History.kt", 22, 9), fake.file("screens/WeekStrip.kt", 2, 0, status = "renamed", oldPath = "old/Week.kt")))
-    private fun page(project: dev.dickey.hearth.model.Project, checks: JsonObject? = null, noPlan: Boolean = false, offline: Boolean = false, fixIn: String? = "One-page layout", now: Long = at) =
-        ProjectPageUi(project, listOf(ChatSummary("c1", "One-page layout", lastAt = at)), now = now, today = java.time.LocalDate.of(2026, 12, 23), offer = ChangesLogic.offer(project, null, checks?.let(ProjectParse::checks), noPlan), offline = offline, fixIn = fixIn)
+    private fun page(project: dev.dickey.hearth.model.Project, checks: JsonObject? = null, noPlan: Boolean = false, offline: Boolean = false, fixIn: String? = "One-page layout", now: Long = at, stopping: Boolean = false, shipNotice: String? = null) =
+        ProjectPageUi(project, listOf(ChatSummary("c1", "One-page layout", lastAt = at)), now = now, today = java.time.LocalDate.of(2026, 12, 23), offer = ChangesLogic.offer(project, null, checks?.let(ProjectParse::checks), noPlan), offline = offline, fixIn = fixIn, stopping = stopping, shipNotice = shipNotice)
     private val at = 1_798_003_600_000L
 
     // ---- the line above the message box
@@ -119,13 +122,15 @@ class ChangesScreensTest {
         project = ready("failed"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks failed").performClick(); assertEquals(2, opened)
     }
 
-    @Test fun `line - shipping is as it was`() {
-        var stopped = false
+    @Test fun `line - shipping, the text opens the project and Stop is its own target`() {
+        var stopped = false; var opened = 0
         val r = ProjectParse.ship(run("running", four[0] to "done", four[1] to "running"))!!.copy(startedAt = at)
-        show(height = 260, pad = false) { chatEnd { ShipLine(r, at + 130_000, false) { stopped = true } } }
+        show(height = 260, pad = false) { chatEnd { ShipLine(r, at + 130_000, false, onOpen = { opened++ }) { stopped = true } } }
         rule.onNodeWithText("Shipping · 2 min").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Stop shipping after the current step.").performClick(); assertTrue(stopped)
         shoot("line-shipping")
+        rule.onNodeWithContentDescription("Stop shipping after the current step.").performClick(); assertTrue(stopped); assertEquals(0, opened)
+        stopped = false
+        rule.onNodeWithText("Shipping · 2 min").performClick(); assertEquals(1, opened); assertFalse(stopped)
     }
 
     // ---- what the card did, on the project page
@@ -153,6 +158,18 @@ class ChangesScreensTest {
         ui = ui.copy(fixIn = null); rule.waitForIdle(); gone("Fix the checks")
     }
 
+    @Test fun `project page - what changed goes above the chats only when there is something`() {
+        fun top(text: String) = rule.onNode(hasText(text, ignoreCase = true)).getUnclippedBoundsInRoot().top
+        var ui by mutableStateOf(page(ready(), fake.checksOf("p1")))
+        show(height = 980, pad = false) { ProjectPage(ui, ProjectPageActions()) }
+        rule.onNodeWithText("Shows the plan first").assertIsDisplayed()
+        assertTrue(top("5 files changed") < top("One-page layout"))
+        ui = page(p(fake.project("p1", "Soda tracker", files = 0, shipped = "1.3.2"))); rule.waitForIdle()
+        assertTrue(top("One-page layout") < top("Last shipped"))
+        ui = page(p(fake.project("p1", "Soda tracker", state = "working", files = 0, shipped = "1.3.2", ship = run("running", four[0] to "running")))); rule.waitForIdle()
+        assertTrue("a ship run is something", top("Last shipped") < top("One-page layout"))
+    }
+
     // ---- ship
 
     private fun run(status: String, vararg steps: Pair<String, String>, stop: Boolean = false, message: String? = null): JsonObject {
@@ -166,11 +183,20 @@ class ChangesScreensTest {
         val r = run("running", four[0] to "done", four[1] to "done", four[2] to "running", four[3] to "pending")
         val project = p(fake.project("p1", "Soda tracker", state = "working", files = 5, ship = r))
         val now = 1_798_003_800_000L + 130_000
-        show(height = 980, pad = false) { ProjectPage(page(project, now = now), ProjectPageActions()) }
+        var ui by mutableStateOf(page(project, now = now)); var stops = 0
+        show(height = 980, pad = false) { ProjectPage(ui, ProjectPageActions(onStop = { stops++ })) }
         rule.onNodeWithText("Shipping").assertIsDisplayed()
         rule.onNodeWithContentDescription("Step 3 of 4: Build the release, in progress, 2 min").assertIsDisplayed()
         gone("Ship again"); gone("Ship")
         shoot("page-shipping")
+        val stop = "Stop shipping after the current step."
+        rule.onNodeWithContentDescription(stop).performClick(); assertEquals(1, stops)
+        ui = page(project, now = now, stopping = true); rule.waitForIdle()
+        rule.onNodeWithContentDescription(stop).assertIsNotEnabled()
+        ui = page(project, now = now, shipNotice = "Couldn\u2019t stop it: no connection. It is still shipping."); rule.waitForIdle()
+        rule.onNodeWithText("Couldn\u2019t stop it: no connection. It is still shipping.").assertIsDisplayed()
+        rule.onNodeWithContentDescription(stop).assertIsEnabled()
+        shoot("page-stop-failed")
     }
 
     @Test fun `project page - a failed ship says which step, what is done, and what did not run`() {
@@ -187,7 +213,7 @@ class ChangesScreensTest {
 
     @Test fun `project page - stopped and stopping`() {
         var project by mutableStateOf(p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_stopped", files = 5, ship = run("stopped", four[0] to "done", four[1] to "skipped", four[2] to "skipped", four[3] to "skipped"))))
-        show(height = 1000, pad = false) { Column { ShipLine(project.ship!!, 1_798_003_900_000, false) {}; ProjectPage(page(project), ProjectPageActions()) } }
+        show(height = 1000, pad = false) { Column { ShipLine(project.ship!!, 1_798_003_900_000, false, {}) {}; ProjectPage(page(project), ProjectPageActions()) } }
         rule.onNodeWithText("You stopped it after step 1. Step 1 is done and was not undone.").assertIsDisplayed()
         project = p(fake.project("p1", "Soda tracker", state = "working", files = 5, ship = run("running", four[0] to "done", four[1] to "running", four[2] to "pending", four[3] to "pending", stop = true))); rule.waitForIdle()
         rule.onNodeWithText("Stopping").assertIsDisplayed()

@@ -81,6 +81,7 @@ class InboxLogicTest {
 
     @Test fun `Allow only beside a short whole command`() {
         assertEquals(Offer.Whole, InboxLogic.offer(approval("rm notes/old.txt"), lines = 1))
+        assertEquals("not on screen together with its button", Offer.Part, InboxLogic.offer(approval("rm notes/old.txt"), lines = 1, fits = false))
         // Not measured yet: no Allow.
         assertEquals(Offer.Part, InboxLogic.offer(approval("rm notes/old.txt"), lines = null))
     }

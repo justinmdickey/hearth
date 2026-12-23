@@ -64,7 +64,7 @@ fun ProjectChatLine(container: AppContainer, project: Project, go: (String) -> U
     val ws by work.state.collectAsState()
     val run = project.ship
     if (run?.running == true) {
-        ShipLine(run, ticking(true), ws.stopping) { container.scope.launch { work.stop() } }
+        ShipLine(run, ticking(true), ws.stopping, onOpen = { go("project/${project.id}") }) { container.scope.launch { work.stop() } }
         ws.notice?.let { Text(it, style = HearthType.caption, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
     } else ChangesLogic.chatLine(project, noPlan = ws.noPlanFor != null && ws.noPlanFor == project.agents.version)?.let { ChatLine(it) { go("project/${project.id}") } }
 }

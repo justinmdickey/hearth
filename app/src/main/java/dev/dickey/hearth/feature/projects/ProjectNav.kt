@@ -99,9 +99,12 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val p = st.byId(id) ?: detail?.project
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val work = remember(id) { container.projectWork(id) }
     // Read again when the project changed (a push), when the connection came back, and on Try again.
     LaunchedEffect(id, tick, link == LinkState.Connected, p?.updatedAt) {
         loading = true
+        // The changed files and the checks too: Ship and Fix the checks rest on them. Not cut short when this page is left.
+        container.scope.launch { work.load() }
         try { val d = container.projectsApi.get(id); detail = d; problem = null; container.projects.apply(d.project) }
         catch (e: ProjectsException) { problem = if (e.offline && (detail != null || p != null)) "Offline. Showing the last saved copy." else e.message }
         loading = false
@@ -109,24 +112,25 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     LaunchedEffect(id, p?.agents?.version, p?.agents?.exists) {
         if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
     }
-    val work = remember(id) { container.projectWork(id) }
     val ws by work.state.collectAsState()
     val current by container.sessions.current.collectAsState()
     val pageChats = ProjectLogic.pageChats(detail?.chats, chats, id)
     val fixIn = p?.let { ChangesLogic.fixChat(pageChats, it, current) }
+    // The page is still there for a moment while the chat slides in: one message a visit.
+    var fixSent by remember(id) { mutableStateOf(false) }
     var output by remember { mutableStateOf<String?>(null) }
     val repoProblems by container.projects.repoProblems.collectAsState()
     var repoBusy by remember(id) { mutableStateOf(false) }
     ProjectPage(
         ProjectPageUi(p, pageChats, detail?.git, loading, problem, preview, now, LocalDate.now(),
-            offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title,
+            offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title, stopping = ws.stopping, shipNotice = ws.notice,
             repoProblem = repoProblems[id], repoBusy = repoBusy),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
             onRestore = { p?.let { ProjectDo.restore(container, it) } }, onArchive = { p?.let { ProjectDo.archive(container, it, onBack) } },
-            onShip = { container.scope.launch { work.plan() } }, onOutput = { output = it },
-            onFix = { fixIn?.let { container.chatAsk.value = ChatAsk(it.id, ChangesLogic.fixMessage(ws.checks, p?.checks?.summary), System.currentTimeMillis()); openChat(it.id) } },
+            onShip = { container.scope.launch { work.plan() } }, onOutput = { output = it }, onStop = { container.scope.launch { work.stop() } },
+            onFix = { fixIn?.takeIf { !fixSent }?.let { fixSent = true; container.chatAsk.value = ChatAsk(it.id, ChangesLogic.fixMessage(ws.checks, p?.checks?.summary), System.currentTimeMillis()); openChat(it.id) } },
             onRetryRepo = { if (!repoBusy) { repoBusy = true; container.scope.launch { container.projects.retryRepo(id); repoBusy = false } } },
             onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
         ),

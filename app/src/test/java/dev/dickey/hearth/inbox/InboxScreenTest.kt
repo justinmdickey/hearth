@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -144,11 +145,14 @@ class InboxScreenTest {
 
     private var theme by mutableStateOf(ThemeChoice.Dark)
     private var up = 0L
+    /** When the finger came down, if the app only hears of it later. */
+    private var landed: Long? = null
+    private var height by mutableStateOf(800)
     private fun show(state: () -> InboxState, connected: Boolean = true, a: InboxActions = InboxActions(), snoozing: Boolean = false, notSent: List<ChatSummary> = emptyList(), covered: () -> Boolean = { false }) {
         rule.setContent {
             HearthTheme(theme, AccentChoice.Gold) {
-                Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background).testTag("shot")) {
-                    InboxScreen(state(), connected, notSent, now, a, zone = zone, uptime = { up }, covered = covered())
+                Box(Modifier.size(360.dp, height.dp).background(Hearth.colors.background).testTag("shot")) {
+                    InboxScreen(state(), connected, notSent, now, a, zone = zone, uptime = { up }, landed = { landed ?: up }, covered = covered())
                     if (snoozing) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Hearth.colors.raised).padding(top = 20.dp)) {
                         SnoozeChoices(InboxLogic.snoozeChoices(now, zone)) {}
                     }
@@ -171,7 +175,7 @@ class InboxScreenTest {
         runBlocking { r.refresh() }
         rule.setContent {
             val st by r.state.collectAsState()
-            HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(st, true, emptyList(), now, inboxActions(r, onOpen = { onOpen(it.chat.id) }), zone = zone, uptime = { up }) } }
+            HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(st, true, emptyList(), now, inboxActions(r, onOpen = { onOpen(it.chat.id) }), zone = zone, uptime = { up }, landed = { landed ?: up }) } }
         }
         rule.waitForIdle()
         up = 10_000
@@ -450,13 +454,92 @@ class InboxScreenTest {
         assertEquals(listOf("p1"), allowed)
     }
 
+    @Test fun `when the finger came down counts, not when the app got to it`() {
+        var over by mutableStateOf(true)
+        val allowed = ArrayList<String>()
+        show({ state(asking()) }, a = InboxActions(onAllow = { allowed += it.id }), covered = { over })
+        over = false
+        rule.waitForIdle()
+        landed = up + 100; up += 900
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals("it came down 100 ms after the row was uncovered, on a busy phone", emptyList<String>(), allowed)
+        landed = null
+        rule.onNodeWithTag("allow-p1").performClick()
+        assertEquals(listOf("p1"), allowed)
+    }
+
+    @Test fun `a new preview or time under the finger does not stop the tap, another command does`() {
+        fun asks(text: String, title: String, min: Int) = state(listOf(approvalRow(chat("c1", title, "personal", "needs_you", "approval", since = ago(min), preview = "Preview $min"), "a1", text, created = ago(min))))
+        var st by mutableStateOf(asks("ls attic", "Attic list", 3))
+        val did = ArrayList<String>()
+        show({ st }, a = InboxActions(onAllow = { did += "allow " + it.approval?.detail }, onDeny = { did += "deny " + it.approval?.detail }, onOpen = { did += "open " + it.chat.title }))
+        st = asks("ls attic", "Attic lists", 2)
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-a1").performClick(); rule.onNodeWithTag("deny-a1").performClick(); rule.onNodeWithText("Attic lists").performClick()
+        assertEquals(listOf("allow ls attic", "deny ls attic", "open Attic lists"), did)
+        did.clear()
+        st = asks("rm attic", "Attic lists", 2)
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-a1").performClick(); rule.onNodeWithTag("deny-a1").performClick()
+        assertEquals(emptyList<String>(), did)
+        rule.onNodeWithText("Attic lists").performClick()
+        assertEquals("the chat is the same one", listOf("open Attic lists"), did)
+    }
+
+    // ---- Allow only with the whole command in view
+
+    private val six = (1..6).joinToString("\n") { "mv roll-$it sorted/" }
+    private fun sixes() = listOf("Shed", "Attic", "Fence", "Gutter", "Porch", "Cellar").mapIndexed { i, n -> approvalRow(chat("q$i", "$n list", "personal", "needs_you", "approval", since = ago(20 - i)), "p$i", six, created = ago(20 - i)) }
+    private fun scroll(by: Float) { rule.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }; rule.waitForIdle() }
+
+    @Test fun `Allow does nothing while the top of its command is scrolled away, Deny does`() {
+        val did = ArrayList<String>()
+        show({ state(sixes()) }, a = InboxActions(onAllow = { did += "allow " + it.id }, onDeny = { did += "deny " + it.id }))
+        val list = rule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val text = rule.onNodeWithTag("approval-text-p1").fetchSemanticsNode()
+        rule.onNodeWithTag("allow-p1").assertIsEnabled()
+        // The first line is under the top bar: still inside the window, not inside the list.
+        val by = text.positionInRoot.y - list.top + 60f
+        scroll(by)
+        up += 1_000
+        rule.onNodeWithTag("allow-p1").assertIsDisplayed().assertIsNotEnabled()
+        tapAt(middleOf("allow-p1"))
+        assertEquals(emptyList<String>(), did.filter { it.startsWith("allow") })
+        tapAt(middleOf("deny-p1"))
+        assertEquals(listOf("deny p1"), did.filter { !it.startsWith("open") })
+        scroll(-by)
+        rule.onNodeWithTag("allow-p1").assertIsEnabled()
+        tapAt(middleOf("allow-p1"))
+        assertEquals("it only just came into view", listOf("deny p1"), did)
+        up += 400
+        tapAt(middleOf("allow-p1"))
+        assertEquals(listOf("deny p1", "allow p1"), did)
+    }
+
+    @Test fun `a command that cannot be on screen with its button gets Open, and Allow again when there is room`() {
+        show({ state(sixes()) })
+        rule.onNodeWithTag("allow-p0").assertIsDisplayed().assertIsEnabled()
+        height = 200
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText("Allow").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("open-p0").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithText(InboxLogic.PART_HINT).assertIsDisplayed()
+        shot("approval-no-room")
+        height = 800
+        rule.waitForIdle()
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        rule.waitForIdle()
+        rule.onNodeWithTag("allow-p0").assertIsDisplayed().assertIsEnabled()
+        assertEquals(0, rule.onAllNodesWithText("Open").fetchSemanticsNodes().size)
+    }
+
     @Test fun `a larger font moves the rows, and they ignore a tap at first`() {
         var scale by mutableStateOf(1f)
         val allowed = ArrayList<String>()
         rule.setContent {
             val d = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale)) {
-                HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(state(asking()), true, emptyList(), now, InboxActions(onAllow = { allowed += it.id }), zone = zone, uptime = { up }) } }
+                HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) { InboxScreen(state(asking()), true, emptyList(), now, InboxActions(onAllow = { allowed += it.id }), zone = zone, uptime = { up }, landed = { landed ?: up }) } }
             }
         }
         rule.waitForIdle(); up = 10_000

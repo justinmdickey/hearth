@@ -63,10 +63,10 @@ fun StepMark(s: ShipStep) {
     }
 }
 
-/** A ship run on the project page: every step with its true state, and what to do when it did not finish. */
+/** A ship run on the project page: every step with its true state, Stop while it runs, and what to do when it did not finish. [notice] = a stop that did not work. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ShipPart(run: ShipRun, now: Long, onShip: () -> Unit, onOutput: (String) -> Unit) {
+fun ShipPart(run: ShipRun, now: Long, stopping: Boolean, notice: String?, onStop: () -> Unit, onShip: () -> Unit, onOutput: (String) -> Unit) {
     val c = Hearth.colors
     val ui = ChangesLogic.shipCard(run, now)
     SettingsSection("Shipping") {
@@ -92,6 +92,8 @@ fun ShipPart(run: ShipRun, now: Long, onShip: () -> Unit, onOutput: (String) -> 
             }
         }
         ui.neutral?.let { Text(it, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+        if (ChangesLogic.shipLine(run, now)?.second == true) Box(Modifier.padding(start = 4.dp)) { StopAction(stopping, onStop) }
+        if (run.running && notice != null) Text(notice, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         if (ui.again) ActionRow("Ship again", onShip, second = "Opens a new plan first; nothing happens yet")
         ui.output?.let { ActionRow("Show output", { onOutput(it) }) }
         if (!ui.again && ui.output == null) Box(Modifier.size(8.dp))
@@ -111,14 +113,20 @@ fun ChatLine(ui: ChatLineUi, onOpen: () -> Unit) {
     }
 }
 
-/** The line above the message box while a ship runs: "Shipping · 2 min · Stop". */
 @Composable
-fun ShipLine(run: ShipRun, now: Long, stopping: Boolean, onStop: () -> Unit) {
+private fun StopAction(stopping: Boolean, onStop: () -> Unit) =
+    Box(Modifier.alpha(if (stopping) 0.5f else 1f)) { TextAction("Stop", onStop, Modifier.semantics { contentDescription = "Stop shipping after the current step." }, enabled = !stopping) }
+
+/** The line above the message box while a ship runs: "Shipping · 2 min · Stop". The text opens the project page, Stop is its own target. */
+@Composable
+fun ShipLine(run: ShipRun, now: Long, stopping: Boolean, onOpen: () -> Unit, onStop: () -> Unit) {
     val c = Hearth.colors
     val (text, canStop) = ChangesLogic.shipLine(run, now) ?: return
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        RunDot()
-        Text(text, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
-        if (canStop) Box(Modifier.alpha(if (stopping) 0.5f else 1f)) { TextAction("Stop", onStop, Modifier.semantics { contentDescription = "Stop shipping after the current step." }, enabled = !stopping) }
+    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open the project", onClick = onOpen).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RunDot()
+            Text(text, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
+        }
+        if (canStop) StopAction(stopping, onStop)
     }
 }
