@@ -33,7 +33,7 @@ jobs:
       - name: Minified release build (unsigned)
         run: ./gradlew --max-workers=4 --console=plain assembleRelease
       - name: R8 kept what is created by name
-        run: scripts/check-release-dex.sh app/build/outputs/apk/release app/build/outputs/mapping/release/seeds.txt dev/dickey/hearth/MainActivity dev/dickey/hearth/update/UpdateInstallReceiver dev/dickey/hearth/notify/ListenService dev/dickey/hearth/notify/ApprovalReceiver dev/dickey/hearth/notify/QuestionReceiver
+        run: scripts/check-release-dex.sh app/build/outputs/apk/release app/build/outputs/mapping/release/seeds.txt dev/dickey/hearth/MainActivity dev/dickey/hearth/update/UpdateInstallReceiver dev/dickey/hearth/notify/ListenService dev/dickey/hearth/notify/ApprovalReceiver dev/dickey/hearth/notify/QuestionReceiver dev/dickey/hearth/notify/ReplyReceiver
       - name: Screenshots and APK for review (agent branches)
         if: always() && startsWith(github.ref, 'refs/heads/agent/')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

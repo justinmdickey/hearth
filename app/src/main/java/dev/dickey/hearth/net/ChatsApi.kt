@@ -114,6 +114,11 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
         call("POST", "api", "questions", id, "answer", query = mapOf("profile" to profile), body = buildJsonObject { put("answer", answer); put("requestId", requestId) })
     }
 
+    /** A person's message into a chat, over REST. The same [requestId] again is the same message. Never an answer to an approval. */
+    open suspend fun message(chat: String, profile: String, text: String, requestId: String) {
+        call("POST", "api", "chats", chat, "messages", query = mapOf("profile" to profile), body = buildJsonObject { put("text", text); put("requestId", requestId) })
+    }
+
     open suspend fun approvalsLog(limit: Int = 50, before: String? = null): Pair<List<ApprovalEntry>, String?> = call("GET", "api", "approvals", "log", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before)).let { o ->
         (o.arr("entries")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::approval) }.orEmpty()) to o.str("nextBefore")
     }
