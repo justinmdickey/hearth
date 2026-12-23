@@ -53,7 +53,7 @@ data class NotifyPrefs(val done: Boolean = true, val approval: Boolean = true, v
 data class SettingsUi(
     val server: ServerConfig?, val serverOk: Boolean?, val stt: SttConfig, val tts: TtsConfig, val notify: NotifyPrefs, val appearance: Appearance,
     val providers: String? = null,
-    /** Where the app update stands: drawn whole in the last section (1.29; it used to be a row that opened another page). */
+    /** Where the app update stands: drawn whole in the last section (1.28.1; it used to be a row that opened another page). */
     val update: dev.dickey.hearth.update.UpdateState = dev.dickey.hearth.update.UpdateState.Idle, val version: String = BuildConfig.VERSION_NAME,
     /** How many profiles there are, as the row's small text; null on a server without profiles (the row is then left out). */
     val profiles: String? = null,

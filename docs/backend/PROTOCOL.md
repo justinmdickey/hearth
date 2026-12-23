@@ -758,7 +758,7 @@ Without `profile` or `chat` the answer is unchanged. With it, only the models va
 |---|---|
 | `available` | `true` (a run on it worked), `false` (it failed with a model error; `reason` is "Not available on this plan"), `null` or missing (not tried yet / older server) |
 | `resolvedModel` | the full id the alias stands for, e.g. `claude-opus-5-6`: what Claude Code itself lists, or what a run reported when that is newer. The app reads the version from it when `versionName` is absent (an older server) |
-| `versionName` | 1.29: the version the alias is right now, e.g. `Opus 5.6`, read by the server from Claude Code (never a table). Absent = not known: the app shows the plain name. Never on `opusplan`, whose `description` names both versions when known ("Opus 5.6 plans, Sonnet 5.6 does the work"). The alias stays the id that is sent |
+| `versionName` | 1.28.1: the version the alias is right now, e.g. `Opus 5.6`, read by the server from Claude Code (never a table). Absent = not known: the app shows the plain name. Never on `opusplan`, whose `description` names both versions when known ("Opus 5.6 plans, Sonnet 5.6 does the work"). The alias stays the id that is sent |
 | `description` | a few words, e.g. `Most capable` |
 | `thinkingLevels` | `["auto","low","medium","high","xhigh","max"]` (never pi's `off`/`minimal` for Claude) |
 | `contextWindow` | observed window when known, else the default (1000000 for opus, sonnet, fable, opusplan; 200000 for haiku) |
