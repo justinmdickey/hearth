@@ -35,7 +35,7 @@ import dev.dickey.hearth.feature.projects.ChangesListUi
 import dev.dickey.hearth.feature.projects.ChangesLogic
 import dev.dickey.hearth.feature.projects.ChecksActions
 import dev.dickey.hearth.feature.projects.ChecksScreen
-import dev.dickey.hearth.feature.projects.ChatLine
+import dev.dickey.hearth.feature.projects.ShipFailedLine
 import dev.dickey.hearth.feature.projects.ProjectPage
 import dev.dickey.hearth.feature.projects.ProjectPageActions
 import dev.dickey.hearth.feature.projects.ProjectPageUi

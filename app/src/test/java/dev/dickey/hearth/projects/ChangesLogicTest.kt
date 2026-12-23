@@ -82,8 +82,6 @@ class ChangesLogicTest {
         assertFalse(offer(ready("splendid"), null).ship)
         // Only the summary is held (the full answer has not come): still not passed.
         assertFalse(offer(ready("unknown"), null).ship)
-        assertEquals("nor does the line in the chat call it ready", "5 files changed", line(ready("unknown")))
-        assertEquals("5 files changed", line(ready("splendid")))
     }
 
     @Test fun `stale checks remember that they passed before`() {
@@ -126,7 +124,6 @@ class ChangesLogicTest {
     @Test fun `after the server said it has no way to ship, Ship becomes Set up shipping`() {
         val o = offer(checks = fake.checksOf("p1"), noPlan = true)
         assertFalse(o.ship); assertTrue(o.setUpShipping)
-        assertEquals("and the line does not say ready", "5 files changed", line(ready(), noPlan = true))
     }
 
     @Test fun `Fix the checks goes to the chat the person came from, if it is the project's`() {
