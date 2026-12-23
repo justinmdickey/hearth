@@ -175,12 +175,19 @@ class InboxScreenTest {
     @Test fun `a full swipe either way on an approval row sends nothing`() {
         fake.items["personal"] = personal()
         val r = repo()
-        live(r)
+        val swiped = ArrayList<String>()
+        live(r) { swiped += it }
         rule.onNodeWithTag("inbox-row-a1").performTouchInput { swipeRight() }
         settled()
         rule.onNodeWithTag("inbox-row-a1").performTouchInput { swipeLeft() }
         settled()
+        // A swipe that starts on a button is not a tap on it.
+        rule.onNodeWithTag("allow-a1").performTouchInput { swipeRight() }
+        settled()
+        rule.onNodeWithTag("deny-a1").performTouchInput { swipeLeft() }
+        settled()
         assertEquals(emptyList<String>(), fake.changing())
+        assertEquals("nor does a swipe open the chat", emptyList<String>(), swiped)
         assertNull(r.state.value.held)
         assertEquals("no snooze sheet either", 0, rule.onAllNodesWithText("Tomorrow").fetchSemanticsNodes().size)
         rule.onNodeWithTag("allow-a1").assertIsDisplayed().assertIsEnabled()
@@ -328,6 +335,8 @@ class InboxScreenTest {
         assertEquals(0, rule.onAllNodesWithText("Allow").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("Deny").fetchSemanticsNodes().size)
         rule.onNodeWithTag("inbox-row-c7").performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        assertEquals("a swipe does nothing here", 0, opened)
         rule.onNodeWithTag("open-c7").performClick()
         assertEquals(1, opened)
     }

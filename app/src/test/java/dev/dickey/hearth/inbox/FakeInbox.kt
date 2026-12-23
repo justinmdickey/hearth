@@ -27,7 +27,7 @@ class FakeInbox {
     fun changing(): List<String> = calls.filter { !it.startsWith("GET ") }
 
     companion object {
-        const val T0 = 1798020000000L   // an invented moment
+        const val T0 = 1798056000000L   // an invented moment: 2 PM on a Wednesday in Chicago
         fun iso(ms: Long): String = java.time.Instant.ofEpochMilli(ms).toString()
 
         fun chat(id: String, title: String, profile: String, state: String?, reason: String? = null, since: Long = T0, snoozedUntil: Long? = null, preview: String = "", kind: String = "chat") = buildJsonObject {

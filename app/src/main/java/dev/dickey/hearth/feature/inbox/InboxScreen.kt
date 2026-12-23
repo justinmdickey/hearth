@@ -222,13 +222,13 @@ fun SnoozeChoices(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit) {
 }
 
 /**
- * A row that can be swiped to settle, snooze or wake. A row with no swipe (an approval, a row the app does not know) gets no
- * drag handling at all: there is nothing a swipe on it could do.
+ * A row that can be swiped to settle, snooze or wake. A row with no swipe (an approval, a row the app does not know, any row
+ * while offline) still takes the sideways drag and does nothing with it: a swipe is never a tap, not on the row and not on a
+ * button of it.
  */
 @Composable
 private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, content: @Composable () -> Unit) {
-    val right = row.swipeRight; val left = row.swipeLeft
-    if (right == null && left == null) { content(); return }
+    val right = row.swipeRight.takeIf { enabled }; val left = row.swipeLeft.takeIf { enabled }
     val c = Hearth.colors
     var x by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(0) }
@@ -244,7 +244,7 @@ private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, 
         }
         Box(
             Modifier.offset { IntOffset(x.roundToInt(), 0) }.background(c.background).draggable(
-                drag, Orientation.Horizontal, enabled = enabled,
+                drag, Orientation.Horizontal,
                 onDragStopped = { v ->
                     val far = width * 0.35f
                     val hit = when { x > far || (x > 0f && v > 1500f) -> right; x < -far || (x < 0f && v < -1500f) -> left; else -> null }
