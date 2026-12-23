@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth
+GenericName=Assistant
+Comment=Chat with your own Hearth server
+Exec=hearth
+Icon=dev.dickey.Hearth
+Terminal=false
+Categories=Network;Chat;GTK;
+Keywords=assistant;chat;agent;
+StartupNotify=true
+StartupWMClass=dev.dickey.Hearth
+DBusActivatable=false

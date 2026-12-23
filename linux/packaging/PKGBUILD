@@ -1,0 +1,37 @@
+# Builds the Arch package from this checkout: run `makepkg -f` in this folder (not as root).
+#   HEARTH_VERSION=0.1.0 makepkg -f      the release job passes the version it checked against the tag
+# The result is hearth-<version>-1-x86_64.pkg.tar.zst, the exact name the app's updater looks for.
+pkgname=hearth
+pkgver=${HEARTH_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' ../Cargo.toml)}
+pkgrel=1
+pkgdesc="Hearth for the Linux desktop: a native client for your own Hearth server"
+arch=('x86_64')
+url="https://github.com/justinmdickey/hearth"
+license=('MIT')
+depends=('gtk4' 'libadwaita' 'gcc-libs' 'glibc')
+optdepends=('gnome-keyring: keeps the server token (any Secret Service provider works)'
+            'polkit: the in-app update asks for the password through pkexec')
+makedepends=('rust' 'pkgconf')
+options=('!debug')
+source=()
+
+build() {
+  cd "$startdir/.."
+  cargo build --release --locked -p hearth
+}
+
+check() {
+  cd "$startdir/.."
+  # The window's own tests need no display; the long ones against the pretend server ran in CI.
+  cargo test --release --locked -p hearth
+}
+
+package() {
+  cd "$startdir"
+  local target="${CARGO_TARGET_DIR:-../target}"
+  install -Dm755 "$target/release/hearth" "$pkgdir/usr/bin/hearth"
+  install -Dm644 dev.dickey.Hearth.desktop "$pkgdir/usr/share/applications/dev.dickey.Hearth.desktop"
+  install -Dm644 dev.dickey.Hearth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.dickey.Hearth.svg"
+  install -Dm644 dev.dickey.Hearth-symbolic.svg "$pkgdir/usr/share/icons/hicolor/symbolic/apps/dev.dickey.Hearth-symbolic.svg"
+  install -Dm644 ../../LICENSE "$pkgdir/usr/share/licenses/hearth/LICENSE"
+}
