@@ -20,11 +20,8 @@ fn api(host: &FakeHost) -> Api {
 async fn pushed(pushes: &mut tokio::sync::broadcast::Receiver<Push>, all: &mut Projects, what: &str, want: impl Fn(&Projects) -> bool) {
     let end = tokio::time::Instant::now() + WAIT;
     while !want(all) {
-        match tokio::time::timeout_at(end, pushes.recv()).await.unwrap_or_else(|_| panic!("timed out waiting for {what}")).unwrap() {
-            Push::Projects(frame) => {
-                let _ = all.on_push(&frame);
-            }
-            _ => {}
+        if let Push::Projects(frame) = tokio::time::timeout_at(end, pushes.recv()).await.unwrap_or_else(|_| panic!("timed out waiting for {what}")).unwrap() {
+            let _ = all.on_push(&frame);
         }
     }
 }
@@ -236,4 +233,48 @@ async fn a_ship_can_be_stopped_between_steps() {
     host.push_frame(json!({"v":1,"type":"projects.changed","project":{"id":"proj-marker","profile":"personal","name":"Marker","updatedAt":1}}));
     pushed(&mut pushes, &mut all, "the marker", |a| a.by_id("proj-marker").is_some()).await;
     assert!(!all.by_id("proj-recipes").unwrap().ship.as_ref().unwrap().running());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_is_renamed_archived_and_restored() {
+    let host = FakeHost::start().await;
+    let api = api(&host);
+    let mut all = Projects::new("personal", api.projects("personal").await.unwrap());
+    let before = all.list.len();
+    assert!(api.archived_projects("personal").await.unwrap().is_empty());
+
+    // Rename: the answer is the project as it is now; a name in use is refused in a sentence.
+    let renamed = api.rename_project("proj-recipes", "  Cook book ").await.unwrap();
+    assert_eq!(renamed.name, "Cook book");
+    all.apply(renamed);
+    assert_eq!(all.by_id("proj-recipes").unwrap().name, "Cook book");
+    let taken = api.rename_project("proj-recipes", "garden planner").await.unwrap_err();
+    assert_eq!(taken.plain(), "There is already a project with that name");
+    assert!(api.rename_project("proj-recipes", "   ").await.is_err());
+    assert_eq!(api.project("proj-recipes").await.unwrap().project.name, "Cook book");
+
+    // Archive: it leaves the list and is found among the archived; its chats stay its own.
+    let archived = api.set_project_archived("proj-recipes", true).await.unwrap();
+    assert!(archived.archived && !projects::can_archive(&archived));
+    all.apply(archived);
+    assert_eq!(all.list.len(), before - 1);
+    assert!(all.by_id("proj-recipes").is_none());
+    assert!(api.projects("personal").await.unwrap().iter().all(|p| p.id != "proj-recipes"));
+    let old = api.archived_projects("personal").await.unwrap();
+    assert_eq!(old.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Cook book"]);
+    assert!(api.archived_projects("work").await.unwrap().is_empty(), "another profile's are not listed");
+    let (live, found_old) = projects::search("cook", &all.list, &old);
+    assert!(live.is_empty() && found_old.len() == 1);
+
+    // Restore: back in the list.
+    let back = api.set_project_archived("proj-recipes", false).await.unwrap();
+    assert!(!back.archived);
+    all.apply(back);
+    assert_eq!(all.list.len(), before);
+    assert!(api.archived_projects("personal").await.unwrap().is_empty());
+
+    // A project at work is not archived.
+    let busy = all.list.iter().find(|p| p.state == State::Working).expect("the pretend data has one at work").clone();
+    assert!(!projects::can_archive(&busy));
+    assert!(api.set_project_archived(&busy.id, true).await.is_err());
 }

@@ -116,7 +116,11 @@ pub fn inline(text: &str) -> String {
             // An underscore inside a word (snake_case) is just an underscore.
             let before = i.checked_sub(1).map(|p| chars[p].is_alphanumeric()).unwrap_or(false);
             let after = next.map(|n| n.is_alphanumeric()).unwrap_or(false);
-            if before && after { None } else { Some(("_", "i", 1)) }
+            if before && after {
+                None
+            } else {
+                Some(("_", "i", 1))
+            }
         } else {
             None
         };
@@ -347,28 +351,13 @@ mod tests {
     #[test]
     fn paragraphs_headings_rules_and_quotes() {
         let blocks = parse("# Title\n\nFirst line\nsecond line\n\n---\n\n> quoted **text**\n> more");
-        assert_eq!(
-            blocks,
-            vec![
-                MdBlock::Heading(1, "Title".into()),
-                MdBlock::Para("First line\nsecond line".into()),
-                MdBlock::Rule,
-                MdBlock::Quote("quoted <b>text</b>\nmore".into()),
-            ]
-        );
+        assert_eq!(blocks, vec![MdBlock::Heading(1, "Title".into()), MdBlock::Para("First line\nsecond line".into()), MdBlock::Rule, MdBlock::Quote("quoted <b>text</b>\nmore".into()),]);
     }
 
     #[test]
     fn code_blocks_keep_their_text_exactly() {
         let blocks = parse("Before\n\n```kotlin\nfun a() =\n    b < c && **d**\n```\nAfter");
-        assert_eq!(
-            blocks,
-            vec![
-                MdBlock::Para("Before".into()),
-                MdBlock::Code { lang: "kotlin".into(), text: "fun a() =\n    b < c && **d**".into() },
-                MdBlock::Para("After".into()),
-            ]
-        );
+        assert_eq!(blocks, vec![MdBlock::Para("Before".into()), MdBlock::Code { lang: "kotlin".into(), text: "fun a() =\n    b < c && **d**".into() }, MdBlock::Para("After".into()),]);
     }
 
     #[test]
@@ -382,23 +371,14 @@ mod tests {
         let blocks = parse("1. Clean the chain\n2. Check the pads\n   on both wheels\n\n- [ ] flour\n- [x] butter\n- plain");
         assert_eq!(
             blocks,
-            vec![
-                MdBlock::List { start: Some(1), items: vec!["Clean the chain".into(), "Check the pads on both wheels".into()] },
-                MdBlock::List { start: None, items: vec!["☐ flour".into(), "☑ butter".into(), "plain".into()] },
-            ]
+            vec![MdBlock::List { start: Some(1), items: vec!["Clean the chain".into(), "Check the pads on both wheels".into()] }, MdBlock::List { start: None, items: vec!["☐ flour".into(), "☑ butter".into(), "plain".into()] },]
         );
     }
 
     #[test]
     fn tables_become_tables_and_short_rows_are_padded() {
         let blocks = parse("| Lens | View |\n|---|---|\n| 14mm | **114°** |\n| 24mm |\nAfter");
-        assert_eq!(
-            blocks,
-            vec![
-                MdBlock::Table { head: vec!["Lens".into(), "View".into()], rows: vec![vec!["14mm".into(), "<b>114°</b>".into()], vec!["24mm".into(), "".into()]] },
-                MdBlock::Para("After".into()),
-            ]
-        );
+        assert_eq!(blocks, vec![MdBlock::Table { head: vec!["Lens".into(), "View".into()], rows: vec![vec!["14mm".into(), "<b>114°</b>".into()], vec!["24mm".into(), "".into()]] }, MdBlock::Para("After".into()),]);
         // A pipe line with no rule under it is just text (the table is still arriving).
         assert_eq!(parse("| Lens | View |"), vec![MdBlock::Para("| Lens | View |".into())]);
     }

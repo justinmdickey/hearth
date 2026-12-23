@@ -21,11 +21,7 @@ impl Default for Backoff {
 impl Backoff {
     /// A backoff that starts at `base_ms` and never waits longer than `max_ms` (before the random part).
     pub fn new(base_ms: u64, max_ms: u64) -> Self {
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9)
-            | 1;
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9E37_79B9) | 1;
         Backoff { base_ms, max_ms, attempts: 0, seed }
     }
 

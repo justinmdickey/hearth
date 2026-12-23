@@ -81,7 +81,11 @@ pub fn accent_name(name: &str) -> &'static str {
 
 /// The palette for a theme.
 pub fn palette(dark: bool) -> &'static Palette {
-    if dark { &DARK } else { &LIGHT }
+    if dark {
+        &DARK
+    } else {
+        &LIGHT
+    }
 }
 
 /// The stylesheet for a theme and an accent.

@@ -113,33 +113,104 @@ pub(crate) fn seed(g: &mut Inner) {
         g.projects.insert(id.to_owned(), Proj { created: t - 30 * day, updated: p.worked.unwrap_or(t - 30 * day), since: t - 120_000, ..p });
         g.project_order.push(id.to_owned());
     };
-    add(g, "proj-recipes", Proj {
-        profile: "personal".into(), name: "Recipe box".into(), state: "ready_to_ship".into(), worked: Some(t - 3_600_000),
-        files: vec![file("src/list.rs", "modified", 9, 2), file("src/units.rs", "added", 34, 0), file("README.md", "modified", 5, 10), ("assets/icon.png".into(), "modified".into(), 0, 0, true, None), ("src/pantry.rs".into(), "renamed".into(), 2, 2, false, Some("src/store.rs".into()))],
-        checks: checks("passed", "command", Some("41 passed"), Some("cargo test"), Some(true)), shipped: Some(("1.1.0".into(), t - 12 * day)), ..Proj::default()
-    });
-    add(g, "proj-garden", Proj {
-        profile: "personal".into(), name: "Garden planner".into(), state: "needs_you".into(), detail: Some("checks_failed".into()), worked: Some(t - 2 * 3_600_000),
-        files: vec![file("beds/layout.py", "modified", 21, 4), file("tests/test_layout.py", "modified", 12, 1)],
-        checks: {
-            let mut c = checks("failed", "command", Some("2 of 18 failed"), Some("pytest -q"), Some(true));
-            c["failures"] = json!(["test_layout.py: a bed may not overlap a path", "test_layout.py: rows keep 30 cm apart"]);
-            c["output"] = json!("FAILED tests/test_layout.py::test_no_overlap\nFAILED tests/test_layout.py::test_row_gap\n2 failed, 16 passed in 0.84s");
-            c
+    add(
+        g,
+        "proj-recipes",
+        Proj {
+            profile: "personal".into(),
+            name: "Recipe box".into(),
+            state: "ready_to_ship".into(),
+            worked: Some(t - 3_600_000),
+            files: vec![
+                file("src/list.rs", "modified", 9, 2),
+                file("src/units.rs", "added", 34, 0),
+                file("README.md", "modified", 5, 10),
+                ("assets/icon.png".into(), "modified".into(), 0, 0, true, None),
+                ("src/pantry.rs".into(), "renamed".into(), 2, 2, false, Some("src/store.rs".into())),
+            ],
+            checks: checks("passed", "command", Some("41 passed"), Some("cargo test"), Some(true)),
+            shipped: Some(("1.1.0".into(), t - 12 * day)),
+            ..Proj::default()
         },
-        checks_fail: true, ..Proj::default()
-    });
-    add(g, "proj-site", Proj { profile: "personal".into(), name: "Club site".into(), state: "working".into(), worked: Some(t - 60_000), files: vec![file("pages/events.md", "modified", 6, 1)], checks: checks("unknown", "command", None, Some("npm test"), Some(true)), ..Proj::default() });
-    add(g, "proj-notes", Proj {
-        profile: "personal".into(), name: "Trail notes".into(), state: "idle".into(), worked: Some(t - 2 * day), files: vec![file("notes/ridge.md", "untracked", 18, 0)],
-        checks: checks("unknown", "agents", None, Some("make test"), Some(false)), ..Proj::default()
-    });
-    add(g, "proj-guide", Proj {
-        profile: "personal".into(), name: "Field guide".into(), state: "ready_to_ship".into(), worked: Some(t - 4 * day), files: vec![file("birds/wren.md", "added", 22, 0), file("index.md", "modified", 1, 0)],
-        checks: checks("passed", "command", Some("9 passed"), Some("make check"), Some(true)), no_plan: true, ..Proj::default()
-    });
-    add(g, "proj-atlas", Proj { profile: "personal".into(), name: "Star atlas".into(), state: "cloning".into(), clone: Some(json!({"status": "cloning", "percent": 40})), checks: checks("unknown", "none", None, None, None), ..Proj::default() });
-    add(g, "proj-budget", Proj { profile: "personal".into(), name: "Budget sheets".into(), state: "idle".into(), worked: Some(t - 20 * day), checks: checks("passed", "command", Some("12 passed"), Some("make check"), Some(true)), shipped: Some(("2.0.0".into(), t - 19 * day)), ..Proj::default() });
+    );
+    add(
+        g,
+        "proj-garden",
+        Proj {
+            profile: "personal".into(),
+            name: "Garden planner".into(),
+            state: "needs_you".into(),
+            detail: Some("checks_failed".into()),
+            worked: Some(t - 2 * 3_600_000),
+            files: vec![file("beds/layout.py", "modified", 21, 4), file("tests/test_layout.py", "modified", 12, 1)],
+            checks: {
+                let mut c = checks("failed", "command", Some("2 of 18 failed"), Some("pytest -q"), Some(true));
+                c["failures"] = json!(["test_layout.py: a bed may not overlap a path", "test_layout.py: rows keep 30 cm apart"]);
+                c["output"] = json!("FAILED tests/test_layout.py::test_no_overlap\nFAILED tests/test_layout.py::test_row_gap\n2 failed, 16 passed in 0.84s");
+                c
+            },
+            checks_fail: true,
+            ..Proj::default()
+        },
+    );
+    add(
+        g,
+        "proj-site",
+        Proj {
+            profile: "personal".into(),
+            name: "Club site".into(),
+            state: "working".into(),
+            worked: Some(t - 60_000),
+            files: vec![file("pages/events.md", "modified", 6, 1)],
+            checks: checks("unknown", "command", None, Some("npm test"), Some(true)),
+            ..Proj::default()
+        },
+    );
+    add(
+        g,
+        "proj-notes",
+        Proj {
+            profile: "personal".into(),
+            name: "Trail notes".into(),
+            state: "idle".into(),
+            worked: Some(t - 2 * day),
+            files: vec![file("notes/ridge.md", "untracked", 18, 0)],
+            checks: checks("unknown", "agents", None, Some("make test"), Some(false)),
+            ..Proj::default()
+        },
+    );
+    add(
+        g,
+        "proj-guide",
+        Proj {
+            profile: "personal".into(),
+            name: "Field guide".into(),
+            state: "ready_to_ship".into(),
+            worked: Some(t - 4 * day),
+            files: vec![file("birds/wren.md", "added", 22, 0), file("index.md", "modified", 1, 0)],
+            checks: checks("passed", "command", Some("9 passed"), Some("make check"), Some(true)),
+            no_plan: true,
+            ..Proj::default()
+        },
+    );
+    add(
+        g,
+        "proj-atlas",
+        Proj { profile: "personal".into(), name: "Star atlas".into(), state: "cloning".into(), clone: Some(json!({"status": "cloning", "percent": 40})), checks: checks("unknown", "none", None, None, None), ..Proj::default() },
+    );
+    add(
+        g,
+        "proj-budget",
+        Proj {
+            profile: "personal".into(),
+            name: "Budget sheets".into(),
+            state: "idle".into(),
+            worked: Some(t - 20 * day),
+            checks: checks("passed", "command", Some("12 passed"), Some("make check"), Some(true)),
+            shipped: Some(("2.0.0".into(), t - 19 * day)),
+            ..Proj::default()
+        },
+    );
     add(g, "proj-kite", Proj { profile: "personal".into(), name: "Kite plans".into(), state: "idle".into(), checks: checks("unknown", "none", None, None, None), ..Proj::default() });
     add(g, "proj-rota", Proj { profile: "work".into(), name: "Rota".into(), state: "idle".into(), worked: Some(t - day), checks: checks("unknown", "none", None, None, None), ..Proj::default() });
 }
@@ -157,7 +228,9 @@ pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Qu
         return r;
     }
     let g = st.lock().unwrap();
-    let list: Vec<Value> = g.project_order.iter().filter(|id| !g.projects[*id].archived && q.get("profile").is_none_or(|p| &g.projects[*id].profile == p)).map(|id| g.project_view(id)).collect();
+    // Without `archived=1` only the live ones; with it, all of them.
+    let all = q.get("archived").is_some_and(|a| a == "1");
+    let list: Vec<Value> = g.project_order.iter().filter(|id| (all || !g.projects[*id].archived) && q.get("profile").is_none_or(|p| &g.projects[*id].profile == p)).map(|id| g.project_view(id)).collect();
     Json(json!({ "projects": list })).into_response()
 }
 
@@ -178,6 +251,34 @@ pub(crate) async fn create(State((st, _)): State<AppState>, headers: HeaderMap, 
     let ts = g.tick();
     g.projects.insert(id.clone(), Proj { profile, name, state: "idle".into(), created: ts, updated: ts, since: ts, checks: json!({"status":"unknown","source":"none","stale":false,"failures":[],"output":""}), ..Proj::default() });
     g.project_order.push(id.clone());
+    g.project_changed(&id);
+    Json(json!({ "project": g.project_view(&id) })).into_response()
+}
+
+/// Rename, archive or restore.
+pub(crate) async fn patch(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let Some(p) = g.projects.get(&id) else { return not_found() };
+    let profile = p.profile.clone();
+    if let Some(name) = body.get("name").and_then(Value::as_str).map(str::trim) {
+        if name.is_empty() || name.chars().count() > 60 {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"A project needs a name of 1 to 60 characters"}))).into_response();
+        }
+        if g.projects.iter().any(|(other, p)| *other != id && p.profile == profile && p.name.eq_ignore_ascii_case(name)) {
+            return conflict("conflict", "There is already a project with that name");
+        }
+        g.projects.get_mut(&id).unwrap().name = name.to_owned();
+    }
+    if let Some(archived) = body.get("archived").and_then(Value::as_bool) {
+        let p = g.projects.get_mut(&id).unwrap();
+        if archived && (p.state == "working" || p.state == "cloning") {
+            return conflict("conflict", "The project is busy");
+        }
+        p.archived = archived;
+    }
     g.project_changed(&id);
     Json(json!({ "project": g.project_view(&id) })).into_response()
 }
@@ -357,7 +458,8 @@ pub(crate) async fn ship_plan(State((st, _)): State<AppState>, headers: HeaderMa
     let plan_id = format!("plan-{id}-{}", p.plans);
     p.plan = Some((plan_id.clone(), p.tree, version.clone().unwrap_or_default()));
     let steps = version.as_deref().map(|v| steps_for(p, v)).unwrap_or_default();
-    Json(json!({"planId": plan_id, "canShip": blockers.is_empty(), "blockers": blockers, "version": version, "versionSource": "last", "steps": steps, "warnings": [], "alreadyDone": [], "createdAt": clock, "expiresAt": clock + 900_000})).into_response()
+    Json(json!({"planId": plan_id, "canShip": blockers.is_empty(), "blockers": blockers, "version": version, "versionSource": "last", "steps": steps, "warnings": [], "alreadyDone": [], "createdAt": clock, "expiresAt": clock + 900_000}))
+        .into_response()
 }
 
 pub(crate) async fn ship_run(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {

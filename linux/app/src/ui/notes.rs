@@ -145,6 +145,14 @@ impl App {
         self.notes.borrow_mut().push((note, false));
     }
 
+    /// Takes every "finished" notice down (dev walk: the steps before left theirs up).
+    pub fn clear_done_notes(&self) {
+        let keys: Vec<String> = self.notes.borrow().iter().filter(|(n, _)| n.key.starts_with("done:")).map(|(n, _)| n.key.clone()).collect();
+        for key in keys {
+            self.take_down(&key);
+        }
+    }
+
     /// The chat of `session` is opened or runs again: its "finished" notice comes down.
     pub(super) fn done_seen(&self, session: &str) {
         self.take_down(&format!("done:{session}"));

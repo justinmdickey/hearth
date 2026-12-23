@@ -10,7 +10,11 @@ const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 
 /// Servers have sent seconds and milliseconds; this is always milliseconds.
 pub fn to_ms(stamp: i64) -> i64 {
-    if stamp > 0 && stamp < 100_000_000_000 { stamp * 1000 } else { stamp }
+    if stamp > 0 && stamp < 100_000_000_000 {
+        stamp * 1000
+    } else {
+        stamp
+    }
 }
 
 fn local_day(at_ms: i64, offset_secs: i64) -> i64 {
@@ -40,7 +44,11 @@ pub fn section_label(at_ms: i64, now_ms: i64, offset_secs: i64) -> String {
         _ => {
             let (year, month, _) = civil(day);
             let (this_year, _, _) = civil(today);
-            if year == this_year { MONTHS[month - 1].to_owned() } else { format!("{} {year}", MONTHS[month - 1]) }
+            if year == this_year {
+                MONTHS[month - 1].to_owned()
+            } else {
+                format!("{} {year}", MONTHS[month - 1])
+            }
         }
     }
 }

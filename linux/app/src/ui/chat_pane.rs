@@ -3,8 +3,8 @@
 //! It draws a [`ChatView`] and nothing more. Rows are kept by key, so a streaming answer only
 //! rebuilds its own row and the rest of the page (and a text selection in it) stays put.
 
-use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -91,7 +91,7 @@ pub struct ChatPane {
     pending_model: RefCell<Option<ModelRef>>,
     /// What the picker last drew, so a stream of words does not rebuild it.
     picker_key: RefCell<String>,
-    on_model: RefCell<Option<Box<dyn Fn(ModelInfo)>>>,
+    on_model: super::Callback<ModelInfo>,
     /// Pictures picked for the next message, and the strip that shows them above the text.
     pending: RefCell<Vec<Picture>>,
     strip: gtk::Box,
@@ -666,7 +666,13 @@ impl ChatPane {
             let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
             let title = gtk::Label::builder().label(m.label()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
             text.append(&title);
-            let sub = if m.usable { m.description.clone() } else if m.reason.is_empty() { "Not available".to_owned() } else { m.reason.clone() };
+            let sub = if m.usable {
+                m.description.clone()
+            } else if m.reason.is_empty() {
+                "Not available".to_owned()
+            } else {
+                m.reason.clone()
+            };
             if !sub.is_empty() {
                 let line = gtk::Label::builder().label(&sub).xalign(0.0).wrap(true).build();
                 line.add_css_class("small");

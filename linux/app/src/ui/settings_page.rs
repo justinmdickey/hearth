@@ -147,7 +147,8 @@ impl SettingsPage {
             UpState::Checking => ("Checking".to_owned(), None, false),
             UpState::UpToDate => ("Up to date".to_owned(), Some("Check for updates".to_owned()), false),
             UpState::Found { release, can_install } => {
-                let line = if *can_install { format!("Version {} is out. Installing asks for your password.", release.version) } else { format!("Version {} is out. {}", release.version, hearth_core::update::UpdateError::NoInstaller.plain()) };
+                let line =
+                    if *can_install { format!("Version {} is out. Installing asks for your password.", release.version) } else { format!("Version {} is out. {}", release.version, hearth_core::update::UpdateError::NoInstaller.plain()) };
                 (line, can_install.then(|| format!("Update to {}", release.version)), true)
             }
             UpState::Working(what) => (what.clone(), None, false),

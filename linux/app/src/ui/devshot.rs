@@ -94,7 +94,11 @@ async fn frames(app: &App, n: u32) {
     let counter = seen.clone();
     app.window.add_tick_callback(move |_, _| {
         counter.set(counter.get() + 1);
-        if counter.get() > n { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+        if counter.get() > n {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
     });
     for _ in 0..200 {
         if seen.get() > n {
@@ -372,17 +376,11 @@ async fn walk(app: Rc<App>, dir: String) {
     // Another profile: its own chats, and back.
     let open_before = app.session.borrow().as_ref().and_then(|s| s.open_id.clone());
     app.switch_profile("work");
-    until("the other profile shows its own chats", || {
-        app.shell.profile_name() == "Work" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() == 1 && s.chats[0].profile == "work" && s.open_id.is_some())
-    })
-    .await;
+    until("the other profile shows its own chats", || app.shell.profile_name() == "Work" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() == 1 && s.chats[0].profile == "work" && s.open_id.is_some())).await;
     until("its chat opens", || idle(&app) && last_answer(&app).is_some()).await;
     shot(&app, &dir, "04b-profile").await;
     app.switch_profile("personal");
-    until("back in the first profile", || {
-        app.shell.profile_name() == "Personal" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() >= 3 && s.open_id == open_before)
-    })
-    .await;
+    until("back in the first profile", || app.shell.profile_name() == "Personal" && app.session.borrow().as_ref().is_some_and(|s| s.chats.len() >= 3 && s.open_id == open_before)).await;
     until("its newest chat is open again", || idle(&app) && last_answer(&app).is_some()).await;
 
     // A new chat; an answer with a table and code streams in.
@@ -454,10 +452,7 @@ async fn walk(app: Rc<App>, dir: String) {
     if pressable(app.window.upcast_ref(), "Allow") {
         fail("the buttons stayed awake after an answer");
     }
-    until("a failed answer wakes the buttons and says so", || {
-        pressable(app.window.upcast_ref(), "Allow") && app.shell.pane.current().is_some_and(|v| v.answers_failed == 1 && v.approvals.len() == 1)
-    })
-    .await;
+    until("a failed answer wakes the buttons and says so", || pressable(app.window.upcast_ref(), "Allow") && app.shell.pane.current().is_some_and(|v| v.answers_failed == 1 && v.approvals.len() == 1)).await;
     // Esc: from the list it does nothing to the run; the search closes first.
     app.shell.focus_list();
     if wide && app.escape() != super::Esc::Leave {
@@ -536,7 +531,8 @@ async fn walk(app: Rc<App>, dir: String) {
         let items = view.as_ref().map(|v| v.items.as_slice()).unwrap_or(&[]);
         let n = items.len();
         n >= 2 && matches!(items[n - 2].block, Block::Step(_)) && matches!(items[n - 1].block, Block::Text { .. })
-    }).await;
+    })
+    .await;
     shot(&app, &dir, "08-approved").await;
 
     // A refused message comes back into the box, above what was typed since.
@@ -561,10 +557,7 @@ async fn walk(app: Rc<App>, dir: String) {
     }
     until("a canceled one leaves the chat and its words return to the box", || waiting() == 1 && app.shell.pane.text() == "drop the line now").await;
     app.shell.pane.set_text("");
-    until("the other goes out by itself when the server is back", || {
-        idle(&app) && app.shell.pane.current().is_some_and(|v| v.items.iter().any(|i| matches!(&i.block, Block::User { text, .. } if text == "and this one goes later")))
-    })
-    .await;
+    until("the other goes out by itself when the server is back", || idle(&app) && app.shell.pane.current().is_some_and(|v| v.items.iter().any(|i| matches!(&i.block, Block::User { text, .. } if text == "and this one goes later")))).await;
     shot(&app, &dir, "09c-caught-up").await;
 
     // A picture: a large one is shrunk, shown above the text, sent, and drawn in the bubble.
@@ -595,10 +588,7 @@ async fn walk(app: Rc<App>, dir: String) {
     app.shell.search.set_text("lens");
     until("the results come back", || app.shell.result_count() >= 2).await;
     app.shell.search.emit_activate();
-    until("Enter opens the first match and the chats return", || {
-        !app.shell.searching() && app.shell.heading_count() >= 3 && app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some("chat-lens"))
-    })
-    .await;
+    until("Enter opens the first match and the chats return", || !app.shell.searching() && app.shell.heading_count() >= 3 && app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some("chat-lens"))).await;
     until("that chat is on the page", || idle(&app) && last_answer(&app).is_some()).await;
 
     // Settings: theme and accent change the app at once; Update is the last section.
@@ -635,16 +625,39 @@ async fn walk(app: Rc<App>, dir: String) {
 async fn update_walk(app: &Rc<App>, dir: &str) {
     let root: gtk::Widget = app.settings.root.clone().upcast();
     app.open_settings();
-    until("Settings ends with Update, which has the version and nothing it cannot do", || app.settings_open() && has_text(&root, concat!("Hearth ", env!("CARGO_PKG_VERSION"))) && pressable(&root, "Check for updates") && !has_text(&root, "Not in this build")).await;
+    until("Settings ends with Update, which has the version and nothing it cannot do", || {
+        app.settings_open() && has_text(&root, concat!("Hearth ", env!("CARGO_PKG_VERSION"))) && pressable(&root, "Check for updates") && !has_text(&root, "Not in this build")
+    })
+    .await;
     click(&root, "Check for updates");
     until("no newer release: up to date", || app.settings.update_text() == "Up to date").await;
+    app.close_settings();
+
+    // The check nobody asked for: not again within six hours; then it finds the version, puts a
+    // dot on the Settings button, and downloads nothing.
+    say(app, "release 9.8.0 right");
+    until("a pretend release is out", || idle(app)).await;
+    app.quiet_check();
+    pause(800).await;
+    if app.shell.update_dot_shown() {
+        fail("no quiet check within six hours of the last one");
+    }
+    app.age_update_check(hearth_core::update::RECHECK_AFTER_MS);
+    app.quiet_check();
+    until("a quiet check puts a dot on Settings", || app.shell.update_dot_shown()).await;
+    if app.update_installed().is_some() {
+        fail("a quiet check installs nothing");
+    }
+    shot(app, dir, "17a-update-dot").await;
+    app.open_settings();
+    until("Settings offers what the quiet check found", || app.settings.update_text().starts_with("Version 9.8.0 is out") && pressable(&root, "Update to 9.8.0")).await;
     app.close_settings();
 
     // A release whose checksum file does not match its package.
     say(app, "release 9.9.0 wrong");
     until("the pretend release is out", || idle(app)).await;
     app.open_settings();
-    click(&root, "Check for updates");
+    app.check_update();
     until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
     shot(app, dir, "17-update-found").await;
     click(&root, "Update to 9.9.0");
@@ -662,7 +675,8 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     click(&root, "Check for updates");
     until("the newest version is offered", || pressable(&root, "Update to 9.9.1")).await;
     click(&root, "Update to 9.9.1");
-    until("a checked download is handed to the installer", || app.settings.update_text() == "Installed 9.9.1. Restart Hearth to use it." && app.update_installed().is_some_and(|said| said.starts_with("hearth-9.9.1-1-x86_64.pkg.tar.zst "))).await;
+    until("a checked download is handed to the installer", || app.settings.update_text() == "Installed 9.9.1. Restart Hearth to use it." && app.update_installed().is_some_and(|said| said.starts_with("hearth-9.9.1-1-x86_64.pkg.tar.zst ")))
+        .await;
     shot(app, dir, "17c-update-installed").await;
     app.close_settings();
 }
@@ -683,7 +697,12 @@ async fn notes_walk(app: &Rc<App>) {
     // A finished answer. Looked at: nothing. Window not in front: said once, by its first
     // sentence. Inside the profile's quiet hours (10 PM to 7 AM in the pretend data): nothing.
     app.pretend_minute.set(Some(12 * 60));
-    let done = || app.notes_up().iter().filter(|(n, _)| n.key.starts_with("done:")).map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    // Runs that ended on other pages before this step were said, rightly: start clean.
+    app.clear_done_notes();
+    // Only the chat on screen is judged here: runs started by earlier steps may end meanwhile
+    // in other chats, and those are said, rightly.
+    let here = app.session.borrow().as_ref().and_then(|s| s.open_session.clone()).unwrap_or_default();
+    let done = || app.notes_up().iter().filter(|(n, _)| n.key == format!("done:{here}")).map(|(n, _)| n.clone()).collect::<Vec<_>>();
     say(app, "hello there");
     until("an answer finishes in the chat on screen", || idle(app)).await;
     pause(600).await;
@@ -701,7 +720,16 @@ async fn notes_walk(app: &Rc<App>) {
     println!("check ok: no finished notice while looking or inside quiet hours");
     app.pretend_minute.set(Some(12 * 60));
     say(app, "hello once more");
-    until("a finished answer is said once, with its first sentence, and offers only Open", || idle(app) && done().len() == 1 && done()[0].title == "Hearth" && !done()[0].body.is_empty() && done()[0].body != "Finished" && !done()[0].allow && app.notes_up().iter().all(|(_, deny)| !deny)).await;
+    until("a finished answer is said once, with its first sentence, and offers only Open", || {
+        idle(app)
+            && done().len() == 1
+            && done()[0].title == "Hearth"
+            && !done()[0].body.is_empty()
+            && done()[0].body != "Finished"
+            && !done()[0].allow
+            && app.notes_up().iter().filter(|(n, _)| n.key.starts_with("done:")).all(|(_, deny)| !deny)
+    })
+    .await;
     println!("finished notice: {}", done()[0].body);
     let note = done()[0].clone();
     press("note-open", &note);
@@ -831,7 +859,10 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         Some(true) => println!("note: the plan was first seen after its guard had passed"),
         None => fail("the ship plan appears"),
     }
-    until("the plan lists every step with its exact command", || has_text(&page_root, "git tag v1.1.1") && has_text(&page_root, "git push --follow-tags") && has_text(&page_root, "No command: Hearth watches until it ends.") && pressable(&page_root, "Ship 1.1.1")).await;
+    until("the plan lists every step with its exact command", || {
+        has_text(&page_root, "git tag v1.1.1") && has_text(&page_root, "git push --follow-tags") && has_text(&page_root, "No command: Hearth watches until it ends.") && pressable(&page_root, "Ship 1.1.1")
+    })
+    .await;
     shot(app, dir, "12-ship-plan").await;
     same_columns("when the ship plan opens");
 
@@ -842,7 +873,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         let side: gtk::Widget = app.shell.chat_work.root.clone().upcast();
         until("the project's work is beside its chat", || app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && text_of(&side, "changes-total").is_some()).await;
     } else {
-        until("the project is one line under its chat", || app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && has_text(&root, "Recipe box")).await;
+        until("the project is one line under its chat", || app.shell.pane.project_bar.is_visible() && !app.shell.chat_split.shows_sidebar() && has_text(&root, "Recipe box") && has_text(&root, "5 files changed · Ready to ship")).await;
     }
     if !app.shell.rows().contains(&Row::Project("proj-recipes".to_owned())) {
         fail("the project stays in the side list");
@@ -941,7 +972,10 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     page.work.show_tab("Ship");
     until("failed checks keep Ship off", || !pressable(&ship_root, "Ship") && text_of(&page_root, "ship-off").as_deref() == Some("Ship stays off until the checks pass.")).await;
     app.open_project("proj-atlas");
-    until("a project still downloading has no chats and no Ship", || has_text(&page_root, "Downloading · 40%") && exists(&page_root, "New chat") && !pressable(&page_root, "New chat") && has_text(&page_root, "Chats start once the download finishes.")).await;
+    until("a project still downloading has no chats and no Ship", || {
+        has_text(&page_root, "Downloading · 40%") && exists(&page_root, "New chat") && !pressable(&page_root, "New chat") && has_text(&page_root, "Chats start once the download finishes.")
+    })
+    .await;
 
     // All projects, and a new one.
     app.show_all_projects(true);
@@ -955,14 +989,70 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     until("the same name twice is refused in a sentence", || has_text(&all_root, "There is already a project with that name")).await;
     app.shell.all_projects.name.set_text("Bird log");
     click(&all_root, "Create");
-    until("the new project opens on its page", || app.session.borrow().as_ref().is_some_and(|s| matches!(&s.view, View::Project(id) if s.projects.by_id(id).is_some_and(|p| p.name == "Bird log"))) && has_text(&page_root, "New · no changes yet") && has_text(&page_root, "No chats yet")).await;
+    until("the new project opens on its page", || {
+        app.session.borrow().as_ref().is_some_and(|s| matches!(&s.view, View::Project(id) if s.projects.by_id(id).is_some_and(|p| p.name == "Bird log")))
+            && has_text(&page_root, "New · no changes yet")
+            && has_text(&page_root, "No chats yet")
+    })
+    .await;
     shot(app, dir, "16b-new-project").await;
     click(&page_root, "New chat");
     until("a new chat starts in the project", || {
         app.session.borrow().as_ref().is_some_and(|s| s.view == View::Chat && s.open_id.as_deref().and_then(|id| s.chats.iter().find(|c| c.id == id)).is_some_and(|c| c.project_id.is_some()))
-            && (if roomy { app.shell.chat_split.shows_sidebar() } else { app.shell.pane.project_bar.is_visible() })
+            // A new project is a plain folder: no line about changes above the message box.
+            && (if roomy { app.shell.chat_split.shows_sidebar() } else { !app.shell.pane.project_bar.is_visible() })
     })
     .await;
+    // Rename, archive, find, restore.
+    let bird = app.session.borrow().as_ref().and_then(|s| s.projects.list.iter().find(|p| p.name == "Bird log").map(|p| p.id.clone())).unwrap_or_default();
+    let name_of = |id: &str| app.session.borrow().as_ref().and_then(|s| s.projects.by_id(id).map(|p| p.name.clone()));
+    app.open_project("proj-site");
+    until("a project at work does not offer Archive", || has_text(&page_root, "Club site") && !app.shell.project_page.offers_archive()).await;
+    app.open_project(&bird);
+    until("its own page offers Archive", || has_text(&page_root, "Bird log") && app.shell.project_page.offers_archive()).await;
+    until("a plain folder has Changes and no Ship", || !app.shell.project_page.offers_ship() && has_text(&page_root, "Changes")).await;
+    app.open_project("proj-recipes");
+    until("a project with checks has Ship", || has_text(&page_root, "Recipe box") && app.shell.project_page.offers_ship()).await;
+    app.open_project(&bird);
+    until("back on the plain one", || has_text(&page_root, "Bird log") && !app.shell.project_page.offers_ship()).await;
+    app.rename_project(&bird, "garden planner");
+    until("a name in use is refused in a sentence", || app.shell.project_page.problem_text() == "There is already a project with that name").await;
+    app.rename_project(&bird, "Bird journal");
+    until("the project is renamed on its page and in the side list", || {
+        name_of(&bird).as_deref() == Some("Bird journal") && has_text(&page_root, "Bird journal") && has_text(app.shell.root.upcast_ref(), "Bird journal") && app.shell.project_page.problem_text().is_empty()
+    })
+    .await;
+    app.shell.project_page.press_archive();
+    until("an archived project leaves the lists and is listed under Archived with Restore", || {
+        app.session.borrow().as_ref().is_some_and(|s| s.view == View::AllProjects && s.projects.by_id(&bird).is_none()) && has_text(&all_root, "ARCHIVED") && pressable(&all_root, "Restore")
+    })
+    .await;
+    shot(app, dir, "16c-archived").await;
+    // Search lists projects by name first, then chats by title (project chats too), then
+    // messages, then archived projects.
+    app.toggle_search();
+    app.shell.search.set_text("bird");
+    until("search finds the archived project", || app.shell.result_rows() == ["archived"]).await;
+    app.shell.search.set_text("recipe");
+    until("search lists a project by name before its chats", || {
+        let rows = app.shell.result_rows();
+        rows.first().map(String::as_str) == Some("project:proj-recipes") && rows.iter().any(|r| r.starts_with("chat:"))
+    })
+    .await;
+    let project_chat = app.session.borrow().as_ref().and_then(|s| s.chats.iter().find(|c| c.project_id.is_some() && !c.title.is_empty()).map(|c| (c.id.clone(), c.title.clone())));
+    if let Some((id, title)) = project_chat {
+        app.shell.search.set_text(&title);
+        until("search finds a project's chat by its title", || app.shell.result_rows().contains(&format!("chat:{id}"))).await;
+    } else {
+        fail("the pretend data has a titled project chat");
+    }
+    shot(app, dir, "16d-search").await;
+    app.end_search();
+    app.show_all_projects(false);
+    until("the list of projects is back", || pressable(&all_root, "Restore")).await;
+    click(&all_root, "Restore");
+    until("Restore brings it back", || name_of(&bird).as_deref() == Some("Bird journal") && !has_text(&all_root, "ARCHIVED")).await;
+
     // Back to a plain chat: no project beside or under it.
     app.open_chat("chat-lens", true);
     until("a plain chat has no project line or side", || !app.shell.chat_split.shows_sidebar() && !app.shell.pane.project_bar.is_visible() && idle(app)).await;
@@ -1088,8 +1178,8 @@ pub fn start(app: &Rc<App>) -> bool {
     // Pictures are of a settled window, not of a page halfway through sliding in.
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_enable_animations(false);
-    // A headless window is never in front: the walk says it is looked at, except where it tests the opposite.
-    app.pretend_active.set(true);
+        // A headless window is never in front: the walk says it is looked at, except where it tests the opposite.
+        app.pretend_active.set(true);
     }
     let app = app.clone();
     glib::spawn_future_local(async move {

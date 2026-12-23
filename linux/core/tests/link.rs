@@ -5,11 +5,11 @@ mod common;
 use common::*;
 use hearth_core::api::{Api, ApiError};
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
-use std::time::Duration;
 use hearth_core::wire::{Push, WireError};
 use hearth_core::ServerUrl;
 use hearth_fakehost::{FakeHost, TOKEN};
 use serde_json::json;
+use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn it_connects_says_hello_and_gets_answers() {

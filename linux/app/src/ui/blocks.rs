@@ -15,8 +15,8 @@ use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
 
 use hearth_core::pictures::Picture;
 
-use super::picture;
 use super::chat_pane::{ChatPane, RowSpec};
+use super::picture;
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
 pub fn send_arrow() -> gtk::DrawingArea {
@@ -300,12 +300,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).selectable(true).build();
         text.add_css_class("mono");
         text.add_css_class("approval-text");
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(APPROVAL_TEXT_HEIGHT)
-            .child(&text)
-            .build();
+        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(APPROVAL_TEXT_HEIGHT).child(&text).build();
         // A short text takes its own height; a long one gets the whole area and scrolls in it.
         let lines = a.message.lines().count().max(1) as i32;
         scroll.set_min_content_height((lines * 18 + 20).min(APPROVAL_TEXT_HEIGHT));
@@ -415,9 +410,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
 
 fn item(i: &Item) -> gtk::Widget {
     match &i.block {
-        Block::User { text, images } => {
-            bubble(text, images, None)
-        }
+        Block::User { text, images } => bubble(text, images, None),
         Block::Text { text, ending } => AnswerRow::new(text, *ending).widget(),
         Block::Step(step) => {
             let out = column(2);

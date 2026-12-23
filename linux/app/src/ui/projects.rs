@@ -121,7 +121,7 @@ pub struct WorkPanel {
     serial: Cell<u64>,
     version: gtk::Entry,
     app: RefCell<Weak<App>>,
-    on_diff: RefCell<Option<Box<dyn Fn(bool)>>>,
+    on_diff: super::Callback<bool>,
 }
 
 impl WorkPanel {
@@ -239,12 +239,20 @@ impl WorkPanel {
         self.stack.visible_child_name().map(|n| n.to_string()).unwrap_or_default()
     }
 
+    pub fn ship_tab_shown(&self) -> bool {
+        self.chips.get(2).is_some_and(|c| c.get_visible())
+    }
+
     pub fn show_tab(&self, name: &str) {
         let was_diff = self.tab() == "diff";
         self.stack.set_visible_child_name(name);
         for (chip, tab) in self.chips.iter().zip(TABS) {
             let on = tab == name || (name == "diff" && tab == "Changes");
-            if on { chip.add_css_class("on") } else { chip.remove_css_class("on") }
+            if on {
+                chip.add_css_class("on")
+            } else {
+                chip.remove_css_class("on")
+            }
         }
         if was_diff != (name == "diff") {
             if let Some(f) = self.on_diff.borrow().as_ref() {
@@ -302,6 +310,14 @@ impl WorkPanel {
     }
 
     fn draw(self: &Rc<Self>) {
+        // Ship is a tab only for a project that can be shipped at all.
+        let ships = self.project.borrow().as_ref().is_none_or(projects::offers_ship);
+        if let Some(chip) = self.chips.get(2) {
+            chip.set_visible(ships);
+        }
+        if !ships && self.tab() == "Ship" {
+            self.show_tab("Changes");
+        }
         self.draw_head();
         self.draw_changes();
         self.draw_checks();
@@ -812,6 +828,13 @@ pub struct ProjectPage {
     cols: gtk::Box,
     pub work: Rc<WorkPanel>,
     roomy: Cell<bool>,
+    /// Rename and Archive.
+    more: gtk::MenuButton,
+    pub rename: gtk::Entry,
+    rename_button: gtk::Button,
+    archive: gtk::Button,
+    problem: gtk::Label,
+    shown: RefCell<Option<(String, String)>>,
 }
 
 impl ProjectPage {
@@ -822,6 +845,24 @@ impl ProjectPage {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
+        let rename = gtk::Entry::builder().max_length(60).width_chars(24).build();
+        rename.add_css_class("field");
+        let rename_button = pill("Rename", false);
+        let archive = pill("Archive", false);
+        archive.set_halign(gtk::Align::Start);
+        let problem = label("", &["small", "error-text"]);
+        problem.set_visible(false);
+        let name_line = gtk::Box::builder().spacing(8).build();
+        name_line.append(&rename);
+        name_line.append(&rename_button);
+        let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build();
+        menu.append(&name_line);
+        menu.append(&problem);
+        menu.append(&archive);
+        let popover = gtk::Popover::builder().child(&menu).build();
+        let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Rename or archive").popover(&popover).build();
+        more.add_css_class("icon");
+        header.pack_end(&more);
         let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
         let work = WorkPanel::new(false);
         work.root.set_hexpand(true);
@@ -835,7 +876,80 @@ impl ProjectPage {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        ProjectPage { root, menu_button, title, info, cols, work, roomy: Cell::new(false) }
+        ProjectPage { root, menu_button, title, info, cols, work, roomy: Cell::new(false), more, rename, rename_button, archive, problem, shown: RefCell::new(None) }
+    }
+
+    pub fn wire(&self, app: &Rc<App>) {
+        let weak = Rc::downgrade(app);
+        let rename = move || {
+            let Some(app) = weak.upgrade() else { return };
+            let page = &app.shell.project_page;
+            let Some((id, name)) = page.shown.borrow().clone() else { return };
+            let wanted = page.rename.text().trim().to_owned();
+            if wanted == name {
+                return page.close_menu();
+            }
+            app.rename_project(&id, &wanted);
+        };
+        let rename2 = rename.clone();
+        self.rename_button.connect_clicked(move |_| rename());
+        self.rename.connect_activate(move |_| rename2());
+        let weak = Rc::downgrade(app);
+        self.archive.connect_clicked(move |_| {
+            let Some(app) = weak.upgrade() else { return };
+            let id = app.shell.project_page.shown.borrow().as_ref().map(|(id, _)| id.clone());
+            if let Some(id) = id {
+                app.archive_project(&id, true);
+            }
+        });
+        // Opened fresh each time: the name as it is, and no old complaint.
+        let weak = Rc::downgrade(app);
+        if let Some(popover) = self.more.popover() {
+            popover.connect_show(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                let page = &app.shell.project_page;
+                page.say(None);
+                let name = page.shown.borrow().as_ref().map(|(_, name)| name.clone());
+                if let Some(name) = name {
+                    page.rename.set_text(&name);
+                }
+            });
+        }
+    }
+
+    /// A refusal, under the name box of the menu.
+    pub fn say(&self, problem: Option<&str>) {
+        self.problem.set_label(problem.unwrap_or(""));
+        self.problem.set_visible(problem.is_some());
+    }
+
+    pub fn close_menu(&self) {
+        self.more.popdown();
+        self.say(None);
+    }
+
+    /// The refusal shown in the menu (dev walk).
+    pub fn problem_text(&self) -> String {
+        if self.problem.get_visible() {
+            self.problem.label().to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Whether Archive is offered (dev walk).
+    pub fn offers_archive(&self) -> bool {
+        self.archive.get_visible()
+    }
+
+    /// Whether the Ship tab is offered (dev walk).
+    pub fn offers_ship(&self) -> bool {
+        self.work.ship_tab_shown()
+    }
+
+    /// Presses Archive (dev walk).
+    pub fn press_archive(&self) {
+        self.archive.emit_clicked();
     }
 
     /// A wide window puts the chats and the work side by side; a diff then takes the room.
@@ -860,6 +974,13 @@ impl ProjectPage {
 
     pub fn show(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
         self.title.set_label(&p.name);
+        let another = self.shown.borrow().as_ref().map(|(id, _)| id.as_str()) != Some(p.id.as_str());
+        self.shown.replace(Some((p.id.clone(), p.name.clone())));
+        if another {
+            self.close_menu();
+        }
+        // Archive is there only when it can be done: not while the project works, downloads or ships.
+        self.archive.set_visible(projects::can_archive(p));
         clear(&self.info);
         let (now, offset) = clock();
         self.info.append(&state_row(&projects::state_line(p, now, offset)));
@@ -915,6 +1036,8 @@ pub struct AllProjects {
     create: gtk::Button,
     problem: gtk::Label,
     empty: gtk::Label,
+    old_head: gtk::Label,
+    old: gtk::Box,
 }
 
 impl AllProjects {
@@ -943,18 +1066,44 @@ impl AllProjects {
         body.append(&problem);
         body.append(&empty);
         body.append(&list);
+        let old_head = section("Archived");
+        old_head.set_margin_top(14);
+        old_head.set_visible(false);
+        let old = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
+        old.add_css_class("card");
+        body.append(&old_head);
+        body.append(&old);
         let clamp = adw::Clamp::builder().maximum_size(720).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, problem, empty }
+        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, problem, empty, old_head, old }
     }
 
-    pub fn show(&self, all: &[Project]) {
+    pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
+        clear(&self.old);
+        for p in archived {
+            let line = gtk::Box::builder().spacing(12).build();
+            line.add_css_class("setting");
+            line.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+            let restore = pill("Restore", false);
+            restore.set_valign(gtk::Align::Center);
+            let (weak, id) = (Rc::downgrade(app), p.id.clone());
+            restore.connect_clicked(move |b| {
+                if let Some(app) = weak.upgrade() {
+                    b.set_sensitive(false);
+                    app.archive_project(&id, false);
+                }
+            });
+            line.append(&restore);
+            self.old.append(&line);
+        }
+        self.old_head.set_visible(!archived.is_empty());
+        self.old.set_visible(!archived.is_empty());
         let (now, offset) = clock();
         for p in all {
             self.list.append(&gtk::ListBoxRow::builder().child(&project_row(p, now, offset)).build());

@@ -156,7 +156,11 @@ impl ModelInfo {
 
     /// The name to show: the version when known ("Opus 5.6"), else the name.
     pub fn label(&self) -> &str {
-        if self.version_name.is_empty() { &self.name } else { &self.version_name }
+        if self.version_name.is_empty() {
+            &self.name
+        } else {
+            &self.version_name
+        }
     }
 
     pub fn model_ref(&self) -> ModelRef {
@@ -329,12 +333,7 @@ pub struct Api {
 impl Api {
     /// A client for `server` with `token`.
     pub fn new(server: ServerUrl, token: String) -> Api {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .user_agent(concat!("hearth-desktop/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .unwrap_or_default();
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).user_agent(concat!("hearth-desktop/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default();
         Api { server, token, http }
     }
 
@@ -414,6 +413,31 @@ impl Api {
         v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
     }
 
+    /// Every project of `profile` that is archived.
+    pub async fn archived_projects(&self, profile: &str) -> Result<Vec<Project>, ApiError> {
+        let mut query: Vec<(&str, &str)> = vec![("archived", "1")];
+        if !profile.is_empty() {
+            query.push(("profile", profile));
+        }
+        let v = self.get("/api/projects", &query).await?;
+        Ok(v.arr_at("projects").iter().filter_map(Project::from_json).filter(|p| p.archived).collect())
+    }
+
+    /// Renames a project. The answer is the project as the server has it now.
+    pub async fn rename_project(&self, id: &str, name: &str) -> Result<Project, ApiError> {
+        self.patch_project(id, json!({ "name": name.trim() })).await
+    }
+
+    /// Archives a project, or restores it.
+    pub async fn set_project_archived(&self, id: &str, archived: bool) -> Result<Project, ApiError> {
+        self.patch_project(id, json!({ "archived": archived })).await
+    }
+
+    async fn patch_project(&self, id: &str, body: Value) -> Result<Project, ApiError> {
+        let v = self.send(self.http.patch(self.server.rest(&format!("/api/projects/{}", seg(id)))).json(&body)).await?;
+        v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
+    }
+
     /// What changed in a project's folder.
     pub async fn project_changes(&self, id: &str) -> Result<projects::Changes, ApiError> {
         Ok(projects::Changes::from_json(&self.get(&format!("/api/projects/{}/changes", seg(id)), &[]).await?))
@@ -488,14 +512,7 @@ impl Api {
             .arr_at("profiles")
             .iter()
             .filter(|p| p.bool_at("archived") != Some(true))
-            .filter_map(|p| {
-                Some(Profile {
-                    id: p.str_at("id")?.to_owned(),
-                    name: p.str_at("name").unwrap_or("").to_owned(),
-                    icon: p.str_at("icon").unwrap_or("").to_owned(),
-                    notes: crate::notify::ProfileNotes::from_json(p),
-                })
-            })
+            .filter_map(|p| Some(Profile { id: p.str_at("id")?.to_owned(), name: p.str_at("name").unwrap_or("").to_owned(), icon: p.str_at("icon").unwrap_or("").to_owned(), notes: crate::notify::ProfileNotes::from_json(p) }))
             .collect();
         Ok((list, v.str_at("active").unwrap_or("").to_owned()))
     }
@@ -525,10 +542,7 @@ mod model_tests {
 
     #[test]
     fn the_picker_search_matches_every_word() {
-        let models: Vec<ModelInfo> = [("ember-large", "Ember Large"), ("ember-small", "Ember Small"), ("spark-pro", "Spark Pro")]
-            .iter()
-            .map(|(id, name)| ModelInfo::from_json(&json!({"id": id, "name": name})).unwrap())
-            .collect();
+        let models: Vec<ModelInfo> = [("ember-large", "Ember Large"), ("ember-small", "Ember Small"), ("spark-pro", "Spark Pro")].iter().map(|(id, name)| ModelInfo::from_json(&json!({"id": id, "name": name})).unwrap()).collect();
         let ids = |q: &str| filter_models(&models, q).iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids("").len(), 3);
         assert_eq!(ids("EMBER sm"), ["ember-small"]);

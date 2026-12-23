@@ -14,10 +14,7 @@ fn attrs(server: &str) -> HashMap<&str, &str> {
 /// Stores the token for `server`, replacing an earlier one.
 pub async fn store_token(server: &str, token: &str) -> Result<(), String> {
     let keyring = oo7::Keyring::new().await.map_err(|_| "The system keyring is not available".to_owned())?;
-    keyring
-        .create_item(&format!("Hearth ({server})"), &attrs(server), token, true)
-        .await
-        .map_err(|_| "The system keyring refused to store the token".to_owned())
+    keyring.create_item(&format!("Hearth ({server})"), &attrs(server), token, true).await.map_err(|_| "The system keyring refused to store the token".to_owned())
 }
 
 /// The stored token for `server`, if there is one.

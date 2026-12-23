@@ -52,10 +52,18 @@ pub fn step_line(step: &Step) -> String {
         _ => {
             let words = step.name.replace(['_', '-'], " ");
             let words = words.trim();
-            if words.is_empty() { pick("Working", "Worked") } else { format!("{}{}", words[..1].to_uppercase(), &words[1..]) }
+            if words.is_empty() {
+                pick("Working", "Worked")
+            } else {
+                format!("{}{}", words[..1].to_uppercase(), &words[1..])
+            }
         }
     };
-    if step.state == StepState::Failed { format!("{line} · failed") } else { line }
+    if step.state == StepState::Failed {
+        format!("{line} · failed")
+    } else {
+        line
+    }
 }
 
 /// The detail under a step: the command for a command, else nothing.

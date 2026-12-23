@@ -8,12 +8,12 @@ mod blocks;
 mod chat_pane;
 mod connect;
 mod devshot;
-mod picture;
 mod notes;
-mod update;
+mod picture;
 mod projects;
 mod settings_page;
 mod shell;
+mod update;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -104,6 +104,8 @@ pub struct Session {
     pub view: View,
     /// The chats the open project's page came with; the chat list keeps them fresh.
     page_chats: Vec<ChatSummary>,
+    /// The archived projects of this profile, once read.
+    pub archived: Option<Vec<hearth_core::projects::Project>>,
     /// The projects the side list showed when it was last drawn: the open one keeps its row.
     side_shown: Vec<String>,
     /// The questions a notification was shown for.
@@ -120,6 +122,9 @@ pub enum View {
     Project(String),
     AllProjects,
 }
+
+/// A callback a widget is given after it is built.
+pub(crate) type Callback<T> = RefCell<Option<Box<dyn Fn(T)>>>;
 
 pub struct App {
     pub window: adw::ApplicationWindow,
@@ -151,6 +156,8 @@ pub struct App {
     pub pretend_minute: Cell<Option<u32>>,
     update: update::Update,
     update_state: RefCell<update::UpState>,
+    /// When the last check said "up to date", ms.
+    update_checked: Cell<Option<i64>>,
 }
 
 fn dev_server() -> Option<(String, String)> {
@@ -178,7 +185,28 @@ pub fn activate(application: &adw::Application) {
     stack.add_named(&shell.root, Some("shell"));
     stack.add_named(&settings.root, Some("settings"));
 
-    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), refreshing: Cell::new(false), no_keyring: Cell::new(false), refresh_again: Cell::new(false), dev: dev_server(), notes: RefCell::new(Vec::new()), quiet_notes: devshot::headless(), pretend_active: Cell::new(false), was_running: RefCell::new(Default::default()), pretend_minute: Cell::new(None), update: update::Update::new(dev_server().is_some()), update_state: RefCell::new(update::UpState::Idle) });
+    let app = Rc::new(App {
+        window: window.clone(),
+        stack,
+        connect,
+        shell,
+        settings,
+        session: RefCell::new(None),
+        generation: Cell::new(0),
+        search_serial: Cell::new(0),
+        refreshing: Cell::new(false),
+        no_keyring: Cell::new(false),
+        refresh_again: Cell::new(false),
+        dev: dev_server(),
+        notes: RefCell::new(Vec::new()),
+        quiet_notes: devshot::headless(),
+        pretend_active: Cell::new(false),
+        was_running: RefCell::new(Default::default()),
+        pretend_minute: Cell::new(None),
+        update: update::Update::new(dev_server().is_some()),
+        update_state: RefCell::new(update::UpState::Idle),
+        update_checked: Cell::new(None),
+    });
     notes::wire(&app, application);
     connect::wire(&app);
     shell::wire(&app);
@@ -204,6 +232,7 @@ pub fn activate(application: &adw::Application) {
     shortcuts(&app);
 
     app.show_connect(None);
+    app.start_quiet_checks();
     window.present();
 
     if devshot::start(&app) {
@@ -233,20 +262,6 @@ pub fn escape_does(in_popover: bool, searching: bool, in_chat: bool, running: bo
         Esc::Stop
     } else {
         Esc::Leave
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn esc_closes_the_nearest_thing_and_stops_only_from_the_chat() {
-        assert_eq!(escape_does(true, true, true, true), Esc::Leave, "a popover takes it");
-        assert_eq!(escape_does(false, true, true, true), Esc::EndSearch, "then the search");
-        assert_eq!(escape_does(false, false, true, true), Esc::Stop);
-        assert_eq!(escape_does(false, false, false, true), Esc::Leave, "not from the list");
-        assert_eq!(escape_does(false, false, true, false), Esc::Leave);
     }
 }
 
@@ -377,7 +392,26 @@ impl App {
         // A pretend server (dev) leaves the person's saved copies and kept messages alone.
         let cache = if self.dev.is_some() { None } else { Cache::default_location() };
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
-        *self.session.borrow_mut() = Some(Session { server, api, link, profile: String::new(), profiles: Vec::new(), chats: Vec::new(), open_id: None, open_session: None, hub, statuses: HashMap::new(), features: Features::default(), projects: Projects::default(), view: View::Chat, page_chats: Vec::new(), side_shown: Vec::new(), said: Default::default(), open_after: None });
+        *self.session.borrow_mut() = Some(Session {
+            server,
+            api,
+            link,
+            profile: String::new(),
+            profiles: Vec::new(),
+            chats: Vec::new(),
+            open_id: None,
+            open_session: None,
+            hub,
+            statuses: HashMap::new(),
+            features: Features::default(),
+            projects: Projects::default(),
+            view: View::Chat,
+            page_chats: Vec::new(),
+            archived: None,
+            side_shown: Vec::new(),
+            said: Default::default(),
+            open_after: None,
+        });
         self.connect.clear_token();
         self.stack.set_visible_child_name("shell");
         self.shell.set_link_state(&LinkState::Connecting);
@@ -606,16 +640,17 @@ impl App {
                 View::Project(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
                 _ => None,
             };
-            (s.view.clone(), chat_project, page, s.projects.list.clone())
+            (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default())
         };
         if let Some(s) = self.session.borrow_mut().as_mut() {
             s.side_shown = shown;
         }
-        let (view, chat_project, page, all) = drawn;
+        let (view, chat_project, page, all, archived) = drawn;
         let roomy = self.shell.roomy.get();
         self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());
         let (now, offset) = shell::clock();
-        let line = chat_project.as_ref().map(|p| (p.name.clone(), hearth_core::projects::state_line(p, now, offset).0));
+        // One quiet line above the message box: the changes on their way out. A plain folder has none.
+        let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line)));
         self.shell.pane.set_project_bar(line.as_ref().filter(|_| !roomy).map(|(name, state)| (name.as_str(), state.as_str())));
         self.shell.chat_work.set_project(chat_project);
         match view {
@@ -624,7 +659,7 @@ impl App {
                 // The project is gone (removed elsewhere): back to the list of them.
                 None => self.show_all_projects(false),
             },
-            View::AllProjects => self.shell.all_projects.show(&all),
+            View::AllProjects => self.shell.all_projects.show(self, &all, &archived),
             View::Chat => {}
         }
     }
@@ -696,6 +731,90 @@ impl App {
         if make {
             self.shell.all_projects.name.grab_focus();
         }
+        self.read_archived();
+    }
+
+    /// Reads the archived projects of this profile, for the list of all projects.
+    fn read_archived(self: &Rc<Self>) {
+        let Some((api, profile)) = self.session.borrow().as_ref().filter(|s| s.features.projects).map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        let (app, generation) = (self.clone(), self.generation.get());
+        glib::spawn_future_local(async move {
+            let asked = profile.clone();
+            let Ok(list) = rt::net(async move { api.archived_projects(&asked).await }).await else { return };
+            if app.generation.get() != generation {
+                return;
+            }
+            let changed = match app.session.borrow_mut().as_mut() {
+                Some(s) if s.profile == profile => {
+                    let changed = s.archived.as_ref() != Some(&list);
+                    s.archived = Some(list);
+                    changed
+                }
+                _ => false,
+            };
+            if changed {
+                app.show_chats();
+            }
+        });
+    }
+
+    /// Renames a project. A refusal is said under the name box.
+    pub fn rename_project(self: &Rc<Self>, id: &str, name: &str) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        if let Some(problem) = hearth_core::projects::name_problem(name) {
+            return self.shell.project_page.say(Some(problem));
+        }
+        let (app, generation, id, name) = (self.clone(), self.generation.get(), id.to_owned(), name.to_owned());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.rename_project(&id, &name).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            match done {
+                Ok(p) => {
+                    if let Some(s) = app.session.borrow_mut().as_mut() {
+                        s.projects.apply(p);
+                    }
+                    app.shell.project_page.close_menu();
+                    app.show_chats();
+                }
+                Err(e) => app.shell.project_page.say(Some(&e.plain())),
+            }
+        });
+    }
+
+    /// Archives a project (it leaves the lists, and is found under Archived), or restores it.
+    pub fn archive_project(self: &Rc<Self>, id: &str, archived: bool) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let (app, generation, id) = (self.clone(), self.generation.get(), id.to_owned());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.set_project_archived(&id, archived).await }).await;
+            if app.generation.get() != generation {
+                return;
+            }
+            match done {
+                Ok(p) => {
+                    if let Some(s) = app.session.borrow_mut().as_mut() {
+                        let list = s.archived.get_or_insert_with(Vec::new);
+                        list.retain(|a| a.id != p.id);
+                        if p.archived {
+                            list.insert(0, p.clone());
+                        }
+                        s.projects.apply(p);
+                    }
+                    app.shell.project_page.close_menu();
+                    if archived {
+                        // Its page is gone with it: the list shows where it went.
+                        app.show_all_projects(false);
+                    } else {
+                        app.shell.all_projects.say(None);
+                        app.show_chats();
+                    }
+                }
+                Err(e) if archived => app.shell.project_page.say(Some(&e.plain())),
+                Err(e) => app.shell.all_projects.say(Some(&e.plain())),
+            }
+        });
     }
 
     /// Makes an empty project and opens it.
@@ -909,10 +1028,14 @@ impl App {
     }
 
     /// Ctrl+comma, or the gear under the chat list. Only with a server connected.
-    pub fn open_settings(&self) {
+    pub fn open_settings(self: &Rc<Self>) {
         let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
         self.settings.show(&current_settings(), &server);
         self.stack.set_visible_child_name("settings");
+        // Opening Settings is an ask too, as on the phone.
+        if self.update.auto {
+            self.quiet_check();
+        }
     }
 
     /// Back to the chats.
@@ -996,20 +1119,41 @@ impl App {
         self.search_serial.set(serial);
         let query = query.trim().to_owned();
         if query.is_empty() {
-            return self.shell.set_results(&[], "");
+            return self.shell.set_results(&shell::Found::default(), "");
         }
-        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        let Some((api, profile, on, need_archived)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone(), s.features.projects, s.archived.is_none())) else { return };
+        // Names and titles are known here: they are listed at once. Messages come from the server.
+        let local = move |app: &App, query: &str, messages: Vec<hearth_core::api::SearchHit>| {
+            let session = app.session.borrow();
+            let Some(s) = session.as_ref() else { return shell::Found::default() };
+            let (projects, archived) = if on { hearth_core::projects::search(query, &s.projects.list, s.archived.as_deref().unwrap_or(&[])) } else { Default::default() };
+            let q = query.to_lowercase();
+            let chats = s.chats.iter().filter(|c| c.title.to_lowercase().contains(&q)).cloned().collect();
+            shell::Found { projects, chats, messages, archived }
+        };
+        self.shell.set_results(&local(self, &query, Vec::new()), &query);
         let app = self.clone();
         glib::spawn_future_local(async move {
-            let asked = query.clone();
-            let found = rt::net(async move { api.search(&profile, &asked).await }).await;
+            let (asked, api2, profile2) = (query.clone(), api.clone(), profile.clone());
+            // A search is when archived projects are read, so that they can be found.
+            let (found, archived) = rt::net(async move {
+                let archived = if on && need_archived { api2.archived_projects(&profile2).await.ok() } else { None };
+                (api2.search(&profile2, &asked).await, archived)
+            })
+            .await;
+            if let (Some(list), Some(s)) = (archived, app.session.borrow_mut().as_mut()) {
+                if s.profile == profile {
+                    s.archived = Some(list);
+                }
+            }
             if app.search_serial.get() != serial || !app.shell.searching() {
                 return;
             }
             match found {
-                Ok(hits) => app.shell.set_results(&hits, &query),
+                // A title match is listed from the chats held here, project chats too.
+                Ok(hits) => app.shell.set_results(&local(&app, &query, hits.into_iter().filter(|h| !h.title_match).collect()), &query),
                 Err(e) => {
-                    app.shell.set_results(&[], &query);
+                    app.shell.set_results(&local(&app, &query, Vec::new()), &query);
                     app.shell.pane.show_notice(&e.plain());
                 }
             }
@@ -1029,6 +1173,7 @@ impl App {
             s.chats.clear();
             s.statuses.clear();
             s.projects = Projects::new(id, Vec::new());
+            s.archived = None;
             s.open_id = None;
             s.open_session = None;
             self.shell.set_profiles(&s.profiles, id);
@@ -1079,5 +1224,19 @@ impl App {
                 Err(e) => app.shell.pane.show_notice(&e.plain()),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn esc_closes_the_nearest_thing_and_stops_only_from_the_chat() {
+        assert_eq!(escape_does(true, true, true, true), Esc::Leave, "a popover takes it");
+        assert_eq!(escape_does(false, true, true, true), Esc::EndSearch, "then the search");
+        assert_eq!(escape_does(false, false, true, true), Esc::Stop);
+        assert_eq!(escape_does(false, false, false, true), Esc::Leave, "not from the list");
+        assert_eq!(escape_does(false, false, true, false), Esc::Leave);
     }
 }

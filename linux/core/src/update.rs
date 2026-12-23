@@ -23,6 +23,16 @@ use crate::json::JsonExt;
 pub const REPO: &str = "justinmdickey/hearth";
 pub const API_BASE: &str = "https://api.github.com";
 /// A package larger than this is not a Hearth package.
+/// A quiet check is made again when the last "up to date" is this old (the phone's six hours).
+pub const RECHECK_AFTER_MS: i64 = 6 * 3_600_000;
+
+/// Whether a check nobody asked for is due: nothing was checked yet in this run of the app,
+/// or the last "up to date" (`up_to_date_at`, ms) is old. Never while something is in
+/// progress, a version is on offer, or a check failed (`settled` false).
+pub fn quiet_check_due(settled: bool, up_to_date_at: Option<i64>, now: i64) -> bool {
+    settled && up_to_date_at.is_none_or(|at| now - at >= RECHECK_AFTER_MS)
+}
+
 pub const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
 
 /// Why a step failed. `plain` is one sentence for the Settings page.
@@ -214,13 +224,8 @@ impl Updater {
     }
 
     pub fn at(base: &str, repo: &str, strict_hosts: bool, folder: PathBuf) -> Updater {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .user_agent(concat!("hearth-desktop/", env!("CARGO_PKG_VERSION")))
-            .https_only(strict_hosts)
-            .build()
-            .expect("http client");
+        let http =
+            reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(30)).user_agent(concat!("hearth-desktop/", env!("CARGO_PKG_VERSION"))).https_only(strict_hosts).build().expect("http client");
         Updater { http, base: base.trim_end_matches('/').to_owned(), repo: repo.to_owned(), strict_hosts, folder }
     }
 
@@ -329,6 +334,16 @@ impl Updater {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_quiet_check_is_due_at_first_and_six_hours_after_up_to_date() {
+        use super::{quiet_check_due, RECHECK_AFTER_MS};
+        assert!(quiet_check_due(true, None, 0));
+        assert!(!quiet_check_due(true, Some(1_000), 1_000 + RECHECK_AFTER_MS - 1));
+        assert!(quiet_check_due(true, Some(1_000), 1_000 + RECHECK_AFTER_MS));
+        // Busy, on offer or failed: never by itself.
+        assert!(!quiet_check_due(false, None, 0));
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -344,7 +359,18 @@ mod tests {
     fn only_an_exact_package_name_is_a_package() {
         assert_eq!(package_version("hearth-0.2.0-1-x86_64.pkg.tar.zst").as_deref(), Some("0.2.0"));
         assert_eq!(package_version("hearth-12.0.3-12-x86_64.pkg.tar.zst").as_deref(), Some("12.0.3"));
-        for bad in ["hearth-1.29.1.apk", "hearth-0.2.0-1-aarch64.pkg.tar.zst", "hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256", "../hearth-0.2.0-1-x86_64.pkg.tar.zst", "hearth-../../x-0.2.0-1-x86_64.pkg.tar.zst", "hearth-0.2-1-x86_64.pkg.tar.zst", "hearth-0.2.0-x86_64.pkg.tar.zst", "hearth-0.2.0-a-x86_64.pkg.tar.zst", "other-0.2.0-1-x86_64.pkg.tar.zst", "hearth-+0.2.0-1-x86_64.pkg.tar.zst"] {
+        for bad in [
+            "hearth-1.29.1.apk",
+            "hearth-0.2.0-1-aarch64.pkg.tar.zst",
+            "hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256",
+            "../hearth-0.2.0-1-x86_64.pkg.tar.zst",
+            "hearth-../../x-0.2.0-1-x86_64.pkg.tar.zst",
+            "hearth-0.2-1-x86_64.pkg.tar.zst",
+            "hearth-0.2.0-x86_64.pkg.tar.zst",
+            "hearth-0.2.0-a-x86_64.pkg.tar.zst",
+            "other-0.2.0-1-x86_64.pkg.tar.zst",
+            "hearth-+0.2.0-1-x86_64.pkg.tar.zst",
+        ] {
             assert_eq!(package_version(bad), None, "{bad}");
         }
     }

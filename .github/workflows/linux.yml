@@ -41,8 +41,12 @@ jobs:
             linux/target
           key: cargo-test-${{ hashFiles('linux/Cargo.lock') }}
           restore-keys: cargo-test-
+      - name: Format
+        run: cd linux && cargo fmt --all -- --check
       - name: Tests
         run: cd linux && cargo test --locked --workspace
+      - name: Clippy
+        run: cd linux && cargo clippy --locked --workspace --all-targets -- -D warnings
       # The app walks itself against the pretend server, headless, in dark and light, wide and
       # narrow. The pictures are the review material; a failed check in the walk fails the job.
       - name: Screens
@@ -66,3 +70,38 @@ jobs:
             shots/dark-xwide
             shots/light-xwide
           if-no-files-found: warn
+
+  # The same build the release job does (linux-release.yml), without a release: the package is
+  # made, its files are listed, and it is kept as an artifact. Nothing is installed or published.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    steps:
+      - name: Dependencies
+        run: |
+          for i in 1 2 3; do
+            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita libsecret desktop-file-utils && break
+            sleep 10
+          done
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build the package
+        run: |
+          set -eu
+          desktop-file-validate linux/packaging/dev.dickey.Hearth.desktop
+          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' linux/Cargo.toml)
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          su builder -c "cd linux/packaging && HEARTH_VERSION=$VERSION makepkg -f --noconfirm"
+          PKG="hearth-$VERSION-1-x86_64.pkg.tar.zst"
+          mkdir -p dist
+          cp "linux/packaging/$PKG" dist/
+          (cd dist && sha256sum "$PKG" > "$PKG.sha256" && sha256sum -c "$PKG.sha256")
+          pacman -Qip "dist/$PKG"
+          pacman -Qlp "dist/$PKG"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-package
+          path: dist
+          if-no-files-found: error

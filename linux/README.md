@@ -18,6 +18,8 @@ Needs Rust 1.95 or newer, gtk4 and libadwaita (Arch: `pacman -S rust gtk4 libadw
 
 ```sh
 cargo test --workspace          # no server, no display needed
+cargo fmt --all -- --check      # CI checks both of these
+cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p hearth             # the app
 ```
 

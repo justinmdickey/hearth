@@ -10,9 +10,7 @@ use tokio::runtime::Runtime;
 
 fn runtime() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
-    RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("hearth-net").build().expect("tokio runtime")
-    })
+    RT.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().thread_name("hearth-net").build().expect("tokio runtime"))
 }
 
 /// The runtime to hand to the core.

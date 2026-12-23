@@ -1,0 +1,3 @@
+# Lines are allowed to be long here: one thought, one line.
+max_width = 240
+use_small_heuristics = "Max"

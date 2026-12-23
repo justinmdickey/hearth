@@ -36,6 +36,7 @@ pub struct Shell {
     pub search: gtk::SearchEntry,
     search_button: gtk::Button,
     settings_button: gtk::Button,
+    update_dot: gtk::Box,
     /// How many results are listed, while searching.
     results: Cell<usize>,
     /// The profile's name at the top of the list; opens the profiles.
@@ -56,6 +57,16 @@ pub enum Row {
     Project(String),
     AllProjects,
     NewProject,
+}
+
+/// What a search found, in the order it is listed (the phone's): projects by name, chats by
+/// title, messages, archived projects.
+#[derive(Default)]
+pub struct Found {
+    pub projects: Vec<Project>,
+    pub chats: Vec<ChatSummary>,
+    pub messages: Vec<SearchHit>,
+    pub archived: Vec<Project>,
 }
 
 /// The projects part of the side list.
@@ -125,7 +136,13 @@ impl Shell {
         state.set_hexpand(true);
         let settings_button = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Settings (Ctrl+,)").build();
         settings_button.add_css_class("icon");
-        footer.append(&settings_button);
+        // An accent dot on the gear when a newer version is out.
+        let update_dot = gtk::Box::builder().halign(gtk::Align::End).valign(gtk::Align::Start).margin_top(4).margin_end(4).visible(false).can_target(false).build();
+        update_dot.add_css_class("dot");
+        update_dot.add_css_class("unread");
+        let gear = gtk::Overlay::builder().child(&settings_button).build();
+        gear.add_overlay(&update_dot);
+        footer.append(&gear);
         let footer_wrap = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         footer_wrap.add_css_class("footer");
         footer_wrap.append(&footer);
@@ -148,7 +165,8 @@ impl Shell {
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         work_side.set_content(Some(&work_scroll));
         work_side.add_css_class("work-side");
-        let chat_split = adw::OverlaySplitView::builder().content(&pane.root).sidebar(&work_side).sidebar_position(gtk::PackType::End).show_sidebar(false).min_sidebar_width(320.0).max_sidebar_width(400.0).sidebar_width_fraction(0.32).build();
+        let chat_split =
+            adw::OverlaySplitView::builder().content(&pane.root).sidebar(&work_side).sidebar_position(gtk::PackType::End).show_sidebar(false).min_sidebar_width(320.0).max_sidebar_width(400.0).sidebar_width_fraction(0.32).build();
         let split = chat_split.clone();
         chat_work.connect_diff(move |open| {
             split.set_max_sidebar_width(if open { 720.0 } else { 400.0 });
@@ -172,7 +190,30 @@ impl Shell {
         narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
-        Shell { root, pane, content, chat_split, chat_work, project_page, all_projects, roomy: Cell::new(false), list, ids: RefCell::new(Vec::new()), new_button, search, search_button, settings_button, results: Cell::new(0), profile_button: title, profile_label, profile_list, profile_ids: RefCell::new(Vec::new()), dot, state }
+        Shell {
+            root,
+            pane,
+            content,
+            chat_split,
+            chat_work,
+            project_page,
+            all_projects,
+            roomy: Cell::new(false),
+            list,
+            ids: RefCell::new(Vec::new()),
+            new_button,
+            search,
+            search_button,
+            settings_button,
+            update_dot,
+            results: Cell::new(0),
+            profile_button: title,
+            profile_label,
+            profile_list,
+            profile_ids: RefCell::new(Vec::new()),
+            dot,
+            state,
+        }
     }
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
@@ -317,6 +358,16 @@ impl Shell {
         self.search.is_visible()
     }
 
+    /// The dot on the Settings button: a newer version is out.
+    pub fn set_update_dot(&self, on: bool) {
+        self.update_dot.set_visible(on);
+        self.settings_button.set_tooltip_text(Some(if on { "Settings (Ctrl+,) · an update is out" } else { "Settings (Ctrl+,)" }));
+    }
+
+    pub fn update_dot_shown(&self) -> bool {
+        self.update_dot.get_visible()
+    }
+
     /// Opens the search box (and the drawer, in a narrow window).
     pub fn open_search(&self) {
         if self.root.is_collapsed() {
@@ -324,7 +375,7 @@ impl Shell {
         }
         self.search.set_visible(true);
         self.search.grab_focus();
-        self.set_results(&[], "");
+        self.set_results(&Found::default(), "");
     }
 
     /// Puts the search box away. The caller draws the chats again.
@@ -339,6 +390,23 @@ impl Shell {
         self.results.get()
     }
 
+    /// What the result rows lead to, in order (dev walk): "project:id", "chat:id", "archived".
+    pub fn result_rows(&self) -> Vec<String> {
+        if !self.searching() {
+            return Vec::new();
+        }
+        self.ids
+            .borrow()
+            .iter()
+            .filter_map(|row| match row {
+                Row::Project(id) => Some(format!("project:{id}")),
+                Row::Chat(id) => Some(format!("chat:{id}")),
+                Row::AllProjects => Some("archived".to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The chat of the first result.
     pub fn first_result(&self) -> Option<String> {
         self.ids.borrow().iter().find_map(|row| match row {
@@ -348,13 +416,42 @@ impl Shell {
     }
 
     /// Draws what a search found, for the words `query`.
-    pub fn set_results(&self, hits: &[SearchHit], query: &str) {
+    pub fn set_results(&self, found: &Found, query: &str) {
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
         let mut ids = Vec::new();
         let (now, offset) = clock();
-        for hit in hits {
+        let cap = |text: &str, ids: &mut Vec<Row>| {
+            let label = gtk::Label::builder().label(text.to_uppercase()).xalign(0.0).build();
+            label.add_css_class("section");
+            self.list.append(&gtk::ListBoxRow::builder().child(&label).selectable(false).activatable(false).can_focus(false).build());
+            ids.push(Row::Nothing);
+        };
+        if !found.projects.is_empty() {
+            cap("Projects", &mut ids);
+        }
+        for p in &found.projects {
+            self.list.append(&gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build());
+            ids.push(Row::Project(p.id.clone()));
+        }
+        if !found.chats.is_empty() {
+            cap("Chats", &mut ids);
+        }
+        for chat in &found.chats {
+            let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
+            time.add_css_class("chat-time");
+            let top = gtk::Box::builder().spacing(8).build();
+            top.append(&title);
+            top.append(&time);
+            self.list.append(&gtk::ListBoxRow::builder().child(&top).build());
+            ids.push(Row::Chat(chat.id.clone()));
+        }
+        if !found.messages.is_empty() {
+            cap("Messages", &mut ids);
+        }
+        for hit in &found.messages {
             let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
             let time = gtk::Label::new(Some(&chat_list::when_label(hit.at, now, offset)));
             time.add_css_class("chat-time");
@@ -363,28 +460,38 @@ impl Shell {
             top.append(&time);
             let cell = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
             cell.append(&top);
-            if hit.title_match {
-                title.set_markup(&hit.snippet_markup());
-            } else {
-                title.set_label(if hit.chat_title.is_empty() { "New chat" } else { &hit.chat_title });
-                let words = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build();
-                words.set_markup(&hit.snippet_markup());
-                words.add_css_class("small");
-                words.add_css_class("dim");
-                cell.append(&words);
-            }
+            title.set_label(if hit.chat_title.is_empty() { "New chat" } else { &hit.chat_title });
+            let words = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).build();
+            words.set_markup(&hit.snippet_markup());
+            words.add_css_class("small");
+            words.add_css_class("dim");
+            cell.append(&words);
             self.list.append(&gtk::ListBoxRow::builder().child(&cell).build());
             ids.push(Row::Chat(hit.chat_id.clone()));
         }
-        if hits.is_empty() {
-            let line = gtk::Label::builder().label(if query.trim().is_empty() { "Titles and messages of this profile" } else { "Nothing found" }).xalign(0.0).wrap(true).build();
+        if !found.archived.is_empty() {
+            cap("Archived", &mut ids);
+        }
+        for p in &found.archived {
+            let line = gtk::Box::builder().spacing(8).build();
+            line.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+            let what = gtk::Label::new(Some("archived project"));
+            what.add_css_class("chat-time");
+            line.append(&what);
+            self.list.append(&gtk::ListBoxRow::builder().child(&line).build());
+            // An archived project is restored from the list of all projects.
+            ids.push(Row::AllProjects);
+        }
+        let count = found.projects.len() + found.chats.len() + found.messages.len() + found.archived.len();
+        if count == 0 {
+            let line = gtk::Label::builder().label(if query.trim().is_empty() { "Projects, chats and messages of this profile" } else { "Nothing found" }).xalign(0.0).wrap(true).build();
             line.add_css_class("small");
             line.add_css_class("dim");
             let row = gtk::ListBoxRow::builder().child(&line).selectable(false).activatable(false).can_focus(false).build();
             self.list.append(&row);
             ids.push(Row::Nothing);
         }
-        self.results.set(hits.len());
+        self.results.set(count);
         self.ids.replace(ids);
     }
 
@@ -466,6 +573,7 @@ pub fn wire(app: &Rc<App>) {
     shell.chat_work.bind(app);
     shell.project_page.work.bind(app);
     shell.all_projects.wire(app);
+    shell.project_page.wire(app);
     let weak = Rc::downgrade(app);
     shell.project_page.work.connect_diff(move |_| {
         if let Some(app) = weak.upgrade() {

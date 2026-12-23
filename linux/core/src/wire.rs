@@ -90,10 +90,7 @@ pub fn parse(text: &str) -> Option<(u64, Incoming)> {
                 Ok(v.get("data").cloned().unwrap_or(Value::Null))
             } else {
                 let e = v.get("error").cloned().unwrap_or(Value::Null);
-                Err(WireError::Refused {
-                    code: e.str_at("code").unwrap_or("internal").to_owned(),
-                    message: e.str_at("message").unwrap_or("").to_owned(),
-                })
+                Err(WireError::Refused { code: e.str_at("code").unwrap_or("internal").to_owned(), message: e.str_at("message").unwrap_or("").to_owned() })
             };
             Incoming::Result { id, outcome }
         }

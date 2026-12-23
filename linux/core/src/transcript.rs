@@ -11,8 +11,8 @@
 //! - anything unknown is skipped, never an error
 
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -192,11 +192,7 @@ impl Approval {
             truncated: method == "confirm" && crate::approval::cut(v.bool_at("truncated"), v.str_at("message").unwrap_or("")),
             detail_length: v.i64_at("detailLength").filter(|n| *n >= 0).map(|n| n as usize),
             tool: v.str_at("tool").map(str::to_owned),
-            options: v
-                .arr_at("options")
-                .iter()
-                .filter_map(|o| o.as_str().map(str::to_owned).or_else(|| o.str_at("label").map(str::to_owned)))
-                .collect(),
+            options: v.arr_at("options").iter().filter_map(|o| o.as_str().map(str::to_owned).or_else(|| o.str_at("label").map(str::to_owned))).collect(),
         })
     }
 }
@@ -433,8 +429,7 @@ impl Transcript {
     pub fn apply_event(&mut self, event: &Value) -> Effect {
         let mut effect = Effect::default();
         // Words (and thinking) arriving touch only the message being written.
-        let words_only = event.str_at("type") == Some("message_update")
-            && matches!(event.get("assistantMessageEvent").and_then(|a| a.str_at("type")), Some("text_start" | "text_delta" | "thinking_start" | "thinking_delta"));
+        let words_only = event.str_at("type") == Some("message_update") && matches!(event.get("assistantMessageEvent").and_then(|a| a.str_at("type")), Some("text_start" | "text_delta" | "thinking_start" | "thinking_delta"));
         if !words_only {
             self.memo.rev += 1;
         }
@@ -579,11 +574,7 @@ impl Transcript {
             let last = live.parts.iter().rev().find(|(_, p)| matches!(p, LivePart::Text(_))).map(|(i, _)| *i);
             for (i, part) in &live.parts {
                 match part {
-                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item {
-                        key: format!("assistant:{}:{i}", live.timestamp),
-                        block: Block::Text { text: text.clone(), ending: Ending::Open },
-                        live: Some(*i) == last,
-                    }),
+                    LivePart::Text(text) if !text.is_empty() => live_items.push(Item { key: format!("assistant:{}:{i}", live.timestamp), block: Block::Text { text: text.clone(), ending: Ending::Open }, live: Some(*i) == last }),
                     LivePart::Tool(call) => {
                         let id = call.str_at("id").unwrap_or("").to_owned();
                         if first_time(&mut late, &id) {
@@ -644,7 +635,7 @@ impl Transcript {
             }
         }
         if let Some(live) = &self.live {
-            for (_, part) in &live.parts {
+            for part in live.parts.values() {
                 if let LivePart::Tool(call) = part {
                     named.insert(call.str_at("id").unwrap_or("").to_owned());
                 }
@@ -680,11 +671,7 @@ impl Transcript {
             "user" => {
                 // Read once per message: the data is large and this runs for every word that streams.
                 let has_images = message.arr_at("content").iter().any(|p| p.str_at("type") == Some("image"));
-                let images = if has_images {
-                    self.pictures.borrow_mut().entry(key_base.clone()).or_insert_with(|| message.arr_at("content").iter().filter_map(Picture::from_json).collect()).clone()
-                } else {
-                    Vec::new()
-                };
+                let images = if has_images { self.pictures.borrow_mut().entry(key_base.clone()).or_insert_with(|| message.arr_at("content").iter().filter_map(Picture::from_json).collect()).clone() } else { Vec::new() };
                 out.push(Item { key: format!("{key_base}:0"), block: Block::User { text: message_text(message), images }, live: false });
             }
             "assistant" => {

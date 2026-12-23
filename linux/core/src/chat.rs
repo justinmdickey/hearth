@@ -23,11 +23,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::api::ModelRef;
 use crate::cache::{Cache, Kept, SavedChat};
 use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
-use crate::api::ModelRef;
 use crate::pictures::Picture;
 use crate::transcript::{Approval, ItemRef, Status, Transcript};
 use crate::wire::{Push, WireError};
@@ -577,11 +577,7 @@ impl Task {
         }
         self.saved_mark = Some(mark);
         if let Some(cache) = &self.cache {
-            let saved = SavedChat {
-                entries: self.transcript.entries().to_vec(),
-                last_entry_id: self.transcript.last_entry_id().map(str::to_owned),
-                saved_at: now_ms(),
-            };
+            let saved = SavedChat { entries: self.transcript.entries().to_vec(), last_entry_id: self.transcript.last_entry_id().map(str::to_owned), saved_at: now_ms() };
             cache.save(&self.server, &self.chat, &saved);
         }
     }

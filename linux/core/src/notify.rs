@@ -7,8 +7,8 @@
 
 use std::collections::HashSet;
 
-use crate::approval;
 use crate::api::ChatSummary;
+use crate::approval;
 use crate::markdown::{self, MdBlock};
 use crate::projects::{CheckStatus, Project};
 use crate::transcript::Approval;
@@ -258,11 +258,7 @@ pub fn done_text(project: Option<&Project>, answer: &str) -> (String, String) {
 /// with the chat's own name.
 pub fn done_note(chat: &ChatSummary, session: &str, project: Option<&Project>, answer: &str) -> Note {
     let said = summary(answer);
-    let (title, body) = if chat.kind == "auto" {
-        (if chat.title.trim().is_empty() { "Automation".to_owned() } else { approval::visible(&chat.title).replace('\n', " ") }, said)
-    } else {
-        done_text(project, &said)
-    };
+    let (title, body) = if chat.kind == "auto" { (if chat.title.trim().is_empty() { "Automation".to_owned() } else { approval::visible(&chat.title).replace('\n', " ") }, said) } else { done_text(project, &said) };
     Note {
         key: format!("done:{session}"),
         title,
@@ -418,7 +414,7 @@ mod tests {
         assert!(said.fresh(true, vec![n.clone()]).is_empty(), "the chat is on screen");
         assert_eq!(said.fresh(false, vec![n.clone()]).len(), 1, "looked away: now it is said");
         assert!(said.fresh(false, vec![n.clone()]).is_empty(), "once");
-        assert_eq!(said.settled("s1"), [n.key.clone()]);
+        assert_eq!(said.settled("s1"), std::slice::from_ref(&n.key));
         assert!(said.settled("s2").is_empty());
     }
 

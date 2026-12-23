@@ -290,8 +290,7 @@ async fn an_approval_is_asked_answered_and_the_run_goes_on() {
     assert!(lines(&asked).contains(&"S:bash:Running".to_owned()));
 
     chat.answer(&asked.approvals[0].id, Answer::Confirm(true));
-    let v = until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty() && v.outbox.is_empty() && v.items.iter().any(|i| matches!(&i.block, Block::Text { text, .. } if text.starts_with("Done."))))
-        .await;
+    let v = until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty() && v.outbox.is_empty() && v.items.iter().any(|i| matches!(&i.block, Block::Text { text, .. } if text.starts_with("Done.")))).await;
     assert_eq!(v.status, Status::Idle);
     assert_eq!(host.answers().len(), 1);
     assert_eq!(host.answers()[0].1["confirmed"], serde_json::json!(true));
@@ -393,10 +392,7 @@ async fn reconnecting_mid_answer_shows_the_answer_from_its_start_and_once() {
     }
     tokio::time::sleep(Duration::from_millis(150)).await;
     // After the re-attach the live text starts at the beginning of the answer, not in the middle.
-    let v = until(&mut view, "the live answer again", |v| {
-        v.source == Source::Server && v.items.iter().any(|i| i.live && matches!(&i.block, Block::Text { text, .. } if text.starts_with("This is a long answer")))
-    })
-    .await;
+    let v = until(&mut view, "the live answer again", |v| v.source == Source::Server && v.items.iter().any(|i| i.live && matches!(&i.block, Block::Text { text, .. } if text.starts_with("This is a long answer")))).await;
     assert_eq!(count(&v, "U:Give me a long answer"), 1);
 
     let done = until(&mut view, "the run to settle", |v| !v.running && v.items.iter().all(|i| !i.live) && v.items.len() == 4).await;
@@ -641,7 +637,15 @@ async fn a_burst_of_lost_frames_is_one_catch_up() {
     let attaches = host.attach_log().len() - attaches_before;
     assert!((1..=4).contains(&attaches), "{attaches} catch-ups for 40 lost frames");
     let v = view.borrow().clone();
-    let last = v.items.iter().rev().find_map(|i| match &i.block { Block::Text { text, .. } => Some(text.clone()), _ => None }).unwrap();
+    let last = v
+        .items
+        .iter()
+        .rev()
+        .find_map(|i| match &i.block {
+            Block::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap();
     assert_eq!(last.trim(), "This is a long answer so that there is time to stop it. ".repeat(40).trim(), "the whole answer is there");
 }
 

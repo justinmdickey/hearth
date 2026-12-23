@@ -59,8 +59,11 @@ pub(crate) fn add_desktop(r: &mut Releases, version: &str, bytes: &[u8], sha: Sh
         assets.push(asset(&base, &format!("{name}.sha256")));
         r.files.push((format!("{name}.sha256"), text.into_bytes()));
     }
-    r.list.insert(0, json!({"tag_name": format!("linux-v{version}"), "name": format!("Hearth for Linux {version}"), "draft": false, "prerelease": false,
-        "html_url": format!("{base}/releases/tag/linux-v{version}"), "body": "Invented notes.", "assets": assets}));
+    r.list.insert(
+        0,
+        json!({"tag_name": format!("linux-v{version}"), "name": format!("Hearth for Linux {version}"), "draft": false, "prerelease": false,
+        "html_url": format!("{base}/releases/tag/linux-v{version}"), "body": "Invented notes.", "assets": assets}),
+    );
     name
 }
 

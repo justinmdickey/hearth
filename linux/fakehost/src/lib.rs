@@ -193,10 +193,7 @@ impl Inner {
     fn chat_view(&self, id: &str) -> Value {
         let s = &self.sessions[id];
         let last = s.entries.last();
-        let preview = last
-            .and_then(|e| e.pointer("/message/content/0/text"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let preview = last.and_then(|e| e.pointer("/message/content/0/text")).and_then(Value::as_str).unwrap_or("");
         json!({
             "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": "chat",
             "pinned": false, "unread": s.unread, "lastReadAt": null,
@@ -256,7 +253,7 @@ impl FakeHost {
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/projects", get(projects::list).post(projects::create))
-            .route("/api/projects/{id}", get(projects::page))
+            .route("/api/projects/{id}", get(projects::page).patch(projects::patch))
             .route("/api/projects/{id}/changes", get(projects::changes))
             .route("/api/projects/{id}/diff", get(projects::diff))
             .route("/api/projects/{id}/checks", get(projects::checks))
@@ -435,7 +432,9 @@ impl FakeHost {
                 g.add_entry("chat-long", "user", &format!("Question {n}: what about the next thing on the list, and how long does it take?"), None);
             } else {
                 let text = match n % 6 {
-                    1 => format!("Answer {n}. It takes about **two hours**, give or take, and the `timer` tells you when. Some more words follow so that the paragraph wraps over a few lines on a normal window and is not just one short line."),
+                    1 => format!(
+                        "Answer {n}. It takes about **two hours**, give or take, and the `timer` tells you when. Some more words follow so that the paragraph wraps over a few lines on a normal window and is not just one short line."
+                    ),
                     3 => format!("Answer {n}, as a list:\n\n1. First do this\n2. Then that\n3. Then wait\n\nThat is all of it."),
                     _ => format!("Answer {n}.\n\n```sh\necho \"step {n}\"\n```\n\nRun it once."),
                 };
@@ -524,7 +523,9 @@ fn ask_request(g: &mut Inner, chat: &str, req: Value) {
 }
 
 fn seed(g: &mut Inner) {
-    let chats: [(&str, &str, &str, &[(&str, &str)]); 5] = [
+    /// (id, title, profile or project, its messages as (who, words)).
+    type Seeded<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str)]);
+    let chats: [Seeded; 5] = [
         ("chat-lens", "Camera lens research", "personal", &[
             ("user", "Which lens is better for night sky photos, a 14mm or a 24mm?"),
             ("assistant", "For wide star fields the 14mm gathers more sky, and the 24mm gives larger stars with less distortion at the edges.\n\n| Lens | Field of view | Longest exposure before trails |\n|---|---|---|\n| 14mm | 114° | 35 s |\n| 24mm | 84° | 20 s |\n\nIf you only carry one, take the **14mm**."),
@@ -541,21 +542,20 @@ fn seed(g: &mut Inner) {
         ("chat-work", "Quarterly plan", "work", &[("user", "Outline the quarter."), ("assistant", "Three goals, one per month.")]),
     ];
     for (id, title, profile, msgs) in chats {
-        g.sessions.insert(
-            id.to_owned(),
-            Sess { title: title.to_owned(), profile: profile.to_owned(), status: "idle".to_owned(), ..Sess::default() },
-        );
+        g.sessions.insert(id.to_owned(), Sess { title: title.to_owned(), profile: profile.to_owned(), status: "idle".to_owned(), ..Sess::default() });
         g.order.push(id.to_owned());
         for (role, text) in msgs {
             g.add_entry(id, role, text, if *role == "assistant" { Some("stop") } else { None });
         }
     }
     projects::seed(g);
-    let in_projects: [(&str, &str, &str, &[(&str, &str)]); 3] = [
-        ("chat-shopping", "Add a shopping list", "proj-recipes", &[
-            ("user", "Add a shopping list that merges the same item from two recipes."),
-            ("assistant", "Done. The list now adds amounts for items with the same name, and each item knows its unit and aisle. The checks pass."),
-        ]),
+    let in_projects: [Seeded; 3] = [
+        (
+            "chat-shopping",
+            "Add a shopping list",
+            "proj-recipes",
+            &[("user", "Add a shopping list that merges the same item from two recipes."), ("assistant", "Done. The list now adds amounts for items with the same name, and each item knows its unit and aisle. The checks pass.")],
+        ),
         ("chat-units", "Cups to grams", "proj-recipes", &[("user", "Convert cups to grams for flour and sugar."), ("assistant", "Added a small table for both, with a test for each.")]),
         ("chat-beds", "Beds that overlap paths", "proj-garden", &[("user", "Stop beds from overlapping the paths."), ("assistant", "I changed the layout rule, but two checks still fail. Shall I look at the row gap next?")]),
     ];
@@ -579,7 +579,11 @@ const MODELS: [(&str, &str, &str, &[&str], bool); 5] = [
 
 /// The engine a model runs on. A chat that changes engine moves to a new session.
 fn engine_of(model: &str) -> &'static str {
-    if model == "kindle-code" { "other" } else { "durable" }
+    if model == "kindle-code" {
+        "other"
+    } else {
+        "durable"
+    }
 }
 
 fn model_json(id: &str) -> Value {
@@ -590,11 +594,7 @@ fn model_json(id: &str) -> Value {
 type AppState = (Shared, Arc<Notify>);
 
 fn authed(headers: &HeaderMap) -> bool {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v == format!("Bearer {TOKEN}"))
-        .unwrap_or(false)
+    headers.get("authorization").and_then(|v| v.to_str().ok()).map(|v| v == format!("Bearer {TOKEN}")).unwrap_or(false)
 }
 
 fn refuse(st: &Shared, headers: &HeaderMap) -> Option<Response> {
@@ -1079,8 +1079,12 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         if let Some((chat, command)) = rest.split_once(": ") {
             ask_locked(&mut g, chat, &id, "Hearth wants to: run a command", command);
         } else if let Some((chat, file)) = rest.split_once(" to write ") {
-            ask_request(&mut g, chat, json!({"type":"extension_ui_request","id":id,"method":"confirm","title":"Hearth wants to: write a file","message":file,
-                "timeout":300000,"truncated":false,"detailLength":file.encode_utf16().count(),"tool":"write","risk":"medium"}));
+            ask_request(
+                &mut g,
+                chat,
+                json!({"type":"extension_ui_request","id":id,"method":"confirm","title":"Hearth wants to: write a file","message":file,
+                "timeout":300000,"truncated":false,"detailLength":file.encode_utf16().count(),"tool":"write","risk":"medium"}),
+            );
         }
     }
 
@@ -1114,8 +1118,12 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":command}}));
             let title = "Hearth wants to: run a command";
             if lower.contains("cut") {
-                ask_request(&mut g, &sid, json!({"type":"extension_ui_request","id":rid,"method":"confirm","title":title,"message":command,"timeout":300000,
-                    "truncated":true,"detailLength":12000,"tool":"bash","risk":"high"}));
+                ask_request(
+                    &mut g,
+                    &sid,
+                    json!({"type":"extension_ui_request","id":rid,"method":"confirm","title":title,"message":command,"timeout":300000,
+                    "truncated":true,"detailLength":12000,"tool":"bash","risk":"high"}),
+                );
             } else if lower.contains("older") {
                 ask_request(&mut g, &sid, json!({"type":"extension_ui_request","id":rid,"method":"confirm","title":title,"message":command,"timeout":300000}));
             } else {
@@ -1204,7 +1212,11 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.touch_project(&project);
         }
         let s = g.sessions.get_mut(&sid).unwrap();
-        if s.queue.is_empty() { None } else { Some(s.queue.remove(0)) }
+        if s.queue.is_empty() {
+            None
+        } else {
+            Some(s.queue.remove(0))
+        }
     };
     // A waiting message goes on as the next turn, once.
     if let Some((_, text)) = next {

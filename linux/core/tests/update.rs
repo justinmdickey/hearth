@@ -63,12 +63,7 @@ async fn a_newer_release_is_found_checked_and_installed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_is_installed_without_a_matching_sha256() {
-    for (sha, want) in [
-        (ReleaseSha::Wrong, UpdateError::ChecksumMismatch),
-        (ReleaseSha::Missing, UpdateError::NoChecksum),
-        (ReleaseSha::OtherFile, UpdateError::NoChecksum),
-        (ReleaseSha::Garbage, UpdateError::NoChecksum),
-    ] {
+    for (sha, want) in [(ReleaseSha::Wrong, UpdateError::ChecksumMismatch), (ReleaseSha::Missing, UpdateError::NoChecksum), (ReleaseSha::OtherFile, UpdateError::NoChecksum), (ReleaseSha::Garbage, UpdateError::NoChecksum)] {
         let host = FakeHost::start().await;
         let dir = tempfile::tempdir().unwrap();
         let u = updater(&host, dir.path());

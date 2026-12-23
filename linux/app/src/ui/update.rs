@@ -17,7 +17,10 @@ pub enum UpState {
     Idle,
     Checking,
     UpToDate,
-    Found { release: Release, can_install: bool },
+    Found {
+        release: Release,
+        can_install: bool,
+    },
     /// Downloading or installing: the line to show.
     Working(String),
     Installed(String),
@@ -30,6 +33,23 @@ pub struct Update {
     installer: Arc<dyn Installer>,
     /// Dev only: where the stand-in installer writes what it was asked to install.
     record: Option<PathBuf>,
+    /// Checks by itself (start, every six hours, on opening Settings). Off with a pretend
+    /// server: a test never asks GitHub, and the walk asks when it means to.
+    pub auto: bool,
+}
+
+/// What a check nobody asked for leaves behind: a failure (offline, GitHub away) changes nothing
+/// and says nothing.
+fn quiet_result(found: Result<Option<Release>, UpdateError>, can_install: bool) -> Option<UpState> {
+    match found {
+        Ok(Some(release)) => Some(UpState::Found { release, can_install }),
+        Ok(None) => Some(UpState::UpToDate),
+        Err(_) => None,
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// Dev only, for a pretend release server: writes down what it was handed and installs nothing.
@@ -57,9 +77,9 @@ impl Update {
                 let record = folder.join("installed.txt");
                 // What an earlier run wrote down is not this run's.
                 let _ = std::fs::remove_file(&record);
-                Update { updater: Updater::at(&base, hearth_core::update::REPO, false, folder), installer: Arc::new(WriteDown(record.clone())), record: Some(record) }
+                Update { updater: Updater::at(&base, hearth_core::update::REPO, false, folder), installer: Arc::new(WriteDown(record.clone())), record: Some(record), auto: false }
             }
-            None => Update { updater: Updater::github(folder), installer: Arc::new(Pacman), record: None },
+            None => Update { updater: Updater::github(folder), installer: Arc::new(Pacman), record: None, auto: !dev },
         }
     }
 }
@@ -67,7 +87,59 @@ impl Update {
 impl App {
     fn set_update(&self, state: UpState) {
         self.settings.set_update(&state);
+        // A version is out: an accent dot on the Settings button says so, and nothing else does.
+        self.shell.set_update_dot(matches!(state, UpState::Found { .. }));
+        if state == UpState::UpToDate {
+            self.update_checked.set(Some(now_ms()));
+        }
         self.update_state.replace(state);
+    }
+
+    /// The check nobody asked for, when one is due. It downloads and installs nothing, and a
+    /// failure leaves no trace.
+    pub fn quiet_check(self: &Rc<Self>) {
+        let settled = |s: &UpState| matches!(s, UpState::Idle | UpState::UpToDate);
+        if !hearth_core::update::quiet_check_due(settled(&self.update_state.borrow()), self.update_checked.get(), now_ms()) {
+            return;
+        }
+        let (app, updater, can_install) = (self.clone(), self.update.updater.clone(), self.update.installer.available());
+        glib::spawn_future_local(async move {
+            let found = rt::net(async move { updater.check(env!("CARGO_PKG_VERSION")).await }).await;
+            // Something asked for meanwhile (a press of the button) wins.
+            if !settled(&app.update_state.borrow()) {
+                return;
+            }
+            if let Some(state) = quiet_result(found, can_install) {
+                app.set_update(state);
+            }
+        });
+    }
+
+    /// Starts the quiet checks: soon after the start, then hourly (six hours after the last
+    /// "up to date" is when one is really made).
+    pub fn start_quiet_checks(self: &Rc<Self>) {
+        if !self.update.auto {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(30, move || {
+            let Some(app) = weak.upgrade() else { return glib::ControlFlow::Break };
+            app.quiet_check();
+            let weak = Rc::downgrade(&app);
+            glib::timeout_add_seconds_local(3600, move || match weak.upgrade() {
+                Some(app) => {
+                    app.quiet_check();
+                    glib::ControlFlow::Continue
+                }
+                None => glib::ControlFlow::Break,
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// Dev walk: the last "up to date" is made this old.
+    pub fn age_update_check(&self, by_ms: i64) {
+        self.update_checked.set(self.update_checked.get().map(|at| at - by_ms));
     }
 
     /// The button of the Update section: checks, or installs what the check found.
@@ -118,5 +190,16 @@ impl App {
     /// Dev walk: what the stand-in installer was last asked to install.
     pub fn update_installed(&self) -> Option<String> {
         std::fs::read_to_string(self.update.record.as_ref()?).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_check_that_fails_changes_nothing() {
+        assert_eq!(quiet_result(Err(UpdateError::Offline), true), None);
+        assert_eq!(quiet_result(Ok(None), true), Some(UpState::UpToDate));
     }
 }

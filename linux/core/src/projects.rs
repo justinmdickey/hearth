@@ -98,11 +98,7 @@ impl Default for CheckSummary {
 impl CheckSummary {
     fn from_json(v: Option<&Value>) -> CheckSummary {
         match v {
-            Some(v) if v.is_object() => CheckSummary {
-                status: CheckStatus::of(v.str_at("status")),
-                source: v.str_at("source").unwrap_or("none").to_owned(),
-                summary: v.str_at("summary").filter(|s| !s.trim().is_empty()).map(str::to_owned),
-            },
+            Some(v) if v.is_object() => CheckSummary { status: CheckStatus::of(v.str_at("status")), source: v.str_at("source").unwrap_or("none").to_owned(), summary: v.str_at("summary").filter(|s| !s.trim().is_empty()).map(str::to_owned) },
             _ => CheckSummary::default(),
         }
     }
@@ -220,6 +216,8 @@ pub struct Project {
     /// (version, when).
     pub last_shipped: Option<(String, i64)>,
     pub ship: Option<ShipRun>,
+    /// The project has a repository.
+    pub has_repo: bool,
 }
 
 impl Project {
@@ -243,6 +241,7 @@ impl Project {
             checks: CheckSummary::from_json(v.get("checks")),
             last_shipped: v.get("lastShipped").and_then(|s| Some((s.str_at("version")?.to_owned(), s.i64_at("at").unwrap_or(0)))),
             ship: ShipRun::from_json(v.get("ship")),
+            has_repo: v.get("repo").is_some_and(|r| r.str_at("fullName").is_some()),
         })
     }
 
@@ -287,7 +286,11 @@ pub fn span(ms: i64) -> String {
 }
 
 pub fn files(n: i64) -> String {
-    if n == 1 { "1 file".to_owned() } else { format!("{n} files") }
+    if n == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{n} files")
+    }
 }
 
 /// 1,234.
@@ -295,12 +298,16 @@ pub fn num(n: i64) -> String {
     let digits = n.abs().to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(d);
     }
-    if n < 0 { format!("-{out}") } else { out }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
 }
 
 fn upper_first(s: &str) -> String {
@@ -308,12 +315,21 @@ fn upper_first(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Whether shipping is talked about at all for this project (the phone's rule, the same
+/// here): it has a repository, or checks, or was shipped before, or a ship run is held. A
+/// plain folder of work offers no Ship, no changes line by the chat and no "Ready to ship".
+pub fn offers_ship(p: &Project) -> bool {
+    p.has_repo || p.checks.source != "none" || p.last_shipped.is_some() || p.ship.is_some()
+}
+
 /// The second line of a project's row.
 pub fn state_line(p: &Project, now: i64, offset: i64) -> Line {
     if p.archived {
         return ("Archived".to_owned(), Tone::Quiet);
     }
-    match p.state {
+    // Nothing to ship with: changes waiting are not "ready to ship".
+    let state = if p.state == State::ReadyToShip && !offers_ship(p) { State::Idle } else { p.state };
+    match state {
         State::Cloning => match p.download {
             Some((true, _)) => ("Needs you · download failed".to_owned(), Tone::Act),
             Some((_, Some(pct))) => (format!("Downloading · {pct}%"), Tone::Live),
@@ -399,6 +415,25 @@ pub fn changes_line(t: Option<&Totals>) -> String {
     }
 }
 
+/// The one quiet line above the message box of a project's chat (the phone's words): "3 files
+/// changed", then "· Checks running", "· Checks failed" or "· Ready to ship". None for a
+/// project that offers no Ship. While it ships, the line says so instead.
+pub fn chat_line(p: &Project, now: i64, offset: i64) -> Option<String> {
+    if !offers_ship(p) {
+        return None;
+    }
+    if p.shipping() {
+        return Some(state_line(p, now, offset).0);
+    }
+    let more = match p.checks.status {
+        CheckStatus::Running => " · Checks running",
+        CheckStatus::Failed => " · Checks failed",
+        _ if p.state == State::ReadyToShip => " · Ready to ship",
+        _ => "",
+    };
+    Some(format!("{}{more}", changes_line(p.changes.as_ref())))
+}
+
 /// The checks row. Unknown is said as unknown; it is never the passed line.
 pub fn checks_line(status: CheckStatus, summary: Option<&str>, source: &str, stale: bool) -> Line {
     let tail = summary.map(|s| format!(" · {s}")).unwrap_or_default();
@@ -416,6 +451,29 @@ pub fn checks_line(status: CheckStatus, summary: Option<&str>, source: &str, sta
 /// keep it off.
 pub fn can_ask_to_ship(p: &Project) -> bool {
     !p.archived && p.state != State::Cloning && !p.shipping() && p.checks.status == CheckStatus::Passed && p.changes.as_ref().map_or(0, |c| c.files) > 0
+}
+
+/// Archive is offered for a project that is not working, downloading or shipping.
+pub fn can_archive(p: &Project) -> bool {
+    !p.archived && p.state != State::Working && !(p.state == State::Cloning && !matches!(p.download, Some((true, _)))) && !p.shipping()
+}
+
+/// A search of the side list: the projects whose name holds `query`, then the archived ones
+/// that do. A project is never in both. Fewer than one letter finds nothing.
+pub fn search(query: &str, all: &[Project], archived: &[Project]) -> (Vec<Project>, Vec<Project>) {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let has = |p: &&Project| p.name.to_lowercase().contains(&q);
+    let live: Vec<Project> = all.iter().filter(|p| !p.archived).filter(has).cloned().collect();
+    let mut old: Vec<Project> = Vec::new();
+    for p in archived.iter().chain(all.iter().filter(|p| p.archived)).filter(has) {
+        if !live.iter().any(|l| l.id == p.id) && !old.iter().any(|o| o.id == p.id) {
+            old.push(p.clone());
+        }
+    }
+    (live, old)
 }
 
 /// Why Ship is off, in one line; `None` when it is on.
@@ -530,7 +588,11 @@ impl ChangedFile {
 
     /// "+12 −3"; nothing for a file that is not text.
     pub fn counts(&self) -> String {
-        if self.binary { String::new() } else { format!("+{} \u{2212}{}", num(self.additions), num(self.deletions)) }
+        if self.binary {
+            String::new()
+        } else {
+            format!("+{} \u{2212}{}", num(self.additions), num(self.deletions))
+        }
     }
 }
 
@@ -793,7 +855,7 @@ impl Projects {
                     }
                     return Some(self.list.len() != before);
                 }
-                let Some(p) = frame.get("project").and_then(Project::from_json) else { return None };
+                let p = frame.get("project").and_then(Project::from_json)?;
                 if let Some(seq) = frame.i64_at("seq") {
                     if self.seqs.get(&p.id).is_some_and(|had| seq < *had) {
                         return Some(false);
@@ -910,7 +972,7 @@ mod tests {
         let line = |v| state_line(&project(v), NOW, 0).0;
         assert_eq!(line(json!({"state": "needs_you"})), "Needs you · waiting for your OK");
         assert_eq!(line(json!({"state": "needs_you", "stateDetail": "checks_failed"})), "Needs you · checks failed");
-        assert_eq!(line(json!({"state": "ready_to_ship"})), "Ready to ship");
+        assert_eq!(line(json!({"state": "ready_to_ship", "checks": {"status": "passed", "source": "command"}})), "Ready to ship");
         assert_eq!(line(json!({"state": "working", "stateSince": NOW - 130_000})), "Working · 2 min");
         assert_eq!(line(json!({"state": "working", "stateSince": NOW - 5_000})), "Working");
         assert_eq!(line(json!({"state": "cloning", "clone": {"status": "cloning", "percent": 40}})), "Downloading · 40%");
@@ -934,6 +996,29 @@ mod tests {
         ];
         order(&mut list);
         assert_eq!(list.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["needs", "ready", "working", "idle", "older"]);
+    }
+
+    #[test]
+    fn archive_is_not_offered_while_a_project_is_busy() {
+        assert!(can_archive(&project(json!({}))));
+        assert!(can_archive(&project(json!({"state": "ready_to_ship"}))));
+        assert!(!can_archive(&project(json!({"state": "working"}))));
+        assert!(!can_archive(&project(json!({"archived": true}))));
+        assert!(!can_archive(&project(json!({"state": "cloning", "clone": {"status": "cloning", "percent": 40}}))));
+        assert!(can_archive(&project(json!({"state": "cloning", "clone": {"status": "failed"}}))), "a download that failed can be put away");
+        assert!(!can_archive(&project(json!({"ship": {"id": "s", "status": "running", "steps": []}}))));
+    }
+
+    #[test]
+    fn a_search_finds_projects_by_name_and_archived_ones_apart() {
+        let named = |id: &str, name: &str, archived: bool| project(json!({"id": id, "name": name, "archived": archived}));
+        let all = [named("a", "Recipe box", false), named("b", "Garden planner", false), named("c", "Old recipes", true)];
+        let archived = [named("c", "Old recipes", true), named("d", "Recipe drafts", true)];
+        let (live, old) = search(" RECIPE ", &all, &archived);
+        assert_eq!(live.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(old.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "d"], "each once");
+        assert_eq!(search("  ", &all, &archived), (vec![], vec![]));
+        assert_eq!(search("zebra", &all, &archived), (vec![], vec![]));
     }
 
     #[test]
@@ -1051,6 +1136,45 @@ mod tests {
         assert_eq!(stale_reason("other"), None);
         assert_eq!((name_problem("  "), name_problem(&"x".repeat(61)), name_problem(" Bird log ")), (Some("Give it a name"), Some("Keep the name under 60 characters"), None));
         assert!(version_ok("1.0.0") && version_ok(" 12.3.45 ") && !version_ok("1.0") && !version_ok("1.0.x") && !version_ok("1..0"));
+    }
+
+    #[test]
+    fn a_plain_folder_offers_no_ship_until_it_has_a_repository_checks_or_a_ship() {
+        let base = || json!({"state": "ready_to_ship", "changes": {"files": 3}, "checks": {"status": "unknown", "source": "none"}});
+        let plain = project(base());
+        assert!(!offers_ship(&plain));
+        assert_ne!(state_line(&plain, 0, 0).0, "Ready to ship");
+        for more in [
+            json!({"repo": {"source": "other", "fullName": "someone/thing"}}),
+            json!({"checks": {"status": "unknown", "source": "command"}}),
+            json!({"lastShipped": {"version": "1.0.0", "at": 5}}),
+            json!({"ship": {"id": "s1", "status": "running", "steps": []}}),
+            json!({"ship": {"id": "s1", "status": "failed", "steps": []}}),
+        ] {
+            let mut v = base();
+            for (k, val) in more.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            let p = project(v.clone());
+            assert!(offers_ship(&p), "{v}");
+            assert!(state_line(&p, 0, 0).0.starts_with("Ready to ship") || p.ship.as_ref().is_some_and(ShipRun::running), "{v}");
+        }
+        // A repo entry without a name is not a repository.
+        let mut v = base();
+        v["repo"] = json!({});
+        assert!(!offers_ship(&project(v)));
+    }
+
+    #[test]
+    fn the_line_above_the_message_box_uses_the_phones_words() {
+        let line = |v: Value| chat_line(&project(v), 0, 0);
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "running", "source": "command"}})).as_deref(), Some("3 files changed · Checks running"));
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "failed", "source": "command"}, "state": "needs_you"})).as_deref(), Some("3 files changed · Checks failed"));
+        assert_eq!(line(json!({"changes": {"files": 3}, "checks": {"status": "passed", "source": "command"}, "state": "ready_to_ship"})).as_deref(), Some("3 files changed · Ready to ship"));
+        assert_eq!(line(json!({"changes": {"files": 1}, "checks": {"status": "unknown", "source": "command"}})).as_deref(), Some("1 file changed"));
+        assert_eq!(line(json!({"checks": {"status": "unknown", "source": "command"}})).as_deref(), Some("Changes not read yet"));
+        // A plain folder: no line at all.
+        assert_eq!(line(json!({"changes": {"files": 3}, "state": "ready_to_ship"})), None);
     }
 
     #[test]

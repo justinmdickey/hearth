@@ -97,11 +97,7 @@ impl Cache {
         if v.i64_at("format") != Some(FORMAT) {
             return None;
         }
-        Some(SavedChat {
-            entries: v.arr_at("entries").to_vec(),
-            last_entry_id: v.str_at("lastEntryId").map(str::to_owned),
-            saved_at: v.i64_at("savedAt").unwrap_or(0),
-        })
+        Some(SavedChat { entries: v.arr_at("entries").to_vec(), last_entry_id: v.str_at("lastEntryId").map(str::to_owned), saved_at: v.i64_at("savedAt").unwrap_or(0) })
     }
 
     fn queue_file(&self, server: &str, chat: &str) -> PathBuf {
@@ -117,10 +113,8 @@ impl Cache {
             let _ = std::fs::remove_file(path);
             return;
         }
-        let list: Vec<Value> = waiting
-            .iter()
-            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "at": k.at, "unsent": k.unsent}))
-            .collect();
+        let list: Vec<Value> =
+            waiting.iter().map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "at": k.at, "unsent": k.unsent})).collect();
         let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "server": server, "session": session, "chat": chat, "waiting": list}).to_string().as_bytes());
     }
 
