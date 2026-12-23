@@ -88,8 +88,9 @@ pub fn palette(dark: bool) -> &'static Palette {
     }
 }
 
-/// The stylesheet for a theme and an accent.
-pub fn css(dark: bool, accent: &str) -> String {
+/// The stylesheet for a theme and an accent. `scale` sizes the few things GTK draws outside
+/// the scaled window: tooltips and the menus of text fields.
+pub fn css(dark: bool, accent: &str, scale: f64) -> String {
     let p = palette(dark);
     // Gold is the palette's own; another accent replaces the fill and the text form.
     let (fill, accent_text) = match ACCENTS.iter().skip(1).find(|a| a.0 == accent) {
@@ -120,7 +121,7 @@ pub fn css(dark: bool, accent: &str) -> String {
     ] {
         css = css.replace(&format!("{{{{{key}}}}}"), value);
     }
-    css
+    css.replace("{{scale}}", &format!("{scale:.3}"))
 }
 
 #[cfg(test)]
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn every_placeholder_is_filled_in_both_themes() {
         for dark in [true, false] {
-            let css = css(dark, "");
+            let css = css(dark, "", 1.0);
             assert!(!css.contains("{{"), "an unfilled placeholder is left: {}", css.split("{{").nth(1).unwrap_or("").chars().take(30).collect::<String>());
         }
     }
@@ -138,8 +139,8 @@ mod tests {
     #[test]
     fn an_accent_colors_fills_and_text() {
         assert_eq!((accent_name("nonsense"), accent_name("Blue")), ("Gold", "Blue"));
-        assert!(css(true, "").contains("background: #E9B949") && css(false, "").contains("color: #8A6100"));
-        let (dark, light) = (css(true, "Teal"), css(false, "Teal"));
+        assert!(css(true, "", 1.0).contains("background: #E9B949") && css(false, "", 1.0).contains("color: #8A6100"));
+        let (dark, light) = (css(true, "Teal", 1.0), css(false, "Teal", 1.0));
         assert!(dark.contains(".accent-text { color: #3CC4B5; }") && light.contains(".accent-text { color: #03776D; }"));
         assert!(!dark.replace("button.swatch.gold { background: #E9B949; }", "").contains("#E9B949"), "no gold is left under another accent");
     }

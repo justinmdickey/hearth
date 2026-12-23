@@ -1,0 +1,218 @@
+//! The walk over the sizes of the interface (`HEARTH_WALK=sizes`): the main pages at 80, 100,
+//! 150 and 200%. At each one every control and text must lie inside the window (or in
+//! something that scrolls to it), and the rule for Allow must hold.
+
+use super::*;
+use crate::ui::scale;
+
+const AT: [u32; 4] = [80, 100, 150, 200];
+
+/// What sticks out of the window on `page`, or is out of reach under it.
+fn out_of_reach(app: &App) -> Vec<String> {
+    fn look(w: &gtk::Widget, window: &gtk::Widget, scrolls: (bool, bool), found: &mut Vec<String>) {
+        if !w.is_mapped() {
+            return;
+        }
+        let mut scrolls = scrolls;
+        if let Some(s) = w.downcast_ref::<gtk::ScrolledWindow>() {
+            let (h, v) = s.policy();
+            scrolls = (scrolls.0 || h != gtk::PolicyType::Never, scrolls.1 || v != gtk::PolicyType::Never);
+        }
+        if w.is::<gtk::Button>() || w.is::<gtk::Label>() || w.is::<gtk::Text>() || w.is::<gtk::TextView>() {
+            if let Some(b) = w.compute_bounds(window) {
+                let (right, bottom) = (window.width() as f32 + 3.0, window.height() as f32 + 3.0);
+                let across = b.x() < -3.0 || b.x() + b.width() > right;
+                let down = b.y() < -3.0 || b.y() + b.height() > bottom;
+                if (across && !scrolls.0) || (down && !scrolls.1) {
+                    let words = w.downcast_ref::<gtk::Label>().map(|l| l.label().chars().take(30).collect::<String>()).or_else(|| w.tooltip_text().map(|t| t.to_string())).unwrap_or_default();
+                    found.push(format!("{} \"{words}\" at {:.0},{:.0} {:.0}x{:.0}", w.type_().name(), b.x(), b.y(), b.width(), b.height()));
+                }
+            }
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            // A popover is a surface of its own.
+            if !c.is::<gtk::Popover>() {
+                look(&c, window, scrolls, found);
+            }
+            child = c.next_sibling();
+        }
+    }
+    let mut found = Vec::new();
+    let window: &gtk::Widget = app.window.upcast_ref();
+    look(window, window, (false, false), &mut found);
+    found
+}
+
+async fn page(app: &App, dir: &str, name: &str) {
+    shot(app, dir, name).await;
+    let out = out_of_reach(app);
+    if !out.is_empty() {
+        fail(&format!("{name}: outside the window: {}", out.join("; ")));
+    }
+    println!("check ok: {name}: everything is inside the window");
+}
+
+/// Presses a key with Ctrl held, through the window's own key handler.
+fn ctrl(app: &App, key: gtk::gdk::Key) {
+    use gtk::glib::translate::IntoGlib;
+    let list = app.window.observe_controllers();
+    for c in (0..list.n_items()).filter_map(|i| list.item(i)).filter_map(|c| c.downcast::<gtk::EventControllerKey>().ok()) {
+        if c.propagation_phase() == gtk::PropagationPhase::Capture && c.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &gtk::gdk::ModifierType::CONTROL_MASK]) {
+            return;
+        }
+    }
+    fail("no one takes the key");
+}
+
+async fn sized(app: &Rc<App>, percent: u32) {
+    app.set_size(percent);
+    frames(app, 3).await;
+    // The size's own note goes away before the picture.
+    until("the size is drawn and its note is gone", || !app.size_note.is_visible()).await;
+    let logical = f64::from(app.window.width()) / scale::drawn();
+    if app.shell.roomy.get() != (logical >= 1000.0) {
+        fail(&format!("at {percent}% the window holds {logical:.0}, but the work beside the chat is {}", app.shell.roomy.get()));
+    }
+}
+
+pub async fn walk(app: Rc<App>, dir: String) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    let _ = std::fs::create_dir_all(&dir);
+    // The settings file this run started with says 150: the first frame is drawn that large.
+    if (scale::factor() - 1.5).abs() > 0.001 {
+        fail(&format!("the saved size was not in use from the start: {}", scale::factor()));
+    }
+    println!("check ok: the saved size is in use from the start");
+    for name in ["connect", "shell", "settings"] {
+        if let Some(p) = app.stack.child_by_name(name) {
+            let least = p.measure(gtk::Orientation::Horizontal, -1).0;
+            println!("least width of {name}: {least}");
+            if least > 360 && app.window.width() < 720 {
+                fail("a page needs more than the narrowest window has");
+            }
+        }
+    }
+    for z in AT {
+        sized(&app, z).await;
+        page(&app, &dir, &format!("connect-{z}")).await;
+    }
+
+    // The keys, and what is shown for a moment.
+    app.set_size(scale::DEFAULT);
+    let note = |words: &str| app.size_note.is_visible() && app.size_note.label().starts_with(words);
+    for (key, words) in [(gtk::gdk::Key::plus, "120%"), (gtk::gdk::Key::equal, "130%"), (gtk::gdk::Key::KP_Add, "140%"), (gtk::gdk::Key::minus, "130%"), (gtk::gdk::Key::KP_Subtract, "120%"), (gtk::gdk::Key::_0, "110%")] {
+        ctrl(&app, key);
+        if !note(words) {
+            fail(&format!("the key does not give {words} but {}", app.size_note.label()));
+        }
+    }
+    println!("check ok: Ctrl with +, =, \u{2212} and 0 changes the size and shows it");
+
+    app.connect.fill(&server, &token);
+    app.connect_with(server.clone(), token.clone()).await;
+    until("the newest chat opens", || idle(&app) && last_answer(&app).is_some()).await;
+    app.open_settings();
+    let root: &gtk::Widget = app.window.upcast_ref();
+    click(root, "+");
+    until("the row in Settings follows", || app.settings.size_text() == "120%").await;
+    click(root, "\u{2212}");
+    until("and back", || app.settings.size_text() == "110%").await;
+    for z in AT {
+        sized(&app, z).await;
+        page(&app, &dir, &format!("settings-{z}")).await;
+    }
+    if pressable(root, "+") {
+        fail("there is nothing above 200%");
+    }
+    app.close_settings();
+
+    // The line at the top of a long page stays there, through every size.
+    app.set_size(scale::DEFAULT);
+    say(&app, "Write me an essay");
+    // It streams for longer than one wait.
+    for _ in 0..120 {
+        if last_answer(&app).is_some_and(|(t, _, _)| t.contains("Part 60")) {
+            break;
+        }
+        pause(500).await;
+    }
+    until("a long page", || idle(&app) && last_answer(&app).is_some_and(|(t, e, _)| e == Ending::End && t.contains("Part 60"))).await;
+    frames(&app, 3).await;
+    pause(700).await;
+    let (_, view, all) = app.shell.pane.scroll_position();
+    app.shell.pane.scroll_to((all - view) * 0.6);
+    pause(300).await;
+    let Some(before) = app.shell.pane.top_line() else { fail("no text at the top of the page") };
+    for z in [120, 150, 200, 80, 110] {
+        sized(&app, z).await;
+        match app.shell.pane.strayed(&before) {
+            Some(off) if off.abs() <= 4.0 => println!("check ok: at {z}% the page is still at its line ({off:.1} off)"),
+            off => fail(&format!("at {z}% the page left its line: {off:?}")),
+        }
+    }
+    // At its end it stays at its end.
+    let (_, view, all) = app.shell.pane.scroll_position();
+    app.shell.pane.scroll_to(all - view);
+    for z in [200, 80] {
+        sized(&app, z).await;
+        until("a page at its end stays at its end", || at_end(&app)).await;
+    }
+
+    // A long command: no size brings Allow before its end was on screen.
+    say(&app, "delete everything old");
+    until("the long question is on the page", || app.shell.pane.current().is_some_and(|v| v.approvals.len() == 1)).await;
+    for z in AT {
+        sized(&app, z).await;
+        until("Deny is awake", || pressable(root, "Deny")).await;
+        if !exists(root, "Allow") || pressable(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Scroll to the end to allow") {
+            fail(&format!("at {z}% Allow is offered before the end of the text was on screen"));
+        }
+        page(&app, &dir, &format!("approval-{z}")).await;
+    }
+    println!("check ok: at every size Allow waits for the end of the text");
+    let Some(area) = find(root, &|w| w.has_css_class("approval-box")).and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok()) else { fail("no scroll area for the text") };
+    let adj = area.vadjustment();
+    adj.set_value(adj.upper() - adj.page_size());
+    until("Allow wakes at the end of the text", || pressable(root, "Allow")).await;
+    until("the page shows the buttons", || at_end(&app)).await;
+    page(&app, &dir, "approval-end-200").await;
+    click(root, "Deny");
+    until("Deny lets the run finish", || idle(&app)).await;
+
+    for z in AT {
+        app.open_chat("chat-lens", true);
+        sized(&app, z).await;
+        until("the chat is open", || idle(&app) && last_answer(&app).is_some()).await;
+        page(&app, &dir, &format!("chat-{z}")).await;
+        app.shell.pane.open_picker();
+        pause(400).await;
+        if let Some(p) = app.shell.pane.picker_widget() {
+            if !save_widget(&app, &p, &dir, &format!("models-{z}")) {
+                fail("no picture of the models");
+            }
+            println!("models at {z}%: {}x{} in a window of {}x{}", p.width(), p.height(), app.window.width(), app.window.height());
+        }
+        app.shell.pane.close_picker();
+        if app.shell.pane.menu_button.is_visible() {
+            app.shell.root.set_show_sidebar(true);
+            pause(300).await;
+            page(&app, &dir, &format!("list-{z}")).await;
+            app.shell.close_drawer();
+        }
+        app.show_all_projects(false);
+        page(&app, &dir, &format!("projects-{z}")).await;
+        app.open_project("proj-recipes");
+        let work = &app.shell.project_page.work;
+        until("the project is open", || text_of(root, "changes-total").is_some()).await;
+        page(&app, &dir, &format!("project-{z}")).await;
+        for tab in ["Checks", "Ship"] {
+            work.show_tab(tab);
+            page(&app, &dir, &format!("project-{}-{z}", tab.to_lowercase())).await;
+        }
+        work.show_tab("Changes");
+    }
+    println!("walk done");
+    app.end_session();
+    std::process::exit(0);
+}

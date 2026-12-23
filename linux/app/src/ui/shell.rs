@@ -14,6 +14,7 @@ use hearth_core::projects::Project;
 
 use super::chat_pane::ChatPane;
 use super::projects::{AllProjects, ProjectPage, WorkPanel};
+use super::scale::scaled;
 use super::App;
 
 pub struct Shell {
@@ -95,7 +96,7 @@ pub fn short_time(stamp: i64) -> String {
 }
 
 impl Shell {
-    pub fn new(window: &adw::ApplicationWindow) -> Shell {
+    pub fn new(bin: &adw::BreakpointBin) -> Shell {
         let pane = ChatPane::new();
 
         // The name of the profile, in the place of the app's name. One profile: nothing to open.
@@ -107,7 +108,7 @@ impl Shell {
         profile_row.append(&profile_arrow);
         let profile_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         profile_list.add_css_class("models");
-        let profile_pop = gtk::Popover::builder().child(&profile_list).has_arrow(false).build();
+        let profile_pop = gtk::Popover::builder().child(&scaled(&profile_list)).has_arrow(false).build();
         profile_pop.add_css_class("picker");
         let title = gtk::MenuButton::builder().child(&profile_row).popover(&profile_pop).tooltip_text("Profile").sensitive(false).build();
         title.add_css_class("profile");
@@ -165,8 +166,16 @@ impl Shell {
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         work_side.set_content(Some(&work_scroll));
         work_side.add_css_class("work-side");
-        let chat_split =
-            adw::OverlaySplitView::builder().content(&pane.root).sidebar(&work_side).sidebar_position(gtk::PackType::End).show_sidebar(false).min_sidebar_width(320.0).max_sidebar_width(400.0).sidebar_width_fraction(0.32).build();
+        let chat_split = adw::OverlaySplitView::builder()
+            .sidebar_width_unit(adw::LengthUnit::Px)
+            .content(&pane.root)
+            .sidebar(&work_side)
+            .sidebar_position(gtk::PackType::End)
+            .show_sidebar(false)
+            .min_sidebar_width(320.0)
+            .max_sidebar_width(400.0)
+            .sidebar_width_fraction(0.32)
+            .build();
         let split = chat_split.clone();
         chat_work.connect_diff(move |open| {
             split.set_max_sidebar_width(if open { 720.0 } else { 400.0 });
@@ -179,16 +188,16 @@ impl Shell {
         content.add_named(&project_page.root, Some("project"));
         content.add_named(&all_projects.root, Some("projects"));
 
-        let root = adw::OverlaySplitView::builder().sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
+        let root = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
         // Under 720: one pane, the list is a drawer behind the menu button.
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("breakpoint"));
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720px").expect("breakpoint"));
         narrow.add_setter(&root, "collapsed", Some(&true.to_value()));
         narrow.add_setter(&root, "show-sidebar", Some(&false.to_value()));
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&project_page.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
-        window.add_breakpoint(narrow);
+        bin.add_breakpoint(narrow);
 
         Shell {
             root,

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use super::update::UpState;
-use super::App;
+use super::{scale, App, SizeKey};
 use crate::settings::Settings;
 use crate::style;
 
@@ -19,6 +19,9 @@ pub struct SettingsPage {
     back: gtk::Button,
     themes: Vec<gtk::Button>,
     swatches: Vec<gtk::Button>,
+    smaller: gtk::Button,
+    larger: gtk::Button,
+    size: gtk::Label,
     server: gtk::Label,
     disconnect: gtk::Button,
     update_button: gtk::Button,
@@ -67,7 +70,17 @@ impl SettingsPage {
             })
             .collect();
         look_card.append(&row("Theme", &theme_box));
-        let swatch_box = gtk::Box::builder().spacing(8).build();
+        let size_box = gtk::Box::builder().spacing(6).build();
+        let smaller = gtk::Button::builder().label("\u{2212}").tooltip_text("Smaller (Ctrl+\u{2212})").build();
+        let larger = gtk::Button::builder().label("+").tooltip_text("Larger (Ctrl++)").build();
+        let size = gtk::Label::builder().width_chars(5).tooltip_text("Ctrl+0 for the default").build();
+        smaller.add_css_class("chip");
+        larger.add_css_class("chip");
+        size_box.append(&smaller);
+        size_box.append(&size);
+        size_box.append(&larger);
+        look_card.append(&row("Size", &size_box));
+        let swatch_box = gtk::Box::builder().spacing(5).build();
         let swatches: Vec<gtk::Button> = style::ACCENTS
             .iter()
             .map(|(name, _, _)| {
@@ -114,12 +127,12 @@ impl SettingsPage {
         column.append(&srv);
         column.append(&look);
         column.append(&update);
-        let clamp = adw::Clamp::builder().maximum_size(560).child(&column).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(560).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        SettingsPage { root, back, themes, swatches, server, disconnect, update_button, changed_button, update_line, shown: RefCell::new((String::new(), String::new())) }
+        SettingsPage { root, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, shown: RefCell::new((String::new(), String::new())) }
     }
 
     /// Marks what is in use.
@@ -131,6 +144,10 @@ impl SettingsPage {
         for (button, (name, _, _)) in self.swatches.iter().zip(style::ACCENTS) {
             set_class(button, "on", name == accent);
         }
+        let size = scale::size(settings.size);
+        self.size.set_label(&format!("{size}%"));
+        self.smaller.set_sensitive(size > *scale::SIZES.start());
+        self.larger.set_sensitive(size < *scale::SIZES.end());
         self.server.set_label(server);
         self.shown.replace((settings.theme_name().to_owned(), accent.to_owned()));
     }
@@ -168,6 +185,11 @@ impl SettingsPage {
         self.changed_button.set_label(if matches!(state, UpState::NotSetUp) { "Releases" } else { "What changed" });
     }
 
+    /// The size on the page (dev walk).
+    pub fn size_text(&self) -> String {
+        self.size.label().to_string()
+    }
+
     /// The update line as shown (dev walk).
     pub fn update_text(&self) -> String {
         self.update_line.label().to_string()
@@ -198,6 +220,10 @@ pub fn wire(app: &Rc<App>) {
     for (button, (name, _, _)) in page.swatches.iter().zip(style::ACCENTS) {
         let app2 = app.clone();
         button.connect_clicked(move |_| app2.set_accent(name));
+    }
+    for (button, to) in [(&page.smaller, SizeKey::Smaller), (&page.larger, SizeKey::Larger)] {
+        let app2 = app.clone();
+        button.connect_clicked(move |_| app2.change_size(to));
     }
     let app2 = app.clone();
     page.disconnect.connect_clicked(move |_| app2.disconnect());
