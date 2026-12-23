@@ -81,6 +81,7 @@ class ConnectorRouteTest {
         until { onScreen("Example Mail") }
         val mail = { rule.onNodeWithContentDescription("Use Example Mail in this profile") }
         mail().assertIsOn().performClick(); until { fake.bodies.any { it.toString() == """{"on":false}""" } && onScreen("Off") }
+        until { container.connectors.state.value.getValue("work").moving.isEmpty() }   // a tap while the last one is on its way does nothing
         mail().assertIsOff().performClick(); until { fake.bodies.any { it.toString() == """{"on":true}""" } }
         until { runCatching { mail().assertIsOn() }.isSuccess }
     }

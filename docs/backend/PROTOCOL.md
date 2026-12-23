@@ -1048,7 +1048,7 @@ per server, so every profile sees the same ones; each profile has its own switch
 - `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; it acts only on
   `account_connectors_off`, where it offers to turn them on. An unknown `reason` is like the others.
 - With `available: true` a top-level `message` says that the list is from before.
-- Names that differ only in signs can share an `id`; they then share the switch.
+- Names that differ only in signs can share an `id`; they then share the switch, and neither can be always allowed.
 - Changes, sign-in and "always allow" need a person: from inside a run they answer 403 `forbidden`.
 
 ### The question
@@ -1061,7 +1061,9 @@ A tool marked as read-only runs. Every other one asks with the approvals of sect
 ```
 
 `detail` begins with `Connector: <name>` and `Tool: <tool>`, a line each, then everything the tool gets. `risk` is
-`connector_destructive` for a tool marked as deleting or overwriting.
+`connector_destructive` for a tool marked as deleting or overwriting. A name over 80 characters is cut in `summary`, never in `detail`.
+The question ends with an answer, with Stop, with the run, or after 5 minutes; without an answer the tool does not run.
+"Always allow" belongs to that one connector and ends when the account no longer lists it.
 
 ### In the app
 
