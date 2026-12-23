@@ -5,7 +5,7 @@ use super::sizes::out_of_reach;
 use super::*;
 use crate::style;
 
-const NAMES: [&str; 19] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "dashboard", "board", "broken"];
+const NAMES: [&str; 20] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken"];
 
 /// A picture of one answer, however tall, on the page's own background.
 async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {
@@ -116,6 +116,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the picture is there", || find(&of("pictures"), &|w| w.has_css_class("picture-open") && w.height() > 100).is_some() && has_text(&of("pictures"), "Not there")).await;
     for (name, w) in NAMES.iter().zip(&answers) {
         card(&app, &dir, name, w).await;
+    }
+    if !has_text(&of("words"), "7 garden plans on the shelf") || has_text(&of("words"), "\"type\"") {
+        fail("a layout on one line that starts with words is shown as code");
     }
     let wrong = |at: &str| {
         let out = out_of_reach(&app);

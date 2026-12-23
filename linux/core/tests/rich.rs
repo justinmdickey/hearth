@@ -675,3 +675,19 @@ fn no_block_is_ever_seen_half_written() {
     }
     assert_eq!(seen, whole.len());
 }
+
+/// As the server sends most of them: words around it, and the whole layout on one long line
+/// that starts with markdown words.
+#[test]
+fn a_layout_on_one_line_that_starts_with_words_is_drawn() {
+    let json = r#"{"type":"stack","children":[{"type":"text","text":"**7 garden plans** on the shelf, `3` of them new."},{"type":"table","columns":["Plan","Beds"],"rows":[["Herbs","2"],["Roses","4"]]},{"type":"grid","children":[{"type":"stat","label":"Beds","value":"6"},{"type":"stat","label":"Empty","value":"2"}]}]}"#;
+    for (before, after) in [("", ""), ("Here they are:\n\n", "\n\nShall I go on?"), ("Here they are:\n", "\nShall I go on?")] {
+        let all = parse(&format!("{before}```ui\n{json}\n```{after}"));
+        let ui: Vec<_> = all.iter().filter_map(|b| if let Block::Ui { block, .. } = b { Some(block) } else { None }).collect();
+        assert_eq!(ui.len(), 1, "{all:?}");
+        let kinds: Vec<_> = ui[0].root.kids.iter().map(|k| k.kind.as_str()).collect();
+        assert_eq!(kinds, ["text", "table", "grid"]);
+        assert_eq!(ui[0].root.kids[0].s("text").as_deref(), Some("**7 garden plans** on the shelf, `3` of them new."));
+        assert!(!all.iter().any(|b| matches!(b, Block::Md(hearth_core::markdown::MdBlock::Code { .. }))), "never as code");
+    }
+}
