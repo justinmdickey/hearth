@@ -63,6 +63,7 @@ object ApprovalText {
             id, headline(title), detail,
             truncated = said ?: (detail.length >= OLD_SERVER_CUT),
             detailLength = r.long("detailLength")?.toInt(),
+            tool = r.str("tool"),
         )
     }
 
@@ -79,7 +80,8 @@ object ApprovalText {
         else -> null
     }
 
-    /** A notification offers Allow only for a whole command that it shows whole: one short plain line. */
-    fun noteMayAllow(detail: String, truncated: Boolean) =
-        !truncated && detail.isNotBlank() && detail.length <= NOTE_ALLOW_MAX && '\n' !in detail && '\t' !in detail && plain(detail) && detail == detail.trim()
+    /** A notification offers Allow only for a whole command that it shows whole: one short plain line. Only the shell: its text is the
+     * command itself, while another tool's text does not say on its own what will be done with it. */
+    fun noteMayAllow(detail: String, truncated: Boolean, tool: String?) =
+        tool == "bash" && !truncated && detail.isNotBlank() && detail.length <= NOTE_ALLOW_MAX && '\n' !in detail && '\t' !in detail && plain(detail) && detail == detail.trim()
 }

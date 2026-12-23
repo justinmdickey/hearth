@@ -45,7 +45,7 @@ object NotifyLogic {
      */
     fun approvalNote(card: dev.dickey.hearth.model.ApprovalCard): ApprovalNote {
         val t = dev.dickey.hearth.feature.chat.ApprovalText
-        val whole = t.noteMayAllow(card.detail, card.truncated)
+        val whole = t.noteMayAllow(card.detail, card.truncated, card.tool)
         return ApprovalNote(t.visible(card.summary).replace('\n', ' '), if (whole) card.detail else "", whole)
     }
 

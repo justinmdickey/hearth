@@ -63,4 +63,6 @@ data class ApprovalCard(
     val truncated: Boolean = false,
     /** Characters in the whole thing, when the server says. */
     val detailLength: Int? = null,
+    /** The tool that asks ("bash"), when the server says. */
+    val tool: String? = null,
 )

