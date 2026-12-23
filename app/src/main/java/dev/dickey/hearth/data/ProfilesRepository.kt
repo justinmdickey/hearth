@@ -134,6 +134,20 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         api.createProvider(name.trim(), baseUrl.trim(), apiKey?.trim()).also { loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } } }
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
 
+    /**
+     * 1.29: add a provider and say plainly when it cannot be used. The server keeps a provider even when its key is refused or
+     * nothing answers at its address; that one is taken off again, so "nothing was added" is true and what was typed can be fixed.
+     */
+    suspend fun addProviderChecked(name: String, baseUrl: String, apiKey: String?): dev.dickey.hearth.feature.profiles.ProviderAdded = try {
+        val p = api.createProvider(name.trim(), baseUrl.trim(), apiKey?.trim())
+        val how = dev.dickey.hearth.feature.profiles.ProviderAddLogic.outcome(p)
+        val removed = how == dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Added || runCatching { api.deleteProvider(p.id) }.isSuccess
+        loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }
+        dev.dickey.hearth.feature.profiles.ProviderAdded(how, dev.dickey.hearth.feature.profiles.ProviderAddLogic.line(how, name.trim(), apiKey.isNullOrBlank(), removed), kept = !removed)
+    } catch (e: ProfileException) {
+        dev.dickey.hearth.feature.profiles.ProviderAdded(dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Failed, if (e.offline) "Can't reach the server. Nothing was added. Try again." else (e.message ?: "Couldn't add it. Try again."))
+    }
+
     suspend fun deleteProvider(id: String): Boolean = try {
         api.deleteProvider(id); loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }; true
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; false }

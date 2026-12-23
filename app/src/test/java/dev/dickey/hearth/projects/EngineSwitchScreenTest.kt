@@ -58,7 +58,8 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h1000dp-xxhdpi")
+// A plain Application: the real one would build its own container beside the one under test, on the same files.
+@Config(sdk = [34], qualifiers = "w360dp-h1000dp-xxhdpi", application = Application::class)
 class EngineSwitchScreenTest {
     @get:Rule val rule = createComposeRule()
     private val host = FakePiHost()

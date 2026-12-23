@@ -142,4 +142,54 @@ class AccessScreensTest {
         gone("LIMITS"); gone("Signed in")
         shoot("claude-not-signed-in")
     }
+
+    // Adding a provider: the fields are on the page, and a refusal keeps what was typed.
+    private val typed = dev.dickey.hearth.feature.profiles.ProviderAddUi("Corner box", "https://example.com/v1", "k-invented-1234")
+    @Composable private fun AddPage(ui: dev.dickey.hearth.feature.profiles.ProviderAddUi, onAdd: () -> Unit = {}) = dev.dickey.hearth.feature.profiles.ProviderAddContent(ui, {}, {}, {}, onAdd)
+
+    @Test fun `add a provider - empty, the button waits for a name and an address`() {
+        var added = 0
+        show(height = 560) { AddPage(dev.dickey.hearth.feature.profiles.ProviderAddUi()) { added++ } }
+        rule.onNodeWithText("Any service that speaks the OpenAI format: OpenAI, OpenRouter, or your own.").assertIsDisplayed()
+        rule.onNodeWithText("The key is kept on the server and never shown again.").assertIsDisplayed()
+        rule.onNodeWithText("Needs a name and an http(s) address").assertIsDisplayed()
+        rule.onNodeWithText("Add provider").performClick(); assertEquals("nothing is asked before the fields are filled", 0, added)
+        shoot("provider-add")
+    }
+
+    @Test fun `add a provider - filled, the key is covered and the button works`() {
+        var added = 0
+        show(height = 560) { AddPage(typed) { added++ } }
+        gone("k-invented-1234"); gone("Needs a name and an http(s) address")
+        rule.onNodeWithText("Add provider").performClick(); assertEquals(1, added)
+        shoot("provider-add-filled")
+    }
+
+    @Test fun `add a provider - checking says what it waits for`() {
+        var added = 0
+        show(height = 560) { AddPage(typed.copy(busy = true)) { added++ } }
+        rule.onNodeWithText("Asking Corner box for its list of models. This can take 15 seconds.").assertIsDisplayed()
+        rule.onNodeWithText("Checking the key\u2026").performClick(); assertEquals("not asked twice", 0, added)
+        shoot("provider-checking")
+    }
+
+    @Test fun `add a provider - key refused keeps the fields and says nothing was added`() {
+        show(height = 560) { AddPage(typed.copy(keyWrong = true, problem = "Corner box didn\u2019t accept this key. Check it and paste it again. Nothing was added.")) }
+        rule.onNodeWithText("Corner box didn\u2019t accept this key. Check it and paste it again. Nothing was added.").assertIsDisplayed()
+        rule.onNodeWithText("Corner box").assertIsDisplayed(); rule.onNodeWithText("https://example.com/v1").assertIsDisplayed()
+        rule.onNodeWithText("Add provider").assertIsDisplayed()
+        shoot("provider-key-rejected")
+    }
+
+    @Test fun `add a provider - nothing answered at the address`() {
+        show(height = 560) { AddPage(typed.copy(addressWrong = true, problem = "Nothing answered at that address. Check it, or try again when the service is up. Nothing was added.")) }
+        rule.onNodeWithText("Nothing answered at that address. Check it, or try again when the service is up. Nothing was added.").assertIsDisplayed()
+        shoot("provider-unreachable")
+    }
+
+    @Test fun `add a provider - large font`() {
+        show(height = 760, scale = 1.8f) { AddPage(typed.copy(keyWrong = true, problem = "Corner box didn\u2019t accept this key. Check it and paste it again. Nothing was added.")) }
+        rule.onNodeWithText("Add provider").assertExists()
+        shoot("provider-key-rejected-large-font")
+    }
 }
