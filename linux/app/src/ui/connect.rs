@@ -16,7 +16,13 @@ pub struct ConnectPage {
     hint: gtk::Label,
     error: gtk::Label,
     button: gtk::Button,
+    /// Shown when the system has no keyring: why, and the way on without saving the token.
+    no_keyring: gtk::Label,
+    session_only: gtk::Button,
 }
+
+/// What the connect screen says when the system has no keyring.
+const NO_KEYRING: &str = "This system has no keyring, so the token cannot be saved safely. You can connect for this session and enter it again next time.";
 
 fn field_label(text: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).build();
@@ -45,6 +51,11 @@ impl ConnectPage {
         let button = gtk::Button::builder().label("Connect").halign(gtk::Align::End).margin_top(10).build();
         button.add_css_class("primary");
         button.set_size_request(120, -1);
+        let no_keyring = gtk::Label::builder().label(NO_KEYRING).xalign(0.0).wrap(true).visible(false).margin_top(6).build();
+        no_keyring.add_css_class("muted");
+        no_keyring.add_css_class("small");
+        let session_only = gtk::Button::builder().label("Connect for this session").halign(gtk::Align::End).margin_top(10).visible(false).build();
+        session_only.add_css_class("primary");
 
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).valign(gtk::Align::Center).margin_start(24).margin_end(24).build();
         column.append(&title);
@@ -57,13 +68,15 @@ impl ConnectPage {
         column.append(&token_label);
         column.append(&token);
         column.append(&error);
+        column.append(&no_keyring);
         column.append(&button);
+        column.append(&session_only);
 
         let clamp = adw::Clamp::builder().maximum_size(420).child(&column).vexpand(true).build();
         let view = adw::ToolbarView::new();
         view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         view.set_content(Some(&clamp));
-        ConnectPage { root: view.upcast(), address, token, hint, error, button }
+        ConnectPage { root: view.upcast(), address, token, hint, error, button, no_keyring, session_only }
     }
 
     pub fn set_error(&self, error: Option<&str>) {
@@ -73,7 +86,21 @@ impl ConnectPage {
 
     pub fn set_busy(&self, busy: bool) {
         self.button.set_sensitive(!busy);
+        self.session_only.set_sensitive(!busy);
         self.button.set_label(if busy { "Connecting" } else { "Connect" });
+    }
+
+    /// The token could not be kept safe: says so and offers to go on without saving it. The
+    /// usual button makes way, so there is one thing to press.
+    pub fn offer_session_only(&self, on: bool) {
+        self.no_keyring.set_visible(on);
+        self.session_only.set_visible(on);
+        self.button.set_visible(!on);
+    }
+
+    /// True while the way on without a keyring is offered.
+    pub fn offering_session_only(&self) -> bool {
+        self.session_only.is_visible()
     }
 
     pub fn set_address(&self, address: &str) {
@@ -112,6 +139,15 @@ pub fn wire(app: &Rc<App>) {
     };
     let s = submit.clone();
     page.button.connect_clicked(move |_| s());
+    let app2 = app.clone();
+    page.session_only.connect_clicked(move |_| {
+        let (address, token) = (app2.connect.address.text().to_string(), app2.connect.token.text().to_string());
+        let app = app2.clone();
+        glib::spawn_future_local(async move { app.connect(address, token, false).await });
+    });
+    // Another address or token is another try at saving it.
+    let app2 = app.clone();
+    page.token.connect_changed(move |_| app2.connect.offer_session_only(false));
     let s = submit.clone();
     page.token.connect_activate(move |_| s());
     let app2 = app.clone();

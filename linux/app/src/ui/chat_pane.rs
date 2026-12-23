@@ -14,7 +14,7 @@ use gtk::{gdk, glib};
 use hearth_core::api::{self, ModelInfo, ModelRef};
 use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
 use hearth_core::draft;
-use hearth_core::transcript::{Approval, Item};
+use hearth_core::transcript::{Approval, Block, ItemRef};
 
 use hearth_core::pictures::Picture;
 
@@ -24,19 +24,22 @@ use super::picture;
 /// One row of the page.
 #[derive(Clone, PartialEq)]
 pub enum RowSpec {
-    Item(Item),
+    Item(ItemRef),
     Out(Outgoing),
     Queued(String),
     Approval(Approval),
 }
 
 impl RowSpec {
-    fn key(&self) -> String {
-        match self {
-            RowSpec::Item(i) => format!("i:{}", i.key),
-            RowSpec::Out(o) => format!("o:{}", o.id),
-            RowSpec::Queued(t) => format!("q:{t}"),
-            RowSpec::Approval(a) => format!("a:{}", a.id),
+    /// True when both are the same row (whatever it says now). Runs for every row on every
+    /// draw, so it makes no strings.
+    fn same_row(&self, other: &RowSpec) -> bool {
+        match (self, other) {
+            (RowSpec::Item(a), RowSpec::Item(b)) => a.key == b.key,
+            (RowSpec::Out(a), RowSpec::Out(b)) => a.id == b.id,
+            (RowSpec::Queued(a), RowSpec::Queued(b)) => a == b,
+            (RowSpec::Approval(a), RowSpec::Approval(b)) => a.id == b.id,
+            _ => false,
         }
     }
 }
@@ -47,7 +50,16 @@ pub const APPROVAL_GUARD_MS: u64 = 400;
 struct Row {
     spec: RowSpec,
     holder: gtk::Box,
+    /// An answer's own widgets, so that new words change its last block and not all of it.
+    answer: Option<blocks::AnswerRow>,
 }
+
+/// How many of the newest rows a chat opens with, and how many more come each time the
+/// person reaches the top. A long chat is not built whole to show its end.
+const WINDOW: usize = 200;
+const MORE: usize = 200;
+/// Earlier rows are added when the page is within this many pixels of its top.
+const NEAR_TOP: f64 = 600.0;
 
 pub struct ChatPane {
     pub root: adw::ToolbarView,
@@ -92,6 +104,15 @@ pub struct ChatPane {
     /// A line of our own (a failed "new chat", say), shown like the chat's notice.
     own_notice: RefCell<Option<String>>,
     seen_returned: Cell<u64>,
+    /// How many of the oldest rows are not built (see `WINDOW`).
+    hidden: Cell<usize>,
+    /// How many rows a chat opens with: `WINDOW`, unless a measurement asks for another.
+    window: Cell<usize>,
+    /// The page's height before earlier rows were added, until the view has been moved by
+    /// what was added (so the same lines stay under the person's eyes).
+    anchor: Cell<Option<f64>>,
+    /// How often the page was drawn, the time that took in all, and the longest one.
+    pub draw_stats: Cell<(u32, std::time::Duration, std::time::Duration)>,
     /// The button rows of the questions on the page, to wake them when an answer failed.
     approval_rows: RefCell<Vec<glib::WeakRef<gtk::Box>>>,
     seen_answers_failed: Cell<u64>,
@@ -234,6 +255,10 @@ impl ChatPane {
             view: RefCell::new(None),
             own_notice: RefCell::new(None),
             seen_returned: Cell::new(0),
+            hidden: Cell::new(0),
+            window: Cell::new(WINDOW),
+            anchor: Cell::new(None),
+            draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
@@ -356,10 +381,28 @@ impl ChatPane {
                 pane.follow.set(false);
             }
             last.set(a.value());
+            if a.value() < NEAR_TOP && !at_end {
+                pane.show_earlier();
+            }
         });
         let weak = Rc::downgrade(&pane);
         adj.connect_changed(move |_| {
             let Some(pane) = weak.upgrade() else { return };
+            // Earlier rows were added above: move down by their height, so nothing jumps.
+            if pane.anchor.get().is_some() {
+                let weak = Rc::downgrade(&pane);
+                glib::idle_add_local_once(move || {
+                    let Some(pane) = weak.upgrade() else { return };
+                    if let Some(before) = pane.anchor.take() {
+                        let a = pane.scroller.vadjustment();
+                        let grown = a.upper() - before;
+                        if grown > 0.0 {
+                            a.set_value(a.value() + grown);
+                        }
+                    }
+                });
+                return;
+            }
             // Not from inside this signal: it fires in the middle of a layout pass, where the move
             // would be recorded but never drawn. Right after the pass instead, once.
             if pane.follow.get() && !pane.follow_queued.replace(true) {
@@ -845,6 +888,64 @@ impl ChatPane {
         for row in self.rows.borrow_mut().drain(..) {
             self.page.remove(&row.holder);
         }
+        self.hidden.set(0);
+        self.anchor.set(None);
+    }
+
+    fn new_row(self: &Rc<Self>, spec: RowSpec) -> Row {
+        let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let (widget, answer) = blocks::build(self, &spec);
+        holder.append(&widget);
+        Row { spec, holder, answer }
+    }
+
+    /// Opens chats with this many rows (measurements only: a huge number builds every row, as
+    /// the app did before rows were windowed).
+    pub fn set_window(&self, rows: usize) {
+        self.window.set(rows.max(1));
+    }
+
+    /// Moves the page (dev checks).
+    pub fn scroll_to(&self, value: f64) {
+        let a = self.scroller.vadjustment();
+        a.set_value(value.min(a.upper() - a.page_size()).max(0.0));
+    }
+
+    /// The key of the first row built (dev checks).
+    pub fn top_row_key(&self) -> String {
+        match self.rows.borrow().first().map(|r| &r.spec) {
+            Some(RowSpec::Item(i)) => i.key.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// How many rows are built, and how many older ones are not (dev checks).
+    pub fn row_counts(&self) -> (usize, usize) {
+        (self.rows.borrow().len(), self.hidden.get())
+    }
+
+    /// Builds the next batch of earlier rows above the ones shown. The view stays on the lines
+    /// it was on.
+    pub fn show_earlier(self: &Rc<Self>) {
+        let hidden = self.hidden.get();
+        if hidden == 0 || self.anchor.get().is_some() {
+            return;
+        }
+        let Some(view) = self.view.borrow().clone() else { return };
+        // The hidden rows are the oldest blocks of the conversation.
+        if hidden > view.items.len() {
+            return;
+        }
+        let from = hidden.saturating_sub(MORE);
+        self.anchor.set(Some(self.scroller.vadjustment().upper()));
+        let mut earlier: Vec<Row> = view.items[from..hidden].iter().cloned().map(|i| self.new_row(RowSpec::Item(i))).collect();
+        for row in earlier.iter().rev() {
+            self.page.prepend(&row.holder);
+        }
+        let mut rows = self.rows.borrow_mut();
+        earlier.append(&mut rows);
+        *rows = earlier;
+        self.hidden.set(from);
     }
 
     /// A question's row of buttons. It cannot be pressed for a moment after it appears, so a
@@ -868,6 +969,14 @@ impl ChatPane {
     }
 
     fn draw(self: &Rc<Self>, view: Arc<ChatView>) {
+        let began = std::time::Instant::now();
+        self.draw_view(view);
+        let took = began.elapsed();
+        let (n, all, longest) = self.draw_stats.get();
+        self.draw_stats.set((n + 1, all + took, longest.max(took)));
+    }
+
+    fn draw_view(self: &Rc<Self>, view: Arc<ChatView>) {
         // An answer did not reach the server: the questions still open can be answered again.
         if view.answers_failed != self.seen_answers_failed.get() {
             self.seen_answers_failed.set(view.answers_failed);
@@ -906,26 +1015,50 @@ impl ChatPane {
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
         specs.extend(view.approvals.iter().cloned().map(RowSpec::Approval));
 
+        // Only the newest rows are built. When far more arrive at once than are shown (a chat
+        // opening, a long catch-up), the window starts again at the end.
+        let built = self.rows.borrow().len();
+        let window = self.window.get();
+        if self.hidden.get() > specs.len() || specs.len().saturating_sub(self.hidden.get() + built) > window {
+            self.clear_rows();
+            self.hidden.set(specs.len().saturating_sub(window));
+        }
+        let hidden = self.hidden.get();
+
         let mut rows = self.rows.borrow_mut();
-        // Rows that kept their key are updated in place; from the first key that differs, the rest is rebuilt.
-        let same = rows.iter().zip(&specs).take_while(|(row, spec)| row.spec.key() == spec.key()).count();
+        // Rows that are still the same row are updated in place; from the first that is another, the rest is rebuilt.
+        let same = rows.iter().zip(&specs[hidden..]).take_while(|(row, spec)| row.spec.same_row(spec)).count();
         for row in rows.drain(same..) {
             self.page.remove(&row.holder);
         }
-        for (i, spec) in specs.into_iter().enumerate() {
+        for (i, spec) in specs.into_iter().skip(hidden).enumerate() {
             if let Some(row) = rows.get_mut(i) {
                 if row.spec != spec {
-                    while let Some(child) = row.holder.first_child() {
-                        row.holder.remove(&child);
+                    // An answer whose words changed keeps its widgets and changes its last block.
+                    let text = match (&spec, row.answer.is_some()) {
+                        (RowSpec::Item(item), true) => match &item.block {
+                            Block::Text { text, ending } => Some((text, *ending)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match (text, row.answer.as_mut()) {
+                        (Some((text, ending)), Some(answer)) => answer.update(text, ending),
+                        _ => {
+                            while let Some(child) = row.holder.first_child() {
+                                row.holder.remove(&child);
+                            }
+                            let (widget, answer) = blocks::build(self, &spec);
+                            row.holder.append(&widget);
+                            row.answer = answer;
+                        }
                     }
-                    row.holder.append(&blocks::build(self, &spec));
                     row.spec = spec;
                 }
             } else {
-                let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-                holder.append(&blocks::build(self, &spec));
-                self.page.append(&holder);
-                rows.push(Row { spec, holder });
+                let row = self.new_row(spec);
+                self.page.append(&row.holder);
+                rows.push(row);
             }
         }
         drop(rows);
@@ -933,9 +1066,13 @@ impl ChatPane {
         if arrived {
             self.pending_model.replace(None);
         }
+        // The picker is drawn again only when what it shows changed, not for every word.
+        let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
         self.view.replace(Some(view));
         self.draw_status();
-        self.draw_picker();
+        if picker_changed {
+            self.draw_picker();
+        }
     }
 
     /// The one line above the box: what went wrong, or what is going on, with Stop while a run goes.

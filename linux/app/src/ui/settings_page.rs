@@ -1,4 +1,5 @@
-//! Settings: how the app looks, which server it talks to, and last the app's own update.
+//! Settings, in this order: the server it talks to, how the app looks, about, and last the
+//! app's own update.
 //! Plain rows on one page; every control only reports what was picked, `App` does the work.
 
 use std::cell::RefCell;
@@ -90,15 +91,21 @@ impl SettingsPage {
         line.append(&disconnect);
         srv_card.append(&line);
 
-        // The app's own update is always the last section.
-        let (update, update_card) = group("Update");
+        let (about, about_card) = group("About");
         let version = gtk::Label::new(Some(env!("CARGO_PKG_VERSION")));
         version.add_css_class("dim");
-        update_card.append(&row("Version", &version));
+        about_card.append(&row("Version", &version));
+
+        // The app's own update is always the last section.
+        let (update, update_card) = group("Update");
+        let later = gtk::Label::new(Some("Not in this build yet"));
+        later.add_css_class("dim");
+        update_card.append(&row("Updates", &later));
 
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(16).margin_bottom(32).margin_start(16).margin_end(16).build();
-        column.append(&look);
         column.append(&srv);
+        column.append(&look);
+        column.append(&about);
         column.append(&update);
         let clamp = adw::Clamp::builder().maximum_size(560).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();

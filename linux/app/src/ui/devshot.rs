@@ -38,6 +38,10 @@ fn save_widget(app: &App, w: &gtk::Widget, dir: &str, name: &str) -> bool {
     // A widget that still waits for its layout paints nothing, and headless the next frame can
     // be seconds away while words stream in: lay the window out now.
     let window: &gtk::Widget = app.window.upcast_ref();
+    // Measured first, as a frame does: a widget that was told to resize and never measured
+    // again stays marked, and marks from changes after it no longer reach the window.
+    let _ = window.measure(gtk::Orientation::Horizontal, -1);
+    let _ = window.measure(gtk::Orientation::Vertical, window.width());
     window.allocate(window.width(), window.height(), -1, None);
     let paintable = gtk::WidgetPaintable::new(Some(w));
     let snap = gtk::Snapshot::new();
@@ -183,6 +187,19 @@ async fn walk(app: Rc<App>, dir: String) {
     app.connect_with(server.clone(), "not-the-token".to_owned()).await;
     until("a wrong token stays on the connect screen", || app.session.borrow().is_none()).await;
     shot(&app, &dir, "02-connect-refused").await;
+
+    // A system without a keyring: it says why and offers this session only; that connects.
+    app.no_keyring.set(true);
+    app.connect.fill(&server, &token);
+    app.connect_with(server.clone(), token.clone()).await;
+    until("without a keyring it offers this session only", || app.connect.offering_session_only() && app.session.borrow().is_none()).await;
+    shot(&app, &dir, "02c-no-keyring").await;
+    if !click(app.window.upcast_ref(), "Connect for this session") {
+        fail("no button to connect for this session");
+    }
+    until("this session only connects", || app.session.borrow().is_some()).await;
+    app.no_keyring.set(false);
+    app.disconnect();
 
     // The right one: the list, and the newest chat opens.
     app.connect.fill(&server, &token);
@@ -407,7 +424,118 @@ async fn walk(app: Rc<App>, dir: String) {
 }
 
 /// Starts the walk when `HEARTH_SHOTS` is set. True when it did.
+/// `HEARTH_BENCH=1`: opens the long chat of the pretend server (`HEARTH_FAKE_LONG`), lets a
+/// long answer stream in, and prints how long the page took. Numbers, no checks.
+async fn bench(app: Rc<App>) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    app.connect_with(server, token).await;
+    until("the chat list arrives", || app.session.borrow().as_ref().map(|s| s.chats.len() >= 3).unwrap_or(false)).await;
+    until("the first chat opens", || idle(&app)).await;
+    // The long chat is the newest and opened by itself: measure opening it from another one.
+    app.open_chat("chat-lens", true);
+    until("a short chat is open", || idle(&app) && app.shell.pane.current().is_some_and(|v| v.items.len() < 10 && !v.items.is_empty())).await;
+    frames(&app, 2).await;
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let stats = |app: &App| app.shell.pane.draw_stats.get();
+    if let Some(rows) = std::env::var("HEARTH_BENCH_WINDOW").ok().and_then(|v| v.parse().ok()) {
+        app.shell.pane.set_window(rows);
+    }
+    // Lays the window out and paints it into memory, now: what a frame costs, without waiting
+    // for one (headless, frames are a second apart).
+    let frame = |app: &App| {
+        let began = std::time::Instant::now();
+        let window: &gtk::Widget = app.window.upcast_ref();
+        window.allocate(window.width(), window.height(), -1, None);
+        let snap = gtk::Snapshot::new();
+        gtk::WidgetPaintable::new(Some(window)).snapshot(&snap, window.width() as f64, window.height() as f64);
+        let _ = snap.to_node();
+        began.elapsed()
+    };
+
+    let before = stats(&app);
+    let began = std::time::Instant::now();
+    app.open_chat("chat-long", true);
+    for _ in 0..6000 {
+        if app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 1000) {
+            break;
+        }
+        pause(5).await;
+    }
+    let entries = app.shell.pane.current().map(|v| v.items.len()).unwrap_or(0);
+    let first_frame = frame(&app);
+    let opened = began.elapsed();
+    let after = stats(&app);
+    println!(
+        "bench open: {entries} blocks, {} rows built, {:.0} ms from click to painted ({:.0} ms building rows, {:.0} ms for the first layout and paint)",
+        app.shell.pane.row_counts().0,
+        ms(opened),
+        ms(after.1 - before.1),
+        ms(first_frame)
+    );
+    frames(&app, 2).await;
+
+    // Reaching the top brings earlier rows, and the view stays on the lines it was on.
+    let (built, hidden) = app.shell.pane.row_counts();
+    println!("bench rows: {built} built, {hidden} not yet");
+    if hidden > 0 {
+        let top_key = app.shell.pane.top_row_key();
+        app.shell.pane.scroll_to(0.0);
+        until("earlier rows come at the top", || app.shell.pane.row_counts().0 > built).await;
+        frames(&app, 3).await;
+        let (value, _, _) = app.shell.pane.scroll_position();
+        if value < 200.0 {
+            fail("the view jumped to the new top when earlier rows came");
+        }
+        if app.shell.pane.top_row_key() == top_key {
+            fail("no earlier row was put on top");
+        }
+        let (a, _, c) = app.shell.pane.scroll_position();
+        app.shell.pane.scroll_to(c);
+        until("back at the end", || at_end(&app)).await;
+        println!("bench earlier: {} built after reaching the top (view at {:.0} of {:.0})", app.shell.pane.row_counts().0, a, c);
+    }
+
+    let before = stats(&app);
+    let began = std::time::Instant::now();
+    say(&app, "Write me an essay");
+    let mut longest_stall = Duration::ZERO;
+    let mut last = std::time::Instant::now();
+    for _ in 0..60000 {
+        // A pause of 5 ms that comes back late means the window was busy that long.
+        longest_stall = longest_stall.max(last.elapsed());
+        last = std::time::Instant::now();
+        if began.elapsed() > Duration::from_millis(500) && idle(&app) && last_answer(&app).is_some_and(|(t, e, _)| e == Ending::End && t.contains("Part 60")) {
+            break;
+        }
+        pause(5).await;
+    }
+    let streamed = began.elapsed();
+    let last_frame = frame(&app);
+    println!("bench frame: {:.0} ms to lay out and paint the finished answer", ms(last_frame));
+    frames(&app, 2).await;
+    let after = stats(&app);
+    let n = after.0 - before.0;
+    println!(
+        "bench stream: {:.0} ms for the answer, {} draws taking {:.0} ms ({:.2} ms each, longest {:.0} ms), longest stall {:.0} ms",
+        ms(streamed),
+        n,
+        ms(after.1 - before.1),
+        ms(after.1 - before.1) / n.max(1) as f64,
+        ms(after.2),
+        ms(longest_stall)
+    );
+    std::process::exit(0);
+}
+
 pub fn start(app: &Rc<App>) -> bool {
+    if std::env::var("HEARTH_BENCH").is_ok_and(|v| !v.is_empty()) {
+        let app = app.clone();
+        glib::spawn_future_local(async move {
+            pause(600).await;
+            bench(app).await;
+        });
+        return true;
+    }
     let Ok(dir) = std::env::var("HEARTH_SHOTS") else { return false };
     if dir.is_empty() {
         return false;

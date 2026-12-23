@@ -119,38 +119,83 @@ fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
     out.upcast()
 }
 
-/// An answer: markdown as native widgets.
-fn answer(text: &str, ending: Ending) -> gtk::Widget {
-    let out = column(10);
-    for block in markdown::parse(text) {
-        match block {
-            MdBlock::Para(m) => out.append(&text_label(&m)),
-            MdBlock::Heading(level, m) => {
-                let l = text_label(&m);
-                l.add_css_class(match level {
-                    1 => "h1",
-                    2 => "h2",
-                    _ => "h3",
-                });
-                out.append(&l);
+fn md_block(block: &MdBlock) -> gtk::Widget {
+    match block {
+        MdBlock::Para(m) => text_label(m).upcast(),
+        MdBlock::Heading(level, m) => {
+            let l = text_label(m);
+            l.add_css_class(match level {
+                1 => "h1",
+                2 => "h2",
+                _ => "h3",
+            });
+            l.upcast()
+        }
+        MdBlock::Code { lang, text } => code_block(lang, text),
+        MdBlock::List { start, items } => list(*start, items),
+        MdBlock::Table { head, rows } => table(head, rows),
+        MdBlock::Quote(m) => {
+            let l = text_label(m);
+            l.add_css_class("quote");
+            l.upcast()
+        }
+        MdBlock::Rule => gtk::Separator::new(gtk::Orientation::Horizontal).upcast(),
+    }
+}
+
+/// An answer: markdown as native widgets, one per block. While it streams, only the blocks
+/// that changed are touched: the ones above the newest words stay as they are, and a
+/// paragraph that grew keeps its label and gets the new words.
+pub struct AnswerRow {
+    root: gtk::Box,
+    blocks: Vec<MdBlock>,
+    widgets: Vec<gtk::Widget>,
+    note: Option<gtk::Widget>,
+}
+
+impl AnswerRow {
+    pub fn new(text: &str, ending: Ending) -> AnswerRow {
+        let mut row = AnswerRow { root: column(10), blocks: Vec::new(), widgets: Vec::new(), note: None };
+        row.update(text, ending);
+        row
+    }
+
+    pub fn widget(&self) -> gtk::Widget {
+        self.root.clone().upcast()
+    }
+
+    pub fn update(&mut self, text: &str, ending: Ending) {
+        let blocks = markdown::parse(text);
+        let same = self.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
+        if let Some(note) = self.note.take() {
+            self.root.remove(&note);
+        }
+        let mut from = same;
+        if let (Some(MdBlock::Para(_)), Some(MdBlock::Para(markup))) = (self.blocks.get(same), blocks.get(same)) {
+            if let Some(label) = self.widgets[same].downcast_ref::<gtk::Label>() {
+                label.set_markup(markup);
+                from = same + 1;
             }
-            MdBlock::Code { lang, text } => out.append(&code_block(&lang, &text)),
-            MdBlock::List { start, items } => out.append(&list(start, &items)),
-            MdBlock::Table { head, rows } => out.append(&table(&head, &rows)),
-            MdBlock::Quote(m) => {
-                let l = text_label(&m);
-                l.add_css_class("quote");
-                out.append(&l);
-            }
-            MdBlock::Rule => out.append(&gtk::Separator::new(gtk::Orientation::Horizontal)),
+        }
+        for old in self.widgets.drain(from..) {
+            self.root.remove(&old);
+        }
+        for block in &blocks[from..] {
+            let w = md_block(block);
+            self.root.append(&w);
+            self.widgets.push(w);
+        }
+        self.blocks = blocks;
+        let note = match ending {
+            Ending::Stopped => Some(plain_label("Stopped", "note")),
+            Ending::Failed => Some(plain_label("Did not finish", "note")),
+            Ending::Open | Ending::End => None,
+        };
+        if let Some(note) = note {
+            self.root.append(&note);
+            self.note = Some(note.upcast());
         }
     }
-    match ending {
-        Ending::Stopped => out.append(&plain_label("Stopped", "note")),
-        Ending::Failed => out.append(&plain_label("Did not finish", "note")),
-        Ending::Open | Ending::End => {}
-    }
-    out.upcast()
 }
 
 /// The pictures of a message, right-aligned above its words, four to a row.
@@ -306,7 +351,7 @@ fn item(i: &Item) -> gtk::Widget {
         Block::User { text, images } => {
             bubble(text, images, None)
         }
-        Block::Text { text, ending } => answer(text, *ending),
+        Block::Text { text, ending } => AnswerRow::new(text, *ending).widget(),
         Block::Step(step) => {
             let out = column(2);
             let line = plain_label(&steps::step_line(step), "step");
@@ -325,12 +370,19 @@ fn item(i: &Item) -> gtk::Widget {
     }
 }
 
-/// The widget for one row.
-pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> gtk::Widget {
-    match spec {
-        RowSpec::Item(i) => item(i),
+/// The widget for one row, and for an answer the handle that updates it in place.
+pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<AnswerRow>) {
+    let widget = match spec {
+        RowSpec::Item(i) => {
+            if let Block::Text { text, ending } = &i.block {
+                let answer = AnswerRow::new(text, *ending);
+                return (answer.widget(), Some(answer));
+            }
+            item(i)
+        }
         RowSpec::Out(o) => outgoing(pane, o),
         RowSpec::Queued(text) => bubble(text, &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
-    }
+    };
+    (widget, None)
 }

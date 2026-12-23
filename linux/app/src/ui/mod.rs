@@ -107,6 +107,10 @@ pub struct App {
     generation: Cell<u64>,
     /// Counts searches, so only the newest answer is drawn.
     search_serial: Cell<u64>,
+    refreshing: Cell<bool>,
+    /// Dev walk only: behave as if the system had no keyring.
+    pub no_keyring: Cell<bool>,
+    refresh_again: Cell<bool>,
     /// Dev only: a server and token from the environment (a pretend server); the keyring and
     /// the saved-copy folder are left alone.
     pub dev: Option<(String, String)>,
@@ -137,7 +141,7 @@ pub fn activate(application: &adw::Application) {
     stack.add_named(&shell.root, Some("shell"));
     stack.add_named(&settings.root, Some("settings"));
 
-    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), dev: dev_server() });
+    let app = Rc::new(App { window: window.clone(), stack, connect, shell, settings, session: RefCell::new(None), generation: Cell::new(0), search_serial: Cell::new(0), refreshing: Cell::new(false), no_keyring: Cell::new(false), refresh_again: Cell::new(false), dev: dev_server() });
     connect::wire(&app);
     shell::wire(&app);
     settings_page::wire(&app);
@@ -265,6 +269,12 @@ impl App {
 
     /// Checks address and token, stores them, and opens the shell. Errors land on the connect screen.
     pub async fn connect_with(self: &Rc<Self>, address: String, token: String) {
+        self.connect(address, token, true).await
+    }
+
+    /// The same; with `remember` false the token is used for this session and kept nowhere.
+    /// It is never written to disk outside the keyring.
+    pub async fn connect(self: &Rc<Self>, address: String, token: String, remember: bool) {
         let Some(server) = ServerUrl::normalize(&address) else {
             return self.show_connect(Some("That address does not look right"));
         };
@@ -278,15 +288,29 @@ impl App {
         if let Err(e) = rt::net(async move { api.check().await }).await {
             return self.show_connect(Some(&e.plain()));
         }
-        if self.dev.is_none() {
-            let (key, secret) = (server.as_str().to_owned(), token.clone());
-            if let Err(e) = rt::net(async move { secrets::store_token(&key, &secret).await }).await {
-                return self.show_connect(Some(&e));
+        if remember {
+            let stored = if self.no_keyring.get() {
+                Err(())
+            } else if self.dev.is_some() {
+                Ok(())
+            } else {
+                let (key, secret) = (server.as_str().to_owned(), token.clone());
+                rt::net(async move { secrets::store_token(&key, &secret).await }).await.map_err(|_| ())
+            };
+            // No keyring: the server and token were right, so say what is wrong and offer to
+            // go on without saving. The token stays in its field for that.
+            if stored.is_err() {
+                self.show_connect(None);
+                self.connect.offer_session_only(true);
+                return;
             }
+        }
+        if self.dev.is_none() {
             let mut settings = Settings::load();
             settings.server = server.as_str().to_owned();
             settings.save();
         }
+        self.connect.offer_session_only(false);
         self.start_session(server, token);
     }
 
@@ -360,7 +384,8 @@ impl App {
                         }
                         app.show_chats();
                     }
-                    Ok(Push::Lost) | Err(RecvError::Lagged(_)) => app.refresh_chats(generation).await,
+                    // Asked for, not awaited here: pushes keep being read, and a burst of these is one fetch.
+                    Ok(Push::Lost) | Err(RecvError::Lagged(_)) => app.request_refresh(generation),
                     Ok(_) => {}
                     Err(RecvError::Closed) => break,
                 }
@@ -380,6 +405,25 @@ impl App {
         }
         self.shell.set_chats(&[], None, &HashMap::new());
         self.shell.set_profiles(&[], "");
+    }
+
+    /// Fetches the list again. While one fetch is out, more requests fold into one more after it.
+    fn request_refresh(self: &Rc<Self>, generation: u64) {
+        if self.refreshing.replace(true) {
+            self.refresh_again.set(true);
+            return;
+        }
+        let app = self.clone();
+        glib::spawn_future_local(async move {
+            loop {
+                app.refresh_again.set(false);
+                app.refresh_chats(generation).await;
+                if !app.refresh_again.get() || app.generation.get() != generation {
+                    break;
+                }
+            }
+            app.refreshing.set(false);
+        });
     }
 
     async fn refresh_chats(self: &Rc<Self>, generation: u64) {
