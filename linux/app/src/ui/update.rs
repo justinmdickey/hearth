@@ -121,7 +121,7 @@ impl App {
         }
         let (app, updater, can_install) = (self.clone(), self.update.updater.clone(), self.update.installer.available());
         glib::spawn_future_local(async move {
-            let found = rt::net(async move { updater.check(env!("CARGO_PKG_VERSION")).await }).await;
+            let found = rt::net(async move { updater.check(&hearth_core::update::this_version()).await }).await;
             // Something asked for meanwhile (a press of the button) wins.
             if !settled(&app.update_state.borrow()) {
                 return;
@@ -173,7 +173,7 @@ impl App {
         self.set_update(UpState::Checking);
         let (app, updater, can_install) = (self.clone(), self.update.updater.clone(), self.update.installer.available());
         glib::spawn_future_local(async move {
-            let found = rt::net(async move { updater.check(env!("CARGO_PKG_VERSION")).await }).await;
+            let found = rt::net(async move { updater.check(&hearth_core::update::this_version()).await }).await;
             app.set_update(match found {
                 Ok(Some(release)) => UpState::Found { release, can_install },
                 Ok(None) => UpState::UpToDate,
@@ -229,6 +229,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_shown_is_the_packages() {
+        use hearth_core::update::{this_version, version_text};
+        // Set while the package is built (packaging/PKGBUILD).
+        if let Ok(package) = std::env::var("HEARTH_PACKAGE_VERSION") {
+            assert_eq!(this_version(), package);
+        }
+        assert_eq!(version_text("0.1.0"), "Hearth 0.1.0");
+        assert_eq!(version_text("0.1.0test57"), "Hearth 0.1.0, test build 57");
+    }
 
     #[test]
     fn a_quiet_check_that_fails_changes_nothing() {

@@ -46,6 +46,19 @@ fn left_on_disk(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_test_build_is_offered_the_release_it_was_a_test_of() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let u = updater(&host, dir.path());
+    host.add_desktop_release("0.1.0", b"package bytes 0.1.0", ReleaseSha::Right);
+    let offered = async |current: &str| u.check(current).await.unwrap().map(|r| r.version);
+    assert_eq!(offered("0.1.0test57").await.as_deref(), Some("0.1.0"));
+    assert_eq!(offered("0.0.9test57").await.as_deref(), Some("0.1.0"));
+    assert_eq!(offered("0.1.0").await, None);
+    assert_eq!(offered("0.1.1test1").await, None, "a test of a later version is not taken back");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_newer_release_is_found_checked_and_installed() {
     let host = FakeHost::start().await;
     let dir = tempfile::tempdir().unwrap();

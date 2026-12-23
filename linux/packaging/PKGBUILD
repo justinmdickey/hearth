@@ -1,8 +1,9 @@
 # Builds the Arch package from this checkout: run `makepkg -f` in this folder (not as root).
 #   HEARTH_VERSION=0.1.0 makepkg -f      the release job passes the version it checked against the tag
+#   HEARTH_TEST_BUILD=57 makepkg -f      a test build: 0.1.0test57, older than 0.1.0 to pacman; Settings shows it
 # The result is hearth-<version>-1-x86_64.pkg.tar.zst, the exact name the app's updater looks for.
 pkgname=hearth
-pkgver=${HEARTH_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' ../Cargo.toml)}
+pkgver=${HEARTH_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' ../Cargo.toml)}${HEARTH_TEST_BUILD:+test$HEARTH_TEST_BUILD}
 pkgrel=1
 pkgdesc="Hearth for the Linux desktop: a native client for your own Hearth server"
 arch=('x86_64')
@@ -25,7 +26,8 @@ build() {
 check() {
   cd "$startdir/.."
   # The window's own tests need no display; the long ones against the pretend server ran in CI.
-  cargo test --release --locked -p hearth -p hearth-install
+  # One of them compares the version the app shows with the package's.
+  HEARTH_PACKAGE_VERSION="$pkgver" cargo test --release --locked -p hearth -p hearth-install
 }
 
 package() {

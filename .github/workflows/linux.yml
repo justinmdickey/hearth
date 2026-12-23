@@ -18,6 +18,10 @@ concurrency:
   group: linux-${{ github.ref }}
   cancel-in-progress: true
 
+# Every run's build has its own rising number, which Settings shows: 0.1.0, test build 57.
+env:
+  HEARTH_TEST_BUILD: ${{ github.run_number }}
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -101,11 +105,20 @@ jobs:
           set -eu
           desktop-file-validate linux/packaging/dev.dickey.Hearth.desktop
           VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' linux/Cargo.toml)
+          TESTED="${VERSION}test$HEARTH_TEST_BUILD"
+          # What the app's updater and installer rely on, asked of pacman itself: a test build is newer
+          # than the ones before it, and older than the release it is a test of.
+          older() { [ "$(vercmp "$1" "$2")" = -1 ] || { echo "pacman does not order $1 before $2"; exit 1; }; }
+          older "$TESTED-1" "$VERSION-1"
+          older "$TESTED-1" "${VERSION}test$((HEARTH_TEST_BUILD + 1))-1"
+          older "0.1.0test9-1" "0.1.0test10-1"
+          older "0.1.0test900-1" "0.1.1-1"
+          older "0.1.0-1" "0.1.1test1-1"
           # makepkg refuses to run as root.
           useradd -m builder
           chown -R builder "$GITHUB_WORKSPACE"
-          su builder -c "cd linux/packaging && HEARTH_VERSION=$VERSION makepkg -f --noconfirm"
-          PKG="hearth-$VERSION-1-x86_64.pkg.tar.zst"
+          su builder -c "cd linux/packaging && HEARTH_VERSION=$VERSION HEARTH_TEST_BUILD=$HEARTH_TEST_BUILD makepkg -f --noconfirm"
+          PKG="hearth-$TESTED-1-x86_64.pkg.tar.zst"
           mkdir -p dist
           cp "linux/packaging/$PKG" dist/
           pacman -Qip "dist/$PKG"

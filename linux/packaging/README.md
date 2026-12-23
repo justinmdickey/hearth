@@ -15,6 +15,10 @@ A release has three files:
 The app offers a release only when the signature is right, and the installer checks it once more.
 Until there is a key, no release can be made and the app says that updates are not set up.
 
+A package from CI that is not a release is a test build, `hearth-<version>test<number>-1-…`. It is
+never signed and never offered. Install it by hand; the first signed release after it is offered as usual.
+Over a package that already calls itself `<version>-1`, pacman says "downgrading" once: that is right.
+
 ## Making the key (once)
 
 Do this on your own computer. The private key never goes into the repository, a chat or a CI log.

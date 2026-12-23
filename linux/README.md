@@ -60,6 +60,10 @@ window. A popover is its own surface: `.child(&scaled(&content))`. Never read th
 cd packaging && makepkg -f      # hearth-<version>-1-x86_64.pkg.tar.zst
 ```
 
+Every package CI makes from a branch is a numbered test build, `0.1.0test57` (the number of the
+workflow's run), and Settings > Update shows "Hearth 0.1.0, test build 57". pacman, the updater and
+the installer all take a test build as older than the 0.1.0 released later, so that release is offered.
+
 ## Releases and updates
 
 The phone app and this app share one repository. The phone's updater reads the release GitHub
