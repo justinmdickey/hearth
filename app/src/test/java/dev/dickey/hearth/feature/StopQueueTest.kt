@@ -130,7 +130,7 @@ class StopQueueTest {
         assertTrue(c.unsentRows().isEmpty())
         host.pushEvent("s1", userEntry("e10", 1764579901000, "second of two"))
         host.pushEvent("s1", queue())
-        eventually(what = "both arrived, in order") { c.sentTexts().takeLast(2) == listOf("first of two", "second of two") }
+        eventually(what = "both arrived, in order, and the queue row is gone") { c.sentTexts().takeLast(2) == listOf("first of two", "second of two") && c.queuedRows().isEmpty() }
         assertTrue(c.queuedRows().isEmpty()); assertTrue(c.unsentRows().isEmpty())
         c.stop()
     }

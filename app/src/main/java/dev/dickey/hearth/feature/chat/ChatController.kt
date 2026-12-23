@@ -112,6 +112,8 @@ class ChatController(
     private val autocompact: () -> Int = { 80 },
     /** The engine of the profile this chat is in (durable or claude-code), read when it matters; null = unknown. Before [restAnswer], which callers pass as a trailing lambda. */
     private val engine: () -> String? = { null },
+    /** The copies on the phone's disk of what this chat sent and the server has not answered for. Null: nothing is kept (tests of other things). */
+    val sends: ChatSends? = null,
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
 ) {
@@ -147,14 +149,22 @@ class ChatController(
     @Volatile private var stopAsked = false
     /** Texts whose send got no answer in time. One that turns up in the transcript after all was sent. */
     private val unanswered = java.util.concurrent.CopyOnWriteArrayList<String>()
+    /** Prompts of this chat on the wire with no answer yet: a message sent now joins the run they start. */
+    private val outgoing = java.util.concurrent.atomic.AtomicInteger()
+    /** "Not sent" rows a Retry is working on right now (by the id of the kept copy, or the row's number). */
+    private val retrying: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** [start] told the ledger a screen serves this chat. */
+    private var opened = false
+    private val _keptSettled = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    /** A kept message was settled (taken after all, or now shown as not sent): a screen that still lists it lets go. */
+    val keptSettled: kotlinx.coroutines.flow.SharedFlow<Unit> = _keptSettled
     private val _lateSent = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** A message whose send timed out arrived after all: the composer can let go of its copy. */
     val lateSent: kotlinx.coroutines.flow.SharedFlow<String> = _lateSent
 
     fun start() {
-        entries = ArrayList(cache.load(sessionId))
-        // A saved copy is shown as it was left: whether its last run went on is not known until the server says.
-        if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries, settle = false), savedAt = cache.savedAt(sessionId)) }
+        prime()
+        sends?.let { s -> s.ledger.opened(s.chat); opened = true; jobs += s.ledger.changes.onEach { showKept() }.launchIn(scope) }
         sessions.open.value = sessionId
         sessions.info(sessionId)?.created?.let { c -> runCatching { java.time.Instant.parse(c).toEpochMilli() }.getOrNull() }?.let { t -> _state.update { it.copy(freshAt = t) } }
         scope.launch {
@@ -167,10 +177,154 @@ class ChatController(
         }
         jobs += client.frames.onEach { onFrame(it) }.launchIn(scope)
         // A new connection knows nothing of this chat yet: it is a copy until the attach answers.
-        jobs += client.connected.onEach { _state.update { it.copy(attached = false) }; attach() }.launchIn(scope)
+        // Listening before this returns: a connection that completes right now is not missed (then nobody would attach, and the chat would never appear).
+        jobs += scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { _state.update { it.copy(attached = false) }; attach(); sendKept() } }
         // The connection went: what is on screen is a copy from now on, until the next attach.
         jobs += client.state.onEach { _ -> _state.update { if (client.isConnected || !it.attached) it else it.copy(attached = false) } }.launchIn(scope)
-        if (client.isConnected) scope.launch { attach() }
+        if (client.isConnected) scope.launch { attach(); sendKept() }
+    }
+
+    /** The saved copy, without listening to anything: [start] begins with it, and a chat nobody has open is settled from it unseen. */
+    fun prime() {
+        entries = ArrayList(cache.load(sessionId))
+        // A saved copy is shown as it was left: whether its last run went on is not known until the server says.
+        if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries, settle = false), savedAt = cache.savedAt(sessionId)) }
+        showKept()
+    }
+
+    /**
+     * On the phone's disk before the box is emptied: from here until the server answers, the message cannot be lost. One that
+     * was back in the box or in the offline queue is on its way again.
+     */
+    fun keep(id: String, text: String, images: List<ImageData> = emptyList()): Boolean {
+        val s = sends ?: return true
+        // Counted as on its way before it is on disk: nobody else may take it for a message that waits to be sent.
+        s.ledger.fly(id)
+        val kept = s.keep(id, text, images)
+        if (kept != Kept.Yes) s.ledger.landed(id)
+        return kept != Kept.Failed
+    }
+    /** [keep] for a message with pictures: megabytes are written, so not on the main thread. The caller waits for it before the box empties. */
+    suspend fun keepOff(id: String, text: String, images: List<ImageData>): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { keep(id, text, images) }
+
+    /**
+     * The "Not sent" rows that stand for kept messages, brought in line with the disk: one in doubt, one that was on its way
+     * when the app died (until the next attach settles it), and one written for another address of this chat. A row whose
+     * copy is gone (sent after all, by whoever) goes too.
+     */
+    private fun showKept() {
+        val s = sends ?: return
+        val want = (s.mine().filter { (it.state == KeptSend.UNSENT || it.state == KeptSend.FLIGHT) && !s.ledger.isFlying(it.id) } + s.foreign()).sortedBy { it.seq }
+        val ids = want.map { it.id }.toSet()
+        val have = _state.value.transcript.unsent
+        if (want.isEmpty() && have.none { it.kept != null }) return
+        val fresh = want.filter { e -> have.none { it.kept == e.id } }.map { WaitingSend(++local, it.text, emptyList(), kept = it.id) to it.pics }
+        _state.update { st ->
+            val keep = st.transcript.unsent.filter { it.kept == null || it.kept in ids }
+            val add = fresh.map { it.first }.filter { r -> keep.none { it.kept == r.kept } }
+            if (add.isEmpty() && keep.size == st.transcript.unsent.size) st else st.copy(transcript = st.transcript.copy(unsent = keep + add))
+        }
+        // Pictures come from the disk when the row is there, never on this thread.
+        fresh.filter { it.second > 0 }.forEach { (row, _) -> scope.launch { s.ledger.images(row.kept!!)?.let { imgs -> _state.update { st -> st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.map { if (it.kept == row.kept) it.copy(images = imgs) else it })) } } } }
+    }
+
+    private fun dropRow(kept: String) = _state.update { st -> if (st.transcript.unsent.none { it.kept == kept }) st else st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.filterNot { it.kept == kept })) }
+
+    /** The person's stored messages after entry [after] (all of them for null), or null when that entry is not in the conversation any more. */
+    private fun userTextsAfter(after: String?): List<String>? = synchronized(entriesLock) {
+        val i = if (after == null) -1 else entries.indexOfFirst { it.str("id") == after }
+        if (after != null && i < 0) null else entries.drop(i + 1).mapNotNull { TranscriptReducer.userText(it) }
+    }
+
+    /**
+     * Kept messages that went out and got no answer: did the server take them after all? The conversation says ([SendCheck]).
+     * Taken: the copy goes. Not taken: it may go again under its id. Not knowable: it shows as not sent and the person decides
+     * (one that is back in the box stays there). With [sureOnly], after one stored message arrived, only a certain yes counts.
+     */
+    private fun settleKept(sureOnly: Boolean = false, also: String? = null) {
+        val s = sends ?: return
+        // One whose request is on the wire right now is answered by that request ([also]: the one a send asks about before it goes again).
+        val tried = s.mine().filter { it.tried && it.state != KeptSend.UNSENT && (it.id == also || !s.ledger.isFlying(it.id)) }
+        if (tried.isEmpty()) return
+        // One that went out in another session (the chat changed engine since) cannot be looked up here.
+        val verdicts = SendCheck.verdicts(tried.filter { it.session == sessionId }, ::userTextsAfter, _state.value.transcript.queued)
+        var changed = false
+        for (e in tried) when (verdicts[e.id] ?: SendCheck.Verdict.Unknown) {
+            SendCheck.Verdict.Taken -> { s.ledger.remove(e.id); dropRow(e.id); if (e.state == KeptSend.BOX) _lateSent.tryEmit(e.text); changed = true }
+            SendCheck.Verdict.NotTaken -> if (!sureOnly) s.ledger.update(e.id) { it.copy(tried = false, after = null, ahead = 0) }
+            SendCheck.Verdict.Unknown -> if (!sureOnly && e.state != KeptSend.BOX) { s.ledger.update(e.id) { it.copy(state = KeptSend.UNSENT) }; changed = true }
+        }
+        if (changed) { showKept(); _keptSettled.tryEmit(Unit) }
+    }
+
+    /**
+     * After an attach: kept messages the server does not have go again, oldest first, under the ids they always had. With
+     * [queue] the ones typed offline go too (no screen is open to send them). Returns how many went.
+     */
+    suspend fun sendKept(queue: Boolean = false): Int { val s = sends ?: return 0; return s.ledger.lock(s.chat).withLock { sendKeptLocked(queue).went } }
+
+    /** How [sendKeptLocked] ended: [clear] when nothing that should go before the offline queue is still waiting. */
+    class KeptRun(val went: Int, val clear: Boolean)
+
+    /**
+     * [sendKept] for a caller that holds the chat's lock. [go] is asked before each message: the hub stops when a screen has
+     * opened the chat meanwhile. A message typed more than [KeptSend.MAX_AGE_MS] ago does not go by itself: it shows as not sent.
+     */
+    internal suspend fun sendKeptLocked(queue: Boolean, go: () -> Boolean = { true }): KeptRun {
+        val s = sends ?: return KeptRun(0, true)
+        if (!_state.value.attached) return KeptRun(0, false)
+        var went = 0
+        try {
+            for (e in s.mine()) {
+                if (!go()) return KeptRun(went, false)
+                val now = s.get(e.id) ?: continue
+                if (s.ledger.isFlying(now.id)) continue
+                val waits = now.state == KeptSend.QUEUE
+                if (now.state != KeptSend.FLIGHT && !(queue && waits)) continue
+                // One that went out and is not settled yet waits for the next attach to say.
+                if (now.tried) return KeptRun(went, false)
+                if (s.ledger.tooOld(now)) { s.ledger.update(now.id) { it.copy(state = KeptSend.UNSENT) }; continue }
+                // Half a message is not sent: pictures that cannot be read leave it to the person.
+                val images = s.ledger.images(now.id)
+                if (images == null) { s.ledger.update(now.id) { it.copy(state = KeptSend.UNSENT) }; continue }
+                if (!go()) return KeptRun(went, false)
+                // No screen holds it. Refused: it shows as not sent. No answer: it is asked about after the next attach. One from the queue stays in the queue.
+                if (!send(now.text, images, now.id, home = if (waits) KeptSend.QUEUE else null)) return KeptRun(went, false)
+                went++
+            }
+            return KeptRun(went, true)
+        } finally { showKept() }
+    }
+
+    /** A waiting message that is too old to go by itself: it leaves the queue and shows as not sent. True when that happened. */
+    fun expire(id: String): Boolean {
+        val s = sends ?: return false
+        val e = s.get(id) ?: return false
+        if (e.state == KeptSend.UNSENT) return true
+        // One that went out already is asked about first, whatever its age: marked not sent here, a Retry would send it blind.
+        if (e.state != KeptSend.QUEUE || e.tried || s.ledger.isFlying(id) || !s.ledger.tooOld(e)) return false
+        s.ledger.update(id) { it.copy(state = KeptSend.UNSENT) }
+        showKept()
+        return true
+    }
+
+    /**
+     * Before the offline queue goes: the conversation is current and the messages that were already on their way are settled
+     * (sent again, or shown as not sent). False when that could not be done, and the queue waits. The caller holds the chat's lock.
+     */
+    internal suspend fun settleFirst(): Boolean {
+        if (sends == null) return true
+        if (!_state.value.attached) { attachLock.withLock { }; if (!_state.value.attached && !attach()) return false }
+        return sendKeptLocked(queue = false).clear
+    }
+
+    /** The person lets go of a message shown as not sent. */
+    fun removeUnsent(n: Int) {
+        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return
+        // A Retry has this row: the message is going out, and it is too late to take it back.
+        if ((w.kept ?: "n:$n") in retrying) return
+        w.kept?.let { sends?.ledger?.remove(it) }
+        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
     }
 
     private fun applyEarlier(page: dev.dickey.hearth.model.TimelinePage, replace: Boolean) {
@@ -188,13 +342,14 @@ class ChatController(
 
     fun stop() {
         jobs.forEach { it.cancel() }; jobs.clear()
+        if (opened) { opened = false; sends?.let { it.ledger.closed(it.chat) } }
         if (sessions.open.value == sessionId) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
         if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
     }
 
-    suspend fun attach() = attachLock.withLock {
+    suspend fun attach(): Boolean = attachLock.withLock {
         gate.withLock { if (held == null) held = ArrayList() }
         try {
             val since = _state.value.transcript.lastEntryId
@@ -203,13 +358,18 @@ class ChatController(
                 applyAttach(data)
                 // What the server sent after its answer comes after it here too, whichever thread saw it first.
                 held?.also { held = null }?.forEach { handle(it) }
+                // The conversation is current: it says what became of messages that went out without an answer.
+                settleKept()
             }
             persist()
             scope.launch { refreshUsage() }
+            true
         } catch (e: LinkClosedException) {
             _state.update { it.copy(attached = false) }
+            false
         } catch (e: ProtocolException) {
             _state.update { it.copy(attached = false, failed = true, error = e.message, errorCode = e.code) }
+            false
         } finally {
             // No answer (offline, refused, cancelled): nothing that waited is thrown away.
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.withLock { held?.also { held = null }?.forEach { handle(it) } } }
@@ -250,7 +410,7 @@ class ChatController(
                 val ev = f.raw.obj("event") ?: return
                 if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { e ->
                     synchronized(entriesLock) { entries.add(e) }; unsaved++
-                    TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text) }
+                    TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text); settleKept(sureOnly = true) }
                 }
                 _state.update { it.copy(transcript = TranscriptReducer.applyEvent(it.transcript, ev)) }
                 // Not only when the run ends: a long run that is cut off must leave a recent copy behind.
@@ -383,31 +543,80 @@ class ChatController(
      * [id] is the message's command id. The server runs an id once and answers a repeat as done without running it, so a caller
      * that sends the same message again because it was never taken passes the id it used before; a new message gets a new one.
      */
-    suspend fun send(text: String, images: List<ImageData> = emptyList(), id: String = SendIds.newId()): Boolean {
-        // The same text again after a send that got no answer in time: the server may have taken the first one.
-        // Ask what it has before sending a second copy (the catch-up clears the text from [unanswered] when it is there).
-        if (images.isEmpty() && text in unanswered) {
-            attach()
-            if (text !in unanswered) return true
-            if (_state.value.transcript.queued.any { it.trim() == text.trim() }) { unanswered.remove(text); _lateSent.tryEmit(text); return true }
+    suspend fun send(text: String, images: List<ImageData> = emptyList(), id: String = SendIds.newId(), home: String? = KeptSend.BOX, auto: Boolean = false, onFail: (() -> Unit)? = null): Boolean =
+        try { sendOnce(text, images, id, home, auto, onFail) } finally { sends?.let { it.ledger.landed(id); showKept() } }
+
+    /** [home]: where the kept copy is when the send fails: back in the box, back in the offline queue, or (null) with no box to go to, as a row in the chat. */
+    private suspend fun sendOnce(text: String, images: List<ImageData>, id: String, home: String?, auto: Boolean, onFail: (() -> Unit)?): Boolean {
+        val s = sends
+        if (s == null) {
+            // The same text again after a send that got no answer in time: the server may have taken the first one.
+            // Ask what it has before sending a second copy (the catch-up clears the text from [unanswered] when it is there).
+            if (images.isEmpty() && text in unanswered) {
+                attach()
+                if (text !in unanswered) return true
+                if (_state.value.transcript.queued.any { it.trim() == text.trim() }) { unanswered.remove(text); _lateSent.tryEmit(text); return true }
+            }
+        } else {
+            // Where the conversation ends and whether a run is live must be known first: an attach in progress is waited for.
+            if (!_state.value.attached && client.isConnected) { attachLock.withLock { }; if (!_state.value.attached) attach() }
+            val was = s.get(id)
+            // Settled under this id already (answered, or found in the conversation): the server has it.
+            if (was == null && s.ledger.hasLeft(id)) return true
+            if (was?.tried == true) {
+                // It went out before and nobody answered. Ask the conversation before it goes a second time.
+                if (attach()) settleKept(also = id)
+                val now = s.get(id)
+                // Taken after all, or not knowable: then it shows as not sent (the row appears when this returns), and the person decides.
+                if (now == null || now.state == KeptSend.UNSENT) return true
+                // Still not known (the conversation could not be asked): it does not go blind. It is back where it came from, and the next attach says.
+                if (now.tried) {
+                    if (!client.isConnected) _state.update { it.copy(error = "Offline") }
+                    onFail?.invoke()
+                    s.ledger.update(id) { it.copy(state = if (it.state != KeptSend.FLIGHT) it.state else home ?: KeptSend.FLIGHT) }
+                    return false
+                }
+            }
+            // Nobody tapped Send for this one now ([auto]: the offline queue going out): too old, and it shows as not sent instead.
+            if (auto) s.get(id)?.takeIf { s.ledger.tooOld(it) }?.let { s.ledger.update(id) { it.copy(state = KeptSend.UNSENT) }; return true }
         }
         // The thinking level is the profile's (or what /effort set for this chat): nothing is forced here.
         runStartedAt = System.currentTimeMillis()
-        val busy = _state.value.transcript.running
+        // A message sent before the first one is answered joins the run the first one starts, like any message sent during a run.
+        val busy = _state.value.transcript.running || outgoing.get() > 0
         val n = ++local
+        if (s != null) {
+            val t = _state.value.transcript
+            fun same(o: String) = o.trim() == text.trim()
+            // The same words already on their way from here will be stored after this point too: that many must not be taken for this message later.
+            val ahead = t.items.count { it is UserItem && it.key.startsWith("u:local:") && same(it.text) } + t.waiting.count { same(it.text) } +
+                s.mine().count { it.id != id && it.tried && it.state != KeptSend.UNSENT && !s.ledger.isFlying(it.id) && same(it.text) }
+            s.goingOut(id, text, images, sessionId, t.lastEntryId, ahead)
+            s.ledger.fly(id)
+            dropRow(id)
+        }
         // While a run is busy the message waits in the queue row, once; otherwise it is echoed in place at once.
         _state.update { it.copy(transcript = if (busy) it.transcript.withWaiting(n, text, images) else it.transcript.withLocalUser(n, text, images), error = null, runSince = if (busy) it.runSince else runStartedAt) }
+        outgoing.incrementAndGet()
         return try {
             withAttach { sendPrompt(id, text, images, busy) }
             _state.update { it.copy(transcript = it.transcript.copy(running = true), runSince = it.runSince ?: runStartedAt) }
+            // The server has answered for it: the copy on disk goes.
+            s?.ledger?.remove(id)
             true
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // No answer in time is not a refusal: the server may have it. If it turns up, [lateSent] says so.
-            if ((e as? ProtocolException)?.code == "timeout") { unanswered.add(text); if (unanswered.size > 8) unanswered.removeAt(0) }
-            _state.update { s -> s.copy(transcript = s.transcript.withoutWaiting(n).let { t -> t.copy(items = t.items.filterNot { it.key == "u:local:$n" }) }, error = if (e is LinkClosedException) "Offline" else e.message, runSince = if (s.transcript.running) s.runSince else null) }
+            val unknown = e is LinkClosedException || (e as? ProtocolException)?.code == "timeout"
+            if (s == null && (e as? ProtocolException)?.code == "timeout") { unanswered.add(text); if (unanswered.size > 8) unanswered.removeAt(0) }
+            _state.update { st -> st.copy(transcript = st.transcript.withoutWaiting(n).let { t -> t.copy(items = t.items.filterNot { it.key == "u:local:$n" }) }, error = if (e is LinkClosedException) "Offline" else e.message, runSince = if (st.transcript.running) st.runSince else null) }
+            // The caller puts it back where the person sees it (the box) before the copy stops counting as on its way.
+            onFail?.invoke()
+            // Refused: the server does not have it. No answer: it may. Either way nothing sends it again by itself from here, unless it waits in the offline queue.
+            // One write, with the state it ends in. No box to go back to: one that may have arrived stays "on its way" (the next attach says), one that was refused shows as not sent.
+            s?.ledger?.update(id) { it.copy(state = if (it.state != KeptSend.FLIGHT) it.state else home ?: if (unknown && it.tried) KeptSend.FLIGHT else KeptSend.UNSENT, tried = unknown && it.tried, after = if (unknown) it.after else null, ahead = if (unknown) it.ahead else 0) }
             false
-        }
+        } finally { outgoing.decrementAndGet() }
     }
 
     private suspend fun sendPrompt(id: String, text: String, images: List<ImageData>, busy: Boolean) {
@@ -460,10 +669,38 @@ class ChatController(
      */
     suspend fun resendUnsent(n: Int): Boolean {
         val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return false
-        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
-        val ok = send(w.text, w.images)
-        if (!ok) _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent + w)) }
-        return ok
+        // One Retry per row at a time: a second tap while the first is still at work sends nothing (and a Remove waits its turn).
+        val claim = w.kept ?: "n:$n"
+        if (!retrying.add(claim)) return false
+        try { return resendClaimed(w, n) } finally { retrying.remove(claim) }
+    }
+
+    private suspend fun resendClaimed(w: WaitingSend, n: Int): Boolean {
+        val s = sends
+        if (w.kept == null || s == null) {
+            _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+            val ok = send(w.text, w.images, SendIds.newId())
+            if (!ok) _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent + w)) }
+            return ok
+        }
+        var copy = s.ledger.get(w.kept)
+        // The copy is gone: it was sent after all while this row stood here. Nothing goes again.
+        if (copy == null) { dropRow(w.kept); return true }
+        if (copy.server == s.serverNow() && copy.state == KeptSend.FLIGHT) {
+            // It was on its way and the server has not been asked yet: ask, so that nothing goes twice.
+            if (!attach()) return false
+            sendKept()
+            copy = s.ledger.get(w.kept)
+            if (copy == null) { dropRow(w.kept); return true }
+            if (copy.state == KeptSend.FLIGHT) return false
+        }
+        // Nobody can know whether the server took it, and the person says send: a new message, kept before the old copy goes.
+        val images = s.ledger.images(w.kept) ?: emptyList()
+        val id = SendIds.newId()
+        if (!keepOff(id, copy.text, images)) { _state.update { it.copy(error = SAVE_FAILED) }; return false }
+        s.ledger.remove(w.kept)
+        // If this one gets no answer either, it stays "on its way" and the next attach settles it: a second Retry never sends blind.
+        return send(copy.text, images, id, home = null)
     }
 
     /**
@@ -568,5 +805,7 @@ object RunClock {
 }
 
 /** How often the copy on the phone is written while a run goes on: after this many new entries, or this long. */
+/** The phone could not write the message down: it stays where it is and nothing is sent on trust. */
+const val SAVE_FAILED = "Couldn\u2019t save the message"
 private const val SAVE_EVERY = 20
 private const val SAVE_AFTER_MS = 30_000L

@@ -84,7 +84,7 @@ class SettingsUpdateTest {
         }
     }
     private class FakeInstaller(var allowed: Boolean = true) : ApkInstaller {
-        var installed: File? = null; var opened = 0
+        @Volatile var installed: File? = null; var opened = 0
         override fun canInstall() = allowed
         override fun openInstallPermissionSettings() { opened++ }
         override fun install(apk: File) { installed = apk }
@@ -96,7 +96,7 @@ class SettingsUpdateTest {
         m.checkNow()
         eventually(what = "on offer") { m.state.value is UpdateState.Available }
         m.install()
-        eventually(what = "handed over") { m.state.value is UpdateState.Installing }
+        eventually(what = "handed over") { m.state.value is UpdateState.Installing && inst.installed != null }
         assertEquals(1, src.downloads)
         assertEquals("hearth-9.9.0.apk", inst.installed?.name)
     }
@@ -118,7 +118,7 @@ class SettingsUpdateTest {
         m.onAppBackground()
         inst.allowed = true
         m.onAppForeground()
-        eventually(what = "handed over") { m.state.value is UpdateState.Installing }
+        eventually(what = "handed over") { m.state.value is UpdateState.Installing && inst.installed != null }
         assertEquals("hearth-9.9.0.apk", inst.installed?.name)
         assertEquals("the checked file is reused", 1, src.downloads)
     }
