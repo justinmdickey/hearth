@@ -113,6 +113,8 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
         if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
     }
     val ws by work.state.collectAsState()
+    // How a ship ended is on this page: the chat need not say it any more.
+    LaunchedEffect(p?.ship?.id, p?.ship?.running) { p?.ship?.takeIf { !it.running }?.let { work.shipSeen(it.id) } }
     val current by container.sessions.current.collectAsState()
     val pageChats = ProjectLogic.pageChats(detail?.chats, chats, id)
     val fixIn = p?.let { ChangesLogic.fixChat(pageChats, it, current) }

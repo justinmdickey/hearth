@@ -148,7 +148,7 @@ object ProjectLogic {
                 p.state == ProjectState.NeedsYou && p.stateDetail == "checks_failed" -> "checks failed"
                 p.state == ProjectState.Cloning -> if (p.clone?.failed == true) "download failed" else "downloading"
                 p.changes == null -> null
-                // How many files changed is said above the message box.
+                // How many files changed is on the project page.
                 p.changes.files > 0 -> null
                 else -> "nothing changed yet"
             }

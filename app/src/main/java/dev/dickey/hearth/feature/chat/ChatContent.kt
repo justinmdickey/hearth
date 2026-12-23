@@ -127,7 +127,7 @@ class ChatActions(
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onResendOutbox: (Int) -> Unit = {},
-    /** 1.29: the line above the message box (a project's changes or its ship, a model that is switched off). */
+    /** 1.29: the line above the message box (a project's ship, a model that is switched off). */
     val aboveComposer: (@Composable () -> Unit)? = null,
     /** 1.29: a chat that changed engine shows its earlier parts folded above, then [head] (the handoff), then the part it runs in now. */
     val head: (@Composable () -> Unit)? = null,

@@ -46,6 +46,8 @@ data class WorkState(
     /** The AGENTS.md version for which the server said it has no way to ship. */
     val noPlanFor: String? = null,
     val sheet: ShipSheetUi? = null, val stopping: Boolean = false,
+    /** The ship run whose end was on the project page. */
+    val shipSeen: String? = null,
 )
 
 /**
@@ -80,6 +82,7 @@ class ProjectWork(val id: String, private val api: ProjectsApi, private val proj
         }
     }
 
+    fun shipSeen(run: String) = state.update { it.copy(shipSeen = run) }
     fun clearNotice() = state.update { it.copy(notice = null) }
 
     suspend fun runChecks() {

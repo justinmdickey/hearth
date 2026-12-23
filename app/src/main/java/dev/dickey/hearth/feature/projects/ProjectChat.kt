@@ -57,7 +57,7 @@ fun ShipSheetHost(container: AppContainer, project: Project, go: (String) -> Uni
     }
 }
 
-/** Above the message box of a project chat: "Shipping · 2 min · Stop" while a ship runs, else what changed. Nothing when there is nothing to say. */
+/** Above the message box of a project chat: "Shipping · 2 min · Stop" while a ship runs, "Shipping failed" until the project page was opened, else nothing. */
 @Composable
 fun ProjectChatLine(container: AppContainer, project: Project, go: (String) -> Unit) {
     val work = remember(project.id) { container.projectWork(project.id) }
@@ -66,7 +66,7 @@ fun ProjectChatLine(container: AppContainer, project: Project, go: (String) -> U
     if (run?.running == true) {
         ShipLine(run, ticking(true), ws.stopping, onOpen = { go("project/${project.id}") }) { container.scope.launch { work.stop() } }
         ws.notice?.let { Text(it, style = HearthType.caption, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
-    } else ChangesLogic.chatLine(project, noPlan = ws.noPlanFor != null && ws.noPlanFor == project.agents.version)?.let { ChatLine(it) { go("project/${project.id}") } }
+    } else if (ChangesLogic.shipFailed(project, ws.shipSeen)) ShipFailedLine { go("project/${project.id}") }
 }
 
 /** A message another screen asks a chat to send, once, when that chat is on screen. One that is not taken within a moment is dropped, never sent later. */

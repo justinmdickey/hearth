@@ -19,7 +19,7 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Projects, parts 4 and 6 without a screen: the line in the chat, what the project page offers, the diff's pieces, a ship run's sentences. */
+/** Projects, parts 4 and 6 without a screen: what the project page offers, the diff's pieces, a ship run's sentences. */
 class ChangesLogicTest {
     private val fake = FakeProjects()
     private val utc = ZoneId.of("UTC")
@@ -28,8 +28,6 @@ class ChangesLogicTest {
     private fun ready(checks: String = "passed", source: String = "command") = p(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = 5, additions = 212, deletions = 40, checks = checks, checksSummary = "42 tests · 2 min", checksSource = source))
     private fun changes() = ProjectParse.changes(fake.changesOf("p1", fake.file("screens/Tracker.kt", 148, 31), fake.file("notes.txt", 3, 0, status = "untracked"), fake.file("logo.png", 0, 0, binary = true), fake.file("screens/History.kt", 22, 9), fake.file("old/Week.kt", 0, 39, status = "deleted")))
     private fun offer(project: dev.dickey.hearth.model.Project = ready(), checks: JsonObject? = null, noPlan: Boolean = false) = ChangesLogic.offer(project, changes(), checks?.let(ProjectParse::checks), noPlan)
-    /** The line as one string. */
-    private fun line(project: dev.dickey.hearth.model.Project, noPlan: Boolean = false) = ChangesLogic.chatLine(project, noPlan)?.let { listOfNotNull(it.text.ifEmpty { null }, it.bad).joinToString(" · ") }
 
     @Test fun `files are listed most changed first, with what is not text last`() {
         assertEquals(listOf("screens/Tracker.kt", "old/Week.kt", "screens/History.kt", "notes.txt", "logo.png"), ChangesLogic.order(changes().files).map { it.path })
@@ -155,30 +153,17 @@ class ChangesLogicTest {
         assertNull(tb("something_new"))
     }
 
-    // ---- the line above the message box
+    // ---- nothing to ship
 
-    @Test fun `the line says how many files changed, and what the checks say`() {
-        assertEquals("5 files changed · Ready to ship", line(ready()))
-        assertEquals("5 files changed · Checks running", line(ready("running")))
-        assertEquals("5 files changed · Checks failed", line(ready("failed"))); assertEquals("only that part is in the error colour", "Checks failed", ChangesLogic.chatLine(ready("failed"))!!.bad)
-        assertNull(ChangesLogic.chatLine(ready())!!.bad)
-        assertEquals("1 file changed", line(p(fake.project("p1", "S", files = 1))))
-        assertEquals("not while somebody works in it", "5 files changed", line(p(fake.project("p1", "S", state = "working", files = 5, checks = "passed"))))
-        assertNull(line(p(fake.project("p1", "S", files = 0, checks = "passed", shipped = "1.3.2")))); assertNull(line(p(fake.project("p1", "S", files = null))))
-        assertNull(line(p(fake.project("p1", "S", archived = true, files = 5, checks = "passed")))); assertNull(line(p(fake.project("p1", "S", state = "cloning", clonePercent = 3))))
-    }
-
-    @Test fun `a plain folder with nothing to ship has no line and is ready nowhere`() {
+    @Test fun `a plain folder with nothing to ship is ready nowhere`() {
         fun plain(source: String = "none", repo: String? = null, shipped: String? = null, ship: JsonObject? = null) = p(fake.project("p1", "Recipes", state = "ready_to_ship", files = 3, checksSource = source, repo = repo, shipped = shipped, ship = ship, lastWorkedAt = 1_798_003_600_000))
         val none = plain()
-        assertNull(line(none))
         assertTrue(ProjectLogic.stateLine(none, today = today, zone = utc).text.startsWith("Last worked"))
         assertNull(dev.dickey.hearth.widget.WidgetWorkLogic.of(listOf(none)))
         assertEquals("Recipes is done" to "3 files changed.", dev.dickey.hearth.notify.NotifyLogic.doneNote(none, "Done."))
         assertTrue("its own page still offers Ship", ChangesLogic.offer(none, null, null).ship)
         // Each of the three alone brings it back.
         for (one in listOf(plain(source = "command"), plain(repo = "sam/recipes"), plain(shipped = "1.0.0"))) {
-            assertTrue(line(one)!!.startsWith("3 files changed"))
             assertEquals("Ready to ship", ProjectLogic.stateLine(one, today = today, zone = utc).text)
             assertEquals("ready", dev.dickey.hearth.widget.WidgetWorkLogic.of(listOf(one))!!.kind)
         }
@@ -186,17 +171,14 @@ class ChangesLogicTest {
         assertFalse(ProjectLogic.nothingToShip(plain(ship = fake.shipRun("s1", "1.0.0", "running", "Name it" to "running"))))
     }
 
-    @Test fun `after a ship the line says how it ended, until the project moves on`() {
-        fun after(status: String, state: String, detail: String?, files: Int, worked: Long? = null) =
-            p(fake.project("p1", "S", state = state, detail = detail, files = files, checks = "passed", lastWorkedAt = worked, ship = fake.shipRun("s1", "1.2.0", status, "Name it" to "done", finishedAt = 1_798_003_900_000)))
-        assertEquals("Shipped 1.2.0", line(after("done", "idle", null, 0, worked = 1_798_003_600_000)))
-        assertNull("somebody worked in it since", line(after("done", "idle", null, 0, worked = 1_798_004_900_000)))
-        assertEquals("new changes", "2 files changed · Ready to ship", line(after("done", "ready_to_ship", null, 2)))
-        assertEquals("Shipping failed", line(after("failed", "needs_you", "ship_failed", 5))); assertEquals("Shipping failed", ChangesLogic.chatLine(after("failed", "needs_you", "ship_failed", 5))!!.bad)
-        assertEquals("Shipping failed", line(after("interrupted", "needs_you", "ship_interrupted", 5)))
-        assertEquals("Shipping stopped", line(after("stopped", "needs_you", "ship_stopped", 5))); assertNull(ChangesLogic.chatLine(after("stopped", "needs_you", "ship_stopped", 5))!!.bad)
-        assertEquals("5 files changed · Ready to ship", line(after("failed", "ready_to_ship", null, 5)))
-        assertNull("the shipping line has the place", line(after("running", "working", null, 5)))
+    @Test fun `the chat says only that a ship failed, until the project page was opened`() {
+        fun after(status: String, state: String, detail: String?) = p(fake.project("p1", "S", state = state, detail = detail, files = 5, checks = "passed", ship = fake.shipRun("s1", "1.2.0", status, "Name it" to "done", finishedAt = 1_798_003_900_000)))
+        val failed = after("failed", "needs_you", "ship_failed")
+        assertTrue(ChangesLogic.shipFailed(failed, null)); assertTrue(ChangesLogic.shipFailed(after("interrupted", "needs_you", "ship_interrupted"), null))
+        assertTrue("another run was seen", ChangesLogic.shipFailed(failed, "s0")); assertFalse(ChangesLogic.shipFailed(failed, "s1"))
+        assertFalse("the project moved on", ChangesLogic.shipFailed(after("failed", "ready_to_ship", null), null))
+        assertFalse(ChangesLogic.shipFailed(after("stopped", "needs_you", "ship_stopped"), null)); assertFalse(ChangesLogic.shipFailed(after("done", "idle", null), null))
+        assertFalse(ChangesLogic.shipFailed(after("running", "working", null), null)); assertFalse(ChangesLogic.shipFailed(ready("failed"), null)); assertFalse(ChangesLogic.shipFailed(ready(), null))
     }
 
     // ---- ship
@@ -253,6 +235,6 @@ class ChangesLogicTest {
         assertEquals("One-page layout · shipping 1.4.0", ProjectLogic.subtitle(shipping, "One-page layout", false))
         assertEquals("One-page layout · shipping failed", ProjectLogic.subtitle(p(fake.project("p1", "S", state = "needs_you", detail = "ship_failed", files = 5)), "One-page layout", false))
         assertEquals("One-page layout · shipping stopped", ProjectLogic.subtitle(p(fake.project("p1", "S", state = "needs_you", detail = "ship_stopped", files = 5)), "One-page layout", false))
-        assertEquals("the count is above the message box, not here too", "One-page layout", ProjectLogic.subtitle(ready(), "One-page layout", false))
+        assertEquals("the count is on the project page", "One-page layout", ProjectLogic.subtitle(ready(), "One-page layout", false))
     }
 }

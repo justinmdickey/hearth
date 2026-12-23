@@ -26,10 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.model.ShipRun
 import dev.dickey.hearth.model.ShipStep
@@ -100,15 +97,12 @@ fun ShipPart(run: ShipRun, now: Long, stopping: Boolean, notice: String?, onStop
     }
 }
 
-/** The quiet line above the message box of a project chat; all of it opens the project page. */
+/** Above the message box after a ship that failed, until the project page was opened; all of it opens that page. */
 @Composable
-fun ChatLine(ui: ChatLineUi, onOpen: () -> Unit) {
+fun ShipFailedLine(onOpen: () -> Unit) {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open the project", onClick = onOpen).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(buildAnnotatedString {
-            append(ui.text)
-            if (ui.bad != null) { if (ui.text.isNotEmpty()) append(" · "); withStyle(SpanStyle(color = c.error)) { append(ui.bad) } }
-        }, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
+        Text("Shipping failed", style = HearthType.caption, color = c.error, modifier = Modifier.weight(1f))
         HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
     }
 }

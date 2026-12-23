@@ -106,20 +106,12 @@ class ChangesScreensTest {
         Composer(ComposerState(), null, offline = false, a = ChatActions())
     }
 
-    @Test fun `line - every state, and all of it opens the project`() {
-        var project by mutableStateOf(ready("unknown")); var opened = 0
-        show(height = 260, pad = false) { chatEnd { ChangesLogic.chatLine(project)?.let { ChatLine(it) { opened++ } } } }
-        rule.onNodeWithText("5 files changed").assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(360.dp)
-        shoot("line-changes")
-        project = ready("running"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks running").assertIsDisplayed(); shoot("line-checks-running")
-        project = ready(); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Ready to ship").assertIsDisplayed(); gone("Ship"); shoot("line-ready")
-        project = ready("failed"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks failed").assertIsDisplayed(); shoot("line-failed")
-        project = p(fake.project("p1", "Soda tracker", files = 0, ship = run("done", four[0] to "done"))); rule.waitForIdle(); rule.onNodeWithText("Shipped 1.4.0").assertIsDisplayed(); shoot("line-shipped")
-        project = p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_failed", files = 5, ship = run("failed", four[0] to "failed"))); rule.waitForIdle(); rule.onNodeWithText("Shipping failed").assertIsDisplayed(); shoot("line-ship-failed")
-        project = p(fake.project("p2", "Recipes", state = "ready_to_ship", files = 3, checksSource = "none")); rule.waitForIdle(); gone("3 files changed"); shoot("line-nothing-to-ship")
-        // Tapped last: a tap leaves its ripple in the pictures.
-        project = ready("unknown"); rule.waitForIdle(); rule.onNodeWithText("5 files changed").performClick(); assertEquals(1, opened)
-        project = ready("failed"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks failed").performClick(); assertEquals(2, opened)
+    @Test fun `line - a failed ship, all of it opens the project`() {
+        var opened = 0
+        show(height = 260, pad = false) { chatEnd { ShipFailedLine { opened++ } } }
+        rule.onNodeWithText("Shipping failed").assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(360.dp)
+        shoot("line-ship-failed")
+        rule.onNodeWithText("Shipping failed").performClick(); assertEquals(1, opened)
     }
 
     @Test fun `line - shipping, the text opens the project and Stop is its own target`() {

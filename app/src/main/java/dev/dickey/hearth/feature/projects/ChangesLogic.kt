@@ -23,9 +23,6 @@ sealed interface DiffPiece {
     data class Line(val sign: Char, val text: String) : DiffPiece
 }
 
-/** The quiet line above the message box of a project chat. [bad] is the part that failed: the only words in the error colour. */
-data class ChatLineUi(val text: String, val bad: String? = null)
-
 /** What the project page offers for the changes: Ship, Set up shipping or Fix the checks, [note] why Ship is not there, or a ship [run] that is going on or did not finish. */
 data class ShipOffer(val ship: Boolean = false, val setUpShipping: Boolean = false, val fix: Boolean = false, val note: String? = null, val run: ShipRun? = null)
 data class TestBuildRow(val text: String, val tone: Tone, val installUrl: String? = null)
@@ -114,31 +111,15 @@ object ChangesLogic {
     }
     fun changedLines(p: List<DiffPiece>) = p.count { it is DiffPiece.Line && it.sign != ' ' }
     fun spokenLine(l: DiffPiece.Line) = when (l.sign) { '+' -> "Added: " + l.text; '-' -> "Removed: " + l.text; else -> l.text }
-    // ---- the line in the chat, and what the project page offers
+    // ---- a failed ship in the chat, and what the project page offers
 
     private fun shipEnded(p: Project): ShipRun? = p.ship?.takeIf { !it.running && !it.done && p.state == ProjectState.NeedsYou && p.stateDetail in setOf("ship_failed", "ship_stopped", "ship_interrupted") }
 
     /**
-     * The line above the message box; null = nothing to say. While a ship runs [shipLine] has the place.
-     * After a ship it says how that ended, until the project moves on (files change, or somebody works in it again).
+     * The one thing about a ship that ended which its chat still says: that it failed. The header can cut that off and there is no
+     * notification while the chat is on screen. [seen] = the run whose end was on the project page already.
      */
-    fun chatLine(p: Project, noPlan: Boolean = false): ChatLineUi? {
-        if (p.archived || p.state == ProjectState.Cloning || p.ship?.running == true) return null
-        shipEnded(p)?.let { return if (it.status == "stopped") ChatLineUi("Shipping stopped") else ChatLineUi("", bad = "Shipping failed") }
-        if (ProjectLogic.nothingToShip(p)) return null
-        val n = p.changes?.files ?: 0
-        if (n <= 0) return p.ship?.takeIf { it.done && (p.lastWorkedAt == null || it.finishedAt == null || p.lastWorkedAt <= it.finishedAt) }?.let { ChatLineUi(listOfNotNull("Shipped", it.version).joinToString(" ")) }
-        val files = ProjectLogic.changesLine(p.changes)
-        // "Ready" needs checks that passed, or a project where nothing here can check it. Checks that have not run are never ready.
-        val ready = !noPlan && p.state != ProjectState.Working && (p.checks.status == CheckStatus.Passed ||
-            (p.checks.status == CheckStatus.Unknown && (p.checks.source == "none" || (p.checks.source == "ci" && p.state == ProjectState.ReadyToShip))))
-        return when {
-            p.checks.status == CheckStatus.Running -> ChatLineUi("$files · Checks running")
-            p.checks.status == CheckStatus.Failed -> ChatLineUi(files, bad = "Checks failed")
-            ready -> ChatLineUi("$files · Ready to ship")
-            else -> ChatLineUi(files)
-        }
-    }
+    fun shipFailed(p: Project, seen: String?): Boolean = !p.archived && shipEnded(p)?.let { it.status != "stopped" && it.id != seen } == true
 
     /**
      * What the project page offers. [changes] and [checks] are the full answers when they are held (else the project's own summary is used);
