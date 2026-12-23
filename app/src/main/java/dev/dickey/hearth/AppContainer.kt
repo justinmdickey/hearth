@@ -16,6 +16,8 @@ import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.data.TranscriptCache
 import dev.dickey.hearth.feature.chat.ChatController
 import dev.dickey.hearth.net.BrainApi
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
 import dev.dickey.hearth.net.PiHostClient
 import dev.dickey.hearth.notify.Notifier
 import dev.dickey.hearth.notify.RunWatcher
@@ -98,6 +100,33 @@ class AppContainer(val app: Application) {
     val projects = dev.dickey.hearth.data.ProjectsRepository(
         projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
     )
+    /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
+    val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
+    private val editors = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.DocEditor>()
+    /** The editor of a project's AGENTS.md. One per project for the life of the process, so a rotation keeps its state. */
+    fun agentsEditor(id: String): dev.dickey.hearth.feature.projects.DocEditor = editors.getOrPut("agents-$id") {
+        dev.dickey.hearth.feature.projects.DocEditor("agents-$id", drafts,
+            read = { projectsApi.agents(id).let { dev.dickey.hearth.feature.projects.Doc(it.text, it.version, it.exists) } },
+            write = { t, b -> projectsApi.saveAgents(id, t, b ?: "none").let { dev.dickey.hearth.feature.projects.Doc(t, it.version, true) } },
+            current = { e -> dev.dickey.hearth.model.ProjectParse.agents(e.body?.obj("current"))?.let { dev.dickey.hearth.feature.projects.Doc(it.text, it.version, it.exists) } })
+    }
+    /** The editor of a profile's instructions. */
+    fun instructionsEditor(profile: String): dev.dickey.hearth.feature.projects.DocEditor = editors.getOrPut("instructions-$profile") {
+        dev.dickey.hearth.feature.projects.DocEditor("instructions-$profile", drafts,
+            read = { projectsApi.instructions(profile).let { dev.dickey.hearth.feature.projects.Doc(it.first, it.second) } },
+            write = { t, b -> projectsApi.saveInstructions(profile, t, b).let { dev.dickey.hearth.feature.projects.Doc(t, it.second) } },
+            current = { e -> e.body?.obj("current")?.let { o -> o.str("text")?.let { dev.dickey.hearth.feature.projects.Doc(it, o.str("version")) } } })
+    }
+    /** The open "Add a repo" and "Make this a project" sheets, kept here so a rotation does not lose what was typed or found. */
+    @Volatile var addRepo: dev.dickey.hearth.feature.projects.AddRepoController? = null
+    @Volatile var makeProject: dev.dickey.hearth.feature.projects.MakeProjectController? = null
+    /** The project the empty new chat belongs to (set by "New chat" on a project). Forgotten by the next plain New chat or when a chat opens. */
+    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Int>?>(null)
+    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current) { d, n, cur -> d?.takeIf { it.second == n && cur == null }?.first }
+        .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.second == sessions.blanks.value && sessions.current.value == null }?.first
+    suspend fun newProjectChat(projectId: String) { sessions.blank(); draftIn.value = projectId to sessions.blanks.value }
+
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
     /** A line at the bottom of the screen, with an optional Undo. */

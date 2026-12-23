@@ -91,7 +91,7 @@ fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructiv
 
 /** Pin / Rename / Delete for one chat, with its profile and model underneath its name. */
 @Composable
-fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null) {
     val c = Hearth.colors
     HSheet(onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -99,6 +99,8 @@ fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRe
             if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
             SheetItem(HIcons.Pin, if (chat.pinned) "Unpin" else "Pin", onPin)
             SheetItem(HIcons.Edit, "Rename…", onRename)
+            // 1.29: only a plain chat can become a project.
+            if (onMakeProject != null) SheetItem(HIcons.Folder, "Make this a project", onMakeProject)
             SheetItem(HIcons.Trash, "Delete", onDelete, destructive = true)
         }
     }

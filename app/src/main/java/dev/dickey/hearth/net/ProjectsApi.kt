@@ -41,7 +41,8 @@ class ProjectsException(message: String, val status: Int = 0, val code: String? 
 }
 
 data class ProjectDetail(val project: Project, val chats: List<ChatSummary>, val git: GitInfo?)
-data class CreatedProject(val project: Project, val chat: ChatSummary?, val repoError: String?)
+data class CreatedProject(val project: Project, val chat: ChatSummary?, val repoError: String?, val filesCopied: Int? = null, val filesSkipped: List<String> = emptyList(), val filesError: String? = null)
+data class AgentsDraft(val agentsMd: String, val drafted: String, val version: String)
 data class ModelSwitch(val chat: ChatSummary, val switched: Boolean, val handoff: Handoff?)
 
 /** The projects routes (projects-api.md). Open so tests can stand in for the network. */
@@ -81,15 +82,27 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
         ProjectDetail(ProjectParse.project(o.obj("project")) ?: bad(), o.arr("chats")?.mapNotNull { ChatParse.chat(it as? JsonObject) }.orEmpty(), ProjectParse.git(o.obj("git")))
     }
 
-    private fun created(o: JsonObject) = CreatedProject(ProjectParse.project(o.obj("project")) ?: bad(), ChatParse.chat(o.obj("chat")), o.str("repoError"))
+    private fun created(o: JsonObject) = CreatedProject(ProjectParse.project(o.obj("project")) ?: bad(), ChatParse.chat(o.obj("chat")), o.str("repoError"),
+        o.obj("filesCopied")?.long("count")?.toInt(), o.obj("filesCopied")?.arr("skipped")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty(), o.str("filesError"))
     open suspend fun createEmpty(profile: String?, name: String, agentsMd: String? = null): CreatedProject =
         created(call("POST", "api", "projects", body = buildJsonObject { profile?.let { put("profile", it) }; put("name", name); agentsMd?.let { put("agentsMd", it) } }))
     open suspend fun createFromRepo(profile: String?, source: String, fullName: String, name: String? = null): CreatedProject =
         created(call("POST", "api", "projects", body = buildJsonObject { profile?.let { put("profile", it) }; put("repo", buildJsonObject { put("source", source); put("fullName", fullName) }); name?.let { put("name", it) } }))
-    open suspend fun createFromChat(profile: String?, name: String, agentsMd: String, chatId: String, createRepo: Boolean): CreatedProject =
-        created(call("POST", "api", "projects", body = buildJsonObject { profile?.let { put("profile", it) }; put("name", name); put("agentsMd", agentsMd); put("fromChat", chatId); put("createRepo", createRepo) }, timeoutSec = 90))
+    open suspend fun createFromChat(profile: String?, name: String, agentsMd: String, chatId: String, createRepo: Boolean, copyFiles: Boolean = false): CreatedProject =
+        created(call("POST", "api", "projects", body = buildJsonObject { profile?.let { put("profile", it) }; put("name", name); put("agentsMd", agentsMd); put("fromChat", chatId); put("createRepo", createRepo); if (copyFiles) put("copyFiles", true) }, timeoutSec = 90))
     /** Up to 30 s on the server: a model drafts the name and the first AGENTS.md. */
     open suspend fun draft(chatId: String): ProjectDraft = ProjectParse.draft(call("POST", "api", "chats", chatId, "project-draft", timeoutSec = 45))
+
+    /** Start a failed download again. */
+    open suspend fun cloneRetry(id: String): Project = ProjectParse.project(call("POST", "api", "projects", id, "clone", "retry").obj("project")) ?: bad()
+    /** Remove a project whose download never finished. The server refuses for every other project: nothing finished is ever deleted. */
+    open suspend fun remove(id: String) { call("DELETE", "api", "projects", id) }
+    /** A first AGENTS.md written from what is in the repo. Nothing is saved. */
+    open suspend fun agentsDraft(id: String): AgentsDraft = call("POST", "api", "projects", id, "agents-draft", timeoutSec = 45).let { AgentsDraft(it.str("agentsMd").orEmpty(), it.str("drafted") ?: "template", it.str("version") ?: "none") }
+    /** Create the private GitHub repo for a project that has none. */
+    open suspend fun createRepo(id: String): Project = ProjectParse.project(call("POST", "api", "projects", id, "repo", body = buildJsonObject { }, timeoutSec = 60).obj("project")) ?: bad()
+    /** Accept exactly this command text, so the server may run it. */
+    open suspend fun acceptChecks(id: String, kind: String, command: String): ProjectChecks = ProjectParse.checks(call("POST", "api", "projects", id, "checks", "accept", body = buildJsonObject { put("kind", kind); put("command", command) }))
 
     open suspend fun patch(id: String, name: String? = null, archived: Boolean? = null, model: ModelRef? = null): Project =
         ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { name?.let { put("name", it) }; archived?.let { put("archived", it) }; model?.let { put("model", modelJson(it)) } }).obj("project")) ?: bad()
@@ -105,7 +118,7 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
 
     // ---- changes, checks
     open suspend fun changes(id: String, worktree: String? = null): ProjectChanges = ProjectParse.changes(call("GET", "api", "projects", id, "changes", query = mapOf("worktree" to worktree)))
-    open suspend fun diff(id: String, path: String, worktree: String? = null): FileDiff = ProjectParse.diff(call("GET", "api", "projects", id, "diff", query = mapOf("path" to path, "worktree" to worktree)))
+    open suspend fun diff(id: String, path: String, worktree: String? = null, context: Int? = null): FileDiff = ProjectParse.diff(call("GET", "api", "projects", id, "diff", query = mapOf("path" to path, "worktree" to worktree, "context" to context?.toString())))
     open suspend fun checks(id: String): ProjectChecks = ProjectParse.checks(call("GET", "api", "projects", id, "checks"))
     open suspend fun runChecks(id: String) { call("POST", "api", "projects", id, "checks", "run") }
 

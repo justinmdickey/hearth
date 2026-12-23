@@ -1,0 +1,256 @@
+package dev.dickey.hearth.feature.projects
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.feature.shell.Snack
+import dev.dickey.hearth.model.Project
+import dev.dickey.hearth.model.ProjectState
+import dev.dickey.hearth.net.LinkState
+import dev.dickey.hearth.net.ProjectDetail
+import dev.dickey.hearth.net.ProjectsException
+import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.EditDialog
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.HeaderAction
+import dev.dickey.hearth.ui.components.LoadLine
+import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+/** What the person does to a project from anywhere: each says what happened in one line at the bottom. */
+object ProjectDo {
+    fun archive(c: AppContainer, p: Project, after: () -> Unit = {}) {
+        c.scope.launch {
+            val err = c.projects.setArchived(p.id, true)
+            if (err != null) c.snacks.tryEmit(Snack(err))
+            else { after(); c.snacks.tryEmit(Snack("${p.name} archived", undo = { restore(c, p, quiet = true) })) }
+        }
+    }
+    fun restore(c: AppContainer, p: Project, quiet: Boolean = false) {
+        c.scope.launch { val err = c.projects.setArchived(p.id, false); if (err != null) c.snacks.tryEmit(Snack(err)) else if (!quiet) c.snacks.tryEmit(Snack("${p.name} restored")) }
+    }
+    fun rename(c: AppContainer, p: Project, name: String) {
+        val problem = ProjectLogic.nameProblem(name)
+        if (problem != null) { c.snacks.tryEmit(Snack(problem)); return }
+        if (name.trim() == p.name) return
+        c.scope.launch { c.projects.rename(p.id, name)?.let { c.snacks.tryEmit(Snack(it)) } }
+    }
+    fun retryClone(c: AppContainer, p: Project) { c.scope.launch { c.projects.retryClone(p.id)?.let { c.snacks.tryEmit(Snack(it)) } } }
+    fun remove(c: AppContainer, p: Project, after: () -> Unit = {}) {
+        c.scope.launch { val err = c.projects.remove(p.id); if (err != null) c.snacks.tryEmit(Snack(err)) else { after(); c.snacks.tryEmit(Snack("${p.name} removed")) } }
+    }
+}
+
+/** The long-press sheet of a project, and its rename dialog. [project] null = nothing shown. */
+@Composable
+fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project) -> Unit)?, onDismiss: () -> Unit, afterArchive: () -> Unit = {}) {
+    var renaming by remember { mutableStateOf<Project?>(null) }
+    if (project != null && renaming == null) ProjectOptionsSheet(
+        project, onPage = onPage?.let { f -> { onDismiss(); f(project) } },
+        onRename = { renaming = project },
+        onArchive = { onDismiss(); ProjectDo.archive(container, project, afterArchive) },
+        onRestore = { onDismiss(); ProjectDo.restore(container, project) },
+        onDismiss = onDismiss,
+    )
+    renaming?.let { p -> EditDialog("Rename project", p.name, onSave = { t -> renaming = null; onDismiss(); ProjectDo.rename(container, p, t) }, onDismiss = { renaming = null; onDismiss() }, placeholder = "Project name") }
+}
+
+/** The project page, kept fresh by the list's pushes and its own read. */
+@Composable
+fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openChat: (String) -> Unit, newChat: (Project) -> Unit, go: (String) -> Unit) {
+    val st by container.projects.state.collectAsState()
+    val chats by container.chatIndex.chats.collectAsState()
+    val link by container.client.state.collectAsState()
+    var detail by remember(id) { mutableStateOf<ProjectDetail?>(null) }
+    var problem by remember(id) { mutableStateOf<String?>(null) }
+    var loading by remember(id) { mutableStateOf(true) }
+    var preview by remember(id) { mutableStateOf<String?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    var options by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val p = st.byId(id) ?: detail?.project
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    // Read again when the project changed (a push), when the connection came back, and on Try again.
+    LaunchedEffect(id, tick, link == LinkState.Connected, p?.updatedAt) {
+        loading = true
+        try { val d = container.projectsApi.get(id); detail = d; problem = null; container.projects.apply(d.project) }
+        catch (e: ProjectsException) { problem = if (e.offline && (detail != null || p != null)) "Offline. Showing the last saved copy." else e.message }
+        loading = false
+    }
+    LaunchedEffect(id, p?.agents?.version, p?.agents?.exists) {
+        if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
+    }
+    ProjectPage(
+        ProjectPageUi(p, ProjectLogic.pageChats(detail?.chats, chats, id), detail?.git, loading, problem, preview, now, LocalDate.now()),
+        ProjectPageActions(
+            onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
+            onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
+            onRestore = { p?.let { ProjectDo.restore(container, it) } }, onArchive = { p?.let { ProjectDo.archive(container, it, onBack) } },
+            onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
+        ),
+    )
+    ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack)
+}
+
+/** AGENTS.md of a project, as a full page. */
+@Composable
+fun AgentsRoute(container: AppContainer, id: String, onBack: () -> Unit) {
+    val editor = remember(id) { container.agentsEditor(id) }
+    val s by editor.state.collectAsState()
+    val st by container.projects.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val p = st.byId(id)
+    var drafting by remember { mutableStateOf(false) }
+    var lead by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(id) { editor.open() }
+    // Someone else (a chat, another phone) saved it while it is open here.
+    LaunchedEffect(p?.agents?.version) { editor.changedElsewhere(p?.agents?.version) }
+    DocEditorPage(
+        "AGENTS.md", (p?.name?.let { "$it · " } ?: "") + "Claude and the local models both follow it. Changes apply from the next message.", s,
+        onEdit = { lead = null; editor.edit(it) }, onSave = { scope.launch { if (editor.save()) container.projects.reread(id) } }, onBack = onBack, onRetry = { scope.launch { editor.open() } },
+        onKeepMine = { scope.launch { if (editor.keepMine()) container.projects.reread(id) } }, onUseTheirs = { editor.useTheirs() }, onDiscard = { editor.discard() },
+        placeholder = "What this project is, how to work here, how to check it, how to ship it.",
+        asideText = { editor.aside()?.text }, onDeleteAside = { editor.deleteAside() },
+        starters = if (s.isNew) listOf(
+            "Blank starter" to { editor.edit(ProjectLogic.starterAgents(p?.name ?: "Project")); lead = "A blank starter. Fill in what matters: nothing is saved until you tap Save." },
+            "Draft one" to {
+                scope.launch {
+                    drafting = true
+                    try {
+                        val d = container.projectsApi.agentsDraft(id)
+                        if (editor.state.value.text.isEmpty()) { editor.edit(d.agentsMd); lead = if (d.drafted == "model") "A first draft, written from what is in the repo. Check it: nothing is saved until you tap Save." else "A blank starter. Fill in what matters: nothing is saved until you tap Save." }
+                    } catch (e: ProjectsException) {
+                        if (editor.state.value.text.isEmpty()) { editor.edit(ProjectLogic.starterAgents(p?.name ?: "Project")); lead = "Couldn\u2019t write a draft, so this is a blank starter. Nothing is saved until you tap Save." }
+                    }
+                    drafting = false
+                }
+            },
+        ) else emptyList(),
+        starterBusy = drafting, lead = lead,
+    )
+}
+
+/** A profile's instructions, as a full page with the same never-lose-text rules. */
+@Composable
+fun InstructionsRoute(container: AppContainer, profile: String, onBack: () -> Unit) {
+    val editor = remember(profile) { container.instructionsEditor(profile) }
+    val s by editor.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val name = container.profiles.state.collectAsState().value.profiles.firstOrNull { it.id == profile }?.name
+    LaunchedEffect(profile) { editor.open() }
+    DocEditorPage(
+        "Instructions", (name?.let { "$it · " } ?: "") + "Read at the start of every chat in this profile.", s,
+        onEdit = { editor.edit(it) }, onSave = { scope.launch { editor.save() } }, onBack = onBack, onRetry = { scope.launch { editor.open() } },
+        onKeepMine = { scope.launch { editor.keepMine() } }, onUseTheirs = { editor.useTheirs() }, onDiscard = { editor.discard() },
+        placeholder = "How the assistant should behave in this profile.", mono = false,
+        asideText = { editor.aside()?.text }, onDeleteAside = { editor.deleteAside() },
+    )
+}
+
+@Composable
+fun ArchivedRoute(container: AppContainer, onBack: () -> Unit, go: (String) -> Unit) {
+    val st by container.projects.state.collectAsState()
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(st.profile) { problem = container.projects.loadArchived() }
+    ArchivedProjectsPage(st.archived, problem, onBack, onRestore = { ProjectDo.restore(container, it) }, onOpen = { go("project/${it.id}") })
+}
+
+/** Every project of the profile, most urgent first. */
+@Composable
+fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack: () -> Unit, onOpen: (Project) -> Unit, onLong: (Project) -> Unit, onNew: () -> Unit, onArchived: () -> Unit) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxSize()) {
+        AppHeader("Projects", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "New project", onClick = onNew)))
+        if (projects.isEmpty()) StateBlock("No projects yet", action = "New project", onAction = onNew)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            ProjectLogic.order(projects).forEach { p -> ProjectRow(p, false, now, today, { onOpen(p) }, { onLong(p) }) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onArchived).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Archived", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
+                HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+            }
+        }
+    }
+}
+
+@Composable
+fun AllProjectsRoute(container: AppContainer, onBack: () -> Unit, onOpen: (Project) -> Unit, onNew: () -> Unit, go: (String) -> Unit) {
+    val st by container.projects.state.collectAsState()
+    var long by remember { mutableStateOf<Project?>(null) }
+    AllProjectsPage(st.projects, System.currentTimeMillis(), LocalDate.now(), onBack, onOpen, { long = it }, onNew, { go("projects/archived") })
+    ProjectOptions(container, long?.let { st.byId(it.id) }, onPage = { go("project/${it.id}") }, onDismiss = { long = null })
+}
+
+/** The "New project" sheet and the "Add a repo" sheet after it. [step]: "menu" or "repo". */
+@Composable
+fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) -> Unit, onIdea: () -> Unit, onArchived: () -> Unit, onOpenProject: (Project) -> Unit) {
+    val profiles by container.profiles.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val profile = profiles.current
+    if (step == "menu" || profile == null) { HSheet({ onStep(null) }) { NewProjectContent(onRepo = { onStep("repo") }, onIdea = { onStep(null); onIdea() }, onArchived = { onStep(null); onArchived() }) }; return }
+    val ctl = remember(profile.id) { container.addRepo?.takeIf { it.profile == profile.id } ?: AddRepoController(container.projectsApi, container.projects, profile.id, profile.name, container.scope).also { container.addRepo = it; it.start() } }
+    val ui by ctl.state.collectAsState()
+    val close = { container.addRepo = null; onStep(null) }
+    HSheet(close) {
+        AddRepoContent(ui, AddRepoActions(
+            onQuery = ctl::query, onRetry = ctl::retry, onPick = ctl::pick, onUnpick = ctl::unpick, onName = ctl::name, onCancel = close,
+            onAdd = { scope.launch { ctl.add()?.let { p -> close(); onOpenProject(p) } } },
+            onOpenProject = { pid -> container.projects.state.value.byId(pid)?.let { p -> close(); onOpenProject(p) } },
+        ))
+    }
+}
+
+/** "Make this a project" over a chat. */
+@Composable
+fun MakeProjectSheet(container: AppContainer, chat: ChatSummary, onDismiss: () -> Unit, onMade: (Project) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctl = remember(chat.id) { container.makeProject?.takeIf { it.chatId == chat.id } ?: MakeProjectController(container.projectsApi, container.projects, chat.id, chat.title).also { container.makeProject = it } }
+    val ui by ctl.state.collectAsState()
+    LaunchedEffect(ctl) { if (ui.draft == null && ui.draftProblem == null) ctl.draft() }
+    val close = { container.makeProject = null; onDismiss() }
+    HSheet(close) {
+        MakeProjectContent(ui, MakeProjectActions(
+            onName = ctl::name, onRepo = ctl::repo, onFiles = ctl::files, onCancel = close, onRetryDraft = { scope.launch { ctl.draft() } },
+            onCreate = {
+                container.scope.launch {
+                    val made = ctl.create() ?: return@launch
+                    made.chat?.let { container.chatIndex.accept(it) }
+                    close(); onMade(made.project)
+                    val note = made.repoError?.let { "The project was made, the GitHub repo was not. $it" } ?: made.filesError?.let { "The project was made, the files were not copied. $it" }
+                    container.snacks.tryEmit(Snack(note ?: "This chat is now the project ${made.project.name}"))
+                }
+            },
+        ))
+    }
+}
+
+/** Where a tap on a project goes: its page while it downloads, failed or is archived; else its last chat; else a new chat in it. */
+fun projectTarget(p: Project): String? = if (p.archived || p.state == ProjectState.Cloning || p.clone?.failed == true || p.stateDetail == "clone_failed") null else p.lastChatId

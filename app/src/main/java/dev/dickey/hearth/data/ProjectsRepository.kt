@@ -165,6 +165,7 @@ class ProjectsRepository(
     private fun onChanged(raw: JsonObject) {
         pushes++
         if (!_state.value.available) { if (_state.value.loaded && !_state.value.features.projects) return; scope.launch { refresh() }; return }
+        if (raw.str("change") == "removed") { raw.str("projectId")?.let { forget(it) }; return }
         val p = ProjectParse.project(raw.obj("project"))
         if (p == null) { scope.launch { refresh() }; return }
         val seq = raw.long("seq")
@@ -206,13 +207,21 @@ class ProjectsRepository(
         }
     }
 
+    private fun forget(id: String) { _state.update { s -> s.copy(projects = s.projects.filter { it.id != id }, archived = s.archived?.filter { it.id != id }) }; save() }
+
+    /** Start a failed download again. Null on success, else one plain line. */
+    suspend fun retryClone(id: String): String? = patch(id) { api.cloneRetry(id) }
+    /** Remove a project whose download never finished. */
+    suspend fun remove(id: String): String? = try { api.remove(id); forget(id); null } catch (e: ProjectsException) { if (e.status == 404 && !e.offline) { forget(id); null } else e.message }
+    suspend fun createRepo(id: String): String? = patch(id) { api.createRepo(id) }
+
     private fun save() { val s = _state.value; if (s.available) cache?.save(s.profile, s.features, s.projects) }
 
     // ---- what the person does. Each answers null on success, else one plain line.
 
     suspend fun createEmpty(name: String, agentsMd: String? = null): Result<CreatedProject> = attempt { api.createEmpty(profile(), name.trim(), agentsMd) }
     suspend fun createFromRepo(source: String, fullName: String, name: String? = null): Result<CreatedProject> = attempt { api.createFromRepo(profile(), source, fullName, name) }
-    suspend fun createFromChat(name: String, agentsMd: String, chatId: String, createRepo: Boolean): Result<CreatedProject> = attempt { api.createFromChat(profile(), name.trim(), agentsMd, chatId, createRepo) }
+    suspend fun createFromChat(name: String, agentsMd: String, chatId: String, createRepo: Boolean, copyFiles: Boolean = false): Result<CreatedProject> = attempt { api.createFromChat(profile(), name.trim(), agentsMd, chatId, createRepo, copyFiles) }
     private suspend fun attempt(call: suspend () -> CreatedProject): Result<CreatedProject> = try { val r = call(); apply(r.project); Result.success(r) } catch (e: ProjectsException) { Result.failure(e) }
 
     suspend fun rename(id: String, name: String): String? = patch(id) { api.patch(id, name = name.trim()) }

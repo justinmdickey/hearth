@@ -70,6 +70,9 @@ object HIcons {
     val Cloud = line("cloud", "M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6 1.5A3.3 3.3 0 0 1 17 18z")
     val Server = line("server", "M5 4.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z", "M5 12.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z", "M8 8h.01", "M8 16h.01")
     val Home = line("home", "M4 11l8-7 8 7", "M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9")
+    val Folder = line("folder", "M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z")
+    val Lock = line("lock", "M6 11h12v8.5H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3")
+    val Branch = line("branch", "M7 4.5v15", "M17 4.5v3a4 4 0 0 1-4 4H7", "M7 4.6a1.2 1.2 0 1 0 0-.1", "M17 4.6a1.2 1.2 0 1 0 0-.1", "M7 19.6a1.2 1.2 0 1 0 0-.1")
     val Briefcase = line("briefcase", "M4 8h16v11H4z", "M9 8V5h6v3", "M4 13h16")
     val Image = line("image", "M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z", "M4 16l5-5 4 4 2-2 5 5")
 }

@@ -164,7 +164,11 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
         _composer.update { it.copy(text = "", attachments = emptyList(), notice = null) }
         container.scope.launch {
             try {
-                val r = container.chatIndex.create(text.takeIf { images.isEmpty() && it.isNotEmpty() }, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
+                // 1.29: "New chat" on a project makes the chat in that project.
+                val inProject = container.draftProjectNow().takeIf { !live }
+                val first = text.takeIf { images.isEmpty() && it.isNotEmpty() }
+                val r = if (inProject != null) container.chatIndex.createIn(inProject, first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
+                    else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
                 if (images.isNotEmpty()) container.pendingFirst[r.chat.id] = PendingFirst(text, images)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE

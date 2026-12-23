@@ -47,7 +47,9 @@ data class CheckSummary(val status: CheckStatus = CheckStatus.Unknown, val sourc
 data class Shipped(val version: String, val at: Long)
 data class AgentsInfo(val exists: Boolean = false, val version: String = "none", val lines: Int = 0)
 
-data class ShipStep(val n: Int, val title: String, val status: String, val startedAt: Long?, val finishedAt: Long?, val output: String, val command: String? = null)
+data class ShipStep(val n: Int, val title: String, val status: String, val startedAt: Long?, val finishedAt: Long?, val output: String, val command: String? = null,
+    /** "command", or "wait" for the step that watches the release run. [files]: exactly what a "save the changes" step puts in. */
+    val kind: String = "command", val files: List<String> = emptyList())
 
 /** One ship run. [status]: running, done, failed, stopped, interrupted. Anything else is shown as its own word, never as done. */
 data class ShipRun(
@@ -74,7 +76,11 @@ data class GitInfo(val isRepo: Boolean, val branch: String?, val detached: Boole
 
 data class AgentsFile(val exists: Boolean, val text: String, val version: String, val lines: Int = 0, val bytes: Int = 0)
 
-data class ProjectDraft(val name: String, val slug: String, val folderLabel: String, val agentsMd: String, val drafted: String)
+data class ProjectDraft(
+    val name: String, val slug: String, val folderLabel: String, val agentsMd: String, val drafted: String,
+    /** Files the chat made that could be copied into the project. [filesComplete] false: it also ran commands that may have made files the server cannot see. */
+    val filesCount: Int = 0, val filesSkipped: List<String> = emptyList(), val filesComplete: Boolean = true, val filesFolder: String? = null,
+)
 
 data class RepoSource(val id: String, val name: String, val status: String, val account: String?, val message: String?)
 data class RepoItem(val source: String, val fullName: String, val name: String, val private: Boolean, val updatedAt: Long?, val defaultBranch: String?, val description: String?, val projectId: String?)
@@ -88,16 +94,22 @@ data class ProjectChanges(
 )
 data class FileDiff(val path: String, val status: String, val binary: Boolean, val truncated: Boolean, val diff: String, val additions: Int, val deletions: Int)
 
-data class TestBuild(val status: String, val source: String?, val version: String?, val url: String?, val installUrl: String?, val message: String?)
+data class TestBuild(val status: String, val source: String?, val version: String?, val url: String?, val installUrl: String?, val message: String?, val command: String? = null, val accepted: Boolean? = null)
 data class ProjectChecks(
     val status: CheckStatus, val source: String, val stale: Boolean, val summary: String?, val command: String?, val failures: List<String>, val output: String,
     val startedAt: Long?, val finishedAt: Long?, val fingerprint: String?, val url: String?, val lastStatus: CheckStatus?, val lastFinishedAt: Long?, val testBuild: TestBuild?,
+    /** Why the status is unknown: not_set_up, not_accepted, stale, ci_not_seen, ci_no_run, not_run. */
+    val reason: String? = null,
+    /** For a command from AGENTS.md: whether the person has accepted exactly this text. The server never runs it before. */
+    val accepted: Boolean? = null,
 )
 
 data class ShipBlocker(val code: String, val message: String)
 data class ShipPlan(
     val planId: String, val canShip: Boolean, val blockers: List<ShipBlocker>, val version: String?, val versionSource: String?, val source: String?,
     val steps: List<ShipStep>, val fingerprint: String?, val checks: CheckSummary, val warnings: List<String>, val createdAt: Long?, val expiresAt: Long?,
+    /** Steps an earlier, unfinished ship already did: title to why. */
+    val alreadyDone: List<Pair<String, String>> = emptyList(),
 )
 
 data class ProviderAccount(val shared: Boolean, val signedIn: Boolean, val expiresAt: Long?, val plan: String?, val limits: String?)
@@ -143,7 +155,7 @@ object ProjectParse {
     fun totals(o: JsonObject?): ChangeTotals? = o?.let { ChangeTotals(it.int("files") ?: 0, it.int("additions") ?: 0, it.int("deletions") ?: 0, it.int("untracked") ?: 0, it.long("at")) }
     fun checkSummary(o: JsonObject?): CheckSummary = o?.let { CheckSummary(CheckStatus.of(it.str("status")), it.str("source") ?: "none", it.str("summary")?.takeIf { s -> s.isNotBlank() }, it.long("at")) } ?: CheckSummary()
 
-    fun step(o: JsonObject): ShipStep = ShipStep(o.int("n") ?: 0, o.str("title").orEmpty(), o.str("status") ?: "pending", o.long("startedAt"), o.long("finishedAt"), o.str("output").orEmpty(), o.str("command"))
+    fun step(o: JsonObject): ShipStep = ShipStep(o.int("n") ?: 0, o.str("title").orEmpty(), o.str("status") ?: "pending", o.long("startedAt"), o.long("finishedAt"), o.str("output").orEmpty(), o.str("command"), o.str("kind") ?: "command", o.strs("files"))
     fun ship(o: JsonObject?): ShipRun? {
         o ?: return null
         val id = o.str("id") ?: return null
@@ -155,7 +167,8 @@ object ProjectParse {
 
     fun agents(o: JsonObject?): AgentsFile? = o?.let { AgentsFile(it.bool("exists") == true, it.str("text").orEmpty(), it.str("version") ?: "none", it.int("lines") ?: 0, it.int("bytes") ?: 0) }
 
-    fun draft(o: JsonObject) = ProjectDraft(o.str("name").orEmpty(), o.str("slug").orEmpty(), o.str("folderLabel").orEmpty(), o.str("agentsMd").orEmpty(), o.str("drafted") ?: "template")
+    fun draft(o: JsonObject) = ProjectDraft(o.str("name").orEmpty(), o.str("slug").orEmpty(), o.str("folderLabel").orEmpty(), o.str("agentsMd").orEmpty(), o.str("drafted") ?: "template",
+        o.obj("files")?.int("count") ?: 0, o.obj("files")?.strs("skipped").orEmpty(), o.obj("files")?.bool("complete") != false, o.obj("files")?.str("folder"))
 
     fun repos(o: JsonObject) = RepoSearch(
         o.objs("sources").mapNotNull { s -> s.str("id")?.let { RepoSource(it, s.str("name") ?: it, s.str("status") ?: "error", s.str("account"), s.str("message")) } },
@@ -175,7 +188,8 @@ object ProjectParse {
         status = CheckStatus.of(o.str("status")), source = o.str("source") ?: "none", stale = o.bool("stale") == true, summary = o.str("summary")?.takeIf { it.isNotBlank() }, command = o.str("command"),
         failures = o.strs("failures"), output = o.str("output").orEmpty(), startedAt = o.long("startedAt"), finishedAt = o.long("finishedAt"), fingerprint = o.str("fingerprint"), url = o.str("url"),
         lastStatus = o.obj("last")?.str("status")?.let(CheckStatus::of), lastFinishedAt = o.obj("last")?.long("finishedAt"),
-        testBuild = o.obj("testBuild")?.let { TestBuild(it.str("status") ?: "none", it.str("source"), it.str("version"), it.str("url"), it.str("installUrl"), it.str("message")) },
+        testBuild = o.obj("testBuild")?.let { TestBuild(it.str("status") ?: "none", it.str("source"), it.str("version"), it.str("url"), it.str("installUrl"), it.str("message"), it.str("command"), it.bool("accepted")) },
+        reason = o.str("reason"), accepted = o.bool("accepted"),
     )
 
     fun plan(o: JsonObject): ShipPlan? {
@@ -183,6 +197,7 @@ object ProjectParse {
         return ShipPlan(
             id, o.bool("canShip") == true, o.objs("blockers").map { ShipBlocker(it.str("code").orEmpty(), it.str("message") ?: "Something is in the way") }, o.str("version"), o.str("versionSource"), o.str("source"),
             o.objs("steps").map(::step), o.str("fingerprint"), checkSummary(o.obj("checks")), o.strs("warnings"), o.long("createdAt"), o.long("expiresAt"),
+            o.objs("alreadyDone").map { it.str("title").orEmpty() to it.str("why").orEmpty() },
         )
     }
 

@@ -159,8 +159,11 @@ class FakeProjects(private val token: String = "test-token") {
         return when (parts.getOrNull(1)) {
             null -> when (method) {
                 "GET" -> ok(buildJsonObject { put("project", p); put("chats", JsonArray(chats.filter { it.str("projectId") == id }.sortedByDescending { it["updatedAt"].toString() })); put("git", if (p.str("state") == "cloning") JsonNull else buildJsonObject { put("isRepo", true); put("branch", "main"); put("detached", false); put("head", "abc1234"); put("worktrees", JsonArray(emptyList())) }) })
+                "DELETE" -> if (p.obj("clone")?.str("status") == "failed") { projects.remove(id); ok(buildJsonObject { put("ok", true); put("removed", id) }) }
+                    else err(409, "conflict", "Only a project whose download never finished can be removed. Archive it instead.")
                 "PATCH" -> {
                     val b = body ?: return err(400, "bad_request", "Nothing to change.")
+                    if (b.bool("archived") == true && p.str("state") in setOf("working", "cloning")) return err(409, "busy", "This project is working. Archive it when it has finished.")
                     b.str("name")?.let { if (it.isBlank() || it.length > 60) return err(400, "bad_request", "A name is 1 to 60 characters.") }
                     val next = JsonObject(p + b.filterKeys { it in setOf("name", "archived", "model") } + ("updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
                     projects[id] = next; ok(buildJsonObject { put("project", next) })
@@ -174,9 +177,24 @@ class FakeProjects(private val token: String = "test-token") {
                 if (b.str("baseVersion") != agentsVersion(id)) return err(409, "conflict", "AGENTS.md changed on the server since you opened it.", buildJsonObject { put("current", agentsJson(id)) })
                 writeAgents(id, text); ok(agentsJson(id))
             }
+            "clone" -> if (p.obj("clone")?.str("status") != "failed") err(409, "conflict", "This project is already downloaded.") else {
+                val next = JsonObject(p + mapOf("state" to JsonPrimitive("cloning"), "stateDetail" to JsonNull, "clone" to buildJsonObject { put("status", "running"); put("stage", "Preparing"); put("percent", 0) }, "updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
+                projects[id] = next; json(202, buildJsonObject { put("project", next) })
+            }
+            "agents-draft" -> ok(buildJsonObject { put("agentsMd", "# ${p.str("name")}\n\n## How to work here\n\nA small web page.\n"); put("drafted", "model"); put("exists", agentsText[id] != null); put("version", agentsVersion(id)) })
+            "repo" -> if (p.obj("repo") != null) err(409, "conflict", "This project already has a repo.") else {
+                val next = JsonObject(p + mapOf("repo" to buildJsonObject { put("source", "github"); put("fullName", "sam/" + p.str("slug")); put("private", true) }, "updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
+                projects[id] = next; ok(buildJsonObject { put("project", next) })
+            }
             "changes" -> ok(changes[id] ?: buildJsonObject { put("isRepo", true); put("files", JsonArray(emptyList())); put("totals", buildJsonObject { put("files", 0) }); put("fingerprint", "fp0") })
             "diff" -> diffs["$id:${r.url.queryParameter("path")}"]?.let(::ok) ?: err(404, "not_found", "That file is no longer changed.")
-            "checks" -> if (parts.getOrNull(2) == "run") json(202, buildJsonObject { put("status", "running") }) else ok(checks[id] ?: buildJsonObject { put("status", "unknown"); put("source", "none") })
+            "checks" -> if (parts.getOrNull(2) == "run") {
+                if (checks[id]?.bool("accepted") == false) err(409, "not_accepted", "Read and accept the checks command first.") else json(202, buildJsonObject { put("status", "running") })
+            } else if (parts.getOrNull(2) == "accept") {
+                val cur = checks[id] ?: return err(409, "conflict", "There is no command to accept.")
+                if (body?.str("command") != cur.str("command")) err(409, "conflict", "The command changed. Read it again.", buildJsonObject { put("current", cur) })
+                else { val next = JsonObject(cur + mapOf("accepted" to JsonPrimitive(true), "reason" to JsonPrimitive("not_run"))); checks[id] = next; ok(next) }
+            } else ok(checks[id] ?: buildJsonObject { put("status", "unknown"); put("source", "none") })
             "ship" -> when (parts.getOrNull(2)) {
                 null -> ok(buildJsonObject { put("ship", ships[id] ?: JsonNull) })
                 "plan" -> plans[id]?.let(::ok) ?: err(409, "no_plan", "AGENTS.md does not say how to ship this project. Add a Ship section, then try again.")
@@ -204,7 +222,7 @@ class FakeProjects(private val token: String = "test-token") {
         val p = project(id, name, profile = b.str("profile") ?: "personal", state = if (repo != null) "cloning" else "idle", repo = repo?.str("fullName"), clonePercent = if (repo != null) 0 else null, files = if (repo != null) null else 0, chatCount = if (from != null) 1 else 0)
         b.str("agentsMd")?.let { writeAgents(id, it) }
         val chat = from?.let { cid -> chats.firstOrNull { it.str("id") == cid }?.let { JsonObject(it + ("projectId" to JsonPrimitive(id))) }?.also { c -> chats.removeAll { it.str("id") == cid }; chats.add(c) } }
-        return json(201, buildJsonObject { put("project", p); if (from != null) { put("chat", chat ?: JsonNull); if (b.bool("createRepo") == true && repoError != null) put("repoError", repoError) } })
+        return json(201, buildJsonObject { put("project", p); if (from != null) { put("chat", chat ?: JsonNull); if (b.bool("createRepo") == true && repoError != null) put("repoError", repoError); if (b.bool("copyFiles") == true) put("filesCopied", buildJsonObject { put("count", 3); put("skipped", JsonArray(emptyList())) }) } })
     }
     /** What creating the GitHub repo answers when "Also create a GitHub repo" is on and it fails. */
     @Volatile var repoError: String? = null

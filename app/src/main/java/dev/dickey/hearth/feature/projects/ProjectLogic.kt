@@ -61,34 +61,50 @@ object ProjectLogic {
         return when (p.state) {
             ProjectState.Cloning -> {
                 val c = p.clone
-                if (c?.failed == true) StateLine("Couldn't download it", Tone.Bad)
+                if (c?.failed == true) StateLine("Needs you · download failed", Tone.Act)
                 else StateLine("Downloading" + (c?.percent?.let { " · $it%" } ?: ""), Tone.Live)
             }
             ProjectState.Working -> {
                 val ship = p.ship
-                if (ship != null && ship.running) StateLine("Shipping" + (ship.version?.let { " $it" } ?: ""), Tone.Live)
+                if (ship != null && ship.running) {
+                    val at = ship.steps.indexOfFirst { it.status == "running" }.let { if (it >= 0) it + 1 else ship.steps.count { st -> st.status == "done" || st.status == "skipped" } + 1 }
+                    StateLine("Shipping" + if (ship.steps.isNotEmpty()) " · step ${at.coerceAtMost(ship.steps.size)} of ${ship.steps.size}" else "", Tone.Live)
+                }
                 else StateLine("Working" + (p.stateSince?.let { since -> (now - since).takeIf { it >= 60_000 }?.let { " · " + span(it) } } ?: ""), Tone.Live)
             }
+            // "Needs you" always says why.
             ProjectState.NeedsYou -> when (p.stateDetail) {
-                "clone_failed" -> StateLine("Needs you · download failed", Tone.Bad)
-                "ship_failed" -> StateLine("Needs you · ship failed", Tone.Bad)
-                "ship_interrupted" -> StateLine("Needs you · ship was cut short", Tone.Bad)
-                "ship_stopped" -> StateLine("Needs you · ship stopped", Tone.Act)
-                "checks_failed" -> StateLine("Needs you · checks failed", Tone.Bad)
-                else -> StateLine("Needs you", Tone.Act)
+                "clone_failed" -> StateLine("Needs you · download failed", Tone.Act)
+                "ship_failed", "ship_interrupted" -> StateLine("Needs you · shipping failed", Tone.Act)
+                "ship_stopped" -> StateLine("Needs you · shipping stopped", Tone.Act)
+                "checks_failed" -> StateLine("Needs you · checks failed", Tone.Act)
+                else -> StateLine("Needs you · waiting for your OK", Tone.Act)
             }
             ProjectState.ReadyToShip -> StateLine("Ready to ship", Tone.Act)
             ProjectState.Idle -> {
                 val shipped = p.lastShipped; val worked = p.lastWorkedAt
                 when {
-                    shipped != null && (worked == null || shipped.at >= worked) -> StateLine("Shipped ${shipped.version}")
+                    shipped != null && (p.changes?.files ?: 0) == 0 && (worked == null || shipped.at >= worked) -> StateLine("Shipped ${shipped.version} · " + day(shipped.at, today, zone).replaceFirstChar { it.uppercase() })
                     worked != null -> StateLine("Last worked " + onDay(worked, today, zone))
-                    p.chatCount == 0 -> StateLine("New · no chats yet")
                     else -> StateLine("New · no changes yet")
                 }
             }
         }
     }
+
+    /** Most urgent first: needs you, ready to ship, working, downloading, then the latest activity. */
+    fun order(projects: List<Project>): List<Project> = projects.sortedWith(
+        compareBy<Project> { when (it.state) { ProjectState.NeedsYou -> 0; ProjectState.ReadyToShip -> 1; ProjectState.Working -> 2; ProjectState.Cloning -> 3; ProjectState.Idle -> 4 } }
+            .thenByDescending { maxOf(it.lastWorkedAt ?: 0L, it.updatedAt, it.createdAt) }.thenBy { it.id })
+
+    /** The side menu shows this many; the rest are behind "All projects". */
+    const val MENU_PROJECTS = 5
+
+    /** Archive is off while something runs in the project. */
+    fun canArchive(p: Project) = !p.archived && p.state != ProjectState.Working && !(p.state == ProjectState.Cloning && p.clone?.failed != true) && p.ship?.running != true
+
+    /** The starter AGENTS.md. The server reads commands from the fenced blocks under the last two headings. */
+    fun starterAgents(name: String) = "# $name\n\n## How to work here\n\n\n## Checks\n\n```sh\n```\n\n## How to ship\n\n```sh\n```\n"
 
     /** "5 files changed", or what is true when there are none. Null totals = not known yet: never "No changes". */
     fun changesLine(t: ChangeTotals?): String = when {
@@ -187,4 +203,30 @@ object ProjectLogic {
 
     /** "GitHub", "Forgejo" or the word as given. */
     fun sourceName(source: String) = when (source) { "github" -> "GitHub"; "forgejo" -> "Forgejo"; "other" -> "Git"; else -> source.replaceFirstChar { it.uppercase() } }
+
+    /** The project page's chats: what the page call returned, kept fresh by the chat list (which wins), newest first. A chat that moved to another project or was deleted leaves. */
+    fun pageChats(fromPage: List<dev.dickey.hearth.data.ChatSummary>?, fromList: List<dev.dickey.hearth.data.ChatSummary>, projectId: String): List<dev.dickey.hearth.data.ChatSummary> {
+        val live = fromList.filter { it.projectId == projectId }
+        val known = fromList.map { it.id }.toSet()
+        val rest = fromPage.orEmpty().filter { it.id !in known }
+        return (live + rest).filter { it.deletedAt == null }.sortedWith(compareByDescending<dev.dickey.hearth.data.ChatSummary> { it.lastAt }.thenBy { it.id })
+    }
+
+    /** "GitHub · private · changed Sunday". */
+    fun repoLine(r: dev.dickey.hearth.model.RepoItem, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String =
+        listOfNotNull(sourceName(r.source), if (r.private) "private" else "public", r.updatedAt?.let { "changed " + day(it, today, zone) }).joinToString(" · ")
+
+    /** What to say for the sources that could not be searched; empty when all are fine. */
+    fun sourceNotes(sources: List<dev.dickey.hearth.model.RepoSource>): List<String> = sources.filter { it.status != "ok" }.map { s ->
+        s.message?.takeIf { it.isNotBlank() } ?: if (s.status == "not_signed_in") "${s.name} is not signed in for this profile. It is added on the server." else "${s.name} couldn't be searched. Try again."
+    }
+
+    /** The folder name the server will most likely make from [name]: shown as a preview, the server decides. */
+    fun slug(name: String): String = name.trim().lowercase(Locale.ENGLISH).replace(Regex("[^a-z0-9]+"), "-").trim('-').take(60)
+
+    /** "Personal / recipe-box" for a name being typed, from the draft's label. */
+    fun folderPreview(draftLabel: String, draftName: String, name: String): String {
+        if (name.trim() == draftName.trim() || !draftLabel.contains(" / ")) return draftLabel
+        return draftLabel.substringBeforeLast(" / ") + " / " + slug(name).ifEmpty { "…" }
+    }
 }
