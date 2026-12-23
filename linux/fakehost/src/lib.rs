@@ -767,7 +767,7 @@ async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
             match out {
                 Out::Frame(mut v) => {
                     seq += 1;
-                    if seq > 1 && gaps.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+                    if seq > 1 && take_one(&gaps) {
                         seq += 1;
                     }
                     v["seq"] = json!(seq);
@@ -1033,6 +1033,18 @@ fn reply_for(text: &str) -> String {
     } else {
         format!("You asked about “{}”. Here is a short answer with **one bold word** and a second sentence.", text.trim())
     }
+}
+
+/// Takes one from a count that is above zero; false when it was zero.
+fn take_one(count: &std::sync::atomic::AtomicU32) -> bool {
+    let mut n = count.load(Ordering::Relaxed);
+    while n > 0 {
+        match count.compare_exchange(n, n - 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return true,
+            Err(now) => n = now,
+        }
+    }
+    false
 }
 
 fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str, images: Vec<Value>) {

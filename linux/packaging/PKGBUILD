@@ -12,7 +12,9 @@ depends=('gtk4' 'libadwaita' 'gcc-libs' 'glibc')
 optdepends=('gnome-keyring: keeps the server token (any Secret Service provider works)'
             'polkit: the in-app update asks for the password through pkexec')
 makedepends=('rust' 'pkgconf')
-options=('!debug')
+# No LTO from makepkg: the C parts of the TLS library would be built as LTO objects that
+# Rust's linker cannot read, and the link fails with undefined symbols.
+options=('!debug' '!lto')
 source=()
 
 build() {
