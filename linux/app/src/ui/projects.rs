@@ -173,7 +173,8 @@ impl WorkPanel {
         diff_head.append(&back);
         diff_head.append(&diff_title);
         diff_head.append(&diff_counts);
-        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).monospace(true).wrap_mode(gtk::WrapMode::None).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::None).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        diff_view.add_css_class("mono");
         diff_view.add_css_class("diff");
         let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).vscrollbar_policy(gtk::PolicyType::Never).build();
         diff_scroll.add_css_class("approval-box");

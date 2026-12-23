@@ -26,7 +26,17 @@ pub struct Shell {
     pub content: gtk::Stack,
     /// The conversation with, in a wide window, its project's work at the right.
     pub chat_split: adw::OverlaySplitView,
+    /// What can be at the right of a chat: "project" (its project's work), "panel" (something opened).
+    pub side_stack: gtk::Stack,
     pub chat_work: Rc<WorkPanel>,
+    /// The chat is a project's and the window has room for its work.
+    pub project_side: Cell<bool>,
+    /// Something is open in the panel, which then has the place.
+    pub panel_open: Cell<bool>,
+    /// The width the person gave the panel. It is as wide as that where there is room.
+    pub panel_width: Cell<f64>,
+    /// The window has room for the panel beside the chat; else it lies over it.
+    pub wide: Cell<bool>,
     pub project_page: ProjectPage,
     pub all_projects: AllProjects,
     pub add_repo: AddRepo,
@@ -100,7 +110,42 @@ pub fn short_time(stamp: i64) -> String {
     chat_list::when_label(stamp, now, offset)
 }
 
+/// Under this a window shows one pane.
+const PANEL_FULL: i32 = 720;
+
+/// The width of the project's work beside a chat; an open diff takes more.
+fn project_width(split: &adw::OverlaySplitView, diff: bool) {
+    split.set_min_sidebar_width(320.0);
+    split.set_max_sidebar_width(if diff { 720.0 } else { 400.0 });
+    split.set_sidebar_width_fraction(if diff { 0.5 } else { 0.32 });
+}
+
 impl Shell {
+    /// The one place that decides what is at the right of the chat, how wide it is, and whether
+    /// it lies over the chat. Call it after a change of `panel_open` or `panel_width`.
+    pub fn draw_side(&self) {
+        let panel = self.panel_open.get();
+        let split = &self.chat_split;
+        if !panel {
+            project_width(split, self.chat_work.tab() == "diff");
+        } else if self.root.is_collapsed() {
+            // A narrow window: the panel takes all of it.
+            split.set_max_sidebar_width(f64::from(PANEL_FULL));
+            split.set_min_sidebar_width(320.0);
+            split.set_sidebar_width_fraction(1.0);
+        } else {
+            let width = self.panel_width.get().max(320.0);
+            split.set_max_sidebar_width(width);
+            split.set_min_sidebar_width(width);
+        }
+        split.set_collapsed(panel && !self.wide.get());
+        // A side that closes keeps what it showed until it is gone.
+        if panel || self.project_side.get() {
+            self.side_stack.set_visible_child_name(if panel { "panel" } else { "project" });
+        }
+        self.chat_split.set_show_sidebar(panel || self.project_side.get());
+    }
+
     pub fn new(bin: &adw::BreakpointBin) -> Shell {
         let pane = ChatPane::new();
 
@@ -171,21 +216,10 @@ impl Shell {
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         work_side.set_content(Some(&work_scroll));
         work_side.add_css_class("work-side");
-        let chat_split = adw::OverlaySplitView::builder()
-            .sidebar_width_unit(adw::LengthUnit::Px)
-            .content(&pane.root)
-            .sidebar(&work_side)
-            .sidebar_position(gtk::PackType::End)
-            .show_sidebar(false)
-            .min_sidebar_width(320.0)
-            .max_sidebar_width(400.0)
-            .sidebar_width_fraction(0.32)
-            .build();
-        let split = chat_split.clone();
-        chat_work.connect_diff(move |open| {
-            split.set_max_sidebar_width(if open { 720.0 } else { 400.0 });
-            split.set_sidebar_width_fraction(if open { 0.5 } else { 0.32 });
-        });
+        let side_stack = gtk::Stack::new();
+        side_stack.add_named(&work_side, Some("project"));
+        let chat_split = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).content(&pane.root).sidebar(&side_stack).sidebar_position(gtk::PackType::End).show_sidebar(false).pin_sidebar(true).build();
+        project_width(&chat_split, false);
         let project_page = ProjectPage::new();
         let all_projects = AllProjects::new();
         let (add_repo, make_project, agents) = (AddRepo::new(), MakeProject::new(), AgentsPage::new());
@@ -213,7 +247,12 @@ impl Shell {
             pane,
             content,
             chat_split,
+            side_stack,
             chat_work,
+            project_side: Cell::new(false),
+            panel_open: Cell::new(false),
+            panel_width: Cell::new(480.0),
+            wide: Cell::new(false),
             project_page,
             all_projects,
             add_repo,
@@ -600,6 +639,12 @@ pub fn wire(app: &Rc<App>) {
         }
     });
     shell.chat_work.bind(app);
+    let app2 = Rc::downgrade(app);
+    shell.chat_work.connect_diff(move |_| {
+        if let Some(app) = app2.upgrade() {
+            app.shell.draw_side();
+        }
+    });
     shell.project_page.work.bind(app);
     shell.all_projects.wire(app);
     shell.project_page.wire(app);

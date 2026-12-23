@@ -193,6 +193,8 @@ pub const LEAST: (i32, i32) = (360, 400);
 /// From this width inside, a project's work sits beside its chat: the side list (260), the chat
 /// (340) and the work (320). A window of 1024 has it at the default size.
 pub const ROOMY: i32 = 920;
+/// From this width on something opened in a chat has a place beside it.
+const WIDE: i32 = 1100;
 
 pub fn activate(application: &adw::Application) {
     if let Some(w) = application.active_window() {
@@ -253,19 +255,18 @@ pub fn activate(application: &adw::Application) {
     shell::wire(&app);
     // From `ROOMY` on a project's work sits beside its chat; under that it has a page of its own.
     let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {ROOMY}px")).expect("breakpoint"));
+    let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {WIDE}px")).expect("breakpoint"));
+    bin.add_breakpoint(roomy.clone());
+    // One at a time applies, the last one that fits: `wide` is `roomy` too.
+    bin.add_breakpoint(wide.clone());
     let weak = Rc::downgrade(&app);
-    roomy.connect_apply(move |_| {
+    bin.connect_current_breakpoint_notify(move |bin| {
         if let Some(app) = weak.upgrade() {
-            app.set_roomy(true);
+            let now = bin.current_breakpoint();
+            app.shell.wide.set(now.as_ref() == Some(&wide));
+            app.set_roomy(now.as_ref() == Some(&wide) || now.as_ref() == Some(&roomy));
         }
     });
-    let weak = Rc::downgrade(&app);
-    roomy.connect_unapply(move |_| {
-        if let Some(app) = weak.upgrade() {
-            app.set_roomy(false);
-        }
-    });
-    bin.add_breakpoint(roomy);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -634,7 +635,8 @@ impl App {
         self.shell.set_profiles(&[], "");
         self.shell.content.set_visible_child_name("chat");
         self.shell.chat_work.set_project(None);
-        self.shell.chat_split.set_show_sidebar(false);
+        self.shell.project_side.set(false);
+        self.shell.draw_side();
         self.shell.pane.set_project_bar(None);
         self.shell.pane.make_button.set_visible(false);
         self.shell.add_repo.reset();
@@ -770,7 +772,8 @@ impl App {
         }
         let (view, chat_project, page, all, archived) = drawn;
         let roomy = self.shell.roomy.get();
-        self.shell.chat_split.set_show_sidebar(roomy && chat_project.is_some());
+        self.shell.project_side.set(roomy && chat_project.is_some());
+        self.shell.draw_side();
         let (now, offset) = shell::clock();
         // Above the message box, in a narrow window: only a ship that is running, with Stop.
         let line = chat_project.as_ref().and_then(|p| hearth_core::projects::chat_line(p, now, offset).map(|line| (p.name.clone(), line, hearth_core::projects::stopping(p))));
