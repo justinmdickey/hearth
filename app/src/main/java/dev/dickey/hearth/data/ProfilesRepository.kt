@@ -111,6 +111,8 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         val key = modelKey(profile, chat) ?: return
         runCatching { api.models(profile = profile.takeIf { chat.isNullOrEmpty() }, chat = chat?.takeIf { it.isNotEmpty() }, allowed = true) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + ("allowed:$key" to m)) } }
     }
+    /** A switch moved: every "what may be used" list is out of date. */
+    fun forgetAllowed() = _state.update { it.copy(profileModels = it.profileModels.filterKeys { k -> !k.startsWith("allowed:") }) }
     fun allowedFor(state: ProfilesState, profile: String?, chat: String? = null): List<ModelInfo>? = modelKey(profile, chat)?.let { state.profileModels["allowed:$it"] }
 
     /** The picker's list for [profile] (or [chat] when the profile is unknown) on [engine]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */

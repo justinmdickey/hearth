@@ -129,7 +129,7 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun shipStop(id: String): ShipRun? = ProjectParse.ship(call("POST", "api", "projects", id, "ship", "stop").obj("ship"))
 
     // ---- profile page
-    open suspend fun access(profile: String): ProfileAccess = ProjectParse.access(call("GET", "api", "profiles", profile, "access"))
+    open suspend fun access(profile: String, refresh: Boolean = false): ProfileAccess = ProjectParse.access(call("GET", "api", "profiles", profile, "access", query = mapOf("refresh" to if (refresh) "1" else null)))
     open suspend fun setProvider(profile: String, provider: String, enabled: Boolean): ProfileAccess =
         ProjectParse.access(call("PATCH", "api", "profiles", profile, "access", body = buildJsonObject { put("providers", buildJsonObject { put(provider, enabled) }) }))
     /** The profile's instructions with the version they were read at (null from a server that has none). */

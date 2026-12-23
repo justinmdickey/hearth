@@ -495,9 +495,13 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val partsNow by container.chatParts.state.collectAsState()
     val handoffNow = if (id.isEmpty()) null else HandoffLogic.current(partsNow[id], vm.session)
     LaunchedEffect(id, vm.session, me?.engineSwitches, link) { if (id.isNotEmpty() && link == LinkState.Connected && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) container.chatParts.load(id) }
+    // 1.29: the chat's own model was switched off (or lost its key) for this profile: say so above the message box; nothing answers with another model.
+    LaunchedEffect(id, link) { if (id.isNotEmpty() && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id) }
+    val blockedLine = if (id.isEmpty()) null else chat.model?.let { ref -> vm.allowedModels()?.firstOrNull { it.ref == ref }?.let { m -> dev.dickey.hearth.feature.profiles.AccessLogic.chatBlocked(m, ps.providers.firstOrNull { it.id == ref.provider }?.name ?: (if (ref.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE) "Claude" else ref.provider), vm.profile()?.name ?: "this profile") } }
     val projectsNow by container.projects.state.collectAsState()
     val draftProject by container.draftProject.collectAsState()
     val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
+    val shipLine = projectNow?.takeIf { it.ship?.running == true }
     val accentNow = Hearth.colors.accent
     val knownProfile = remember(known, accents, accentNow) {
         ChatMeta.profile(known)?.let { (pid, name, icon) ->
@@ -548,7 +552,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val actions = ChatActions(
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
         tail = projectNow?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatCard(container, pr, chat.transcript.running && saved == null, connection != null || saved != null, shell.go, vm::sendBlock) } },
-        aboveComposer = projectNow?.takeIf { it.ship?.running == true }?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) } },
+        aboveComposer = if (shipLine == null && blockedLine == null) null else ({
+            shipLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) }
+            blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
+        }),
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->

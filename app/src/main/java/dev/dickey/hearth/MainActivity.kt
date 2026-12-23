@@ -200,7 +200,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("approvals") { Page { dev.dickey.hearth.feature.shell.ApprovalsPage(container, { nav.popBackStack() }) { id -> openChat(id, null) } } }
             composable("automation/{id}") { e -> Page { AutomationPage(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { id -> openChat(id, null) } } }
             composable("profiles") { Page { dev.dickey.hearth.feature.profiles.ProfilesScreen(container, { nav.popBackStack() }) { nav.navigate("profile/$it") } } }
-            composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
+            composable("profile/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProfileDetailScreen(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
+            composable("profile/{id}/claude") { e -> Page { dev.dickey.hearth.feature.profiles.ClaudeAccountScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("projects") { Page { dev.dickey.hearth.feature.projects.AllProjectsRoute(container, { nav.popBackStack() }, { openProject(it) }, { newProject = "menu" }) { nav.navigate(it) } } }
             composable("projects/archived") { Page { dev.dickey.hearth.feature.projects.ArchivedRoute(container, { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("project/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ProjectRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { openChat(it, null) }, { p -> scope.launch { container.newProjectChat(p.id); nav.popBackStack("chat", false); drawer.close() } }) { nav.navigate(it) } } }

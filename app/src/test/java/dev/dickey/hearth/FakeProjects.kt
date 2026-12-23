@@ -49,6 +49,23 @@ class FakeProjects(private val token: String = "test-token") {
     val requests = CopyOnWriteArrayList<String>()
     val bodies = CopyOnWriteArrayList<JsonObject>()
     /** "METHOD /path" -> an error answered once instead of the real answer. */
+    /** How many chats use each provider, for the reply to a switch-off. */
+    val chatsUsing = ConcurrentHashMap<String, Int>()
+    fun provider(id: String, name: String, kind: String = "custom", enabled: Boolean = true, status: String = "ready", message: String? = null, models: Int = 3, keyHint: String? = null, account: JsonObject? = null, signIn: String? = null): JsonObject = buildJsonObject {
+        put("id", id); put("name", name); put("kind", kind); put("enabled", enabled); put("status", status); put("message", message?.let(::JsonPrimitive) ?: JsonNull); put("modelCount", models)
+        put("keyHint", keyHint?.let(::JsonPrimitive) ?: JsonNull); account?.let { put("account", it) }
+        if (kind == "claude") put("signIn", signIn?.let { buildJsonObject { put("how", "server"); put("message", it) } } ?: JsonNull)
+    }
+    fun account(signedIn: Boolean = true, expiresAt: Long? = null, plan: String? = "team", limits: JsonObject? = null): JsonObject = buildJsonObject {
+        put("shared", true); put("signedIn", signedIn); put("expiresAt", expiresAt?.let(::JsonPrimitive) ?: JsonNull); put("plan", plan?.let(::JsonPrimitive) ?: JsonNull); put("limits", limits ?: JsonNull)
+    }
+    fun window(used: Int?, resetsAt: Long?, exhausted: Boolean = false): JsonObject = buildJsonObject { put("usedPercent", used?.let(::JsonPrimitive) ?: JsonNull); put("resetsAt", resetsAt?.let(::JsonPrimitive) ?: JsonNull); put("exhausted", exhausted) }
+    fun login(id: String, name: String, status: String, account: String? = null, message: String? = null): JsonObject = buildJsonObject {
+        put("id", id); put("name", name); put("status", status); put("account", account?.let(::JsonPrimitive) ?: JsonNull); put("usedFor", "Adding and shipping repos"); put("message", message?.let(::JsonPrimitive) ?: JsonNull)
+    }
+    fun accessOf(profile: String, providers: List<JsonObject>, logins: List<JsonObject> = emptyList(), blocked: Boolean = false): JsonObject = buildJsonObject {
+        put("profile", profile); put("providers", JsonArray(providers)); put("logins", JsonArray(logins)); put("defaultModel", JsonNull); put("defaultModelBlocked", blocked)
+    }
     val failOnce = ConcurrentHashMap<String, Pair<Int, JsonObject>>()
     /** "METHOD /path" -> milliseconds to hold the answer. */
     val delays = ConcurrentHashMap<String, Long>()
@@ -267,7 +284,8 @@ class FakeProjects(private val token: String = "test-token") {
                 val want = body?.obj("providers") ?: return err(400, "bad_request", "Send the switches.")
                 if (want.keys.any { k -> cur.arr("providers")!!.none { (it as JsonObject).str("id") == k } }) return err(400, "bad_request", "No such provider.")
                 val next = JsonObject(cur + ("providers" to JsonArray(cur.arr("providers")!!.map { p -> p as JsonObject; (want[p.str("id")] as? JsonPrimitive)?.booleanOrNull?.let { JsonObject(p + ("enabled" to JsonPrimitive(it))) } ?: p })))
-                access[profile] = next; ok(next)
+                access[profile] = next
+                ok(JsonObject(next + ("chatsUsing" to buildJsonObject { want.forEach { (k, v) -> if ((v as? JsonPrimitive)?.booleanOrNull == false) put(k, chatsUsing[k] ?: 0) } })))
             }
         }
         "instructions" -> {

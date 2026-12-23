@@ -42,6 +42,8 @@ data class WidgetState(
     val startedAt: Long = 0,
     val replyLine: String? = null, val replyAt: Long = 0,
     val profile: String? = null, val accent: Long = 0xFFE9B949,
+    /** 1.29: the project the chat on the widget belongs to (null = a plain chat). */
+    val project: String? = null,
     /** Live subagents in first-seen order, capped at 4. */
     val subagents: List<WidgetSubagent> = emptyList(),
 ) {
@@ -57,6 +59,8 @@ interface WidgetSink {
     fun idle(sessionId: String, line: String?, at: Long)
     fun subagent(sessionId: String, event: kotlinx.serialization.json.JsonObject)
     fun profile(name: String?, accent: Long)
+    /** 1.29: the project of the chat that is on the widget now. */
+    fun project(sessionId: String, name: String?) {}
 }
 
 class WidgetStore(ctx: Context) {
@@ -67,7 +71,7 @@ class WidgetStore(ctx: Context) {
         phase = runCatching { WidgetState.Phase.valueOf(p.getString("phase", null) ?: "None") }.getOrDefault(WidgetState.Phase.None),
         sessionId = p.getString("session", null), step = p.getString("step", null), stepKind = p.getString("kind", "tool") ?: "tool", tool = p.getString("tool", null),
         startedAt = p.getLong("started", 0), replyLine = p.getString("line", null), replyAt = p.getLong("at", 0),
-        profile = p.getString("profile", null), accent = p.getLong("accent", 0xFFE9B949),
+        profile = p.getString("profile", null), project = p.getString("project", null), accent = p.getLong("accent", 0xFFE9B949),
         subagents = readSubagents(),
     )
 
@@ -109,7 +113,7 @@ class WidgetStore(ctx: Context) {
     fun write(s: WidgetState) {
         live.value = s; seeded = true
         p.edit().putString("phase", s.phase.name).putString("session", s.sessionId).putString("step", s.step).putString("kind", s.stepKind).putString("tool", s.tool)
-            .putLong("started", s.startedAt).putString("line", s.replyLine).putLong("at", s.replyAt).putString("profile", s.profile).putLong("accent", s.accent).putString("subagents", writeSubagents(s)).apply()
+            .putLong("started", s.startedAt).putString("line", s.replyLine).putLong("at", s.replyAt).putString("profile", s.profile).putString("project", s.project).putLong("accent", s.accent).putString("subagents", writeSubagents(s)).apply()
     }
 }
 

@@ -149,7 +149,7 @@ fun LiveContent(st: WidgetState, open: Intent, timeText: (Long) -> String = { ""
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(GlanceModifier.size(8.dp).background(if (running) accent else if (done) WColors.muted else WColors.track).cornerRadius(4.dp)) {}
             Spacer(GlanceModifier.width(6.dp))
-            Text(st.profile?.takeIf { it.isNotBlank() } ?: "Hearth", style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+            Text(dev.dickey.hearth.notify.NotifyLogic.widgetTop(st.profile, st.project.takeIf { st.phase != WidgetState.Phase.None }), style = TextStyle(color = WColors.secondary, fontSize = 12.sp), maxLines = 1, modifier = GlanceModifier.defaultWeight())
             when {
                 st.phase == WidgetState.Phase.NeedsInput -> Chip("Waiting on you", true, st.accent)
                 st.phase == WidgetState.Phase.Running -> Chip("Working", false, st.accent)

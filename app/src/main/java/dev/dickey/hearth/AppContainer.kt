@@ -190,7 +190,8 @@ class AppContainer(val app: Application) {
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
-    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge, quiet = { sid ->
+    val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge,
+        project = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) } }, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
     }) }
@@ -204,6 +205,8 @@ class AppContainer(val app: Application) {
     /** Set by the open live chat so the notification's End button can hang up. */
     @Volatile var liveEnd: (() -> Unit)? = null
 
+    /** 1.29: which providers each profile may use. */
+    val access = dev.dickey.hearth.data.AccessStore(projectsApi)
     /** 1.29: the earlier parts and handoffs of chats that changed engine. */
     val chatParts = dev.dickey.hearth.data.ChatParts(
         sessions = { projectsApi.sessions(it) },

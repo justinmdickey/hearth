@@ -112,13 +112,18 @@ data class ShipPlan(
     val alreadyDone: List<Pair<String, String>> = emptyList(),
 )
 
-data class ProviderAccount(val shared: Boolean, val signedIn: Boolean, val expiresAt: Long?, val plan: String?, val limits: String?)
+data class LimitWindow(val usedPercent: Int?, val resetsAt: Long?, val exhausted: Boolean)
+/** The Claude account's limits as last seen by a run: one state for the whole server. */
+data class AccountLimits(val fiveHour: LimitWindow?, val weekly: LimitWindow?, val exhausted: String?, val at: Long?)
+data class ProviderAccount(val shared: Boolean, val signedIn: Boolean, val expiresAt: Long?, val plan: String?, val limits: String?, val windows: AccountLimits? = null)
 data class AccessProvider(
     val id: String, val name: String, val kind: String, val enabled: Boolean, val status: String, val message: String?, val modelCount: Int,
     val keyHint: String?, val account: ProviderAccount?, val signInHow: String?, val signInMessage: String?,
 )
 data class AccessLogin(val id: String, val name: String, val status: String, val account: String?, val usedFor: String?, val message: String?)
-data class ProfileAccess(val profile: String, val providers: List<AccessProvider>, val logins: List<AccessLogin>, val defaultModel: ModelRef?, val defaultModelBlocked: String?)
+data class ProfileAccess(val profile: String, val providers: List<AccessProvider>, val logins: List<AccessLogin>, val defaultModel: ModelRef?, val defaultModelBlocked: Boolean,
+    /** After a switch-off: how many chats of this profile were using each provider. */
+    val chatsUsing: Map<String, Int> = emptyMap())
 
 data class HandoffSide(val engine: String?, val provider: String?, val modelId: String?, val name: String?, val sessionId: String?)
 data class HandoffItem(val kind: String, val label: String)
@@ -206,11 +211,14 @@ object ProjectParse {
         providers = o.objs("providers").mapNotNull { p -> p.str("id")?.let { id ->
             val a = p.obj("account"); val s = p.obj("signIn")
             AccessProvider(id, p.str("name") ?: id, p.str("kind") ?: "custom", p.bool("enabled") == true, p.str("status") ?: "unavailable", p.str("message"), p.int("modelCount") ?: 0, p.str("keyHint"),
-                a?.let { ProviderAccount(it.bool("shared") == true, it.bool("signedIn") == true, it.long("expiresAt"), it.str("plan"), limits(it)) }, s?.str("how"), s?.str("message"))
+                a?.let { ProviderAccount(it.bool("shared") == true, it.bool("signedIn") == true, it.long("expiresAt"), it.str("plan"), limits(it), windows(it.obj("limits"))) }, s?.str("how"), s?.str("message"))
         } },
         logins = o.objs("logins").mapNotNull { l -> l.str("id")?.let { AccessLogin(it, l.str("name") ?: it, l.str("status") ?: "not_set", l.str("account"), l.str("usedFor"), l.str("message")) } },
-        defaultModel = model(o.obj("defaultModel")), defaultModelBlocked = o.str("defaultModelBlocked"),
+        defaultModel = model(o.obj("defaultModel")), defaultModelBlocked = o.bool("defaultModelBlocked") == true,
+        chatsUsing = o.obj("chatsUsing")?.let { u -> u.keys.mapNotNull { k -> u.int(k)?.let { k to it } }.toMap() }.orEmpty(),
     )
+    private fun window(o: JsonObject?) = o?.let { LimitWindow(it.int("usedPercent")?.coerceIn(0, 100), it.long("resetsAt"), it.bool("exhausted") == true) }
+    private fun windows(o: JsonObject?) = o?.let { AccountLimits(window(it.obj("fiveHour")), window(it.obj("weekly")), it.str("exhausted"), it.long("at")) }?.takeIf { it.fiveHour != null || it.weekly != null }
     /** `limits` is text when the server has a line for it; an object is not guessed at. */
     private fun limits(a: JsonObject): String? = a.str("limits") ?: a.obj("limits")?.str("message")
 
