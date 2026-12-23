@@ -329,7 +329,11 @@ class ChatViewModel(val container: AppContainer, val id: String) : androidx.life
 }
 
 /** What the chat screen asks of the shell around it. */
-class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {}, val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val openProfiles: () -> Unit = {})
+class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit = {}, val openStt: () -> Unit = {}, val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val openProfiles: () -> Unit = {},
+    /** 1.29: open another page by its route (a project's changes, checks, page). */
+    val go: (String) -> Unit = {},
+    /** 1.29: "Make this a project" was chosen for this chat. */
+    val makeProject: (String) -> Unit = {})
 
 /** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
@@ -442,6 +446,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // ---- 1.13 header: menu, title (tap: Pin / Rename / Delete), New chat ----
     val chats by container.chatIndex.chats.collectAsState()
     val me = chats.firstOrNull { it.id == id }
+    val projectsNow by container.projects.state.collectAsState()
+    val draftProject by container.draftProject.collectAsState()
+    val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
     val accentNow = Hearth.colors.accent
     val knownProfile = remember(known, accents, accentNow) {
         ChatMeta.profile(known)?.let { (pid, name, icon) ->
@@ -460,7 +467,13 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: known["title"] ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
         unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile ?: knownProfile, onProfile = shell.openProfiles,
         onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
-    )
+    ).let { h ->
+        // 1.29: a project chat is headed by its project.
+        val pr = projectNow
+        if (pr == null) h else h.copy(title = pr.name, subtitle = dev.dickey.hearth.feature.projects.ProjectLogic.subtitle(pr, me?.title, id.isEmpty()), profile = null,
+            onTitle = { if (id.isEmpty()) shell.go("project/${pr.id}") else titleSheet = true },
+            onNewChat = { scope.launch { vm.controller.persist(); container.newProjectChat(pr.id) } })
+    }
     // Opening a chat reads it.
     LaunchedEffect(id, me?.unread) { if (id.isNotEmpty() && me?.unread == true) container.chatIndex.markRead(id) }
     if (titleSheet && me != null) dev.dickey.hearth.feature.shell.ChatActionsSheet(
@@ -469,6 +482,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onRename = { titleSheet = false; renaming = true },
         onDelete = { titleSheet = false; scope.launch { container.chatIndex.delete(id); container.sessions.blank(); container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted ${me.title}", undo = { container.scope.launch { container.chatIndex.restore(id); container.sessions.openChat(id) } })) } },
         onDismiss = { titleSheet = false },
+        onProject = projectNow?.let { pr -> { titleSheet = false; shell.go("project/${pr.id}") } },
+        onMakeProject = if (projectsNow.available && me.projectId == null && me.kind == dev.dickey.hearth.data.ChatKind.Chat) ({ titleSheet = false; shell.makeProject(id) }) else null,
     )
     if (renaming && me != null) dev.dickey.hearth.ui.components.EditDialog("Rename", me.title, onSave = { t -> renaming = false; scope.launch { if (!container.chatIndex.rename(id, t)) vm.notice("Couldn't rename") } }, onDismiss = { renaming = false })
     // Read aloud: one message at a time; tap again to stop.
@@ -482,6 +497,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     })
 
     val actions = ChatActions(
+        tail = projectNow?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatCard(container, pr, chat.transcript.running && saved == null, connection != null || saved != null, shell.go, vm::sendBlock) } },
+        aboveComposer = projectNow?.takeIf { it.ship?.running == true }?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) } },
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->

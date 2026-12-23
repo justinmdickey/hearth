@@ -83,6 +83,35 @@ class FakeProjects(private val token: String = "test-token") {
         put("agents", buildJsonObject { put("exists", agentsLines > 0); put("version", if (agentsLines > 0) "v1" else "none"); put("lines", agentsLines) })
     }.also { projects[id] = it }
 
+    /** One changed file as the contract lists it. */
+    fun file(path: String, additions: Int = 1, deletions: Int = 0, status: String = "modified", binary: Boolean = false, oldPath: String? = null): JsonObject = buildJsonObject {
+        put("path", path); put("status", status); put("additions", additions); put("deletions", deletions); put("binary", binary); put("oldPath", prim(oldPath))
+    }
+    /** The answer of GET changes for [id], kept for the route. */
+    fun changesOf(id: String, vararg files: JsonObject, fingerprint: String = "fp1", base: String = "default-branch", isRepo: Boolean = true, total: Int? = null, at: Long = 1_798_003_600_000): JsonObject = buildJsonObject {
+        put("isRepo", isRepo); put("branch", "one-page"); put("detached", false); put("head", "4c1d2e7")
+        put("base", buildJsonObject { put("kind", base); put("ref", "main"); put("commit", "1a2b3c4") })
+        put("files", buildJsonArray { files.forEach { add(it) } })
+        put("totals", buildJsonObject { put("files", total ?: files.size); put("additions", files.sumOf { (it["additions"] as JsonPrimitive).content.toInt() }); put("deletions", files.sumOf { (it["deletions"] as JsonPrimitive).content.toInt() }); put("untracked", 0) })
+        put("truncated", total != null && total > files.size); put("worktrees", JsonArray(emptyList())); put("fingerprint", fingerprint); put("at", at)
+        if (!isRepo) put("message", "This folder is not a git repository.")
+    }.also { changes[id] = it }
+    fun diffOf(id: String, path: String, diff: String, status: String = "modified", binary: Boolean = false, truncated: Boolean = false): JsonObject = buildJsonObject {
+        put("path", path); put("status", status); put("binary", binary); put("truncated", truncated); put("diff", diff)
+        put("additions", diff.lines().count { it.startsWith("+") }); put("deletions", diff.lines().count { it.startsWith("-") })
+    }.also { diffs["$id:$path"] = it }
+    /** The answer of GET checks for [id]. */
+    fun checksOf(
+        id: String, status: String = "passed", source: String = "command", summary: String? = "42 tests · 2 min", command: String? = "npm test", failures: List<String> = emptyList(), output: String = "",
+        stale: Boolean = false, reason: String? = null, accepted: Boolean? = if (source == "command") true else null, last: String? = null, testBuild: JsonObject? = null,
+    ): JsonObject = buildJsonObject {
+        put("status", status); put("source", source); put("stale", stale); put("summary", prim(summary)); put("command", prim(command))
+        put("failures", buildJsonArray { failures.forEach { add(JsonPrimitive(it)) } }); put("output", output); put("startedAt", 1_798_003_400_000); put("finishedAt", 1_798_003_500_000)
+        put("fingerprint", "fp1"); put("url", JsonNull); put("reason", prim(reason)); put("accepted", accepted?.let { JsonPrimitive(it) } ?: JsonNull)
+        last?.let { put("last", buildJsonObject { put("status", it); put("finishedAt", 1_798_003_000_000) }) }
+        put("testBuild", testBuild ?: buildJsonObject { put("status", "unknown"); put("source", "none") })
+    }.also { checks[id] = it }
+
     fun shipRun(id: String = "ship_1", version: String? = "1.4.0", status: String = "running", vararg steps: Pair<String, String>, message: String? = null, stopRequested: Boolean = false, finishedAt: Long? = null): JsonObject = buildJsonObject {
         put("id", id); put("planId", "plan_1"); put("version", prim(version)); put("status", status); put("startedAt", 1_798_003_800_000)
         put("finishedAt", prim(finishedAt)); put("stopRequested", stopRequested); put("message", prim(message))

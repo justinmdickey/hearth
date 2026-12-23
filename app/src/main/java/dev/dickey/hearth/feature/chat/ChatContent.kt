@@ -125,6 +125,8 @@ class ChatActions(
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onResendOutbox: (Int) -> Unit = {},
+    /** 1.29: a project chat's card, drawn as the last thing in the list, and its line above the message box. */
+    val tail: (@Composable () -> Unit)? = null, val aboveComposer: (@Composable () -> Unit)? = null,
     /** Drawn in place of the list while there is nothing yet (the new chat: profile chips and suggestions). */
     val empty: (@Composable () -> Unit)? = null,
     /** Read aloud: the message key that is being spoken (or null) and what a tap does. */
@@ -249,6 +251,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 }
                 }
             }
+            if (a.tail != null && rows.isNotEmpty()) item(key = "project-card") { a.tail.invoke() }
             }
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
@@ -268,6 +271,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var limitTick by remember { mutableLongStateOf(0L) }
         val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
         LaunchedEffect(limit, limitTick) { if (limit != null) { delay(60_000); limitTick++ } }
+        a.aboveComposer?.invoke()
         Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queueTexts().size, rateLimit = limit)
     }
 }

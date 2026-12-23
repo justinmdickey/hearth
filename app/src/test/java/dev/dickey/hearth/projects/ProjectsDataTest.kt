@@ -159,10 +159,14 @@ class ProjectsDataTest {
         eventually(what = "the list") { r.state.value.projects.size == 1 }
         assertTrue(r.state.value.available); assertFalse(r.state.value.saved)
         push("created", fake.project("p_2", "Weather wall", state = "cloning", clonePercent = 10, files = null))
-        eventually(what = "the new project") { r.state.value.projects.map { it.id } == listOf("p_2", "p_1") }
-        push("state", with(fake.projects["p_1"]!!, "state" to "working", "updatedAt" to 1_798_003_700_000))
+        // The order of the held list is not promised (a re-read gives the server's); the screens sort it themselves.
+        eventually(what = "the new project") { r.state.value.projects.map { it.id }.toSet() == setOf("p_2", "p_1") }
+        // The server holds what it pushes, so a re-read that lands between two pushes says the same thing.
+        fake.projects["p_1"] = with(fake.projects["p_1"]!!, "state" to "working", "updatedAt" to 1_798_003_700_000)
+        push("state", fake.projects["p_1"]!!)
         eventually(what = "working") { r.state.value.byId("p_1")?.state == ProjectState.Working }
-        push("archived", with(fake.projects["p_1"]!!, "archived" to true, "updatedAt" to 1_798_003_800_000))
+        fake.projects["p_1"] = with(fake.projects["p_1"]!!, "archived" to true, "updatedAt" to 1_798_003_800_000)
+        push("archived", fake.projects["p_1"]!!)
         eventually(what = "archived leaves the list") { r.state.value.projects.none { it.id == "p_1" } }
     }
 

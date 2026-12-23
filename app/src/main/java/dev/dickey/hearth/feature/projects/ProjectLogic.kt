@@ -119,6 +119,9 @@ object ProjectLogic {
             val ship = p.ship
             when {
                 ship != null && ship.running -> "shipping" + (ship.version?.let { " $it" } ?: "")
+                p.state == ProjectState.NeedsYou && p.stateDetail == "ship_stopped" -> "shipping stopped"
+                p.state == ProjectState.NeedsYou && (p.stateDetail == "ship_failed" || p.stateDetail == "ship_interrupted") -> "shipping failed"
+                p.state == ProjectState.NeedsYou && p.stateDetail == "checks_failed" -> "checks failed"
                 p.state == ProjectState.Cloning -> if (p.clone?.failed == true) "download failed" else "downloading"
                 p.changes == null -> null
                 p.changes.files > 0 -> files(p.changes.files) + " changed"

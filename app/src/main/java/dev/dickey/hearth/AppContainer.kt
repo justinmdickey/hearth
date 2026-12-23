@@ -110,6 +110,9 @@ class AppContainer(val app: Application) {
             write = { t, b -> projectsApi.saveAgents(id, t, b ?: "none").let { dev.dickey.hearth.feature.projects.Doc(t, it.version, true) } },
             current = { e -> dev.dickey.hearth.model.ProjectParse.agents(e.body?.obj("current"))?.let { dev.dickey.hearth.feature.projects.Doc(it.text, it.version, it.exists) } })
     }
+    private val works = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.ProjectWork>()
+    /** A project's changed files, checks and Ship sheet. One per project for the life of the process. */
+    fun projectWork(id: String): dev.dickey.hearth.feature.projects.ProjectWork = works.getOrPut(id) { dev.dickey.hearth.feature.projects.ProjectWork(id, projectsApi, projects, scope) }.also { it.start() }
     /** The editor of a profile's instructions. */
     fun instructionsEditor(profile: String): dev.dickey.hearth.feature.projects.DocEditor = editors.getOrPut("instructions-$profile") {
         dev.dickey.hearth.feature.projects.DocEditor("instructions-$profile", drafts,
