@@ -55,6 +55,13 @@ class ChatTruthLogicTest {
         assertEquals("Saved copy · reconnecting…", saved(LinkState.Reconnecting(1), at = null)!!.text)
     }
 
+    @Test fun `an ordinary open does not flash the saved copy line, but a real problem shows at once`() {
+        fun first(link: LinkState, failed: Boolean = false) = SavedCopyLogic.line(false, false, link, false, failed, null, true, noon, noon, ZoneOffset.UTC, opening = true)
+        assertNull(first(LinkState.Connected)); assertNull(first(LinkState.Connecting)); assertNull(first(LinkState.Idle))
+        assertTrue(first(LinkState.Reconnecting(1)) != null)
+        assertTrue(first(LinkState.Connected, failed = true) != null)
+    }
+
     @Test fun `a failed load says so in plain words, and a deleted chat is not retried`() {
         val failed = saved(LinkState.Connected, failed = true, code = "internal")!!
         assertEquals("Saved copy from 9:51 AM · couldn't load this chat", failed.text); assertEquals("Try again", failed.action)

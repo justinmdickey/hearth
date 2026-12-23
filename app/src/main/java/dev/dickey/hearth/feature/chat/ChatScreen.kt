@@ -361,8 +361,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
 
     // About three seconds without the chat: from then on it is a reconnect, whatever the socket calls it.
     var slow by remember { mutableStateOf(false) }
-    LaunchedEffect(chat.attached) { slow = false; if (!chat.attached) { delay(3000); slow = true } }
-    val saved = SavedCopyLogic.line(chat.attached, vm.draft, link, slow, chat.failed, chat.errorCode, chat.transcript.items.isNotEmpty(), chat.savedAt)
+    var opening by remember { mutableStateOf(true) }
+    LaunchedEffect(chat.attached) { slow = false; opening = true; if (!chat.attached) { delay(1000); opening = false; delay(2000); slow = true } }
+    val saved = SavedCopyLogic.line(chat.attached, vm.draft, link, slow, chat.failed, chat.errorCode, chat.transcript.items.isNotEmpty(), chat.savedAt, opening = opening)
     val connection = when (link) {
         LinkState.Connected, LinkState.Connecting, LinkState.Idle -> null
         is LinkState.Reconnecting -> if (chat.transcript.items.isEmpty() && !chat.attached) "Offline" else "Reconnecting…"
