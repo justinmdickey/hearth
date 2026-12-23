@@ -363,7 +363,7 @@ object Markdown {
     }
 
     /** Index of the `$` that closes a formula opened at [i], or -1. Money ("$5 and $10") is not a formula. */
-    private fun mathEnd(s: String, i: Int): Int {
+    internal fun mathEnd(s: String, i: Int): Int {
         if (i + 1 >= s.length || s[i + 1].isWhitespace() || s[i + 1] == '$') return -1
         var e = i + 1
         while (e < s.length) {

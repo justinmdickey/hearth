@@ -130,14 +130,6 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> 
     }
 }
 
-@Composable
-fun StreamCaret() {
-    val c = Hearth.colors
-    val t = rememberInfiniteTransition(label = "caret")
-    val a by t.animateFloat(1f, 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "blink")
-    Box(Modifier.padding(start = 2.dp).size(width = 8.dp, height = 18.dp).alpha(a).background(c.accentText))
-}
-
 fun spansToAnnotated(spans: List<Span>, c: HearthColors): AnnotatedString = buildAnnotatedString {
     spans.forEach { s ->
         val style = SpanStyle(
@@ -213,84 +205,28 @@ fun LinkText(
 }
 
 @Composable
-fun MarkdownText(text: String, streaming: Boolean) {
-    // A reply that was streaming is replaced by its settled copy (another list item): that copy carries on from what was on screen.
-    val handoff = remember { if (streaming) null else StreamHandoff.take(text) }
-    var settled by remember { mutableStateOf(false) }
-    // The same list item can flip from streaming to settled in place: it keeps flowing out until everything is shown.
-    var streamed by remember { mutableStateOf(streaming) }
-    androidx.compose.runtime.SideEffect { if (streaming) streamed = true }
-    if ((streaming || streamed || handoff != null) && !settled) { StreamingMarkdown(text, streaming, handoff ?: 0) { settled = true }; return }
-    val blocks = remember(text) { Markdown.parse(text) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { BlockView(b, idx, false) } } }
-}
-
-/**
- * A reply that is still arriving. Text is released by the frame clock at an even pace (see [Pacer]) and the newest text fades out under
- * a soft gradient at the tail; blocks that are not whole yet are held back and appear once, whole. Work per frame is append-only
- * (see [StreamModel]): finished blocks are parsed once, only the open paragraph is parsed again.
- */
-@Composable
-private fun StreamingMarkdown(text: String, live: Boolean, startShown: Int, onSettled: () -> Unit) {
-    val env = dev.dickey.hearth.reply.LocalReplyEnv.current
-    val pacer = remember { Pacer(calm = env.reduceMotion).also { it.seed(startShown.coerceAtMost(text.length)) } }
-    val latest by androidx.compose.runtime.rememberUpdatedState(text)
-    val liveNow by androidx.compose.runtime.rememberUpdatedState(live)
-    val settle by androidx.compose.runtime.rememberUpdatedState(onSettled)
-    val shown = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(pacer.shown) }
-    LaunchedEffect(Unit) {
-        // One clock: the frame clock's own time while text is being revealed (frame by frame), plain elapsed time while caught up (a slow poll).
-        var clock = 0L; var lastFrame = -1L
-        while (true) {
-            val dt: Long
-            if (pacer.caughtUp(latest, liveNow) && pacer.shown >= latest.length) {
-                val t0 = System.nanoTime(); kotlinx.coroutines.delay(60); dt = (System.nanoTime() - t0) / 1_000_000; lastFrame = -1L
-            } else {
-                val f = androidx.compose.runtime.withFrameNanos { it }
-                dt = if (lastFrame < 0) 16 else ((f - lastFrame) / 1_000_000).coerceAtMost(100); lastFrame = f
-            }
-            clock += dt
-            val n = pacer.step(latest, dt, clock, liveNow)
-            if (n != shown.intValue) shown.intValue = n
-            if (!liveNow && n >= latest.length) { settle(); break }
-        }
+fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
+    @Composable fun words(spans: List<Span>, style: androidx.compose.ui.text.TextStyle, color: androidx.compose.ui.graphics.Color) {
+        val colors = Hearth.colors; val text = remember(spans, colors) { spansToAnnotated(spans, colors) }
+        SoftText(text, soft) { m, onLayout -> LinkText(text, style = style, color = color, modifier = m, onTextLayout = onLayout) }
     }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (pacer.shown < latest.length) StreamHandoff.put(latest, pacer.shown) } }
-    val model = remember { StreamModel() }
-    val snap = model.update(text.take(shown.intValue))
-    val stableBlocks = snap.stable; val tailBlocks = snap.tail
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        stableBlocks.forEachIndexed { idx, b -> androidx.compose.runtime.key(idx) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, false) } } }
-        tailBlocks.forEachIndexed { i, b ->
-            val idx = stableBlocks.size + i
-            androidx.compose.runtime.key(idx, b::class) { Box(Modifier.fadeInOnce(b.isRich())) { BlockView(b, idx, i == tailBlocks.lastIndex && !env.reduceMotion) } }
-        }
-        val last = tailBlocks.lastOrNull() ?: stableBlocks.lastOrNull()
-        if (last == null || (last !is MdBlock.Para && last !is MdBlock.Item)) StreamCaret()
-    }
-}
-
-fun MdBlock.isRich() = this !is MdBlock.Para && this !is MdBlock.Heading && this !is MdBlock.Item && this !is MdBlock.Quote && this !is MdBlock.Rule
-
-@Composable
-fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
     val c = Hearth.colors
     when (b) {
-        is MdBlock.Para -> TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
-        is MdBlock.Heading -> LinkText(spansToAnnotated(b.spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), color = c.text)
+        is MdBlock.Para -> words(b.spans, HearthType.rowTitle, c.text)
+        is MdBlock.Heading -> words(b.spans, HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold, fontSize = if (b.level <= 2) 18.sp else 16.sp), c.text)
         is MdBlock.Item -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
-            Text(b.marker, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.widthIn(min = 24.dp))
-            TextWithCaret(spansToAnnotated(b.spans, c), HearthType.rowTitle, caret)
+            Text(b.marker, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.widthIn(min = 24.dp).softMark(soft))
+            words(b.spans, HearthType.rowTitle, c.text)
         }
         is MdBlock.Quote -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-            Box(Modifier.padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
-            LinkText(spansToAnnotated(b.spans, c), style = HearthType.rowTitle, color = c.textSecondary)
+            Box(Modifier.softMark(soft).padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
+            words(b.spans, HearthType.rowTitle, c.textSecondary)
         }
-        is MdBlock.Code -> CodeBlockView(b)
+        is MdBlock.Code -> CodeBlockView(b, soft)
         MdBlock.Rule -> HorizontalDivider(color = c.hairline)
         is MdBlock.Table -> TableView(b, idx)
-        is MdBlock.Checklist -> ChecklistView(b, idx)
-        is MdBlock.Callout -> CalloutView(b)
+        is MdBlock.Checklist -> ChecklistView(b, idx, soft)
+        is MdBlock.Callout -> CalloutView(b, soft)
         is MdBlock.MathBlock -> MathView(b)
         is MdBlock.Mermaid -> MermaidView(b)
         is MdBlock.Picture -> PictureView(b)
@@ -316,43 +252,6 @@ fun BlockView(b: MdBlock, idx: Int, caret: Boolean) {
         is UiBlock -> UiView(b)
         is UiFailed -> UiFailedView(b)
     }
-}
-
-/** A rich block that appears while a reply streams fades in once (180 ms). Nothing else about it moves. */
-@Composable
-fun Modifier.fadeInOnce(enabled: Boolean): Modifier {
-    val env = dev.dickey.hearth.reply.LocalReplyEnv.current
-    if (!enabled || env.reduceMotion) return this
-    val a = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) { a.animateTo(1f, androidx.compose.animation.core.tween(dev.dickey.hearth.ui.theme.Motion.STANDARD)) }
-    return this.graphicsLayer { alpha = a.value }
-}
-
-/** [fade] = the newest line of a streaming reply: its last ~32 characters fade out toward the reveal edge, as one gradient. */
-@Composable
-private fun TextWithCaret(text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, fade: Boolean) {
-    val c = Hearth.colors
-    if (!fade) { LinkText(text, style = style, color = c.text); return }
-    val holder = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
-    LinkText(
-        text, style = style, color = c.text, onTextLayout = { holder[0] = it },
-        modifier = Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
-            drawContent()
-            val l = holder[0] ?: return@drawWithContent
-            if (l.lineCount == 0) return@drawWithContent
-            val line = l.lineCount - 1
-            val end = l.getLineEnd(line, visibleEnd = true).coerceAtMost(text.length)
-            val from = maxOf(l.getLineStart(line), end - 32)
-            val x0 = l.getHorizontalPosition(from, true); val x1 = l.getLineRight(line)
-            if (x1 - x0 < 1f) return@drawWithContent
-            val top = l.getLineTop(line)
-            drawRect(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.1f)), startX = x0, endX = x1),
-                topLeft = androidx.compose.ui.geometry.Offset(x0, top), size = androidx.compose.ui.geometry.Size(x1 - x0 + 4f, l.getLineBottom(line) - top),
-                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-            )
-        },
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -394,7 +293,7 @@ fun StepRowView(step: StepItem, now: Long, frozen: Boolean = false) {
     // A saved copy does not know whether a step is still going: no pulse, no timer.
     val live = step.status == StepStatus.Running && !frozen
     val failed = step.status == StepStatus.Failed
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
+    Column(Modifier.fillMaxWidth().softIn(live && now - (step.startedAt ?: 0) < 1000).animateContentSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 live -> Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { RunDot() }
@@ -410,7 +309,7 @@ fun StepRowView(step: StepItem, now: Long, frozen: Boolean = false) {
         }
         if (open) Column(Modifier.fillMaxWidth().padding(start = 24.dp, bottom = 8.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step.input.isNotBlank()) Text(step.input.take(2000), style = HearthType.code, color = c.textSecondary)
-            if (!step.output.isNullOrBlank()) Text(step.output.take(4000), style = HearthType.code, color = c.text)
+            if (!step.output.isNullOrBlank()) { if (step.kind == StepKind.Thought) SoftPlainText(step.output.take(4000), live, HearthType.code, c.text) else Text(step.output.take(4000), style = HearthType.code, color = c.text) }
             if (step.input.isBlank() && step.output.isNullOrBlank()) Text("No details", style = HearthType.caption, color = c.textMuted)
         }
     }

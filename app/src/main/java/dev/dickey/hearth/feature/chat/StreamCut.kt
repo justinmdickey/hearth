@@ -1,29 +1,18 @@
 package dev.dickey.hearth.feature.chat
 
 /**
- * What of a half-arrived reply may be drawn. Text streams; a block that is not whole yet is held back and appears whole, once:
- * a code or component fence that is still open, a `$$` formula that is still open, and a table that is still being written.
+ * What of a half-arrived reply may be drawn. Text streams and code comes line by line; what is drawn from its whole text (our blocks, a
+ * formula, a table) is held back while it is being written and appears whole, once.
  */
 object StreamCut {
-    fun visible(text: String): String {
-        val lines = text.replace("\r\n", "\n").split('\n')
-        var open = -1                       // index of the line that opened a fence not closed yet
-        var math = -1
-        lines.forEachIndexed { i, l ->
-            val t = l.trim()
-            if (open >= 0) { if (t == "```") open = -1 }
-            else if (t.startsWith("```")) open = i
-            else if (math >= 0) { if (t.endsWith("$$")) math = -1 }
-            else if (t.startsWith("$$") && !(t.length > 2 && t.endsWith("$$"))) math = i
-        }
-        var cut = listOf(open, math).filter { it >= 0 }.minOrNull() ?: lines.size
-        // a table in progress: pipe rows at the very end (one trailing newline does not end it; a blank line or other text does)
-        if (cut == lines.size) {
-            val end = if (lines.size > 1 && lines.last().isEmpty()) lines.size - 1 else lines.size
-            var k = end
-            while (k > 0 && lines[k - 1].contains('|') && lines[k - 1].isNotBlank()) k--
-            if (k < end) cut = k
-        }
-        return lines.take(cut).joinToString("\n")
+    /** [half] = the text was cut at one of our places already, so half a line of code at its end is meant. */
+    fun visible(text: String, half: Boolean = false): String {
+        val s = text.replace("\r\n", "\n")
+        val at = SoftCuts.find(s, 0, live = true).openAt
+        if (at >= 0) return s.substring(0, (at - 1).coerceAtLeast(0))
+        // Code that is still being written: its whole lines, without an empty one at the end.
+        var open: Fence? = null
+        for (l in s.split('\n')) { val t = l.trim(); val f = open; open = if (f == null) Markdown.fenceOpen(t) else if (Markdown.isFenceClose(t, f)) null else f }
+        return if (open != null && half) s.removeSuffix("\n") else if (open != null) s.substring(0, s.lastIndexOf('\n').coerceAtLeast(0)) else s
     }
 }

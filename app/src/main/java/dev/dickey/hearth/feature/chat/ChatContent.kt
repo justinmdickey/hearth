@@ -204,14 +204,17 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var pinned by remember { mutableStateOf(true) }
         // True while our own follow-scroll moves the list, so it is not mistaken for the person scrolling away.
         var following by remember { mutableStateOf(false) }
-        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving && !following) pinned = atEnd } }
+        // The person is scrolling: it follows on only if they stay at the end (or within a line of it, while text grows under their finger).
+        fun theirs() = list.isScrollInProgress && !following
+        val near = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it } }
+        val calm = dev.dickey.hearth.reply.LocalReplyEnv.current.reduceMotion
         val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
         // Reads the list's own item count, not `rows`: the effects below outlive the composition that created them, and a captured `rows` goes stale.
         suspend fun toBottom() { val n = list.layoutInfo.totalItemsCount; if (n > 0) { following = true; list.scrollToItem(n - 1, scrollOffset = 100_000); pinned = true; androidx.compose.runtime.withFrameNanos { }; following = false } }
-        LaunchedEffect(rows.size, tail, chat.attached) {
+        LaunchedEffect(rows.size, tail > 0, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
-            else if (opened && pinned) toBottom()
         }
         // Show in chat: land on the message that made the item, tinted for a moment, and stay there.
         val focusEnv = dev.dickey.hearth.reply.LocalReplyEnv.current
@@ -225,11 +228,16 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             focusEnv.focusDone()
         }
         LaunchedEffect(tinted) { if (tinted != null) { delay(1600); tinted = null } }
-        // While at the bottom, follow the list's growing end as it grows (a little at a time, never a jump): reacts to layout, no polling.
+        // While at the bottom, glide with the list's growing end (see [Glide]): starts when something grows, stops when the end is reached.
         LaunchedEffect(opened) {
             if (!opened) return@LaunchedEffect
-            snapshotFlow { list.canScrollForward to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.size ?: 0) }
-                .collect { (more, _) -> if (more && pinned) { following = true; list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), scrollOffset = 100_000); androidx.compose.runtime.withFrameNanos { }; following = false } }
+            fun more() = pinned && list.canScrollForward && !theirs()
+            snapshotFlow { more() }.collect {
+                while (more()) {
+                    if (Glide.far(list)) toBottom() else { following = true; try { Glide.run(list, calm) { pinned } } finally { following = false } }
+                    androidx.compose.runtime.withFrameNanos { }
+                }
+            }
         }
         // Sending always lands at the bottom, even if the person had scrolled up.
         LaunchedEffect(sentKey) { if (opened && sentKey != null && sentKey.startsWith("u:local:")) { pinned = true; toBottom() } }
@@ -240,7 +248,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (rows.isEmpty() && a.empty != null) a.empty.invoke()
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalStreamFresh provides opened) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
                 if (a.head != null && i == split) a.head.invoke()
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
@@ -269,7 +277,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 }
             }
             if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }
-            }
+            } }
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
