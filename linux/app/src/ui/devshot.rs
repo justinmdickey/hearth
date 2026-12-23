@@ -631,6 +631,13 @@ async fn walk(app: Rc<App>, dir: String) {
     std::process::exit(0);
 }
 
+/// Has the pretend server put out a release: it does so when it takes the message.
+async fn release(app: &Rc<App>, words: &str, done: &str) {
+    say(app, words);
+    until("the pretend server is told", || !idle(app)).await;
+    until(done, || idle(app)).await;
+}
+
 /// The Update section against the pretend release server. The install is a stand-in that
 /// only writes down what it was handed: pkexec and pacman are never run here.
 async fn update_walk(app: &Rc<App>, dir: &str) {
@@ -646,8 +653,7 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
 
     // The check nobody asked for: not again within six hours; then it finds the version, puts a
     // dot on the Settings button, and downloads nothing.
-    say(app, "release 9.8.0 right");
-    until("a pretend release is out", || idle(app)).await;
+    release(app, "release 9.8.0 right", "a pretend release is out").await;
     app.quiet_check();
     pause(800).await;
     if app.shell.update_dot_shown() {
@@ -667,9 +673,15 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     until("Settings offers what the quiet check found", || app.settings.update_text().starts_with("Version 9.8.0 is out") && pressable(&root, "Update to 9.8.0")).await;
     app.close_settings();
 
+    // A release nobody signed is not offered, only said when asked for.
+    release(app, "release 9.8.5 unsigned", "an unsigned release is out").await;
+    app.open_settings();
+    app.check_update();
+    until("the newest signed version is offered, not the unsigned one", || pressable(&root, "Update to 9.8.0")).await;
+    app.close_settings();
+
     // A release whose checksum file does not match its package.
-    say(app, "release 9.9.0 wrong");
-    until("the pretend release is out", || idle(app)).await;
+    release(app, "release 9.9.0 wrong", "the pretend release is out").await;
     app.open_settings();
     app.check_update();
     until("the newer version is offered", || app.settings.update_text().starts_with("Version 9.9.0 is out") && pressable(&root, "Update to 9.9.0") && pressable(&root, "What changed")).await;
@@ -683,8 +695,7 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     app.close_settings();
 
     // One that matches.
-    say(app, "release 9.9.1 right");
-    until("the second pretend release is out", || idle(app)).await;
+    release(app, "release 9.9.1 right", "the second pretend release is out").await;
     app.open_settings();
     click(&root, "Check for updates");
     until("the newest version is offered", || pressable(&root, "Update to 9.9.1")).await;
@@ -692,6 +703,11 @@ async fn update_walk(app: &Rc<App>, dir: &str) {
     until("a checked download is handed to the installer", || app.settings.update_text() == "Installed 9.9.1. Restart Hearth to use it." && app.update_installed().is_some_and(|said| said.starts_with("hearth-9.9.1-1-x86_64.pkg.tar.zst ")))
         .await;
     shot(app, dir, "17c-update-installed").await;
+
+    // A build without a key.
+    app.set_update(super::update::UpState::NotSetUp);
+    until("without a key it says so and leads to the releases", || app.settings.update_text().starts_with("Updates are not set up in this build") && pressable(&root, "Releases") && !pressable(&root, "Check for updates")).await;
+    shot(app, dir, "17d-update-not-set-up").await;
     app.close_settings();
 }
 

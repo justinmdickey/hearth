@@ -8,6 +8,8 @@ BIN=${1:?folder with hearth and hearth-fakehost}
 OUT=${2:?output folder}
 DISPLAY_NO=${HEARTH_SHOTS_DISPLAY:-47}
 PORT=${HEARTH_SHOTS_PORT:-18791}
+# The pretend releases are signed with a made-up key.
+KEY=$("$BIN/hearth-fakehost" key)
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -32,7 +34,7 @@ for theme in dark light; do
     mkdir -p "$OUT/$theme-$name"
     if ! GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO" GSK_RENDERER=cairo \
       HEARTH_SHOTS="$OUT/$theme-$name" HEARTH_THEME=$theme HEARTH_WINDOW=${size##*:} \
-      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
       timeout 420 "$BIN/hearth"; then
       echo "walk failed: $theme $name"
       status=1
@@ -58,7 +60,7 @@ if command -v weston >/dev/null 2>&1; then
     mkdir -p "$OUT/$theme-xwide"
     if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo \
       HEARTH_SHOTS="$OUT/$theme-xwide" HEARTH_THEME=$theme HEARTH_WINDOW=1600x900 \
-      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
       timeout 420 "$BIN/hearth"; then
       echo "walk failed: $theme xwide"
       status=1

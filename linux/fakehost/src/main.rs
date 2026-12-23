@@ -1,8 +1,12 @@
 //! Runs the pretend server on this machine: `hearth-fakehost [port] [ms between words]`
-//! (defaults 18787 and 60).
+//! (defaults 18787 and 60). `hearth-fakehost key` prints the key its pretend releases are signed with.
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("key") {
+        println!("{}", hearth_fakehost::release_key());
+        return;
+    }
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(18787);
     let host = hearth_fakehost::FakeHost::start_on(port).await;
     host.set_chunk_ms(std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(60));

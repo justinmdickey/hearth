@@ -1,20 +1,23 @@
 //! A pretend release server, shaped like GitHub's: a list of releases and their files.
 //! For the updater's tests. Nothing here is a real package.
 
-use axum::extract::{Path, State};
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{AppState, FakeHost};
 
-/// What the `.sha256` file of a pretend release says.
+/// What the `.sha256` file of a pretend release says, and what its signature is worth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sha {
     Right,
-    /// The checksum of other bytes.
+    /// Signed, but the checksum of other bytes: a damaged or swapped package.
     Wrong,
     /// The release has no `.sha256` file.
     Missing,
@@ -22,6 +25,21 @@ pub enum Sha {
     OtherFile,
     /// The file is there and says nothing usable.
     Garbage,
+    /// Everything right, but not signed.
+    Unsigned,
+    /// Signed with another key.
+    OtherKey,
+    /// The signature of another version's package with the same bytes.
+    OtherVersion,
+}
+
+fn signer(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+/// The public half of the made-up key pretend releases are signed with, as hex.
+pub fn release_key() -> String {
+    signer(7).verifying_key().as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Default)]
@@ -48,7 +66,7 @@ pub(crate) fn add_desktop(r: &mut Releases, version: &str, bytes: &[u8], sha: Sh
     let name = format!("hearth-{version}-1-x86_64.pkg.tar.zst");
     let mut assets = vec![asset(&base, &name)];
     let stated = match sha {
-        Sha::Right => Some(format!("{}  {name}\n", hex(bytes))),
+        Sha::Right | Sha::Unsigned | Sha::OtherKey | Sha::OtherVersion => Some(format!("{}  {name}\n", hex(bytes))),
         Sha::Wrong => Some(format!("{}  {name}\n", hex(b"other bytes"))),
         Sha::OtherFile => Some(format!("{}  hearth-9.9.9-1-x86_64.pkg.tar.zst\n", hex(bytes))),
         Sha::Garbage => Some("<html>Not Found</html>\n".to_owned()),
@@ -57,7 +75,17 @@ pub(crate) fn add_desktop(r: &mut Releases, version: &str, bytes: &[u8], sha: Sh
     r.files.push((name.clone(), bytes.to_vec()));
     if let Some(text) = stated {
         assets.push(asset(&base, &format!("{name}.sha256")));
+        let signature = match sha {
+            Sha::Unsigned => None,
+            Sha::OtherKey => Some(signer(8).sign(text.as_bytes())),
+            Sha::OtherVersion => Some(signer(7).sign(format!("{}  hearth-0.0.1-1-x86_64.pkg.tar.zst\n", hex(bytes)).as_bytes())),
+            _ => Some(signer(7).sign(text.as_bytes())),
+        };
         r.files.push((format!("{name}.sha256"), text.into_bytes()));
+        if let Some(signature) = signature {
+            assets.push(asset(&base, &format!("{name}.sha256.sig")));
+            r.files.push((format!("{name}.sha256.sig"), signature.to_bytes().to_vec()));
+        }
     }
     r.list.insert(
         0,
@@ -101,12 +129,15 @@ impl FakeHost {
     }
 }
 
-pub(crate) async fn list(State((st, _)): State<AppState>) -> Response {
+/// One page of the list, as GitHub cuts it: 30 unless asked for more, 100 at most.
+pub(crate) async fn list(State((st, _)): State<AppState>, Query(asked): Query<HashMap<String, usize>>) -> Response {
     let g = st.lock().unwrap();
     if g.releases.limited {
         return (StatusCode::FORBIDDEN, Json(json!({"message": "API rate limit exceeded"}))).into_response();
     }
-    Json(Value::Array(g.releases.list.clone())).into_response()
+    let per = asked.get("per_page").copied().unwrap_or(30).clamp(1, 100);
+    let page = asked.get("page").copied().unwrap_or(1).max(1);
+    Json(Value::Array(g.releases.list.iter().skip((page - 1) * per).take(per).cloned().collect())).into_response()
 }
 
 pub(crate) async fn download(State((st, _)): State<AppState>, Path(name): Path<String>) -> Response {

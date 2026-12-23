@@ -14,5 +14,6 @@ path = "src/main.rs"
 tokio = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
 futures-util = { workspace = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }

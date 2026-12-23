@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, Notify};
 
 mod projects;
 mod releases;
-pub use releases::Sha as ReleaseSha;
+pub use releases::{release_key, Sha as ReleaseSha};
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
 pub const TOKEN: &str = "fake-token-for-tests";
@@ -1076,10 +1076,14 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);
 
     // "release 9.9.0 wrong" publishes a pretend desktop release whose checksum file is
-    // wrong; "right" one that matches. For the walk through the Update section.
+    // wrong; "right" one that matches, "unsigned" one nobody signed. For the walk through the Update section.
     if let Some(rest) = text.strip_prefix("release ") {
         if let Some((version, kind)) = rest.split_once(' ') {
-            let sha = if kind == "right" { releases::Sha::Right } else { releases::Sha::Wrong };
+            let sha = match kind {
+                "right" => releases::Sha::Right,
+                "unsigned" => releases::Sha::Unsigned,
+                _ => releases::Sha::Wrong,
+            };
             releases::add_desktop(&mut st.lock().unwrap().releases, version, format!("not a real package {version}").as_bytes(), sha);
         }
     }

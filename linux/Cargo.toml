@@ -1,8 +1,9 @@
 # Hearth desktop (Linux). `core` holds everything that is not a window, `app` is the GTK window on
-# top of it, and `fakehost` is the pretend server the tests and the screenshots run against.
+# top of it, `installer` is the small program that installs an update as root, and `fakehost` is the
+# pretend server the tests and the screenshots run against.
 [workspace]
 resolver = "2"
-members = ["core", "fakehost", "app"]
+members = ["core", "fakehost", "installer", "app"]
 
 [workspace.package]
 version = "0.1.0"

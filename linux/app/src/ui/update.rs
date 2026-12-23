@@ -1,12 +1,13 @@
 //! The app's own update: the state behind the Update section of Settings. The rules (which
-//! release, the sha256 check, the one install command) are in `hearth_core::update`.
+//! release, its signature, the sha256 check, the one install command) are in `hearth_core::update`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gtk::glib;
-use hearth_core::update::{Installer, Pacman, Release, UpdateError, Updater};
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use hearth_core::update::{Installer, Key, Pacman, Release, UpdateError, Updater, RELEASES_PAGE};
 
 use super::App;
 use crate::rt;
@@ -14,6 +15,8 @@ use crate::rt;
 /// Where the update stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpState {
+    /// This build has no key to check releases with: it asks and offers nothing.
+    NotSetUp,
     Idle,
     Checking,
     UpToDate,
@@ -68,7 +71,7 @@ impl Installer for WriteDown {
 
 impl Update {
     /// GitHub and pacman. With a pretend server (`HEARTH_DEV_SERVER`) and `HEARTH_DEV_RELEASES`
-    /// set, that address instead, and then nothing is ever installed: the stand-in only
+    /// set, that address instead (its key in `HEARTH_DEV_RELEASES_KEY`), and then nothing is ever installed: the stand-in only
     /// writes down what it was given.
     pub fn new(dev: bool) -> Update {
         let folder = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("hearth").join("updates");
@@ -77,15 +80,29 @@ impl Update {
                 let record = folder.join("installed.txt");
                 // What an earlier run wrote down is not this run's.
                 let _ = std::fs::remove_file(&record);
-                Update { updater: Updater::at(&base, hearth_core::update::REPO, false, folder), installer: Arc::new(WriteDown(record.clone())), record: Some(record), auto: false }
+                let key = std::env::var("HEARTH_DEV_RELEASES_KEY").ok().and_then(|k| Key::from_hex(&k));
+                Update { updater: Updater::at(&base, hearth_core::update::REPO, false, folder, key), installer: Arc::new(WriteDown(record.clone())), record: Some(record), auto: false }
             }
-            None => Update { updater: Updater::github(folder), installer: Arc::new(Pacman), record: None, auto: !dev },
+            None => {
+                let updater = Updater::github(folder);
+                let auto = !dev && updater.set_up();
+                Update { updater, installer: Arc::new(Pacman), record: None, auto }
+            }
+        }
+    }
+
+    /// Where the Update section starts.
+    pub fn first_state(&self) -> UpState {
+        if self.updater.set_up() {
+            UpState::Idle
+        } else {
+            UpState::NotSetUp
         }
     }
 }
 
 impl App {
-    fn set_update(&self, state: UpState) {
+    pub(super) fn set_update(&self, state: UpState) {
         self.settings.set_update(&state);
         // A version is out: an accent dot on the Settings button says so, and nothing else does.
         self.shell.set_update_dot(matches!(state, UpState::Found { .. }));
@@ -147,7 +164,7 @@ impl App {
         let state = self.update_state.borrow().clone();
         match state {
             UpState::Found { release, can_install: true } => self.install_update(release),
-            UpState::Checking | UpState::Working(_) => {}
+            UpState::Checking | UpState::Working(_) | UpState::NotSetUp => {}
             _ => self.check_update(),
         }
     }
@@ -169,8 +186,20 @@ impl App {
         self.set_update(UpState::Working(format!("Downloading {}", release.version)));
         let (app, updater, installer) = (self.clone(), self.update.updater.clone(), self.update.installer.clone());
         glib::spawn_future_local(async move {
-            let version = release.version.clone();
-            let done: Result<(), UpdateError> = rt::net(async move { updater.install(&release, installer.as_ref(), |_, _| {}).await }).await;
+            let (version, fetch, with) = (release.version.clone(), updater.clone(), installer.clone());
+            let fetched = rt::net(async move { fetch.download(&release, with.as_ref(), |_, _| {}).await }).await;
+            let path = match fetched {
+                Ok(path) => path,
+                Err(e) => return app.set_update(UpState::Failed(e.plain())),
+            };
+            // Closed while it was downloading: nobody is here to give a password.
+            if !app.window.is_visible() {
+                return;
+            }
+            app.set_update(UpState::Working(format!("Installing {version}")));
+            // The window can be closed from here on; the app itself stays until this is over.
+            let _stay = app.window.application().map(|a: gtk::Application| a.upcast::<gio::Application>().hold());
+            let done: Result<(), UpdateError> = rt::net(async move { updater.install(path, installer).await }).await;
             app.set_update(match done {
                 Ok(()) => UpState::Installed(version),
                 Err(e) => UpState::Failed(e.plain()),
@@ -178,12 +207,16 @@ impl App {
         });
     }
 
-    /// Opens the found release's page in the browser.
+    /// Opens the found release's page in the browser, or the list of releases when this build
+    /// cannot look for itself.
     pub fn open_release_page(&self) {
-        if let UpState::Found { release, .. } = &*self.update_state.borrow() {
-            if release.page.starts_with("https://") {
-                gtk::UriLauncher::new(&release.page).launch(Some(&self.window), gtk::gio::Cancellable::NONE, |_| {});
-            }
+        let page = match &*self.update_state.borrow() {
+            UpState::Found { release, .. } => release.page.clone(),
+            UpState::NotSetUp => RELEASES_PAGE.to_owned(),
+            _ => return,
+        };
+        if page.starts_with("https://") {
+            gtk::UriLauncher::new(&page).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
         }
     }
 

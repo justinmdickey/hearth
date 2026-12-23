@@ -1,0 +1,16 @@
+[package]
+name = "hearth-install"
+description = "The small program that installs a signed Hearth package, run as root through pkexec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Runs as root: as little as possible in here.
+[dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
+rustix = { version = "1", features = ["fs", "process"] }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

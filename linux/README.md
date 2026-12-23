@@ -58,11 +58,16 @@ marks as latest. Desktop releases therefore have their own tags, `linux-v<versio
 created as not-latest by `.github/workflows/linux-release.yml`, so the phone never sees them.
 
 The app's updater (Settings, last section) reads the list of releases and takes the newest that
-has `hearth-<version>-1-x86_64.pkg.tar.zst` with a `.sha256` beside it. It downloads the package,
-compares its sha256 with that file, and only then runs `pkexec pacman -U` on it, which asks for
-the password. With the checksum missing or different, the download is deleted and nothing is
-installed. The package is not signed: the checksum guards against a damaged or swapped file,
-not against someone who controls the releases of the repository.
+has `hearth-<version>-1-x86_64.pkg.tar.zst` with a `.sha256` and that file's Ed25519 signature
+(`.sha256.sig`) beside it. A release without a valid signature is never offered. Update downloads
+the package, compares it with the signed sha256, and starts `/usr/lib/hearth/hearth-install`
+(the `installer` crate) through pkexec, which asks for the password. That program copies the
+package to a folder only root can write to, checks the signature again there, sees that it is
+Hearth and newer than what is installed, and hands that copy to pacman.
+
+The public key is one constant, `installer/src/key.rs`. While it is empty, the Update section says
+that updates are not set up in this build and links to the releases. How to make the key:
+`packaging/README.md`.
 
 Tests use the pretend server as the release server (`HEARTH_DEV_RELEASES`, only read together
 with `HEARTH_DEV_SERVER`); then a stand-in takes the place of the install command and nothing

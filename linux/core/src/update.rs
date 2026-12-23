@@ -1,19 +1,25 @@
 //! Updates for the desktop app, from the project's releases on GitHub.
 //!
-//! The rule that matters: nothing is installed unless the release carries a `.sha256` file for
-//! the package and the downloaded bytes match it. A missing file, an unreadable one or a
-//! mismatch all end the same way: the download is deleted and nothing is installed.
+//! The rule that matters: a release is offered only when its `.sha256` file is signed with
+//! Hearth's key (see [`hearth_install`]), and it is installed only when the downloaded bytes match
+//! that file. In every other case the download is deleted and nothing is installed. A build
+//! without a key offers nothing.
 //!
 //! The desktop's releases live beside the phone's in one repository. The phone reads
 //! `releases/latest`; the desktop's releases are never marked latest, so this reads the list of
-//! releases and takes the newest one that has a desktop package (see `docs` in `linux/`).
+//! releases and takes the newest one that has a desktop package (see `linux/README.md`).
 //!
-//! Installing is one command, `pkexec pacman -U <file>`, and it is handed to an [`Installer`]
-//! so that no test ever runs it.
+//! Installing is one command, `/usr/bin/pkexec /usr/lib/hearth/hearth-install <file>`, and it is
+//! handed to an [`Installer`] so that no test ever runs it. That program checks the signature
+//! again, on a copy only root can write to.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+pub use hearth_install::Key;
+use hearth_install::{package_build, version, SIGNATURE_LEN, SIGNATURE_SUFFIX};
+pub use hearth_install::{sha256_of, ARCH, MAX_PACKAGE};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -22,7 +28,14 @@ use crate::json::JsonExt;
 /// Where releases come from. One place, as on the phone.
 pub const REPO: &str = "justinmdickey/hearth";
 pub const API_BASE: &str = "https://api.github.com";
-/// A package larger than this is not a Hearth package.
+/// Every release, for a person to read and download from.
+pub const RELEASES_PAGE: &str = "https://github.com/justinmdickey/hearth/releases";
+/// GitHub's largest page, and how many of them are read at most.
+const PER_PAGE: usize = 100;
+const MAX_PAGES: usize = 20;
+/// A `.sha256` file is one line.
+const MAX_NOTE: usize = 4096;
+
 /// A quiet check is made again when the last "up to date" is this old (the phone's six hours).
 pub const RECHECK_AFTER_MS: i64 = 6 * 3_600_000;
 
@@ -33,8 +46,6 @@ pub fn quiet_check_due(settled: bool, up_to_date_at: Option<i64>, now: i64) -> b
     settled && up_to_date_at.is_none_or(|at| now - at >= RECHECK_AFTER_MS)
 }
 
-pub const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
-
 /// Why a step failed. `plain` is one sentence for the Settings page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateError {
@@ -42,13 +53,16 @@ pub enum UpdateError {
     /// GitHub answered, but not with something usable (the status, for the log).
     Network(String),
     RateLimit,
-    NoChecksum,
+    /// This build has no key to check releases with.
+    NotSetUp,
+    /// There is a newer release (its version), but none that Hearth's key signed.
+    NotSigned(String),
     ChecksumMismatch,
     TooLarge,
     UntrustedHost(String),
     /// The install command could not run, or ended with an error.
     Install(String),
-    /// The system has no `pacman` or no `pkexec`.
+    /// The system has no `pacman`, no `pkexec`, or not the program that came with the package.
     NoInstaller,
     Disk(String),
 }
@@ -59,60 +73,60 @@ impl UpdateError {
             UpdateError::Offline => "Can’t reach GitHub. Check the connection and try again.".to_owned(),
             UpdateError::Network(_) => "GitHub did not answer as expected. Try again later.".to_owned(),
             UpdateError::RateLimit => "GitHub is limiting requests from this address. Try again in an hour.".to_owned(),
-            UpdateError::NoChecksum => "This release has no usable .sha256 file, so it was not installed.".to_owned(),
+            UpdateError::NotSetUp => "Updates are not set up in this build.".to_owned(),
+            UpdateError::NotSigned(version) => format!("Version {version} is out, but it is not signed with Hearth’s key, so it is not offered."),
             UpdateError::ChecksumMismatch => "The download does not match its sha256, so it was deleted. Nothing was installed.".to_owned(),
             UpdateError::TooLarge => "The download is larger than a Hearth package can be, so it was stopped.".to_owned(),
             UpdateError::UntrustedHost(host) => format!("The release points at {host}, which is not GitHub. Nothing was downloaded."),
             UpdateError::Install(why) => format!("The update was not installed. {why}"),
-            UpdateError::NoInstaller => "Updates install with pacman and pkexec, which this system does not have.".to_owned(),
+            UpdateError::NoInstaller => "Updates install with pacman and pkexec, and only when Hearth itself was installed as a package.".to_owned(),
             UpdateError::Disk(_) => "The download could not be saved. Check the free space and try again.".to_owned(),
         }
     }
 }
 
-/// A release that has a desktop package.
+/// A release with a desktop package, as the list states it. Nothing about it is checked yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Release {
+pub struct Listed {
     /// `1.2.3`, from the package's own name.
     pub version: String,
     /// `hearth-1.2.3-1-x86_64.pkg.tar.zst`.
     pub package: String,
     pub package_url: String,
-    /// The `.sha256` file of that package. `None` when the release has none: never installed.
+    /// The `.sha256` file of that package and its signature. Without both it is never offered.
     pub sha256_url: Option<String>,
+    pub signature_url: Option<String>,
     /// The release's page, for reading what changed.
     pub page: String,
 }
 
-/// `major.minor.patch` as numbers. Anything else is not a version.
-pub fn version(v: &str) -> Option<[u64; 3]> {
-    let mut parts = v.trim().trim_start_matches('v').split('.');
-    let out = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
-    parts.next().is_none().then_some(out)
+/// A newer release whose signature was checked: only [`Updater::check`] makes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub package: String,
+    pub page: String,
+    package_url: String,
+    /// The bytes the signature speaks for.
+    sha256: String,
+    signature: Vec<u8>,
 }
 
 pub fn is_newer(candidate: &str, current: &str) -> bool {
     matches!((version(candidate), version(current)), (Some(a), Some(b)) if a > b)
 }
 
-/// The version in a package name, when the name is exactly a Hearth package for this
-/// machine: `hearth-<version>-<build>-x86_64.pkg.tar.zst`. Nothing with a path in it.
+/// The version in a package name, when the name is exactly a Hearth package for this machine.
 pub fn package_version(name: &str) -> Option<String> {
-    let rest = name.strip_prefix("hearth-")?.strip_suffix(&format!("-{ARCH}.pkg.tar.zst"))?;
-    let (v, build) = rest.rsplit_once('-')?;
-    let numeric = !build.is_empty() && build.len() <= 4 && build.bytes().all(|b| b.is_ascii_digit());
-    (numeric && version(v).is_some() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_owned())
+    package_build(name).and_then(|full| full.split_once('-')).map(|(v, _)| v.to_owned())
 }
 
-/// The machine type packages are built for.
-pub const ARCH: &str = "x86_64";
-
-/// The newest release in GitHub's list (`GET /repos/{owner}/{repo}/releases`) that has a
-/// desktop package. Drafts and pre-releases are skipped, and so is every release without
-/// one, which is every release of the phone app.
-pub fn newest(list: &Value) -> Option<Release> {
-    let mut best: Option<Release> = None;
-    for r in list.as_array()? {
+/// The releases in a page of GitHub's list (`GET /repos/{owner}/{repo}/releases`) that have a
+/// desktop package, newest version first. Drafts and pre-releases are skipped, and so is every
+/// release without one, which is every release of the phone app.
+pub fn desktop_releases(list: &Value) -> Vec<Listed> {
+    let mut found = Vec::new();
+    for r in list.as_array().into_iter().flatten() {
         if r.bool_at("draft") == Some(true) || r.bool_at("prerelease") == Some(true) {
             continue;
         }
@@ -121,12 +135,18 @@ pub fn newest(list: &Value) -> Option<Release> {
         for a in assets {
             let Some(name) = a.str_at("name") else { continue };
             let (Some(v), Some(package_url)) = (package_version(name), a.str_at("browser_download_url")) else { continue };
-            if best.as_ref().is_none_or(|b| is_newer(&v, &b.version)) {
-                best = Some(Release { version: v, package: name.to_owned(), package_url: package_url.to_owned(), sha256_url: url(&format!("{name}.sha256")), page: r.str_at("html_url").unwrap_or("").to_owned() });
-            }
+            found.push(Listed {
+                version: v,
+                package: name.to_owned(),
+                package_url: package_url.to_owned(),
+                sha256_url: url(&format!("{name}.sha256")),
+                signature_url: url(&format!("{name}{SIGNATURE_SUFFIX}")),
+                page: r.str_at("html_url").unwrap_or("").to_owned(),
+            });
         }
     }
-    best
+    found.sort_by_key(|l| std::cmp::Reverse(version(&l.version)));
+    found
 }
 
 /// The sha256 a `.sha256` file states for `file`: `<64 hex>  <file name>` (as `sha256sum`
@@ -150,58 +170,54 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The sha256 of a file on disk.
-pub fn sha256_of(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Runs the install. The real one asks for the password through pkexec; tests record.
+/// Runs the install. The real one asks for the password through pkexec; tests record. It takes as
+/// long as the person takes, so it is called on a thread of its own.
 pub trait Installer: Send + Sync {
     /// False when this system cannot install packages this way.
     fn available(&self) -> bool;
+    /// Installs `package`; its signature lies beside it.
     fn install(&self, package: &Path) -> Result<(), String>;
 }
 
-/// `pkexec pacman -U --noconfirm <file>`: pkexec asks for the password in its own window.
+/// The whole paths: no `PATH` decides what asks for the password or what runs as root.
+const PKEXEC: &str = "/usr/bin/pkexec";
+const PACMAN: &str = "/usr/bin/pacman";
+const HELPER: &str = "/usr/lib/hearth/hearth-install";
+
+/// pkexec asks for the password in the desktop's own window, then starts the program that came
+/// with the package.
 pub struct Pacman;
 
-/// The exact command, for the page to show before it runs.
-pub fn install_command(package: &Path) -> Vec<String> {
-    vec!["pkexec".to_owned(), "pacman".to_owned(), "-U".to_owned(), "--noconfirm".to_owned(), package.display().to_string()]
+/// The exact command.
+pub fn install_command(package: &Path) -> [&std::ffi::OsStr; 3] {
+    [PKEXEC.as_ref(), HELPER.as_ref(), package.as_os_str()]
 }
 
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+/// How the command ended, from its exit code and what it wrote to stderr.
+pub fn outcome(code: Option<i32>, said: &str) -> Result<(), String> {
+    match code {
+        Some(0) => Ok(()),
+        // pkexec's own two: the window was closed, and everything else that kept it from asking.
+        Some(126) => Err("The password was not given.".to_owned()),
+        Some(127) => Err("This desktop did not allow it, or could not ask for the password.".to_owned()),
+        _ => {
+            let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("The installer ended with an error.").trim();
+            Err(last.chars().take(200).collect())
+        }
+    }
 }
 
 impl Installer for Pacman {
     fn available(&self) -> bool {
-        on_path("pkexec") && on_path("pacman")
+        [PKEXEC, PACMAN, HELPER].iter().all(|p| Path::new(p).is_file())
     }
 
     fn install(&self, package: &Path) -> Result<(), String> {
-        let command = install_command(package);
-        let out = std::process::Command::new(&command[0]).args(&command[1..]).stdin(std::process::Stdio::null()).output().map_err(|_| "pkexec could not be started.".to_owned())?;
-        match out.status.code() {
-            Some(0) => Ok(()),
-            // pkexec's own codes: 126 the dialog was dismissed, 127 not authorized.
-            Some(126) | Some(127) => Err("The password was not given.".to_owned()),
-            _ => {
-                let said = String::from_utf8_lossy(&out.stderr);
-                let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("pacman ended with an error.").trim().to_owned();
-                Err(last.chars().take(200).collect())
-            }
-        }
+        // The installer follows no links, so it gets the path without any.
+        let package = package.canonicalize().map_err(|_| "The download is gone.".to_owned())?;
+        let [program, args @ ..] = install_command(&package);
+        let out = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|_| "pkexec could not be started.".to_owned())?;
+        outcome(out.status.code(), &String::from_utf8_lossy(&out.stderr))
     }
 }
 
@@ -215,18 +231,24 @@ pub struct Updater {
     /// pretend server on this machine turn it off.
     strict_hosts: bool,
     folder: PathBuf,
+    key: Option<Key>,
 }
 
 impl Updater {
-    /// The real one: GitHub, downloads into `folder`.
+    /// The real one: GitHub, the built-in key, downloads into `folder`.
     pub fn github(folder: PathBuf) -> Updater {
-        Updater::at(API_BASE, REPO, true, folder)
+        Updater::at(API_BASE, REPO, true, folder, Key::built_in())
     }
 
-    pub fn at(base: &str, repo: &str, strict_hosts: bool, folder: PathBuf) -> Updater {
+    /// Whether this build has a key. Without one nothing is asked, offered or installed.
+    pub fn set_up(&self) -> bool {
+        self.key.is_some()
+    }
+
+    pub fn at(base: &str, repo: &str, strict_hosts: bool, folder: PathBuf, key: Option<Key>) -> Updater {
         let http =
             reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(30)).user_agent(concat!("hearth-desktop/", env!("CARGO_PKG_VERSION"))).https_only(strict_hosts).build().expect("http client");
-        Updater { http, base: base.trim_end_matches('/').to_owned(), repo: repo.to_owned(), strict_hosts, folder }
+        Updater { http, base: base.trim_end_matches('/').to_owned(), repo: repo.to_owned(), strict_hosts, folder, key }
     }
 
     fn trusted(&self, url: &str) -> Result<url::Url, UpdateError> {
@@ -254,39 +276,87 @@ impl Updater {
         }
     }
 
-    /// The newest release with a desktop package that is newer than `current`, if any.
+    /// The newest release that is newer than `current` and signed with Hearth's key, if any.
     pub async fn check(&self, current: &str) -> Result<Option<Release>, UpdateError> {
-        let url = self.trusted(&format!("{}/repos/{}/releases?per_page=30", self.base, self.repo))?;
-        let list: Value = self.get(url).await?.json().await.map_err(|e| UpdateError::Network(e.to_string()))?;
-        Ok(newest(&list).filter(|r| is_newer(&r.version, current)))
-    }
-
-    /// Downloads the package and checks it against the release's `.sha256` file. The file
-    /// that comes back matched; in every other case nothing is left on disk.
-    pub async fn download(&self, release: &Release, progress: impl Fn(u64, Option<u64>) + Send) -> Result<PathBuf, UpdateError> {
-        self.checked(release, progress).await.map(|(path, _)| path)
-    }
-
-    async fn checked(&self, release: &Release, progress: impl Fn(u64, Option<u64>) + Send) -> Result<(PathBuf, String), UpdateError> {
-        // The name is used as a file name: it must be exactly a package name.
-        if package_version(&release.package).as_deref() != Some(release.version.as_str()) {
-            return Err(UpdateError::Network("not a package name".to_owned()));
+        let key = self.key.as_ref().ok_or(UpdateError::NotSetUp)?;
+        let mut newer = Vec::new();
+        // The phone's releases are in the same list. It is newest first, so the first page that
+        // has a desktop package has the newest one.
+        for page in 1..=MAX_PAGES {
+            let url = self.trusted(&format!("{}/repos/{}/releases?per_page={PER_PAGE}&page={page}", self.base, self.repo))?;
+            let list: Value = self.get(url).await?.json().await.map_err(|e| UpdateError::Network(e.to_string()))?;
+            let found = desktop_releases(&list);
+            if !found.is_empty() || list.as_array().is_none_or(|l| l.len() < PER_PAGE) {
+                newer = found.into_iter().filter(|r| is_newer(&r.version, current)).collect();
+                break;
+            }
         }
-        let sha_url = self.trusted(release.sha256_url.as_deref().ok_or(UpdateError::NoChecksum)?)?;
-        let package_url = self.trusted(&release.package_url)?;
-        let text = self.get(sha_url).await?.text().await.map_err(|e| UpdateError::Network(e.to_string()))?;
-        let expected = stated_sha256(&text, &release.package).ok_or(UpdateError::NoChecksum)?;
+        let Some(newest) = newer.first().map(|r| r.version.clone()) else { return Ok(None) };
+        for listed in newer.into_iter().take(5) {
+            if let Some(release) = self.signed(listed, key).await? {
+                return Ok(Some(release));
+            }
+        }
+        Err(UpdateError::NotSigned(newest))
+    }
 
-        std::fs::create_dir_all(&self.folder).map_err(|e| UpdateError::Disk(e.to_string()))?;
+    /// `listed` when its signature is there and right, `None` when not.
+    async fn signed(&self, listed: Listed, key: &Key) -> Result<Option<Release>, UpdateError> {
+        let (Some(sha256_url), Some(signature_url)) = (&listed.sha256_url, &listed.signature_url) else { return Ok(None) };
+        self.trusted(&listed.package_url)?;
+        let Some(text) = self.small(self.trusted(sha256_url)?, MAX_NOTE).await? else { return Ok(None) };
+        let Some(sha256) = stated_sha256(&String::from_utf8_lossy(&text), &listed.package) else { return Ok(None) };
+        let Some(signature) = self.small(self.trusted(signature_url)?, SIGNATURE_LEN).await? else { return Ok(None) };
+        if !key.signed(&listed.package, &sha256, &signature) {
+            return Ok(None);
+        }
+        Ok(Some(Release { version: listed.version, package: listed.package, page: listed.page, package_url: listed.package_url, sha256, signature }))
+    }
+
+    /// A small file whole; `None` when it is larger than it can be.
+    async fn small(&self, url: url::Url, most: usize) -> Result<Option<Vec<u8>>, UpdateError> {
+        let mut r = self.get(url).await?;
+        let mut out = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(|e| UpdateError::Network(e.to_string()))? {
+            out.extend_from_slice(&chunk);
+            if out.len() > most {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Downloads the package and checks it against what the signature speaks for. The file that
+    /// comes back matched, and its signature lies beside it; in every other case nothing is left
+    /// on disk. Nothing is fetched when `installer` could not install it.
+    pub async fn download(&self, release: &Release, installer: &dyn Installer, progress: impl Fn(u64, Option<u64>) + Send) -> Result<PathBuf, UpdateError> {
+        if !installer.available() {
+            return Err(UpdateError::NoInstaller);
+        }
+        let package_url = self.trusted(&release.package_url)?;
+        self.clear();
+        let disk = |e: std::io::Error| UpdateError::Disk(e.to_string());
+        std::fs::create_dir_all(&self.folder).map_err(disk)?;
         let path = self.folder.join(&release.package);
         let part = self.folder.join(format!("{}.part", release.package));
-        let fetched = self.fetch(package_url, &part, &expected, progress).await;
-        if let Err(e) = fetched {
-            let _ = std::fs::remove_file(&part);
+        let done = match self.fetch(package_url, &part, &release.sha256, progress).await {
+            Ok(()) => std::fs::write(self.folder.join(format!("{}{SIGNATURE_SUFFIX}", release.package)), &release.signature).and_then(|()| std::fs::rename(&part, &path)).map_err(disk),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            self.clear();
             return Err(e);
         }
-        std::fs::rename(&part, &path).map_err(|e| UpdateError::Disk(e.to_string()))?;
-        Ok((path, expected))
+        Ok(path)
+    }
+
+    /// Removes every download, also one an earlier run did not finish.
+    fn clear(&self) {
+        for entry in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with("hearth-") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     async fn fetch(&self, url: url::Url, part: &Path, expected: &str, progress: impl Fn(u64, Option<u64>) + Send) -> Result<(), UpdateError> {
@@ -315,20 +385,12 @@ impl Updater {
         Ok(())
     }
 
-    /// Downloads, checks, and installs. The package is read from disk once more right
-    /// before the install: what is installed is what was checked.
-    pub async fn install(&self, release: &Release, installer: &dyn Installer, progress: impl Fn(u64, Option<u64>) + Send) -> Result<(), UpdateError> {
-        if !installer.available() {
-            return Err(UpdateError::NoInstaller);
-        }
-        let (path, expected) = self.checked(release, progress).await?;
-        if sha256_of(&path).ok().as_deref() != Some(expected.as_str()) {
-            let _ = std::fs::remove_file(&path);
-            return Err(UpdateError::ChecksumMismatch);
-        }
-        let installed = installer.install(&path).map_err(UpdateError::Install);
-        let _ = std::fs::remove_file(&path);
-        installed
+    /// Installs what [`download`](Self::download) left at `path`, on a thread of its own (the
+    /// password can take minutes), and removes the download.
+    pub async fn install(&self, path: PathBuf, installer: Arc<dyn Installer>) -> Result<(), UpdateError> {
+        let done = tokio::task::spawn_blocking(move || installer.install(&path)).await.unwrap_or_else(|_| Err("The installer broke off.".to_owned()));
+        self.clear();
+        done.map_err(UpdateError::Install)
     }
 }
 
@@ -387,18 +449,19 @@ mod tests {
             {"tag_name":"linux-v0.3.0","draft":true,"prerelease":false,"assets":[asset("hearth-0.3.0-1-x86_64.pkg.tar.zst"), asset("hearth-0.3.0-1-x86_64.pkg.tar.zst.sha256")]},
             {"tag_name":"linux-v0.2.5","draft":false,"prerelease":true,"assets":[asset("hearth-0.2.5-1-x86_64.pkg.tar.zst"), asset("hearth-0.2.5-1-x86_64.pkg.tar.zst.sha256")]},
             {"tag_name":"linux-v0.1.9","draft":false,"prerelease":false,"assets":[asset("hearth-0.1.9-1-x86_64.pkg.tar.zst"), asset("hearth-0.1.9-1-x86_64.pkg.tar.zst.sha256")]},
-            {"tag_name":"linux-v0.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/o/r/releases/tag/linux-v0.2.0","assets":[asset("hearth-0.2.0-1-x86_64.pkg.tar.zst"), asset("hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256")]},
+            {"tag_name":"linux-v0.2.0","draft":false,"prerelease":false,"html_url":"https://github.com/o/r/releases/tag/linux-v0.2.0","assets":[asset("hearth-0.2.0-1-x86_64.pkg.tar.zst"), asset("hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256"), asset("hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256.sig")]},
         ]);
-        let r = newest(&list).unwrap();
-        assert_eq!((r.version.as_str(), r.package.as_str()), ("0.2.0", "hearth-0.2.0-1-x86_64.pkg.tar.zst"));
+        let found = desktop_releases(&list);
+        assert_eq!(found.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["0.2.0", "0.1.9"]);
+        let r = &found[0];
+        assert_eq!(r.package, "hearth-0.2.0-1-x86_64.pkg.tar.zst");
         assert_eq!(r.sha256_url.as_deref(), Some("https://github.com/o/r/releases/download/t/hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256"));
+        assert_eq!(r.signature_url.as_deref(), Some("https://github.com/o/r/releases/download/t/hearth-0.2.0-1-x86_64.pkg.tar.zst.sha256.sig"));
         assert_eq!(r.page, "https://github.com/o/r/releases/tag/linux-v0.2.0");
+        assert_eq!(found[1].signature_url, None);
         // Only phone releases: nothing for the desktop.
-        assert_eq!(newest(&json!([list[0].clone()])), None);
-        assert_eq!(newest(&json!({"message":"Not Found"})), None);
-        // A package without its checksum file is found, and marked as having none.
-        let bare = json!([{"draft":false,"prerelease":false,"assets":[asset("hearth-0.4.0-1-x86_64.pkg.tar.zst")]}]);
-        assert_eq!(newest(&bare).unwrap().sha256_url, None);
+        assert_eq!(desktop_releases(&json!([list[0].clone()])), []);
+        assert_eq!(desktop_releases(&json!({"message":"Not Found"})), []);
     }
 
     #[test]
@@ -426,7 +489,16 @@ mod tests {
     }
 
     #[test]
-    fn the_install_is_one_exact_command() {
-        assert_eq!(install_command(Path::new("/tmp/x/hearth-0.2.0-1-x86_64.pkg.tar.zst")), ["pkexec", "pacman", "-U", "--noconfirm", "/tmp/x/hearth-0.2.0-1-x86_64.pkg.tar.zst"]);
+    fn the_install_is_one_exact_command_with_whole_paths() {
+        assert_eq!(install_command(Path::new("/x/hearth-0.2.0-1-x86_64.pkg.tar.zst")), ["/usr/bin/pkexec", "/usr/lib/hearth/hearth-install", "/x/hearth-0.2.0-1-x86_64.pkg.tar.zst"]);
+    }
+
+    #[test]
+    fn the_password_is_blamed_only_when_it_was_not_given() {
+        assert_eq!(outcome(Some(0), "a warning"), Ok(()));
+        assert_eq!(outcome(Some(126), "x").unwrap_err(), "The password was not given.");
+        assert!(!outcome(Some(127), "x").unwrap_err().contains("not given"));
+        assert_eq!(outcome(Some(1), "first\nThis version is not newer than the installed one.\n\n").unwrap_err(), "This version is not newer than the installed one.");
+        assert_eq!(outcome(None, "").unwrap_err(), "The installer ended with an error.");
     }
 }

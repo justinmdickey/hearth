@@ -19,19 +19,22 @@ source=()
 
 build() {
   cd "$startdir/.."
-  cargo build --release --locked -p hearth
+  cargo build --release --locked -p hearth -p hearth-install
 }
 
 check() {
   cd "$startdir/.."
   # The window's own tests need no display; the long ones against the pretend server ran in CI.
-  cargo test --release --locked -p hearth
+  cargo test --release --locked -p hearth -p hearth-install
 }
 
 package() {
   cd "$startdir"
   local target="${CARGO_TARGET_DIR:-../target}"
   install -Dm755 "$target/release/hearth" "$pkgdir/usr/bin/hearth"
+  # Installs an update, as root, after it checked the signature itself (see README.md here).
+  install -Dm755 "$target/release/hearth-install" "$pkgdir/usr/lib/hearth/hearth-install"
+  install -Dm644 dev.dickey.hearth.install.policy "$pkgdir/usr/share/polkit-1/actions/dev.dickey.hearth.install.policy"
   install -Dm644 dev.dickey.Hearth.desktop "$pkgdir/usr/share/applications/dev.dickey.Hearth.desktop"
   install -Dm644 dev.dickey.Hearth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.dickey.Hearth.svg"
   install -Dm644 dev.dickey.Hearth-symbolic.svg "$pkgdir/usr/share/icons/hicolor/symbolic/apps/dev.dickey.Hearth-symbolic.svg"

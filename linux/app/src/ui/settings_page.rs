@@ -143,6 +143,7 @@ impl SettingsPage {
     /// Draws where the update stands: one line, and the one thing to press.
     pub fn set_update(&self, state: &UpState) {
         let (line, button, changed) = match state {
+            UpState::NotSetUp => ("Updates are not set up in this build. New versions are on the releases page.".to_owned(), None, true),
             UpState::Idle => (String::new(), Some("Check for updates".to_owned()), false),
             UpState::Checking => ("Checking".to_owned(), None, false),
             UpState::UpToDate => ("Up to date".to_owned(), Some("Check for updates".to_owned()), false),
@@ -164,6 +165,7 @@ impl SettingsPage {
             self.update_button.set_label(&label);
         }
         self.changed_button.set_visible(changed);
+        self.changed_button.set_label(if matches!(state, UpState::NotSetUp) { "Releases" } else { "What changed" });
     }
 
     /// The update line as shown (dev walk).

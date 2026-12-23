@@ -227,6 +227,7 @@ pub fn activate(application: &adw::Application) {
     });
     window.add_breakpoint(roomy);
     settings_page::wire(&app);
+    app.set_update(app.update.first_state());
     if app.dev.is_some() {
         DEV_SETTINGS.with(|d| d.replace(Some(current_settings())));
     }
