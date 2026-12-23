@@ -91,4 +91,16 @@ class PiHostClientTest {
         assertEquals("sessions.changed", kotlinx.coroutines.withTimeout(3000) { got.await() }.type)
         job.cancel()
     }
+    @Test fun `a reader that falls behind still gets every frame, in order`() = runBlocking {
+        host.acceptNext(); client.connect(cfg); eventually { client.isConnected }
+        val got = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        // A screen busy drawing a long chat: the first frame takes a while, and the server keeps sending.
+        val job = launch(Dispatchers.Default) { client.frames.collect { f -> if (got.isEmpty()) delay(1500); f.raw.long("n")?.let { got.add(it) } } }
+        delay(100)
+        val total = 3000
+        repeat(total) { n -> host.push(kotlinx.serialization.json.buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", "s1"); put("n", n) }) }
+        eventually(what = "all $total frames (got ${got.size})") { got.size >= total }
+        assertEquals((0 until total).map { it.toLong() }, got.toList())
+        job.cancel()
+    }
 }
