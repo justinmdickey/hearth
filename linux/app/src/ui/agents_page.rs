@@ -48,6 +48,8 @@ pub struct AgentsPage {
 
 fn text_view(editable: bool) -> gtk::TextView {
     let v = gtk::TextView::builder().editable(editable).cursor_visible(editable).wrap_mode(gtk::WrapMode::WordChar).accepts_tab(false).top_margin(12).bottom_margin(12).left_margin(14).right_margin(14).build();
+    // The letters of code in chats, and their line height.
+    v.add_css_class("mono");
     v.add_css_class("doc");
     v
 }

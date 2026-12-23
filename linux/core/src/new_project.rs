@@ -143,7 +143,7 @@ impl Repo {
             None => parts.push(self.full_name.clone()),
         }
         if let Some(at) = self.updated_at {
-            parts.push(format!("changed {}", crate::chat_list::when_label(at, now, offset)));
+            parts.push(format!("changed {}", crate::chat_list::when_label(at, now, offset).replace("Yesterday", "yesterday")));
         }
         parts.join(" · ")
     }
@@ -430,6 +430,13 @@ mod tests {
     fn a_repo_reads_as_one_line() {
         let l = list();
         assert!(l.repos[0].line(1000, 0).starts_with("GitHub · private · changed "));
+        // In the middle of a line a day has no capital unless it is a name.
+        let day = 86_400_000;
+        let at = 1_700_000_000_000;
+        let repo = Repo { updated_at: Some(at), ..l.repos[0].clone() };
+        let line = |days: i64| repo.line(at + days * day, 0);
+        assert!(line(1).ends_with(" · changed yesterday"), "{}", line(1));
+        assert!(!line(2).contains("yesterday") && line(2).rsplit(' ').next().unwrap().starts_with(char::is_uppercase), "{}", line(2));
         assert_eq!(l.repos[1].line(1000, 0), "Already a project here · open it");
         assert_eq!(l.repos[0].promises("Personal", "Weather  Wall!")[0], "Downloads its own copy into Personal / weather-wall");
     }

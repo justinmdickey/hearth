@@ -416,7 +416,7 @@ impl MakeProject {
         let name = field("Project name");
         name.set_max_length(60);
         let folder = label("", &["small", "dim"]);
-        let agents = label("", &["mono", "approval-text"]);
+        let agents = label("", &["mono", "doc", "approval-text"]);
         agents.set_lines(8);
         agents.set_ellipsize(gtk::pango::EllipsizeMode::End);
         agents.set_hexpand(true);
