@@ -69,11 +69,15 @@ struct Inner {
     prompts_run: Vec<(String, String, String)>,
     answers: Vec<(String, Value)>,
     refuse_prompts: u32,
+    /// How many answers to questions fail before one is taken.
+    fail_answers: u32,
     refuse_marker: Option<String>,
     /// A prompt with these words makes the server go away for so many ms, once per message.
     drop_marker: Option<(String, u64)>,
     dropped: std::collections::HashSet<String>,
     silent_prompts: bool,
+    /// Prompts are taken and run, but their answer never arrives.
+    mute_answers: bool,
     paused: bool,
     chunk_ms: u64,
     clock: i64,
@@ -292,6 +296,11 @@ impl FakeHost {
         }
     }
 
+    /// The next `n` answers to questions fail (`unavailable`); the question stays open.
+    pub fn fail_next_answers(&self, n: u32) {
+        self.inner.lock().unwrap().fail_answers = n;
+    }
+
     /// The next `n` prompts are refused (`unavailable`), as a busy server does.
     pub fn refuse_next_prompts(&self, n: u32) {
         self.inner.lock().unwrap().refuse_prompts = n;
@@ -346,6 +355,12 @@ impl FakeHost {
     /// end of that run right behind it.
     pub fn stale_snapshots(&self, n: u32) {
         self.inner.lock().unwrap().stale_snapshots = n;
+    }
+
+    /// Prompts are taken and run, but the line drops before their answer is sent, and the
+    /// server stays away until `set_paused(false)`.
+    pub fn mute_prompt_answers(&self, on: bool) {
+        self.inner.lock().unwrap().mute_answers = on;
     }
 
     /// Forgets which command ids were taken, as a restart of the server does.
@@ -719,6 +734,10 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
         }
         "sessions.list" => ok(tx, &id, json!({"sessions": []})),
         "pi.ui_response" => {
+            if g.fail_answers > 0 {
+                g.fail_answers -= 1;
+                return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+            }
             let rid = m["response"]["id"].as_str().unwrap_or("").to_owned();
             let known = g.sessions.get_mut(&sid).map(|s| {
                 let before = s.pending_ui.len();
@@ -794,7 +813,18 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     let text = c["message"].as_str().unwrap_or("").to_owned();
                     let images = c["images"].as_array().cloned().unwrap_or_default();
                     g.prompts_run.push((sid.clone(), cid.clone(), text.clone()));
-                    ok(tx, &id, answer(None));
+                    let lost = g.mute_answers;
+                    if !lost {
+                        ok(tx, &id, answer(None));
+                    }
+                    // The line goes down with the answer on it, and stays down until unpaused.
+                    if lost {
+                        g.paused = true;
+                        for c in &g.conns {
+                            let _ = c.tx.send(Out::Close(1012));
+                        }
+                        g.conns.clear();
+                    }
                     if g.sessions[&sid].run.is_some() {
                         g.sessions.get_mut(&sid).unwrap().queue.push((cid.clone(), text));
                         queue_update(&g, &sid);

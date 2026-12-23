@@ -116,8 +116,8 @@ async fn a_refused_message_comes_back_for_the_box_and_keeps_its_id() {
 
     host.refuse_next_prompts(1);
     chat.send("Book the dentist");
-    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
-    let (_, returned) = v.returned.clone().unwrap();
+    let v = until(&mut view, "the message to come back", |v| !v.returned.is_empty()).await;
+    let returned = v.returned[0].text.clone();
     assert_eq!(returned, "Book the dentist");
     assert!(v.outbox.is_empty(), "a refused message is not shown as sent");
     assert_eq!(count(&v, "U:Book the dentist"), 0);
@@ -139,21 +139,22 @@ async fn a_refused_message_comes_back_for_the_box_and_keeps_its_id() {
 async fn a_message_with_no_answer_comes_back_and_a_resend_is_not_run_twice() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);
-    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(300) });
+    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(300), ..ChatOptions::default() });
     let mut view = chat.view();
     until(&mut view, "attached", |v| v.source == Source::Server).await;
 
     host.set_silent_prompts(true);
     chat.send("Order the cake");
-    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
+    let v = until(&mut view, "the message to come back", |v| !v.returned.is_empty()).await;
     assert_eq!(v.notice.as_deref(), Some("The server did not answer"));
     assert!(v.outbox.is_empty());
-    let first_serial = v.returned.clone().unwrap().0;
+    let first_serial = v.returned[0].serial;
+    chat.took_back(first_serial);
 
     // It comes back a second time when it fails again: a new serial, so the screen sees a new event.
     chat.send("Order the cake");
-    let v = until(&mut view, "it to come back again", |v| v.returned.as_ref().map(|r| r.0 != first_serial).unwrap_or(false)).await;
-    assert_eq!(v.returned.clone().unwrap().1, "Order the cake");
+    let v = until(&mut view, "it to come back again", |v| v.returned.first().is_some_and(|r| r.serial != first_serial)).await;
+    assert_eq!(v.returned[0].text.clone(), "Order the cake");
 
     host.set_silent_prompts(false);
     chat.send("Order the cake");
@@ -166,14 +167,14 @@ async fn a_message_with_no_answer_comes_back_and_a_resend_is_not_run_twice() {
 async fn a_returned_message_that_arrived_after_all_leaves_the_box_again() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);
-    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(200) });
+    let chat = open_with(&link, &host, "chat-week", None, ChatOptions { send_timeout: Duration::from_millis(200), ..ChatOptions::default() });
     let mut view = chat.view();
     until(&mut view, "attached", |v| v.source == Source::Server).await;
 
     host.set_silent_prompts(true);
     chat.send("Feed the cat");
-    let v = until(&mut view, "the message to come back", |v| v.returned.is_some()).await;
-    let the_box = merge_returned("", &v.returned.clone().unwrap().1);
+    let v = until(&mut view, "the message to come back", |v| !v.returned.is_empty()).await;
+    let the_box = merge_returned("", &v.returned[0].text.clone());
 
     // The server had taken it after all: it shows up from another route (here: stored quietly, seen on catch-up).
     host.add_quiet_entry("chat-week", "user", "Feed the cat");
@@ -198,7 +199,7 @@ async fn a_message_typed_offline_waits_and_goes_out_once_on_reconnect() {
     chat.send("And a second one");
     let v = until(&mut view, "both to wait in the chat", |v| v.outbox.len() == 2).await;
     assert!(v.outbox.iter().all(|o| o.state == OutState::Offline));
-    assert!(v.returned.is_none() && v.notice.is_none(), "nothing comes back to the box, nothing is an error");
+    assert!(v.returned.is_empty() && v.notice.is_none(), "nothing comes back to the box, nothing is an error");
     let ids: Vec<String> = v.outbox.iter().map(|o| o.id.clone()).collect();
 
     host.set_paused(false);
@@ -225,7 +226,7 @@ async fn a_waiting_message_can_be_canceled_and_its_words_come_back() {
     let id = v.outbox[0].id.clone();
     chat.cancel(&id);
     let v = until(&mut view, "it to leave the chat", |v| v.outbox.is_empty()).await;
-    assert_eq!(v.returned.as_ref().map(|r| r.1.as_str()), Some("Never mind this"));
+    assert_eq!(v.returned.first().map(|r| r.text.as_str()), Some("Never mind this"));
     assert!(v.notice.is_none());
 
     host.set_paused(false);
@@ -549,8 +550,8 @@ async fn a_refused_message_gives_its_pictures_back_too() {
     until(&mut view, "attached", |v| v.source == Source::Server).await;
     host.refuse_next_prompts(1);
     chat.send_with("Look at this", vec![Picture::new("image/jpeg", "QUJD")]);
-    let v = until(&mut view, "it to come back", |v| v.returned.is_some()).await;
-    assert_eq!(v.returned_pictures, vec![Picture::new("image/jpeg", "QUJD")]);
+    let v = until(&mut view, "it to come back", |v| !v.returned.is_empty()).await;
+    assert_eq!(v.returned[0].images, vec![Picture::new("image/jpeg", "QUJD")]);
     assert!(v.outbox.is_empty());
 }
 
@@ -568,7 +569,7 @@ async fn two_quick_messages_both_run_in_order() {
     chat.send("First of two");
     chat.send("Second of two");
     let v = until(&mut view, "both stored and answered", |v| !v.running && v.outbox.is_empty() && count(v, "U:Second of two") == 1 && v.status == Status::Idle).await;
-    assert!(v.returned.is_none() && v.notice.is_none(), "nothing bounced: {:?}", v.notice);
+    assert!(v.returned.is_empty() && v.notice.is_none(), "nothing bounced: {:?}", v.notice);
     let ran: Vec<String> = host.prompts_run().into_iter().map(|p| p.2).collect();
     assert_eq!(ran, vec!["First of two".to_owned(), "Second of two".to_owned()]);
 }
@@ -595,4 +596,27 @@ async fn a_run_that_ended_right_after_the_snapshot_reads_as_ended() {
         let v = view.borrow().clone();
         assert!(!v.running && v.status == Status::Idle, "round {round}: the chat shows a run that is over ({:?})", v.status);
     }
+}
+
+// Review finding 6: an answer that did not reach the server is said, and counted, so the
+// screen can offer the buttons again; the second try goes through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_answer_can_be_given_again() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(5);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-bike", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+    host.ask("chat-bike", "q-twice", "Allow the calendar?", "Add an entry on Saturday");
+    let asked = until(&mut view, "the question", |v| v.approvals.len() == 1).await;
+    assert_eq!(asked.answers_failed, 0);
+    host.fail_next_answers(1);
+    chat.answer(&asked.approvals[0].id, Answer::Confirm(true));
+    let v = until(&mut view, "the failure to be said", |v| v.answers_failed == 1).await;
+    assert_eq!(v.approvals.len(), 1, "the question is still open");
+    assert!(v.notice.as_deref().is_some_and(|n| n.starts_with("Your answer did not go through")), "{:?}", v.notice);
+    chat.answer(&asked.approvals[0].id, Answer::Confirm(true));
+    let v = until(&mut view, "the question to go", |v| v.approvals.is_empty()).await;
+    assert_eq!(v.answers_failed, 1);
 }

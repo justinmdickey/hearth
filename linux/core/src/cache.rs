@@ -23,6 +23,33 @@ pub struct SavedChat {
     pub saved_at: i64,
 }
 
+/// One of the person's messages kept on disk until the server has answered for it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Kept {
+    /// The command id it is sent under.
+    pub id: String,
+    pub text: String,
+    pub images: Vec<Picture>,
+    /// True once it went out: the server may have taken it even though no answer was seen.
+    pub tried: bool,
+    /// The last stored entry of the chat when it first went out. If the server took it, it is
+    /// stored somewhere after this one.
+    pub after: Option<String>,
+    /// True when it will not go out by itself any more: the person has to send it again.
+    pub unsent: bool,
+}
+
+/// A session with kept messages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueInfo {
+    pub session: String,
+    pub chat: String,
+    /// True when some message still goes out by itself.
+    pub to_send: bool,
+    /// How many messages are kept.
+    pub count: usize,
+}
+
 /// The folder of saved chats.
 #[derive(Clone, Debug)]
 pub struct Cache {
@@ -76,28 +103,85 @@ impl Cache {
         self.file(server, chat).with_extension("queue")
     }
 
-    /// Keeps the messages of a chat that wait for a connection, each with the id it is sent
-    /// under. An empty list removes the file. `clear` leaves these alone: they are the person's
-    /// own words, not a copy of anything.
-    pub fn save_queue(&self, server: &str, chat: &str, waiting: &[(String, String, Vec<Picture>)]) {
-        let path = self.queue_file(server, chat);
+    /// Keeps the messages of a session that the server has not answered for: an empty list
+    /// removes the file. `chat` is the chat the session belongs to (a chat can move to another
+    /// session). `clear` leaves these alone: they are the person's own words, not a copy.
+    pub fn save_queue(&self, server: &str, session: &str, chat: &str, waiting: &[Kept]) {
+        let path = self.queue_file(server, session);
         if waiting.is_empty() {
             let _ = std::fs::remove_file(path);
             return;
         }
-        let list: Vec<Value> = waiting.iter().map(|(id, text, images)| json!({"id": id, "text": text, "images": images.iter().map(Picture::to_json).collect::<Vec<_>>()})).collect();
-        let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "waiting": list}).to_string().as_bytes());
+        let list: Vec<Value> = waiting
+            .iter()
+            .map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "unsent": k.unsent}))
+            .collect();
+        let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "server": server, "session": session, "chat": chat, "waiting": list}).to_string().as_bytes());
     }
 
-    /// The waiting messages of a chat, oldest first.
-    pub fn load_queue(&self, server: &str, chat: &str) -> Vec<(String, String, Vec<Picture>)> {
-        let Some(v) = std::fs::read_to_string(self.queue_file(server, chat)).ok().and_then(|t| crate::json::parse_object(&t)) else { return Vec::new() };
+    fn read_queue(v: &Value) -> Vec<Kept> {
         if v.i64_at("format") != Some(FORMAT) {
             return Vec::new();
         }
-        v.arr_at("waiting").iter().filter_map(|m| Some((m.str_at("id")?.to_owned(), m.str_at("text")?.to_owned(), m.arr_at("images").iter().filter_map(Picture::from_json).collect::<Vec<_>>())))
-            .filter(|(id, text, images)| !id.is_empty() && (!text.is_empty() || !images.is_empty()))
+        v.arr_at("waiting")
+            .iter()
+            .filter_map(|m| {
+                Some(Kept {
+                    id: m.str_at("id")?.to_owned(),
+                    text: m.str_at("text")?.to_owned(),
+                    images: m.arr_at("images").iter().filter_map(Picture::from_json).collect(),
+                    tried: m.bool_at("tried").unwrap_or(false),
+                    after: m.str_at("after").map(str::to_owned),
+                    unsent: m.bool_at("unsent").unwrap_or(false),
+                })
+            })
+            .filter(|k| !k.id.is_empty() && (!k.text.is_empty() || !k.images.is_empty()))
             .collect()
+    }
+
+    /// The kept messages of a session, oldest first.
+    pub fn load_queue(&self, server: &str, session: &str) -> Vec<Kept> {
+        std::fs::read_to_string(self.queue_file(server, session)).ok().and_then(|t| crate::json::parse_object(&t)).map(|v| Cache::read_queue(&v)).unwrap_or_default()
+    }
+
+    /// Every session of `server` with kept messages: the session, its chat, and whether any of
+    /// them still has to go out by itself.
+    pub fn queues(&self, server: &str) -> Vec<QueueInfo> {
+        let Ok(dir) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut found = Vec::new();
+        for entry in dir.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("queue") {
+                continue;
+            }
+            let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| crate::json::parse_object(&t)) else { continue };
+            if v.str_at("server") != Some(server) {
+                continue;
+            }
+            let kept = Cache::read_queue(&v);
+            if let (Some(session), false) = (v.str_at("session"), kept.is_empty()) {
+                found.push(QueueInfo { session: session.to_owned(), chat: v.str_at("chat").unwrap_or("").to_owned(), to_send: kept.iter().any(|k| !k.unsent), count: kept.len() });
+            }
+        }
+        found.sort_by(|a, b| a.session.cmp(&b.session));
+        found
+    }
+
+    /// A chat moved to another session: its kept messages go along, behind any already there.
+    /// One that had gone out before cannot be checked against the new session, so it is kept
+    /// as not sent, for the person to send again.
+    pub fn move_queue(&self, server: &str, from: &str, to: &str, chat: &str) {
+        if from == to {
+            return;
+        }
+        let moving: Vec<Kept> = self.load_queue(server, from).into_iter().map(|k| Kept { unsent: k.unsent || k.tried, after: None, tried: false, ..k }).collect();
+        if moving.is_empty() {
+            return;
+        }
+        let mut all = self.load_queue(server, to);
+        all.extend(moving.into_iter().filter(|k| !all.iter().any(|a| a.id == k.id)).collect::<Vec<_>>());
+        self.save_queue(server, to, chat, &all);
+        let _ = std::fs::remove_file(self.queue_file(server, from));
     }
 
     /// Removes one chat's saved copy and its waiting messages.
@@ -143,22 +227,34 @@ mod tests {
     fn waiting_messages_are_kept_apart_from_the_saved_copies() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::at(dir.path().join("chats"));
-        let (server, chat) = ("https://hearth.example.com", "chat-1");
-        assert!(cache.load_queue(server, chat).is_empty());
-        let waiting = vec![("m-1".to_owned(), "First".to_owned(), Vec::new()), ("m-2".to_owned(), "Second\nline".to_owned(), vec![Picture::new("image/jpeg", "QUJD")])];
-        cache.save_queue(server, chat, &waiting);
-        cache.save(server, chat, &sample());
-        assert_eq!(cache.load_queue(server, chat), waiting);
-        assert!(cache.load_queue(server, "chat-2").is_empty());
+        let (server, session) = ("https://hearth.example.com", "s-1");
+        assert!(cache.load_queue(server, session).is_empty());
+        let waiting = vec![
+            Kept { id: "m-1".into(), text: "First".into(), ..Kept::default() },
+            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), unsent: false },
+        ];
+        cache.save_queue(server, session, "chat-1", &waiting);
+        cache.save(server, session, &sample());
+        assert_eq!(cache.load_queue(server, session), waiting);
+        assert!(cache.load_queue(server, "s-2").is_empty());
+        assert_eq!(cache.queues(server), vec![QueueInfo { session: "s-1".into(), chat: "chat-1".into(), to_send: true, count: 2 }]);
+        assert!(cache.queues("https://other.example.com").is_empty());
         // Clearing the saved copies leaves the person's own unsent words.
         cache.clear();
-        assert_eq!(cache.load(server, chat), None);
-        assert_eq!(cache.load_queue(server, chat), waiting);
-        cache.save_queue(server, chat, &[]);
-        assert!(cache.load_queue(server, chat).is_empty());
-        cache.save_queue(server, chat, &waiting);
-        cache.forget(server, chat);
-        assert!(cache.load_queue(server, chat).is_empty());
+        assert_eq!(cache.load(server, session), None);
+        assert_eq!(cache.load_queue(server, session), waiting);
+        // The chat moves to another session: one never sent still goes out, one that went out
+        // waits for the person.
+        cache.save_queue(server, "s-9", "chat-1", &[Kept { id: "m-0".into(), text: "Already there".into(), ..Kept::default() }]);
+        cache.move_queue(server, session, "s-9", "chat-1");
+        assert!(cache.load_queue(server, session).is_empty());
+        let moved = cache.load_queue(server, "s-9");
+        assert_eq!(moved.iter().map(|k| (k.id.as_str(), k.unsent, k.tried)).collect::<Vec<_>>(), vec![("m-0", false, false), ("m-1", false, false), ("m-2", true, false)]);
+        cache.save_queue(server, "s-9", "chat-1", &[]);
+        assert!(cache.queues(server).is_empty());
+        cache.save_queue(server, session, "chat-1", &waiting);
+        cache.forget(server, session);
+        assert!(cache.load_queue(server, session).is_empty());
     }
 
     #[test]

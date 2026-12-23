@@ -297,6 +297,11 @@ impl Shell {
     }
 
     /// In a narrow window, puts the drawer away.
+    /// Puts the keyboard in the chat list.
+    pub fn focus_list(&self) {
+        self.list.grab_focus();
+    }
+
     pub fn close_drawer(&self) {
         if self.root.is_collapsed() {
             self.root.set_show_sidebar(false);

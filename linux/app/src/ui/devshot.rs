@@ -138,6 +138,23 @@ fn idle(app: &App) -> bool {
 }
 
 /// Finds the first button with this label under `root` and clicks it.
+/// True when a button with this label can be pressed.
+fn pressable(root: &gtk::Widget, label: &str) -> bool {
+    if let Some(b) = root.downcast_ref::<gtk::Button>() {
+        if b.label().as_deref() == Some(label) && b.is_sensitive() {
+            return true;
+        }
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if pressable(&c, label) {
+            return true;
+        }
+        child = c.next_sibling();
+    }
+    false
+}
+
 fn click(root: &gtk::Widget, label: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {
         if b.label().as_deref() == Some(label) && b.is_sensitive() {
@@ -179,7 +196,7 @@ async fn walk(app: Rc<App>, dir: String) {
     // The model and effort: the pills say what the chat runs on, one popover changes both.
     let labels = || app.shell.pane.picker_labels();
     until("the pills name the model and effort", || labels() == ("Ember Large".to_owned(), "Medium".to_owned())).await;
-    until("the models of this profile are listed", || app.shell.pane.listed_models() == 4).await;
+    until("the models of this profile are listed", || app.shell.pane.listed_models() == 5).await;
     app.shell.pane.open_picker();
     shot(&app, &dir, "04-models").await;
     if let Some(popover) = app.shell.pane.picker_widget() {
@@ -231,6 +248,27 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the code answer finishes", || idle(&app) && last_answer(&app).map(|(t, e, _)| e == Ending::End && t.contains("```")).unwrap_or(false)).await;
     shot(&app, &dir, "05b-code").await;
 
+    // A draft belongs to its chat. A model on another engine moves the chat to a new session:
+    // what is typed stays, and the chat goes on there.
+    let here = app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).unwrap_or_default();
+    let session_before = app.session.borrow().as_ref().and_then(|s| s.open_session.clone());
+    app.shell.pane.set_text("half a thought");
+    if !app.shell.pane.pick_listed("kindle-code") {
+        fail("no model on the other engine in the list");
+    }
+    until("the chat moves to a new session and keeps what is typed", || {
+        let moved = app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(here.as_str()) && s.open_session.is_some() && s.open_session != session_before);
+        moved && labels().0 == "Kindle Code" && app.shell.pane.text() == "half a thought" && app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 4)
+    })
+    .await;
+    app.open_chat("chat-lens", true);
+    until("another chat has its own empty box", || app.shell.pane.text().is_empty() && app.shell.pane.draft_of(&here) == Some(("half a thought".to_owned(), 0)) && idle(&app) && last_answer(&app).is_some()).await;
+    app.open_chat(&here, true);
+    until("coming back brings the draft back", || app.shell.pane.text() == "half a thought" && app.shell.pane.draft_of(&here).is_none() && app.shell.pane.current().is_some_and(|v| v.source == Source::Server)).await;
+    app.shell.pane.set_text("");
+    say(&app, "Still here after the move?");
+    until("the moved chat answers", || idle(&app) && last_answer(&app).map(|(t, e, _)| e == Ending::End && t.contains("Still here")).unwrap_or(false)).await;
+
     // Stop: a long answer is cut short and says so.
     say(&app, "A long one please");
     until("the long answer is streaming", || last_answer(&app).map(|(t, _, live)| live && t.len() > 40).unwrap_or(false)).await;
@@ -246,8 +284,31 @@ async fn walk(app: Rc<App>, dir: String) {
     frames(&app, 2).await;
     until("the page followed down to the question", || at_end(&app)).await;
     shot(&app, &dir, "07-approval").await;
+    // The pretend server fails the first answer: the buttons come back and the second counts.
+    until("the buttons wake after a moment", || pressable(app.window.upcast_ref(), "Allow")).await;
     if !click(app.window.upcast_ref(), "Allow") {
         fail("no Allow button to press");
+    }
+    if pressable(app.window.upcast_ref(), "Allow") {
+        fail("the buttons stayed awake after an answer");
+    }
+    until("a failed answer wakes the buttons and says so", || {
+        pressable(app.window.upcast_ref(), "Allow") && app.shell.pane.current().is_some_and(|v| v.answers_failed == 1 && v.approvals.len() == 1)
+    })
+    .await;
+    // Esc: from the list it does nothing to the run; the search closes first.
+    app.shell.focus_list();
+    if wide && app.escape() != super::Esc::Leave {
+        fail("Esc from the list would do something");
+    }
+    app.toggle_search();
+    if app.escape() != super::Esc::EndSearch {
+        fail("Esc does not close the search first");
+    }
+    app.end_search();
+    app.shell.pane.focus();
+    if !click(app.window.upcast_ref(), "Allow") {
+        fail("no Allow button to press the second time");
     }
     until("Allow lets the run finish", || idle(&app)).await;
     until("the work stays above the answer that followed it", || {

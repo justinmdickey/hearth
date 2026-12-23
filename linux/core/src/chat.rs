@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::cache::{Cache, SavedChat};
+use crate::cache::{Cache, Kept, SavedChat};
 use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
@@ -72,6 +72,16 @@ pub struct Outgoing {
     pub state: OutState,
 }
 
+/// A message handed back for the message box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Returned {
+    /// Tells two hand-backs of the same words apart.
+    pub serial: u64,
+    pub text: String,
+    /// Its pictures, to go beside the box again.
+    pub images: Vec<Picture>,
+}
+
 /// Everything the screen needs to draw one chat.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatView {
@@ -91,10 +101,12 @@ pub struct ChatView {
     pub source: Source,
     /// One plain line about the last thing that went wrong, if any.
     pub notice: Option<String>,
-    /// A message that came back for the box: a serial number (so the same text twice is two events) and its words.
-    pub returned: Option<(u64, String)>,
-    /// The pictures of the message that came back, to go beside the box again.
-    pub returned_pictures: Vec<Picture>,
+    /// Messages that came back for the box, oldest first. Each stays here until the screen
+    /// says it has it ([`Chat::took_back`]), so none is lost between two draws.
+    pub returned: Vec<Returned>,
+    /// How many answers to questions failed to reach the server so far. When it grows, the
+    /// questions still shown can be answered again.
+    pub answers_failed: u64,
     /// A returned message that arrived after all and should leave the box again.
     pub retracted: Option<(u64, String)>,
     /// More than 0 when the run paused for subagents and goes on by itself.
@@ -116,8 +128,8 @@ impl ChatView {
             queued_elsewhere: Vec::new(),
             source: Source::Loading,
             notice: None,
-            returned: None,
-            returned_pictures: Vec::new(),
+            answers_failed: 0,
+            returned: Vec::new(),
             retracted: None,
             waiting_subagents: 0,
             model: None,
@@ -142,11 +154,16 @@ pub enum Answer {
 pub struct ChatOptions {
     /// How long a sent message may wait for the server's answer before it is handed back.
     pub send_timeout: Duration,
+    /// The chat this session belongs to, when its id differs from the session's. Kept with the
+    /// messages on disk, so they can follow the chat to another session.
+    pub chat: String,
+    /// Open with nobody looking: send what waits, then close (see [`Chat::close`]).
+    pub unwatched: bool,
 }
 
 impl Default for ChatOptions {
     fn default() -> Self {
-        ChatOptions { send_timeout: Duration::from_secs(20) }
+        ChatOptions { send_timeout: Duration::from_secs(20), chat: String::new(), unwatched: false }
     }
 }
 
@@ -159,7 +176,11 @@ enum Cmd {
     Cancel(String),
     SetEffort(String),
     KnowModel(ModelRef),
+    TookBack(u64),
+    Reload,
+    Watch,
     Close,
+    Abandon,
 }
 
 /// What a request was for.
@@ -192,6 +213,7 @@ impl Chat {
     pub fn open(rt: &tokio::runtime::Handle, link: Link, server: &str, chat_id: &str, cache: Option<Cache>, options: ChatOptions) -> Chat {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (view_tx, view_rx) = watch::channel(Arc::new(ChatView::empty()));
+        let unwatched = options.unwatched;
         let task = Task {
             pushes: link.subscribe(),
             link_state: link.state(),
@@ -210,13 +232,16 @@ impl Chat {
             outbox: Vec::new(),
             unanswered: HashMap::new(),
             notice: None,
-            returned: None,
-            returned_pictures: Vec::new(),
+            answers_failed: 0,
+            returned: Vec::new(),
             retracted: None,
             serial: 0,
             model: None,
             effort: String::new(),
-            tried: HashSet::new(),
+            tried: HashMap::new(),
+            accepted: HashSet::new(),
+            timeouts: HashMap::new(),
+            watched: !unwatched,
             kept: Vec::new(),
             rt: rt.clone(),
         };
@@ -279,9 +304,44 @@ impl Chat {
         let _ = self.cmd.send(Cmd::DismissNotice);
     }
 
-    /// Closes the chat: detaches and saves the copy.
+    /// The screen has put a returned message into the box (or its draft): it leaves the view.
+    pub fn took_back(&self, serial: u64) {
+        let _ = self.cmd.send(Cmd::TookBack(serial));
+    }
+
+    /// Nobody looks at the chat any more. It saves its copy and detaches, but not before every
+    /// message that is on its way or waits for a connection has been answered for: until then
+    /// it keeps running unseen. Such a message is never handed back to a box nobody sees; one
+    /// the server refuses stays in the chat as not sent.
     pub fn close(&self) {
         let _ = self.cmd.send(Cmd::Close);
+    }
+
+    /// Somebody looks at the chat again (after [`close`](Self::close), while it still runs).
+    pub fn watch(&self) {
+        let _ = self.cmd.send(Cmd::Watch);
+    }
+
+    /// Stops at once, sending nothing more: the chat left this session. What is unanswered
+    /// stays on disk for whoever takes over.
+    pub fn abandon(&self) {
+        let _ = self.cmd.send(Cmd::Abandon);
+    }
+
+    /// Resolves when the chat's task has ended.
+    pub async fn stopped(&self) {
+        self.cmd.closed().await
+    }
+
+    /// Reads the kept messages from disk again: some were filed for this session from outside
+    /// (they followed their chat here).
+    pub fn reload(&self) {
+        let _ = self.cmd.send(Cmd::Reload);
+    }
+
+    /// False once the chat's task has ended.
+    pub fn is_alive(&self) -> bool {
+        !self.cmd.is_closed()
     }
 }
 
@@ -306,16 +366,23 @@ struct Task {
     /// Messages handed back to the box, by their words, with the id a resend must reuse.
     unanswered: HashMap<String, String>,
     notice: Option<String>,
-    returned: Option<(u64, String)>,
-    returned_pictures: Vec<Picture>,
+    answers_failed: u64,
+    returned: Vec<Returned>,
     retracted: Option<(u64, String)>,
     serial: u64,
     model: Option<ModelRef>,
     effort: String,
-    /// Ids that went out at least once: the server may have taken them even with no answer.
-    tried: HashSet<String>,
-    /// The waiting messages as last written to disk.
-    kept: Vec<(String, String, Vec<Picture>)>,
+    /// Ids that went out at least once (the server may have taken them even with no answer),
+    /// each with the last stored entry at that moment.
+    tried: HashMap<String, Option<String>>,
+    /// Ids the server said it took.
+    accepted: HashSet<String>,
+    /// How often a message got no answer while nobody was looking.
+    timeouts: HashMap<String, u32>,
+    /// False after `close`: nobody sees the view or the box.
+    watched: bool,
+    /// The unanswered messages as last written to disk.
+    kept: Vec<Kept>,
     rt: tokio::runtime::Handle,
 }
 
@@ -332,17 +399,39 @@ impl Task {
         // Messages typed without a connection in an earlier run wait again, each under its own id.
         if let Some(cache) = &self.cache {
             self.kept = cache.load_queue(&self.server, &self.chat);
-            self.outbox = self.kept.iter().map(|(id, text, images)| Outgoing { id: id.clone(), text: text.clone(), images: images.clone(), state: OutState::Offline }).collect();
+            for k in &self.kept {
+                if k.tried {
+                    self.tried.insert(k.id.clone(), k.after.clone());
+                }
+                let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
+                self.outbox.push(Outgoing { id: k.id.clone(), text: k.text.clone(), images: k.images.clone(), state });
+            }
         }
         let online = self.link_state.borrow_and_update().is_online();
         if online {
             self.attach();
         }
         self.publish();
+        let mut handles = true;
+        let mut abandoned = false;
         loop {
+            // Unseen, it only stays for messages that are not answered for yet.
+            if !self.watched && !self.unsettled() {
+                break;
+            }
             tokio::select! {
-                cmd = self.cmd_rx.recv() => match cmd {
-                    Some(Cmd::Close) | None => break,
+                cmd = self.cmd_rx.recv(), if handles => match cmd {
+                    Some(Cmd::Abandon) => {
+                        abandoned = true;
+                        break;
+                    }
+                    Some(Cmd::Close) => self.watched = false,
+                    // Every handle is gone: the same as a close.
+                    None => {
+                        self.watched = false;
+                        handles = false;
+                    }
+                    Some(Cmd::Watch) => self.watched = true,
                     Some(cmd) => self.on_cmd(cmd),
                 },
                 changed = self.link_state.changed() => {
@@ -372,6 +461,10 @@ impl Task {
             }
             self.publish();
         }
+        self.publish();
+        if abandoned {
+            return;
+        }
         self.save();
         let link = self.link.clone();
         let chat = self.chat.clone();
@@ -381,10 +474,24 @@ impl Task {
     }
 
     fn publish(&mut self) {
-        let waiting: Vec<(String, String, Vec<Picture>)> = self.outbox.iter().filter(|o| o.state == OutState::Offline).map(|o| (o.id.clone(), o.text.clone(), o.images.clone())).collect();
+        // On disk from Send until the server has answered for it: waiting, on its way, or not sent.
+        let waiting: Vec<Kept> = self
+            .outbox
+            .iter()
+            .filter(|o| matches!(o.state, OutState::Offline | OutState::Sending | OutState::NotSent))
+            .map(|o| Kept {
+                id: o.id.clone(),
+                text: o.text.clone(),
+                images: o.images.clone(),
+                tried: self.tried.contains_key(&o.id),
+                after: self.tried.get(&o.id).cloned().flatten(),
+                unsent: o.state == OutState::NotSent,
+            })
+            .collect();
         if waiting != self.kept {
             if let Some(cache) = &self.cache {
-                cache.save_queue(&self.server, &self.chat, &waiting);
+                let owner = if self.options.chat.is_empty() { &self.chat } else { &self.options.chat };
+                cache.save_queue(&self.server, &self.chat, owner, &waiting);
             }
             self.kept = waiting;
         }
@@ -406,8 +513,8 @@ impl Task {
             queued_elsewhere,
             source: self.source,
             notice: self.notice.clone(),
+            answers_failed: self.answers_failed,
             returned: self.returned.clone(),
-            returned_pictures: self.returned_pictures.clone(),
             retracted: self.retracted.clone(),
             waiting_subagents: self.transcript.waiting_subagents(),
             model: self.model.clone(),
@@ -421,6 +528,11 @@ impl Task {
                 true
             }
         });
+    }
+
+    /// True while a message is on its way or waits to go out.
+    fn unsettled(&self) -> bool {
+        self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending))
     }
 
     fn save(&self) {
@@ -476,7 +588,7 @@ impl Task {
         for text in texts {
             // One that never left this machine cannot be the one that was stored.
             let tried = &self.tried;
-            if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent && (o.state != OutState::Offline || tried.contains(&o.id))) {
+            if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent && (o.state != OutState::Offline || tried.contains_key(&o.id))) {
                 self.outbox.remove(i);
             } else if self.unanswered.remove(&text).is_some() {
                 self.serial += 1;
@@ -486,15 +598,55 @@ impl Task {
     }
 
     fn hand_back(&mut self, id: String, text: String, why: String) {
+        self.notice = Some(why);
+        // Nobody sees the box: it stays in the chat as not sent, on disk, to be sent again.
+        if !self.watched {
+            if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
+                o.state = OutState::NotSent;
+            }
+            return;
+        }
         let images = self.outbox.iter().find(|o| o.id == id).map(|o| o.images.clone()).unwrap_or_default();
         self.outbox.retain(|o| o.id != id);
         if images.is_empty() {
             self.unanswered.insert(text.clone(), id);
         }
-        self.returned_pictures = images;
         self.serial += 1;
-        self.returned = Some((self.serial, text));
-        self.notice = Some(why);
+        self.returned.push(Returned { serial: self.serial, text, images });
+    }
+
+    /// After an attach: was a message that went out without an answer taken after all? The
+    /// conversation says. Stored or waiting behind the run: taken. Neither: it goes again under
+    /// its id. When the place it was sent from is no longer in the conversation nothing can be
+    /// said, and it waits as not sent for the person to decide; it is never sent twice by guess.
+    fn check_tried(&mut self) {
+        let mut queue: Vec<String> = self.transcript.queue().to_vec();
+        let mut used: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        for i in (0..self.outbox.len()).rev() {
+            let o = &self.outbox[i];
+            let Some(after) = self.tried.get(&o.id).cloned() else { continue };
+            if o.state != OutState::Offline {
+                continue;
+            }
+            if let Some(q) = queue.iter().position(|q| *q == o.text) {
+                queue.remove(q);
+                self.outbox[i].state = OutState::Waiting;
+                continue;
+            }
+            match self.transcript.user_texts_after(after.as_deref()) {
+                None => self.outbox[i].state = OutState::NotSent,
+                Some(stored) => {
+                    // Each stored message answers for one of ours at most.
+                    let taken = used.entry(after).or_default();
+                    let stored_n = stored.iter().filter(|t| **t == o.text).count();
+                    let taken_n = taken.iter().filter(|t| **t == o.text).count();
+                    if stored_n > taken_n {
+                        taken.push(o.text.clone());
+                        self.outbox.remove(i);
+                    }
+                }
+            }
+        }
     }
 
     fn on_push(&mut self, push: Push) {
@@ -539,14 +691,16 @@ impl Task {
                 self.prompt(id, text, images);
             }
             Cmd::Retry(id) => {
-                // The server took the first one and a Stop dropped it: this is a new message to it.
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
                     let o = self.outbox.remove(i);
-                    if !self.attached {
-                        self.outbox.push(Outgoing { id: ids::message_id(), text: o.text, images: o.images, state: OutState::Offline });
-                    } else {
-                        self.prompt(ids::message_id(), o.text, o.images);
-                    }
+                    // One the server took and a Stop dropped is a new message to it. One it never
+                    // answered for keeps its id, so that it runs once if it did arrive.
+                    let id = if self.accepted.contains(&o.id) { ids::message_id() } else { o.id };
+                    self.tried.remove(&id);
+                    self.timeouts.remove(&id);
+                    self.notice = None;
+                    self.outbox.push(Outgoing { id, text: o.text, images: o.images, state: OutState::Offline });
+                    self.flush();
                 }
             }
             Cmd::Stop => {
@@ -565,14 +719,13 @@ impl Task {
             Cmd::DismissNotice => self.notice = None,
             Cmd::Cancel(id) => {
                 // Only one that still waits here; its words go back to the box, with its id.
-                if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::Offline) {
+                if let Some(i) = self.outbox.iter().position(|o| o.id == id && matches!(o.state, OutState::Offline | OutState::NotSent)) {
                     let o = self.outbox.remove(i);
-                    if o.images.is_empty() {
+                    if o.images.is_empty() && !self.accepted.contains(&o.id) {
                         self.unanswered.insert(o.text.clone(), o.id);
                     }
                     self.serial += 1;
-                    self.returned = Some((self.serial, o.text));
-                    self.returned_pictures = o.images;
+                    self.returned.push(Returned { serial: self.serial, text: o.text, images: o.images });
                 }
             }
             Cmd::KnowModel(model) => self.model = Some(model),
@@ -582,7 +735,19 @@ impl Task {
                 let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
                 self.command(command, Duration::from_secs(20), Await::Effort { before });
             }
-            Cmd::Close => {}
+            Cmd::TookBack(serial) => self.returned.retain(|r| r.serial != serial),
+            Cmd::Reload => {
+                if let Some(cache) = &self.cache {
+                    for k in cache.load_queue(&self.server, &self.chat) {
+                        if self.outbox.iter().all(|o| o.id != k.id) {
+                            let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
+                            self.outbox.push(Outgoing { id: k.id, text: k.text, images: k.images, state });
+                        }
+                    }
+                    self.flush();
+                }
+            }
+            Cmd::Close | Cmd::Watch | Cmd::Abandon => {}
         }
     }
 
@@ -606,7 +771,9 @@ impl Task {
 
     fn dispatch(&mut self, id: String, text: String) {
         let busy = self.transcript.running();
-        self.tried.insert(id.clone());
+        if !self.tried.contains_key(&id) {
+            self.tried.insert(id.clone(), self.transcript.last_entry_id().map(str::to_owned));
+        }
         let mut command = json!({"id": id, "type": "prompt", "message": text});
         if let Some(o) = self.outbox.iter().find(|o| o.id == id).filter(|o| !o.images.is_empty()) {
             command["images"] = Value::Array(o.images.iter().map(Picture::to_json).collect());
@@ -635,6 +802,7 @@ impl Task {
                 self.attached = true;
                 self.source = Source::Server;
                 self.arrived(effect.user_texts);
+                self.check_tried();
                 if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
                     self.notice = None;
                 }
@@ -647,6 +815,7 @@ impl Task {
                 self.notice = Some(e.plain());
             }
             Done::Prompt { id, busy, result: Ok(_), .. } => {
+                self.accepted.insert(id.clone());
                 // It may already be stored (and gone from the outbox); then there is nothing to mark.
                 if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
                     o.state = if busy { OutState::Waiting } else { OutState::Sent };
@@ -666,6 +835,20 @@ impl Task {
                     o.state = OutState::Offline;
                 }
             }
+            // No answer, and nobody at the box to hand it to: whether the server took it is not
+            // known. It waits, and the next attach looks for it in the conversation before it goes
+            // again. A server that stays silent gets it twice, then it is kept as not sent.
+            Done::Prompt { id, result: Err(WireError::Timeout), .. } if !self.watched => {
+                let n = self.timeouts.entry(id.clone()).or_insert(0);
+                *n += 1;
+                let give_up = *n >= 2;
+                if let Some(o) = self.outbox.iter_mut().find(|o| o.id == id) {
+                    o.state = if give_up { OutState::NotSent } else { OutState::Offline };
+                }
+                if !give_up {
+                    self.attach();
+                }
+            }
             Done::Prompt { id, text, result: Err(e), .. } => {
                 if self.outbox.iter().any(|o| o.id == id) {
                     self.hand_back(id, text, e.plain());
@@ -677,6 +860,10 @@ impl Task {
                     // An older server drops the waiting messages on Stop and says nothing about them.
                     if data.i64_at("queueKept").is_none() {
                         for o in self.outbox.iter_mut().filter(|o| waiting.contains(&o.id)) {
+                            // The server took it under its id and dropped it: sent again, it is a
+                            // new message, also after a restart of the app.
+                            self.tried.remove(&o.id);
+                            o.id = ids::message_id();
                             o.state = OutState::NotSent;
                         }
                     }
@@ -691,7 +878,10 @@ impl Task {
             Done::Answer(Ok(_)) => {}
             // Someone else answered first: the question goes with the next pending_ui.
             Done::Answer(Err(WireError::Refused { code, .. })) if code == "not_found" => {}
-            Done::Answer(Err(e)) => self.notice = Some(e.plain()),
+            Done::Answer(Err(e)) => {
+                self.answers_failed += 1;
+                self.notice = Some(format!("Your answer did not go through: {}", e.plain()));
+            }
         }
     }
 }

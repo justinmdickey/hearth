@@ -187,6 +187,36 @@ pub fn pick_profile(profiles: &[Profile], last: &str, active: &str) -> String {
     }
 }
 
+/// The profile whose chats may be listed, or `None` when it is not known: the one already
+/// shown, else one picked from the server's list. Without a known profile nothing is listed
+/// (a list asked for under no profile would mix every profile's chats).
+pub fn profile_to_list(shown: &str, server: Option<&(Vec<Profile>, String)>, last: &str) -> Option<String> {
+    if !shown.is_empty() {
+        return Some(shown.to_owned());
+    }
+    let (profiles, active) = server?;
+    Some(pick_profile(profiles, last, active)).filter(|p| !p.is_empty())
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn p(id: &str) -> Profile {
+        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new() }
+    }
+
+    #[test]
+    fn no_list_without_a_known_profile() {
+        let server = (vec![p("personal"), p("work")], "personal".to_owned());
+        assert_eq!(profile_to_list("", None, "work"), None, "the profiles could not be fetched");
+        assert_eq!(profile_to_list("", Some(&(Vec::new(), String::new())), ""), None, "the server named none");
+        assert_eq!(profile_to_list("", Some(&server), "work").as_deref(), Some("work"));
+        assert_eq!(profile_to_list("", Some(&server), "gone").as_deref(), Some("personal"));
+        assert_eq!(profile_to_list("work", None, "").as_deref(), Some("work"), "the one shown stays");
+    }
+}
+
 /// An effort level as the picker shows it: "xhigh" is "Extra high", the rest get a capital.
 pub fn effort_label(level: &str) -> String {
     match level {

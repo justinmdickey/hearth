@@ -18,6 +18,7 @@ pub mod api;
 pub mod backoff;
 pub mod cache;
 pub mod chat;
+pub mod hub;
 pub mod chat_list;
 pub mod draft;
 pub mod ids;

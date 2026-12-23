@@ -12,6 +12,8 @@ async fn main() {
     host.refuse_prompts_containing("refuse this");
     // And one with these makes the server go away for a few seconds, to see a message wait.
     host.drop_on_prompts_containing("drop the line", 4000);
+    // The first answer to a question fails, to see its buttons come back.
+    host.fail_next_answers(1);
     println!("Pretend Hearth server on {} (token: {})", host.url(), hearth_fakehost::TOKEN);
     std::future::pending::<()>().await;
 }

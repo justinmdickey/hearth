@@ -296,6 +296,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         }
     }
     buttons.set_halign(gtk::Align::End);
+    pane.hold_approval_row(&buttons);
     card.append(&buttons);
     card.upcast()
 }

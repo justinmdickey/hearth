@@ -30,11 +30,26 @@ pub fn link_to(host: &FakeHost, token: &str) -> Link {
 }
 
 pub fn open(link: &Link, host: &FakeHost, chat: &str, cache: Option<hearth_core::cache::Cache>) -> Chat {
-    open_with(link, host, chat, cache, ChatOptions { send_timeout: Duration::from_secs(5) })
+    open_with(link, host, chat, cache, ChatOptions { send_timeout: Duration::from_secs(5), ..ChatOptions::default() })
 }
 
 pub fn open_with(link: &Link, host: &FakeHost, chat: &str, cache: Option<hearth_core::cache::Cache>, options: ChatOptions) -> Chat {
     Chat::open(&tokio::runtime::Handle::current(), link.clone(), &host.url(), &host.session_of(chat), cache, options)
+}
+
+/// The chats of a connection, as the app holds them.
+pub fn hub(link: &Link, host: &FakeHost, cache: &hearth_core::cache::Cache) -> hearth_core::hub::Hub {
+    let options = ChatOptions { send_timeout: Duration::from_millis(600), ..ChatOptions::default() };
+    hearth_core::hub::Hub::new(&tokio::runtime::Handle::current(), link.clone(), &host.url(), Some(cache.clone()), options)
+}
+
+/// Waits until `done` holds, or panics saying what was waited for.
+pub async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let end = tokio::time::Instant::now() + WAIT;
+    while !done() {
+        assert!(tokio::time::Instant::now() < end, "timed out waiting for: {what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// Waits until the link state satisfies `want`, or panics with what it was.

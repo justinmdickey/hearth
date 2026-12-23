@@ -339,6 +339,17 @@ impl Transcript {
     }
 
     /// Takes a `sessions.status` push.
+    /// The words of the person's messages stored after the entry `cursor` (all of them when
+    /// `cursor` is `None`). `None` when that entry is not in this conversation, so nothing can
+    /// be said.
+    pub fn user_texts_after(&self, cursor: Option<&str>) -> Option<Vec<String>> {
+        let from = match cursor {
+            None => 0,
+            Some(id) => self.entries.iter().position(|e| e.str_at("id") == Some(id))? + 1,
+        };
+        Some(self.entries[from..].iter().filter_map(|e| e.get("message")).filter(|m| m.str_at("role") == Some("user")).map(message_text).collect())
+    }
+
     /// The server took a message while nothing ran: a run starts now, before the server says so.
     pub fn begin_run(&mut self) {
         self.running = true;

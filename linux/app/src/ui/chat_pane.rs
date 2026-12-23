@@ -3,6 +3,7 @@
 //! It draws a [`ChatView`] and nothing more. Rows are kept by key, so a streaming answer only
 //! rebuilds its own row and the rest of the page (and a text selection in it) stays put.
 
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,6 +40,9 @@ impl RowSpec {
         }
     }
 }
+
+/// How long a new question's buttons stay unpressable.
+pub const APPROVAL_GUARD_MS: u64 = 400;
 
 struct Row {
     spec: RowSpec,
@@ -88,6 +92,14 @@ pub struct ChatPane {
     /// A line of our own (a failed "new chat", say), shown like the chat's notice.
     own_notice: RefCell<Option<String>>,
     seen_returned: Cell<u64>,
+    /// The button rows of the questions on the page, to wake them when an answer failed.
+    approval_rows: RefCell<Vec<glib::WeakRef<gtk::Box>>>,
+    seen_answers_failed: Cell<u64>,
+    /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
+    /// to its chat: switching away keeps it, coming back brings it back.
+    drafts: RefCell<HashMap<String, (String, Vec<Picture>)>>,
+    /// The chat id the box belongs to now. Empty when no chat is shown.
+    draft_key: RefCell<String>,
     seen_retracted: Cell<u64>,
     /// True while the page follows the newest line.
     follow: Cell<bool>,
@@ -222,6 +234,10 @@ impl ChatPane {
             view: RefCell::new(None),
             own_notice: RefCell::new(None),
             seen_returned: Cell::new(0),
+            approval_rows: RefCell::new(Vec::new()),
+            seen_answers_failed: Cell::new(0),
+            drafts: RefCell::new(HashMap::new()),
+            draft_key: RefCell::new(String::new()),
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
             follow_queued: Cell::new(false),
@@ -403,10 +419,31 @@ impl ChatPane {
         self.draw_status();
     }
 
-    /// Shows `chat` (closing the one before), or nothing.
-    pub fn set_chat(self: &Rc<Self>, chat: Option<Chat>, title: &str) {
+    /// Forgets every draft (the server was left).
+    pub fn forget_drafts(&self) {
+        self.drafts.borrow_mut().clear();
+    }
+
+    /// The draft kept for a chat that is not shown: its words and how many pictures.
+    pub fn draft_of(&self, chat_id: &str) -> Option<(String, usize)> {
+        self.drafts.borrow().get(chat_id).map(|(t, p)| (t.clone(), p.len()))
+    }
+
+    /// Shows `chat` (closing the one before), or nothing. `chat_id` names the chat whose draft
+    /// the box holds from here on; what was in the box stays with the chat that is left.
+    pub fn set_chat(self: &Rc<Self>, chat: Option<Chat>, title: &str, chat_id: &str) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
+        let left = self.draft_key.replace(chat_id.to_owned());
+        if !left.is_empty() {
+            let (text, pictures) = (self.text(), self.pending.borrow().clone());
+            if text.trim().is_empty() && pictures.is_empty() {
+                self.drafts.borrow_mut().remove(&left);
+            } else {
+                self.drafts.borrow_mut().insert(left, (text, pictures));
+            }
+        }
+        let (draft_text, draft_pictures) = self.drafts.borrow_mut().remove(chat_id).unwrap_or_default();
         if let Some(old) = self.chat.borrow_mut().take() {
             old.close();
         }
@@ -414,15 +451,17 @@ impl ChatPane {
         self.view.replace(None);
         self.own_notice.replace(None);
         self.seen_returned.set(0);
+        self.seen_answers_failed.set(0);
+        self.approval_rows.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
-        self.pending.replace(Vec::new());
+        self.pending.replace(draft_pictures);
         self.draw_strip();
         self.pending_model.replace(None);
         self.model_button.popdown();
         self.draw_picker();
         self.follow.set(true);
-        self.set_text("");
+        self.set_text(&draft_text);
         self.set_title(title);
         self.composer.set_visible(chat.is_some());
         self.draw_status();
@@ -472,6 +511,11 @@ impl ChatPane {
     /// The model the pill shows: where a switch is going, else what the chat runs on.
     pub fn shown_model(&self) -> Option<ModelRef> {
         self.pending_model.borrow().clone().or_else(|| self.view.borrow().as_ref().and_then(|v| v.model.clone()))
+    }
+
+    /// True while the model picker is open.
+    pub fn picker_open(&self) -> bool {
+        self.model_button.popover().is_some_and(|p| p.is_visible())
     }
 
     /// The popover itself, for a picture of it.
@@ -611,6 +655,9 @@ impl ChatPane {
         let Some(chat) = self.chat.borrow().clone() else { return };
         let images = self.pending.take();
         chat.send_with(text.trim(), images);
+        // A line about what could not be attached has had its say.
+        self.own_notice.replace(None);
+        self.draw_status();
         self.set_text("");
         self.draw_strip();
         self.follow.set(true);
@@ -653,6 +700,21 @@ impl ChatPane {
     }
 
     /// Adds picked pictures to the next message, up to the limit; says so when some do not fit.
+    /// Pictures that were being prepared for the chat `key`: onto the box if that chat is still
+    /// the one shown, else into that chat's draft. Never onto another chat.
+    fn add_pictures_for(self: &Rc<Self>, key: &str, pictures: Vec<Picture>) {
+        if key.is_empty() {
+            return;
+        }
+        if *self.draft_key.borrow() == key {
+            return self.add_pictures(pictures);
+        }
+        let mut drafts = self.drafts.borrow_mut();
+        let draft = drafts.entry(key.to_owned()).or_default();
+        let room = hearth_core::pictures::picks_fitting(draft.1.len());
+        draft.1.extend(pictures.into_iter().take(room));
+    }
+
     fn add_pictures(self: &Rc<Self>, pictures: Vec<Picture>) {
         let existing = self.pending.borrow().len();
         let notice = hearth_core::pictures::pick_notice(existing, pictures.len());
@@ -666,7 +728,13 @@ impl ChatPane {
 
     /// Reads, shrinks and adds one picture from its bytes (a pasted or dropped one, or a file's).
     pub fn add_picture_bytes(self: &Rc<Self>, bytes: Result<Vec<u8>, String>) {
-        if self.chat.borrow().is_none() {
+        let key = self.draft_key.borrow().clone();
+        self.add_picture_bytes_for(key, bytes);
+    }
+
+    /// The same for the chat `key`, which was the one shown when the picture was picked.
+    fn add_picture_bytes_for(self: &Rc<Self>, key: String, bytes: Result<Vec<u8>, String>) {
+        if key.is_empty() {
             return;
         }
         self.preparing.set(self.preparing.get() + 1);
@@ -679,9 +747,11 @@ impl ChatPane {
             };
             pane.preparing.set(pane.preparing.get().saturating_sub(1));
             match prepared {
-                Ok(p) => pane.add_pictures(vec![p]),
+                Ok(p) => pane.add_pictures_for(&key, vec![p]),
                 Err(why) => {
-                    pane.show_notice(&why);
+                    if *pane.draft_key.borrow() == key {
+                        pane.show_notice(&why);
+                    }
                     pane.update_send();
                 }
             }
@@ -704,12 +774,15 @@ impl ChatPane {
     fn paste_pictures(self: &Rc<Self>) -> bool {
         let clipboard = self.input.clipboard();
         let formats = clipboard.formats();
+        // The chat shown now is the one the paste is for, however long the clipboard takes.
+        let key = self.draft_key.borrow().clone();
         if formats.contains_type(gdk::Texture::static_type()) {
             let pane = self.clone();
             glib::spawn_future_local(async move {
                 match clipboard.read_texture_future().await {
-                    Ok(Some(texture)) => pane.add_picture_bytes(Ok(texture.save_to_png_bytes().to_vec())),
-                    _ => pane.show_notice("Could not read that picture"),
+                    Ok(Some(texture)) => pane.add_picture_bytes_for(key, Ok(texture.save_to_png_bytes().to_vec())),
+                    _ if *pane.draft_key.borrow() == key => pane.show_notice("Could not read that picture"),
+                    _ => {}
                 }
             });
             return true;
@@ -719,7 +792,9 @@ impl ChatPane {
             glib::spawn_future_local(async move {
                 if let Ok(value) = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await {
                     if let Ok(files) = value.get::<gdk::FileList>() {
-                        pane.add_files(&files);
+                        for path in files.files().iter().filter_map(|f| f.path()) {
+                            pane.add_picture_bytes_for(key.clone(), picture::read_file(&path));
+                        }
                     }
                 }
             });
@@ -772,20 +847,51 @@ impl ChatPane {
         }
     }
 
+    /// A question's row of buttons. It cannot be pressed for a moment after it appears, so a
+    /// click aimed at something else that the page moved away does not answer it.
+    pub fn hold_approval_row(&self, row: &gtk::Box) {
+        row.set_sensitive(false);
+        let weak = row.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(APPROVAL_GUARD_MS), move || {
+            if let Some(row) = weak.upgrade() {
+                row.set_sensitive(true);
+            }
+        });
+        let mut rows = self.approval_rows.borrow_mut();
+        rows.retain(|r| r.upgrade().is_some());
+        rows.push(row.downgrade());
+    }
+
+    /// True when the keyboard is in the conversation or the message box.
+    pub fn has_focus(&self) -> bool {
+        self.root.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&self.root) || f == *self.root.upcast_ref::<gtk::Widget>())
+    }
+
     fn draw(self: &Rc<Self>, view: Arc<ChatView>) {
+        // An answer did not reach the server: the questions still open can be answered again.
+        if view.answers_failed != self.seen_answers_failed.get() {
+            self.seen_answers_failed.set(view.answers_failed);
+            for row in self.approval_rows.borrow().iter().filter_map(|r| r.upgrade()) {
+                row.set_sensitive(true);
+            }
+        }
         // A message that came back goes above anything typed since; one that arrived after all leaves again.
-        if let Some((serial, text)) = &view.returned {
-            if *serial > self.seen_returned.get() {
-                self.seen_returned.set(*serial);
-                self.set_text(&draft::merge_returned(&self.text(), text));
-                if !view.returned_pictures.is_empty() {
-                    let mut all = view.returned_pictures.clone();
+        for back in &view.returned {
+            if back.serial > self.seen_returned.get() {
+                self.seen_returned.set(back.serial);
+                self.set_text(&draft::merge_returned(&self.text(), &back.text));
+                if !back.images.is_empty() {
+                    let mut all = back.images.clone();
                     all.extend(self.pending.take());
                     all.truncate(hearth_core::pictures::MAX_PICKS);
                     self.pending.replace(all);
                     self.draw_strip();
                 }
                 self.focus();
+            }
+            // It is in the box now: the chat can let go of it.
+            if let Some(chat) = self.chat.borrow().as_ref() {
+                chat.took_back(back.serial);
             }
         }
         if let Some((serial, text)) = &view.retracted {
