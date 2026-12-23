@@ -11,7 +11,6 @@ import dev.dickey.hearth.model.ProjectState
 import dev.dickey.hearth.model.ShipRun
 import dev.dickey.hearth.model.ShipStep
 import dev.dickey.hearth.model.TestBuild
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
@@ -24,33 +23,14 @@ sealed interface DiffPiece {
     data class Line(val sign: Char, val text: String) : DiffPiece
 }
 
-/** What the card under a project chat shows. */
-data class CardUi(
-    val kind: Kind,
-    /** [Kind.Line] and [Kind.NoRepo]: the one sentence. */
-    val line: String? = null,
-    val totals: ChangeTotals = ChangeTotals(),
-    /** Up to two files, most changed first; [more] is how many are not listed. */
-    val files: List<ChangedFile> = emptyList(), val more: Int = 0,
-    val check: StateLine? = null, val checkDetail: String? = null,
-    val failures: List<String> = emptyList(), val moreFailures: Int = 0,
-    /** The small text button beside the checks row: "Run checks", "Review", or none. */
-    val checkAction: CheckAction? = null,
-    val testBuild: TestBuildRow? = null,
-    val fix: Boolean = false, val ship: Boolean = false, val setUpShipping: Boolean = false,
-    val note: String? = null,
-    /** Offline: "Saved copy from 9:41 AM"; the buttons are off. */
-    val saved: String? = null,
-    val run: ShipRun? = null,
-) {
-    enum class Kind { Hidden, Line, NoRepo, Working, Changes, Ship }
-    val header get() = ProjectLogic.files(totals.files) + "  +" + ChangesLogic.num(totals.additions) + " \u2212" + ChangesLogic.num(totals.deletions)
-    val spoken get() = "Changes: " + ProjectLogic.files(totals.files) + ", ${ChangesLogic.num(totals.additions)} lines added, ${ChangesLogic.num(totals.deletions)} removed"
-}
-enum class CheckAction(val label: String) { Run("Run checks"), Review("Review"), Details("Details") }
+/** The quiet line above the message box of a project chat. [bad] is the part that failed: the only words in the error colour. */
+data class ChatLineUi(val text: String, val bad: String? = null)
+
+/** What the project page offers for the changes: Ship, Set up shipping or Fix the checks, [note] why Ship is not there, or a ship [run] that is going on or did not finish. */
+data class ShipOffer(val ship: Boolean = false, val setUpShipping: Boolean = false, val fix: Boolean = false, val note: String? = null, val run: ShipRun? = null)
 data class TestBuildRow(val text: String, val tone: Tone, val installUrl: String? = null)
 
-/** The Changes card, the diff pages and the ship card, as sentences and lists. No screen. */
+/** The line above the message box, the diff pages and a ship run, as sentences and lists. No screen. */
 object ChangesLogic {
     fun num(n: Int): String = String.format(Locale.US, "%,d", n)
 
@@ -134,64 +114,59 @@ object ChangesLogic {
     }
     fun changedLines(p: List<DiffPiece>) = p.count { it is DiffPiece.Line && it.sign != ' ' }
     fun spokenLine(l: DiffPiece.Line) = when (l.sign) { '+' -> "Added: " + l.text; '-' -> "Removed: " + l.text; else -> l.text }
-    /** "…/settings/NotificationQuiet.kt": a path too long for its row loses its front, never the file name. */
-    fun shortPath(path: String, max: Int = 34): String {
-        if (path.length <= max) return path
-        val name = fileName(path)
-        if (name.length + 2 >= max) return "\u2026/$name"
-        val room = max - name.length - 3
-        val dir = path.dropLast(name.length + 1)
-        val keep = dir.takeLast(room).substringAfter('/', dir.takeLast(room))
-        return "\u2026/" + (if (keep.isEmpty()) "" else "$keep/") + name
-    }
-
-    // ---- the card
+    // ---- the line in the chat, and what the project page offers
 
     private fun shipEnded(p: Project): ShipRun? = p.ship?.takeIf { !it.running && !it.done && p.state == ProjectState.NeedsYou && p.stateDetail in setOf("ship_failed", "ship_stopped", "ship_interrupted") }
 
     /**
-     * The card for a project chat. [changes] and [checks] are the full answers when they are held (else the project's own summary is used);
-     * [working] = a chat run is live in the project; [saved] = offline, the time of the copy; [noPlan] = the server said it has no way to ship this AGENTS.md.
+     * The line above the message box; null = nothing to say. While a ship runs [shipLine] has the place.
+     * After a ship it says how that ended, until the project moves on (files change, or somebody works in it again).
      */
-    fun card(p: Project, changes: ProjectChanges?, checks: ProjectChecks?, working: Boolean, saved: Long? = null, noPlan: Boolean = false, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): CardUi {
-        if (p.archived || p.state == ProjectState.Cloning) return CardUi(CardUi.Kind.Hidden)
-        if (changes != null && !changes.isRepo) return CardUi(CardUi.Kind.NoRepo, line = "This project\u2019s folder keeps no history, so Hearth can\u2019t show what changed or ship it.")
-        val ship = p.ship
-        if (ship != null && ship.running) return CardUi(CardUi.Kind.Ship, run = ship)
-        shipEnded(p)?.let { return CardUi(CardUi.Kind.Ship, run = it) }
-        val totals = changes?.totals ?: p.changes ?: return CardUi(CardUi.Kind.Hidden)
-        if (totals.files == 0) {
-            val s = p.lastShipped ?: return CardUi(CardUi.Kind.Hidden)
-            return CardUi(CardUi.Kind.Line, line = "Nothing waiting to ship · last shipped ${s.version} ${ProjectLogic.onDay(s.at, today, zone)}")
+    fun chatLine(p: Project, noPlan: Boolean = false): ChatLineUi? {
+        if (p.archived || p.state == ProjectState.Cloning || p.ship?.running == true) return null
+        shipEnded(p)?.let { return if (it.status == "stopped") ChatLineUi("Shipping stopped") else ChatLineUi("", bad = "Shipping failed") }
+        if (ProjectLogic.nothingToShip(p)) return null
+        val n = p.changes?.files ?: 0
+        if (n <= 0) return p.ship?.takeIf { it.done && (p.lastWorkedAt == null || it.finishedAt == null || p.lastWorkedAt <= it.finishedAt) }?.let { ChatLineUi(listOfNotNull("Shipped", it.version).joinToString(" ")) }
+        val files = ProjectLogic.changesLine(p.changes)
+        // "Ready" needs checks that passed, or a project where nothing here can check it. Checks that have not run are never ready.
+        val ready = !noPlan && p.state != ProjectState.Working && (p.checks.status == CheckStatus.Passed ||
+            (p.checks.status == CheckStatus.Unknown && (p.checks.source == "none" || (p.checks.source == "ci" && p.state == ProjectState.ReadyToShip))))
+        return when {
+            p.checks.status == CheckStatus.Running -> ChatLineUi("$files · Checks running")
+            p.checks.status == CheckStatus.Failed -> ChatLineUi(files, bad = "Checks failed")
+            ready -> ChatLineUi("$files · Ready to ship")
+            else -> ChatLineUi(files)
         }
-        val savedLine = saved?.let { "Saved copy from " + ProjectLogic.clock(it, zone) }
-        val ordered = changes?.files?.let(::order).orEmpty()
-        val files = ordered.take(2); val more = (totals.files - files.size).coerceAtLeast(0)
-        if (working && p.state == ProjectState.Working) return CardUi(CardUi.Kind.Working, totals = totals, saved = savedLine)
-        val status = checks?.status ?: p.checks.status
-        val source = checks?.source ?: p.checks.source
-        val summary = (checks?.summary ?: p.checks.summary)?.takeIf { it.isNotBlank() }
-        val reason = checks?.reason ?: when { checks?.stale == true -> "stale"; source == "none" -> "not_set_up"; source == "ci" -> "ci_not_seen"; else -> "not_run" }
-        val base = CardUi(CardUi.Kind.Changes, totals = totals, files = files, more = more, saved = savedLine, testBuild = testBuild(checks?.testBuild))
-        val shipOn = !noPlan; val setUp = noPlan
-        return when (status) {
-            CheckStatus.Running -> base.copy(check = StateLine("Checks running", Tone.Live), note = "Ship appears when the checks pass.", testBuild = null)
-            CheckStatus.Failed -> {
-                val names = checks?.failures.orEmpty()
-                base.copy(check = StateLine("Checks failed", Tone.Bad), checkDetail = summary, failures = names.take(3), moreFailures = (names.size - 3).coerceAtLeast(0),
-                    checkAction = CheckAction.Details, fix = true, note = "Ship stays off until the checks pass.", testBuild = null)
-            }
-            CheckStatus.Passed -> base.copy(check = StateLine("Checks passed", Tone.Good), checkDetail = summary, checkAction = CheckAction.Details, ship = shipOn, setUpShipping = setUp)
-            CheckStatus.Unknown -> when (reason) {
-                "not_set_up" -> base.copy(check = StateLine("No checks set up"), checkDetail = "nothing is tested", ship = shipOn, setUpShipping = setUp, testBuild = null)
-                "not_accepted" -> base.copy(check = StateLine("Checks are waiting for your OK", Tone.Act), checkDetail = "Hearth runs a command from AGENTS.md only after you have read it.", checkAction = CheckAction.Review, note = "Ship appears when the checks pass.", testBuild = null)
-                "ci_not_seen", "ci_no_run" -> base.copy(check = StateLine("Checked by the repo, after it is sent"), note = "This repo runs its own checks, and they have not seen these files yet.", ship = shipOn, setUpShipping = setUp, testBuild = null)
-                "stale" -> base.copy(check = StateLine("Not checked since the last change"), checkAction = if (source == "command") CheckAction.Run else null,
-                    note = if (checks?.lastStatus == CheckStatus.Passed) "They passed before the latest change. Ship appears when they pass again." else "Ship appears when the checks pass.", testBuild = null)
-                else -> base.copy(check = StateLine("Checks not run yet"), checkAction = if (source == "command") CheckAction.Run else null, note = "Ship appears when the checks pass.", testBuild = null)
+    }
+
+    /**
+     * What the project page offers. [changes] and [checks] are the full answers when they are held (else the project's own summary is used);
+     * [noPlan] = the server said it has no way to ship this AGENTS.md.
+     */
+    fun offer(p: Project, changes: ProjectChanges?, checks: ProjectChecks?, noPlan: Boolean = false): ShipOffer {
+        if (p.archived || p.state == ProjectState.Cloning) return ShipOffer()
+        if (changes != null && !changes.isRepo) return ShipOffer(note = "This project\u2019s folder keeps no history, so Hearth can\u2019t show what changed or ship it.")
+        p.ship?.takeIf { it.running }?.let { return ShipOffer(run = it) }
+        shipEnded(p)?.let { return ShipOffer(run = it) }
+        if ((changes?.totals ?: p.changes ?: return ShipOffer()).files == 0 || p.state == ProjectState.Working) return ShipOffer()
+        val on = ShipOffer(ship = !noPlan, setUpShipping = noPlan)
+        return when (checks?.status ?: p.checks.status) {
+            CheckStatus.Running -> ShipOffer(note = "Ship appears when the checks pass.")
+            CheckStatus.Failed -> ShipOffer(fix = true, note = "Ship stays off until the checks pass.")
+            CheckStatus.Passed -> on
+            CheckStatus.Unknown -> when (checks?.reason ?: when { checks?.stale == true -> "stale"; (checks?.source ?: p.checks.source) == "none" -> "not_set_up"; (checks?.source ?: p.checks.source) == "ci" -> "ci_not_seen"; else -> "not_run" }) {
+                "not_set_up" -> on
+                "ci_not_seen", "ci_no_run" -> on.copy(note = "This repo runs its own checks, and they have not seen these files yet.")
+                "stale" -> ShipOffer(note = if (checks?.lastStatus == CheckStatus.Passed) "They passed before the latest change. Ship appears when they pass again." else "Ship appears when the checks pass.")
+                else -> ShipOffer(note = "Ship appears when the checks pass.")
             }
         }
     }
+
+    /** The chat "Fix the checks" goes to: the one the person came from when it is this project's, else the project's last one. Null = the project has no chat. */
+    fun fixChat(chats: List<dev.dickey.hearth.data.ChatSummary>, p: Project, current: String?): dev.dickey.hearth.data.ChatSummary? =
+        chats.firstOrNull { it.id == current } ?: chats.firstOrNull { it.id == p.lastChatId } ?: chats.firstOrNull()
 
     /** The test build row; none while nothing real is known. */
     fun testBuild(t: TestBuild?): TestBuildRow? = when (t?.status) {
@@ -206,9 +181,6 @@ object ChangesLogic {
         val what = checks?.failures?.takeIf { it.isNotEmpty() }?.joinToString("; ") ?: checks?.summary?.takeIf { it.isNotBlank() } ?: summary?.takeIf { it.isNotBlank() }
         return if (what == null) "The checks failed. Find the cause and fix it." else "The checks failed: ${what.trimEnd('.')}. Find the cause and fix it."
     }
-    /** "Checks failed, 2 of 44 tests": what TalkBack says when checks end while the chat is open. */
-    fun announce(c: CardUi): String? = c.check?.takeIf { it.tone == Tone.Good || it.tone == Tone.Bad }?.let { it.text + (c.checkDetail?.let { d -> ", $d" } ?: "") }
-
     // ---- ship
 
     /** "Steps 1 to 3 are done and were not undone." */

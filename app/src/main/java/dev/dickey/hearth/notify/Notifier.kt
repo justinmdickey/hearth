@@ -65,7 +65,7 @@ object NotifyLogic {
             dev.dickey.hearth.model.CheckStatus.Passed -> "$name is ready to ship" to "$files Checks passed."
             dev.dickey.hearth.model.CheckStatus.Failed -> "$name: checks failed" to (project.checks.summary?.takeIf { it.isNotBlank() } ?: "$files Checks failed.")
             dev.dickey.hearth.model.CheckStatus.Running -> "$name is done" to "$files Checks running."
-            dev.dickey.hearth.model.CheckStatus.Unknown -> if (project.checks.source == "none") "$name is ready to ship" to "$files No checks are set up." else "$name is done" to "$files Checks haven’t run yet."
+            dev.dickey.hearth.model.CheckStatus.Unknown -> if (dev.dickey.hearth.feature.projects.ProjectLogic.nothingToShip(project)) "$name is done" to files else if (project.checks.source == "none") "$name is ready to ship" to "$files No checks are set up." else "$name is done" to "$files Checks haven’t run yet."
         }
     }
     /** The widget's top line: "Personal · Soda tracker". */

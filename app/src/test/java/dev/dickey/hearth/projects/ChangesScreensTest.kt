@@ -10,7 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,16 +24,21 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.dickey.hearth.FakeProjects
-import dev.dickey.hearth.feature.projects.CardActions
+import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.feature.chat.ChatActions
+import dev.dickey.hearth.feature.chat.Composer
+import dev.dickey.hearth.feature.chat.ComposerState
 import dev.dickey.hearth.feature.projects.ChangeFileScreen
 import dev.dickey.hearth.feature.projects.ChangeFileUi
-import dev.dickey.hearth.feature.projects.ChangesCard
 import dev.dickey.hearth.feature.projects.ChangesListScreen
 import dev.dickey.hearth.feature.projects.ChangesListUi
 import dev.dickey.hearth.feature.projects.ChangesLogic
-import dev.dickey.hearth.feature.projects.CheckAction
 import dev.dickey.hearth.feature.projects.ChecksActions
 import dev.dickey.hearth.feature.projects.ChecksScreen
+import dev.dickey.hearth.feature.projects.ChatLine
+import dev.dickey.hearth.feature.projects.ProjectPage
+import dev.dickey.hearth.feature.projects.ProjectPageActions
+import dev.dickey.hearth.feature.projects.ProjectPageUi
 import dev.dickey.hearth.feature.projects.ShipLine
 import dev.dickey.hearth.feature.projects.ShipSheetActions
 import dev.dickey.hearth.feature.projects.ShipSheetContent
@@ -43,6 +50,7 @@ import dev.dickey.hearth.model.ProjectParse
 import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthTheme
+import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -58,7 +66,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.ZoneId
 
-/** Projects, parts 4 and 6 on screen: the Changes card, the diff pages, the checks page, the Ship sheet and the ship card. Invented data only. */
+/** Projects, parts 4 and 6 on screen: the line above the message box, the diff pages, the checks page, the Ship sheet, and Ship on the project page. Invented data only. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h1000dp-xxhdpi")
@@ -82,83 +90,64 @@ class ChangesScreensTest {
 
     private fun ready(checks: String = "passed", source: String = "command") = p(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = 5, additions = 212, deletions = 40, checks = checks, checksSummary = "42 tests · 2 min", checksSource = source, shipped = "1.3.2"))
     private fun changes() = ProjectParse.changes(fake.changesOf("p1", fake.file("screens/Tracker.kt", 148, 31), fake.file("app/src/main/java/dev/example/feature/settings/NotificationQuiet.kt", 40, 0, status = "added"), fake.file("logo.png", 0, 0, binary = true), fake.file("screens/History.kt", 22, 9), fake.file("screens/WeekStrip.kt", 2, 0, status = "renamed", oldPath = "old/Week.kt")))
-    private fun card(checks: JsonObject?, project: dev.dickey.hearth.model.Project = ready(), working: Boolean = false, saved: Long? = null, noPlan: Boolean = false) = ChangesLogic.card(project, changes(), checks?.let(ProjectParse::checks), working, saved, noPlan, zone = utc)
+    private fun page(project: dev.dickey.hearth.model.Project, checks: JsonObject? = null, noPlan: Boolean = false, offline: Boolean = false, fixIn: String? = "One-page layout", now: Long = at) =
+        ProjectPageUi(project, listOf(ChatSummary("c1", "One-page layout", lastAt = at)), now = now, today = java.time.LocalDate.of(2026, 12, 23), offer = ChangesLogic.offer(project, null, checks?.let(ProjectParse::checks), noPlan), offline = offline, fixIn = fixIn)
+    private val at = 1_798_003_600_000L
 
-    // ---- the card
+    // ---- the line above the message box
 
-    @Test fun `card - passed, with a test build and Ship`() {
-        var did = ""
-        val tb = buildJsonObject { put("status", JsonPrimitive("ready")); put("version", JsonPrimitive("1.4.0-test")); put("installUrl", JsonPrimitive("https://example.com/soda.apk")) }
-        show { ChangesCard(card(fake.checksOf("p1", testBuild = tb)), CardActions(onDiff = { did = "diff" }, onShip = { did = "ship" }, onFile = { did = it.path }, onInstall = { did = it })) }
-        rule.onNodeWithText("Checks passed").assertIsDisplayed()
-        rule.onNodeWithText("3 more files").assertIsDisplayed()
-        rule.onNodeWithText("screens/Tracker.kt").performClick(); assertEquals("screens/Tracker.kt", did)
-        rule.onNodeWithText("Install").performClick(); assertEquals("https://example.com/soda.apk", did)
-        rule.onNodeWithText("View diff").performClick(); assertEquals("diff", did)
-        rule.onNodeWithContentDescription("Ship. Opens the plan first; nothing happens yet.").performClick(); assertEquals("ship", did)
-        shoot("card-passed")
+    /** The end of a chat, the line, and the message box under it. */
+    @Composable private fun chatEnd(line: @Composable () -> Unit) = Column(Modifier.size(360.dp, 260.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom) {
+        androidx.compose.material3.Text("The week now starts on Sunday, and the total survives midnight.", style = HearthType.body, color = Hearth.colors.text, modifier = Modifier.padding(16.dp))
+        line()
+        Composer(ComposerState(), null, offline = false, a = ChatActions())
     }
 
-    @Test fun `card - failed, names what failed and offers Fix the checks, not Ship`() {
-        var did = ""
-        show(height = 480) { ChangesCard(card(fake.checksOf("p1", status = "failed", summary = "2 of 44 tests failed", failures = listOf("Week starting Sunday counts 7 days", "Total survives a midnight entry")), ready("failed")), CardActions(onFix = { did = "fix" })) }
-        rule.onNodeWithText("Checks failed").assertIsDisplayed(); rule.onNodeWithText("Total survives a midnight entry").assertIsDisplayed()
-        rule.onNodeWithText("Fix the checks").performClick(); assertEquals("fix", did)
-        gone("Ship")
-        shoot("card-failed")
+    @Test fun `line - every state, and all of it opens the project`() {
+        var project by mutableStateOf(ready("unknown")); var opened = 0
+        show(height = 260, pad = false) { chatEnd { ChangesLogic.chatLine(project)?.let { ChatLine(it) { opened++ } } } }
+        rule.onNodeWithText("5 files changed").assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(360.dp).performClick(); assertEquals(1, opened)
+        shoot("line-changes")
+        project = ready("running"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks running").assertIsDisplayed(); shoot("line-checks-running")
+        project = ready(); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Ready to ship").assertIsDisplayed(); gone("Ship"); shoot("line-ready")
+        project = ready("failed"); rule.waitForIdle(); rule.onNodeWithText("5 files changed · Checks failed").performClick(); assertEquals(2, opened); shoot("line-failed")
+        project = p(fake.project("p1", "Soda tracker", files = 0, ship = run("done", four[0] to "done"))); rule.waitForIdle(); rule.onNodeWithText("Shipped 1.4.0").assertIsDisplayed(); shoot("line-shipped")
+        project = p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_failed", files = 5, ship = run("failed", four[0] to "failed"))); rule.waitForIdle(); rule.onNodeWithText("Shipping failed").assertIsDisplayed(); shoot("line-ship-failed")
+        project = p(fake.project("p2", "Recipes", state = "ready_to_ship", files = 3, checksSource = "none")); rule.waitForIdle(); gone("3 files changed"); shoot("line-nothing-to-ship")
     }
 
-    @Test fun `card - not checked since the last change, with Run checks`() {
-        var did: CheckAction? = null
-        show { ChangesCard(card(fake.checksOf("p1", status = "unknown", stale = true, reason = "stale", last = "passed", summary = null), ready("unknown")), CardActions(onCheck = { did = it })) }
-        rule.onNodeWithText("They passed before the latest change. Ship appears when they pass again.").assertIsDisplayed()
-        rule.onNodeWithText("Run checks").performClick(); assertEquals(CheckAction.Run, did)
-        gone("Ship"); gone("Checks passed")
-        shoot("card-stale")
+    @Test fun `line - shipping is as it was`() {
+        var stopped = false
+        val r = ProjectParse.ship(run("running", four[0] to "done", four[1] to "running"))!!.copy(startedAt = at)
+        show(height = 260, pad = false) { chatEnd { ShipLine(r, at + 130_000, false) { stopped = true } } }
+        rule.onNodeWithText("Shipping · 2 min").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Stop shipping after the current step.").performClick(); assertTrue(stopped)
+        shoot("line-shipping")
     }
 
-    @Test fun `card - a command waiting for an OK`() {
-        var did: CheckAction? = null
-        show(height = 460) { ChangesCard(card(fake.checksOf("p1", status = "unknown", reason = "not_accepted", accepted = false, summary = null), ready("unknown")), CardActions(onCheck = { did = it })) }
-        rule.onNodeWithText("Checks are waiting for your OK").assertIsDisplayed()
-        rule.onNodeWithText("Review").performClick(); assertEquals(CheckAction.Review, did)
-        gone("Ship")
-        shoot("card-not-accepted")
+    // ---- what the card did, on the project page
+
+    @Test fun `project page - Ship when the checks passed, off without a connection`() {
+        var did = ""; var ui by mutableStateOf(page(ready(), fake.checksOf("p1")))
+        show(height = 980, pad = false) { ProjectPage(ui, ProjectPageActions(onShip = { did = "ship" }, onChanges = { did = "changes" }, onChecks = { did = "checks" })) }
+        rule.onNodeWithText("Ship").performClick(); assertEquals("ship", did)
+        rule.onNodeWithText("5 files changed").performClick(); assertEquals("changes", did)
+        rule.onNodeWithContentDescription("Checks, Passed").performClick(); assertEquals("checks", did)
+        shoot("page-ready")
+        ui = page(ready(), fake.checksOf("p1"), noPlan = true); rule.waitForIdle()
+        gone("Ship"); did = ""; rule.onNodeWithText("Set up shipping").performClick(); assertEquals("ship", did)
+        ui = page(ready(), fake.checksOf("p1"), offline = true); rule.waitForIdle(); gone("Ship")
+        ui = page(ready("unknown"), fake.checksOf("p1", status = "unknown", reason = "not_accepted", accepted = false, summary = null)); rule.waitForIdle(); gone("Ship")
+        rule.onNodeWithText("Ship appears when the checks pass.").assertIsDisplayed()
     }
 
-    @Test fun `card - checks running, no checks, working, saved copy, set up shipping`() {
-        var ui by mutableStateOf(card(fake.checksOf("p1", status = "running", summary = null), ready("running")))
-        show { ChangesCard(ui, CardActions()) }
-        rule.onNodeWithText("Checks running").assertIsDisplayed(); gone("Ship"); shoot("card-checks-running")
-        ui = card(fake.checksOf("p1", status = "unknown", source = "none", reason = "not_set_up", command = null, summary = null), ready("unknown", "none")); rule.waitForIdle()
-        rule.onNodeWithText("No checks set up").assertIsDisplayed(); rule.onNodeWithText("nothing is tested").assertIsDisplayed(); rule.onNodeWithText("Ship").assertIsDisplayed(); shoot("card-no-checks")
-        ui = card(fake.checksOf("p1"), p(fake.project("p1", "Soda tracker", state = "working", files = 5)), working = true); rule.waitForIdle()
-        rule.onNodeWithText("Working in these files").assertIsDisplayed(); gone("Ship"); shoot("card-working")
-        ui = card(fake.checksOf("p1"), saved = 1_798_003_600_000); rule.waitForIdle()
-        rule.onNodeWithText("connecting\u2026").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Ship, not available: saved copy").assertIsNotEnabled(); rule.onNodeWithText("View diff").assertIsNotEnabled(); shoot("card-saved-copy")
-        ui = card(fake.checksOf("p1"), noPlan = true); rule.waitForIdle()
-        rule.onNodeWithText("Set up shipping").assertIsDisplayed(); gone("Ship")
-    }
-
-    @Test fun `card - nothing changed is one grey line, and a folder without history says so`() {
-        var ui by mutableStateOf(ChangesLogic.card(p(fake.project("p1", "Soda tracker", files = 0, shipped = "1.3.2")), null, null, false, zone = utc))
-        show(height = 160) { ChangesCard(ui, CardActions()) }
-        rule.onNodeWithText("Nothing waiting to ship", substring = true).assertIsDisplayed()
-        ui = ChangesLogic.card(ready(), ProjectParse.changes(fake.changesOf("p1", isRepo = false)), null, false); rule.waitForIdle()
-        rule.onNodeWithText("This project\u2019s folder keeps no history, so Hearth can\u2019t show what changed or ship it.").assertIsDisplayed()
-        gone("View diff"); gone("No changes")
-        shoot("card-no-repo")
-    }
-
-    @Test fun `card - large font on a small phone stacks the buttons`() {
-        rule.setContent {
-            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(3f, 1.8f)) {
-                HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(320.dp, 760.dp).background(Hearth.colors.background).padding(12.dp)) { ChangesCard(card(fake.checksOf("p1", status = "failed", summary = "2 of 44 tests failed", failures = listOf("Week starting Sunday counts 7 days")), ready("failed")), CardActions()) } }
-            }
-        }
-        rule.onNodeWithText("Fix the checks").assertIsDisplayed(); rule.onNodeWithText("View diff").assertIsDisplayed()
-        shoot("card-failed-large-font")
+    @Test fun `project page - Fix the checks says which chat it goes to, and there is no Ship`() {
+        var did = ""; var ui by mutableStateOf(page(ready("failed"), fake.checksOf("p1", status = "failed", summary = "2 of 44 tests failed")))
+        show(height = 980, pad = false) { ProjectPage(ui, ProjectPageActions(onFix = { did = "fix" })) }
+        rule.onNodeWithText("Sends what failed to \u201cOne-page layout\u201d").assertIsDisplayed()
+        rule.onNodeWithText("Fix the checks").performClick(); assertEquals("fix", did); gone("Ship")
+        shoot("page-failed")
+        ui = ui.copy(fixIn = null); rule.waitForIdle(); gone("Fix the checks")
     }
 
     // ---- ship
@@ -170,42 +159,37 @@ class ChangesScreensTest {
     }
     private val four = arrayOf("Merge the 5 changed files into the main copy", "Name it version 1.4.0", "Build the release", "Publish it")
 
-    @Test fun `ship card - running, with Stop above the message box`() {
-        var stopped = false
+    @Test fun `project page - a ship that is running, step by step`() {
         val r = run("running", four[0] to "done", four[1] to "done", four[2] to "running", four[3] to "pending")
         val project = p(fake.project("p1", "Soda tracker", state = "working", files = 5, ship = r))
         val now = 1_798_003_800_000L + 130_000
-        show { Column { ChangesCard(ChangesLogic.card(project, null, null, false), CardActions(), now); ShipLine(project.ship!!, now, false) { stopped = true } } }
-        rule.onNodeWithText("SHIPPING").assertIsDisplayed()
+        show(height = 980, pad = false) { ProjectPage(page(project, now = now), ProjectPageActions()) }
+        rule.onNodeWithText("Shipping").assertIsDisplayed()
         rule.onNodeWithContentDescription("Step 3 of 4: Build the release, in progress, 2 min").assertIsDisplayed()
-        rule.onNodeWithText("Shipping · 2 min").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Stop shipping after the current step.").performClick(); assertTrue(stopped)
-        gone("Ship again"); gone("View diff")
-        shoot("ship-running")
+        gone("Ship again"); gone("Ship")
+        shoot("page-shipping")
     }
 
-    @Test fun `ship card - failed says which step, what is done, and what did not run`() {
+    @Test fun `project page - a failed ship says which step, what is done, and what did not run`() {
         var did = ""
         val project = p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_failed", files = 5, ship = run("failed", four[0] to "done", four[1] to "done", four[2] to "failed", four[3] to "skipped", message = "Step 3 failed.")))
-        show(height = 560) { ChangesCard(ChangesLogic.card(project, null, null, false), CardActions(onShip = { did = "again" }, onOutput = { did = it })) }
-        rule.onNodeWithText("SHIPPING FAILED").assertIsDisplayed()
+        show(height = 980, pad = false) { ProjectPage(page(project), ProjectPageActions(onShip = { did = "again" }, onOutput = { did = it })) }
+        rule.onNodeWithText("Shipping failed").assertIsDisplayed()
         rule.onNodeWithText("Step 3 failed: Build the release.").assertIsDisplayed()
         rule.onNodeWithText("Steps 1 and 2 are done and were not undone. Nothing after step 3 ran.").assertIsDisplayed()
         rule.onNodeWithText("Show output").performClick(); assertEquals("error: could not publish", did)
         rule.onNodeWithText("Ship again").performClick(); assertEquals("again", did)
-        shoot("ship-failed")
+        shoot("page-ship-failed")
     }
 
-    @Test fun `ship card - stopped and stopping`() {
+    @Test fun `project page - stopped and stopping`() {
         var project by mutableStateOf(p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_stopped", files = 5, ship = run("stopped", four[0] to "done", four[1] to "skipped", four[2] to "skipped", four[3] to "skipped"))))
-        show(height = 520) { Column { ChangesCard(ChangesLogic.card(project, null, null, false), CardActions()); project.ship?.let { ShipLine(it, 1_798_003_900_000, false) {} } } }
+        show(height = 1000, pad = false) { Column { ShipLine(project.ship!!, 1_798_003_900_000, false) {}; ProjectPage(page(project), ProjectPageActions()) } }
         rule.onNodeWithText("You stopped it after step 1. Step 1 is done and was not undone.").assertIsDisplayed()
-        shoot("ship-stopped")
         project = p(fake.project("p1", "Soda tracker", state = "working", files = 5, ship = run("running", four[0] to "done", four[1] to "running", four[2] to "pending", four[3] to "pending", stop = true))); rule.waitForIdle()
-        rule.onNodeWithText("STOPPING").assertIsDisplayed()
+        rule.onNodeWithText("Stopping").assertIsDisplayed()
         rule.onNodeWithText("Stopping when \u201cName it version 1.4.0\u201d finishes").assertIsDisplayed()
         gone("Stop")
-        shoot("ship-stopping")
     }
 
     private fun plan(canShip: Boolean = true, version: String? = "1.4.0", blockers: List<Pair<String, String>> = emptyList(), warnings: List<String> = emptyList()) = ProjectParse.plan(JsonObject(fake.plan("pl", canShip, version, blockers,
@@ -343,8 +327,8 @@ class ChangesScreensTest {
 
     @Test fun `chat header - the project, then the chat and what is going on`() {
         var tapped = false
-        show(height = 120, pad = false) { ChatHeader(ChatHeaderUi(id = "c1", title = "Soda tracker", subtitle = "One-page layout · 5 files changed", onTitle = { tapped = true })) }
-        rule.onNodeWithText("Soda tracker").assertIsDisplayed(); rule.onNodeWithText("One-page layout · 5 files changed").assertIsDisplayed()
+        show(height = 120, pad = false) { ChatHeader(ChatHeaderUi(id = "c1", title = "Soda tracker", subtitle = "One-page layout · checks failed", onTitle = { tapped = true })) }
+        rule.onNodeWithText("Soda tracker").assertIsDisplayed(); rule.onNodeWithText("One-page layout · checks failed").assertIsDisplayed()
         rule.onNodeWithText("Soda tracker").performClick(); assertTrue(tapped)
         shoot("chat-header")
     }

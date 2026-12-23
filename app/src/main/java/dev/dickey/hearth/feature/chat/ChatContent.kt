@@ -127,8 +127,8 @@ class ChatActions(
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onResendOutbox: (Int) -> Unit = {},
-    /** 1.29: a project chat's card, drawn as the last thing in the list, and its line above the message box. */
-    val tail: (@Composable () -> Unit)? = null, val aboveComposer: (@Composable () -> Unit)? = null,
+    /** 1.29: the line above the message box (a project's changes or its ship, a model that is switched off). */
+    val aboveComposer: (@Composable () -> Unit)? = null,
     /** 1.29: a chat that changed engine shows its earlier parts folded above, then [head] (the handoff), then the part it runs in now. */
     val head: (@Composable () -> Unit)? = null,
     /** Retry on a message that a Stop left unsent (its number in [Transcript.unsent]). */
@@ -267,7 +267,6 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 }
             }
             if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }
-            if (a.tail != null && rows.isNotEmpty()) item(key = "project-card") { a.tail.invoke() }
             }
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)

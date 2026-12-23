@@ -684,7 +684,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val projectsNow by container.projects.state.collectAsState()
     val draftProject by container.draftProject.collectAsState()
     val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
-    val shipLine = projectNow?.takeIf { it.ship?.running == true }
+    val projectLine = projectNow?.takeIf { it.ship?.running == true || dev.dickey.hearth.feature.projects.ChangesLogic.chatLine(it) != null }
+    // The project page's "Fix the checks": sent once, by the chat it is for and no other.
+    val asked by container.chatAsk.collectAsState()
+    LaunchedEffect(asked, id) { asked?.let { a -> if (id.isNotEmpty() && a.isFor(id, System.currentTimeMillis()) && container.chatAsk.compareAndSet(a, null)) vm.sendBlock(a.text) } }
     val accentNow = Hearth.colors.accent
     val knownProfile = remember(known, accents, accentNow) {
         ChatMeta.profile(known)?.let { (pid, name, icon) ->
@@ -734,9 +737,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
 
     val actions = ChatActions(
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
-        tail = projectNow?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatCard(container, pr, chat.transcript.running && saved == null, connection != null || saved != null, shell.go, vm::sendBlock) } },
-        aboveComposer = if (shipLine == null && blockedLine == null) null else ({
-            shipLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) }
+        aboveComposer = if (projectLine == null && blockedLine == null) null else ({
+            projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
         }),
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent, onRemoveUnsent = vm::removeUnsent,

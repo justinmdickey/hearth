@@ -53,6 +53,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val viewing = MutableStateFlow<dev.dickey.hearth.model.LibraryRef?>(null)
     /** Show in chat: the message to land on. Cleared once the chat has scrolled there. */
     val chatFocus = MutableStateFlow<String?>(null)
+    /** A message the project page wants a chat to send ("Fix the checks"). */
+    val chatAsk = MutableStateFlow<dev.dickey.hearth.feature.projects.ChatAsk?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
     val liveOpen = MutableStateFlow(false)
 

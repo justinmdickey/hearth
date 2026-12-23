@@ -55,10 +55,15 @@ object ProjectLogic {
 
     fun files(n: Int) = if (n == 1) "1 file" else "$n files"
 
+    /** A plain folder: no repo, no checks, never shipped and no ship run. Its changes are nobody's to ship, so nothing calls it ready. */
+    fun nothingToShip(p: Project) = p.repo == null && p.checks.source == "none" && p.lastShipped == null && p.ship == null
+    /** The state to show: "ready to ship" only where there is something to ship. */
+    fun shownState(p: Project): ProjectState = if (p.state == ProjectState.ReadyToShip && nothingToShip(p)) ProjectState.Idle else p.state
+
     /** The second line of a project's row in the side menu. */
     fun stateLine(p: Project, now: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): StateLine {
         if (p.archived) return StateLine("Archived")
-        return when (p.state) {
+        return when (shownState(p)) {
             ProjectState.Cloning -> {
                 val c = p.clone
                 if (c?.failed == true) StateLine("Needs you · download failed", Tone.Act)
@@ -94,7 +99,7 @@ object ProjectLogic {
 
     /** Most urgent first: needs you, ready to ship, working, downloading, then the latest activity. */
     fun order(projects: List<Project>): List<Project> = projects.sortedWith(
-        compareBy<Project> { when (it.state) { ProjectState.NeedsYou -> 0; ProjectState.ReadyToShip -> 1; ProjectState.Working -> 2; ProjectState.Cloning -> 3; ProjectState.Idle -> 4 } }
+        compareBy<Project> { when (shownState(it)) { ProjectState.NeedsYou -> 0; ProjectState.ReadyToShip -> 1; ProjectState.Working -> 2; ProjectState.Cloning -> 3; ProjectState.Idle -> 4 } }
             .thenByDescending { maxOf(it.lastWorkedAt ?: 0L, it.updatedAt, it.createdAt) }.thenBy { it.id })
 
     /** The side menu shows this many; the rest are behind "All projects". */
@@ -143,7 +148,8 @@ object ProjectLogic {
                 p.state == ProjectState.NeedsYou && p.stateDetail == "checks_failed" -> "checks failed"
                 p.state == ProjectState.Cloning -> if (p.clone?.failed == true) "download failed" else "downloading"
                 p.changes == null -> null
-                p.changes.files > 0 -> files(p.changes.files) + " changed"
+                // How many files changed is said above the message box.
+                p.changes.files > 0 -> null
                 else -> "nothing changed yet"
             }
         }

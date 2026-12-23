@@ -47,7 +47,7 @@ object WidgetWorkLogic {
             val step = steps.getOrNull(at)
             return WidgetWork("shipping", p.name, if (step != null) "Step ${at + 1} of ${steps.size}" else "Shipping", step?.title?.takeIf { it.isNotBlank() } ?: "Tap to open", p.lastChatId)
         }
-        live.firstOrNull { it.state == dev.dickey.hearth.model.ProjectState.ReadyToShip }?.let { p ->
+        live.firstOrNull { dev.dickey.hearth.feature.projects.ProjectLogic.shownState(it) == dev.dickey.hearth.model.ProjectState.ReadyToShip }?.let { p ->
             val n = p.changes?.files ?: 0
             // "Checks passed" only when they did: unknown or not run is never shown as passed.
             return WidgetWork("ready", p.name, if (n == 1) "1 file changed" else if (n > 1) "$n files changed" else "Ready to ship",

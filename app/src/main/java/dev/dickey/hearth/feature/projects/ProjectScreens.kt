@@ -63,7 +63,10 @@ data class ProjectPageUi(
     val project: Project?, val chats: List<ChatSummary> = emptyList(), val git: GitInfo? = null, val loading: Boolean = false, val problem: String? = null,
     /** The first lines of AGENTS.md, when read. */
     val agentsPreview: String? = null, val now: Long = System.currentTimeMillis(), val today: LocalDate = LocalDate.now(),
-    val canShip: Boolean = false,
+    /** What can be done with the changes, or the ship run that is going on or did not finish. */
+    val offer: ShipOffer = ShipOffer(), val offline: Boolean = false,
+    /** The title of the chat "Fix the checks" is sent to; null = no chat, so it is not offered. */
+    val fixIn: String? = null,
     /** The project was made but its repo was not: the server's sentence. [repoBusy] while it is tried again. */
     val repoProblem: String? = null, val repoBusy: Boolean = false,
 )
@@ -71,7 +74,7 @@ data class ProjectPageUi(
 class ProjectPageActions(
     val onBack: () -> Unit = {}, val onRetry: () -> Unit = {}, val onAgents: () -> Unit = {}, val onOpenChat: (String) -> Unit = {}, val onNewChat: () -> Unit = {},
     val onChanges: () -> Unit = {}, val onChecks: () -> Unit = {}, val onMore: () -> Unit = {}, val onRestore: () -> Unit = {}, val onArchive: () -> Unit = {}, val onRetryClone: () -> Unit = {}, val onRemove: () -> Unit = {},
-    val onRetryRepo: () -> Unit = {},
+    val onRetryRepo: () -> Unit = {}, val onShip: () -> Unit = {}, val onFix: () -> Unit = {}, val onOutput: (String) -> Unit = {},
 )
 
 /** The project page: AGENTS.md, its chats, what changed, checks, where it lives. */
@@ -92,6 +95,8 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             ClonePart(p, a)
             if (ui.repoProblem != null && p.repo == null && !p.archived) Notice(ProjectLogic.repoNotMade(ui.repoProblem, ui.repoBusy), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Act,
                 actions = if (ui.repoBusy) emptyList() else listOf("Try again" to a.onRetryRepo))
+
+            ui.offer.run?.let { ShipPart(it, ui.now, a.onShip, a.onOutput) }
 
             // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
             if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
@@ -127,6 +132,12 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                     Text(word.text, style = HearthType.body, color = if (word.tone == Tone.Bad) c.error else c.textSecondary)
                     HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
                 }
+                if (!ui.offline) {
+                    if (ui.offer.ship) ActionRow("Ship", a.onShip, second = "Opens the plan first; nothing happens yet")
+                    if (ui.offer.setUpShipping) ActionRow("Set up shipping", a.onShip)
+                    if (ui.offer.fix && ui.fixIn != null) ActionRow("Fix the checks", a.onFix, second = "Sends what failed to \u201c${ui.fixIn}\u201d")
+                }
+                ui.offer.note?.let { Text(it, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                 p.lastShipped?.let { PageRow("Last shipped", value = it.version + " · " + ProjectLogic.day(it.at, ui.today)) }
             }
 
