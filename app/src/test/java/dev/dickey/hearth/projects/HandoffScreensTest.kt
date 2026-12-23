@@ -109,7 +109,7 @@ class HandoffScreensTest {
         rule.onNodeWithText("CLAUDE").assertIsDisplayed(); rule.onNodeWithText("LLM COLLECTIVE · ON YOUR SERVER").assertIsDisplayed()
         rule.onNodeWithText("No key saved").assertIsDisplayed()
         gone("Hidden One"); gone("ACME"); gone("Example Large")
-        rule.onNodeWithText("Claude Opus").performClick(); assertEquals("opus", picked?.id)
+        rule.onNodeWithText("Opus").performClick(); assertEquals("opus", picked?.id)
         rule.onNodeWithText("No key saved").performClick(); assertEquals("example", blocked)
         rule.onNodeWithText("Models and logins").performClick(); assertEquals(1, logins)
         shoot("picker-both-engines")
@@ -119,7 +119,7 @@ class HandoffScreensTest {
         var picked: ModelInfo? = null
         show(height = 760) { ModelPickerContent(models, names, ModelRef("llm-collective", "local-a"), emptyList(), null, null, false, { picked = it }, {}, allowed = true, locked = HandoffLogic.BUSY) }
         rule.onNodeWithText("You can switch when this run ends.").assertIsDisplayed()
-        rule.onNodeWithText("Claude Opus").performClick(); assertEquals(null, picked)
+        rule.onNodeWithText("Opus").performClick(); assertEquals(null, picked)
         shoot("picker-run-working")
     }
 }
