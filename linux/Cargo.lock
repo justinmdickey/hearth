@@ -1005,6 +1005,7 @@ dependencies = [
  "dirs",
  "futures-util",
  "hearth-fakehost",
+ "icu_properties",
  "oo7",
  "pretty_assertions",
  "reqwest",

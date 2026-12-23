@@ -44,9 +44,6 @@ impl RowSpec {
     }
 }
 
-/// How long a new question's buttons stay unpressable.
-pub const APPROVAL_GUARD_MS: u64 = 400;
-
 struct Row {
     spec: RowSpec,
     holder: gtk::Box,
@@ -115,6 +112,8 @@ pub struct ChatPane {
     pub draw_stats: Cell<(u32, std::time::Duration, std::time::Duration)>,
     /// The button rows of the questions on the page, to wake them when an answer failed.
     approval_rows: RefCell<Vec<glib::WeakRef<gtk::Box>>>,
+    /// Questions whose text has been on screen to its end. A row drawn again keeps that.
+    approval_seen: RefCell<std::collections::HashSet<String>>,
     seen_answers_failed: Cell<u64>,
     /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
     /// to its chat: switching away keeps it, coming back brings it back.
@@ -260,6 +259,7 @@ impl ChatPane {
             anchor: Cell::new(None),
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
+            approval_seen: RefCell::new(Default::default()),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
             draft_key: RefCell::new(String::new()),
@@ -496,6 +496,7 @@ impl ChatPane {
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
+        self.approval_seen.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
         self.pending.replace(draft_pictures);
@@ -950,10 +951,19 @@ impl ChatPane {
 
     /// A question's row of buttons. It cannot be pressed for a moment after it appears, so a
     /// click aimed at something else that the page moved away does not answer it.
+    pub fn approval_end_seen(&self, id: &str) -> bool {
+        self.approval_seen.borrow().contains(id)
+    }
+
+    /// The end of a question's text is on screen now.
+    pub fn approval_saw_end(&self, id: &str) {
+        self.approval_seen.borrow_mut().insert(id.to_owned());
+    }
+
     pub fn hold_approval_row(&self, row: &gtk::Box) {
         row.set_sensitive(false);
         let weak = row.downgrade();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(APPROVAL_GUARD_MS), move || {
+        glib::timeout_add_local_once(hearth_core::approval::GUARD, move || {
             if let Some(row) = weak.upgrade() {
                 row.set_sensitive(true);
             }

@@ -15,6 +15,7 @@
 //! Nothing in here logs the token or prints server replies.
 
 pub mod api;
+pub mod approval;
 pub mod backoff;
 pub mod cache;
 pub mod chat;

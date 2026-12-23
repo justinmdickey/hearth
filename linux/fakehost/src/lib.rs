@@ -434,6 +434,17 @@ impl FakeHost {
         ask_locked(&mut g, chat, request_id, title, message);
     }
 
+    /// The same, with the request spelled out (`id` and `method` included): for a server that
+    /// cut the text, or an older one that sends no `truncated`.
+    pub fn ask_with(&self, chat: &str, request: Value) {
+        let mut g = self.inner.lock().unwrap();
+        let mut req = json!({"type":"extension_ui_request","timeout":300000});
+        for (k, v) in request.as_object().cloned().unwrap_or_default() {
+            req[k] = v;
+        }
+        ask_request(&mut g, chat, req);
+    }
+
     /// Wakes anything waiting on an approval (used after `answers` change from outside).
     pub fn nudge(&self) {
         self.wake.notify_waiters();
@@ -441,7 +452,15 @@ impl FakeHost {
 }
 
 fn ask_locked(g: &mut Inner, chat: &str, request_id: &str, title: &str, message: &str) {
-    let req = json!({"type":"extension_ui_request","id":request_id,"method":"confirm","title":title,"message":message,"timeout":300000});
+    // As a server after 0.26.0: the text is whole, and it says so.
+    let req = json!({"type":"extension_ui_request","id":request_id,"method":"confirm","title":title,"message":message,"timeout":300000,
+        "truncated":false,"detailLength":message.encode_utf16().count(),"tool":"bash","risk":"high"});
+    ask_request(g, chat, req);
+}
+
+fn ask_request(g: &mut Inner, chat: &str, req: Value) {
+    let request_id = req["id"].as_str().unwrap_or("").to_owned();
+    let request_id = request_id.as_str();
     if let Some(s) = g.sessions.get_mut(chat) {
         s.pending_ui.push(req.clone());
     }
@@ -967,18 +986,39 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     let mut verdict: Option<bool> = None;
     if text.to_lowercase().contains("delete") {
         let call = format!("call-{ts}");
+        let lower = text.to_lowercase();
+        // What is asked about. "everything": a long command, whole. "cut": only part of one.
+        // "older": as a server from before it said whether the text is whole. "odd": a command
+        // with characters that hide or reorder what is drawn.
+        let command: String = if lower.contains("everything") {
+            (1..=60).map(|i| format!("rm notes/old-draft-{i:02}.txt")).collect::<Vec<_>>().join("\n")
+        } else if lower.contains("cut") || lower.contains("older") {
+            (1..=80).map(|i| format!("rm notes/old-draft-{i:02}.txt")).collect::<Vec<_>>().join("\n").chars().take(2000).collect()
+        } else if lower.contains("odd") {
+            "echo done\u{202e} ;rm -r notes\rls\u{200b} notes".to_owned()
+        } else {
+            "rm notes/old-draft.txt".to_owned()
+        };
         let rid = format!("ask-{ts}");
         {
             let mut g = st.lock().unwrap();
             // As a real server does: the assistant message that names the call is stored first.
             let message = json!({"role":"assistant","timestamp":ts,"stopReason":"toolUse",
-                "content":[{"type":"toolCall","id":call,"name":"bash","arguments":{"command":"rm notes/old-draft.txt"}}]});
+                "content":[{"type":"toolCall","id":call,"name":"bash","arguments":{"command":command}}]});
             g.event(&sid, json!({"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[]}}));
             g.event(&sid, json!({"type":"message_end","message":message}));
             let entry = g.store(&sid, ts, message);
             g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
-            g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":"rm notes/old-draft.txt"}}));
-            ask_locked(&mut g, &sid, &rid, "Run this command?", "rm notes/old-draft.txt");
+            g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":command}}));
+            let title = "Hearth wants to: run a command";
+            if lower.contains("cut") {
+                ask_request(&mut g, &sid, json!({"type":"extension_ui_request","id":rid,"method":"confirm","title":title,"message":command,"timeout":300000,
+                    "truncated":true,"detailLength":12000,"tool":"bash","risk":"high"}));
+            } else if lower.contains("older") {
+                ask_request(&mut g, &sid, json!({"type":"extension_ui_request","id":rid,"method":"confirm","title":title,"message":command,"timeout":300000}));
+            } else {
+                ask_locked(&mut g, &sid, &rid, title, &command);
+            }
         }
         loop {
             let waiting = wake.notified();

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::pango;
 
+use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
 use hearth_core::markdown::{self, MdBlock};
 use hearth_core::steps;
@@ -269,6 +270,9 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
     bubble(&o.text, &o.images, caption)
 }
 
+/// The tallest an approval's text is drawn before it scrolls in its own area.
+const APPROVAL_TEXT_HEIGHT: i32 = 260;
+
 fn pill(label: &str, primary: bool) -> gtk::Button {
     let b = gtk::Button::with_label(label);
     b.add_css_class("pill");
@@ -280,13 +284,73 @@ fn pill(label: &str, primary: bool) -> gtk::Button {
 fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     let card = column(8);
     card.add_css_class("approval");
-    if !a.title.is_empty() {
-        card.append(&plain_label(&a.title, "approval-title"));
-    }
-    if !a.message.is_empty() {
-        let m = plain_label(&a.message, "mono");
-        m.set_selectable(true);
-        card.append(&m);
+    let confirm = a.method == "confirm";
+    // What Allow waits for: the end of the text on screen. `None` when there is no Allow.
+    let mut allow: Option<gtk::Button> = None;
+    if confirm {
+        // The title is a headline and looks like one. The thing that runs is the text below
+        // it: exact, monospace, line breaks kept, nothing hidden in it.
+        let over = plain_label("Hearth wants to", "small");
+        over.add_css_class("muted");
+        card.append(&over);
+        let head = rules::visible(&rules::headline(&a.title));
+        let mut letters = head.chars();
+        let head = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
+        card.append(&plain_label(&head, "approval-title"));
+        let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).selectable(true).build();
+        text.add_css_class("mono");
+        text.add_css_class("approval-text");
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(APPROVAL_TEXT_HEIGHT)
+            .child(&text)
+            .build();
+        // A short text takes its own height; a long one gets the whole area and scrolls in it.
+        let lines = a.message.lines().count().max(1) as i32;
+        scroll.set_min_content_height((lines * 18 + 20).min(APPROVAL_TEXT_HEIGHT));
+        scroll.add_css_class("approval-box");
+        card.append(&scroll);
+        let seen = pane.approval_end_seen(&a.id);
+        let hold = plain_label(&rules::hold(a, seen).unwrap_or_default(), "small");
+        hold.add_css_class(if a.truncated { "warning-text" } else { "dim" });
+        hold.add_css_class("approval-hold");
+        // "Scroll to the end" only once the text is known not to fit; "only part" always.
+        hold.set_visible(a.truncated);
+        card.append(&hold);
+        if !a.truncated {
+            let yes = pill("Allow", true);
+            yes.set_sensitive(rules::may_allow(a, seen));
+            allow = Some(yes.clone());
+            let adj = scroll.vadjustment();
+            let (weak, id, a2, hold2) = (Rc::downgrade(pane), a.id.clone(), a.clone(), hold.clone());
+            let look = move |adj: &gtk::Adjustment| {
+                let Some(pane) = weak.upgrade() else { return };
+                // Not laid out yet: nothing has been on screen.
+                if adj.page_size() <= 0.0 {
+                    return;
+                }
+                if adj.value() + adj.page_size() >= adj.upper() - 1.0 {
+                    pane.approval_saw_end(&id);
+                }
+                let seen = pane.approval_end_seen(&id);
+                yes.set_sensitive(rules::may_allow(&a2, seen));
+                hold2.set_label(&rules::hold(&a2, seen).unwrap_or_default());
+                hold2.set_visible(!seen);
+            };
+            let l = look.clone();
+            adj.connect_changed(move |adj| l(adj));
+            adj.connect_value_changed(move |adj| look(adj));
+        }
+    } else {
+        if !a.title.is_empty() {
+            card.append(&plain_label(&rules::visible(&a.title), "approval-title"));
+        }
+        if !a.message.is_empty() {
+            let m = plain_label(&rules::visible(&a.message), "mono");
+            m.set_selectable(true);
+            card.append(&m);
+        }
     }
     let buttons = gtk::Box::builder().spacing(8).margin_top(4).build();
     let answer_with = |button: &gtk::Button, answer: Answer| {
@@ -301,11 +365,14 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     };
     match a.method.as_str() {
         "confirm" => {
-            let (no, yes) = (pill("Deny", false), pill("Allow", true));
+            // Deny always works. Allow is not offered at all for text that is not whole.
+            let no = pill("Deny", false);
             answer_with(&no, Answer::Confirm(false));
-            answer_with(&yes, Answer::Confirm(true));
             buttons.append(&no);
-            buttons.append(&yes);
+            if let Some(yes) = &allow {
+                answer_with(yes, Answer::Confirm(true));
+                buttons.append(yes);
+            }
         }
         "select" => {
             let wrap = column(6);
@@ -360,7 +427,7 @@ fn item(i: &Item) -> gtk::Widget {
             }
             out.append(&line);
             if let Some(detail) = steps::step_detail(step) {
-                let d = plain_label(&detail, "mono");
+                let d = plain_label(&rules::visible(&detail), "mono");
                 d.add_css_class("muted");
                 out.append(&d);
             }

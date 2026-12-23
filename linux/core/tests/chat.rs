@@ -284,8 +284,9 @@ async fn an_approval_is_asked_answered_and_the_run_goes_on() {
     let asked = until(&mut view, "the question", |v| !v.approvals.is_empty() && v.status == Status::NeedsInput).await;
     assert_eq!(asked.status, Status::NeedsInput);
     assert!(asked.running);
-    assert_eq!(asked.approvals[0].title, "Run this command?");
+    assert_eq!(asked.approvals[0].title, "Hearth wants to: run a command");
     assert_eq!(asked.approvals[0].message, "rm notes/old-draft.txt");
+    assert_eq!((asked.approvals[0].truncated, asked.approvals[0].detail_length, asked.approvals[0].tool.as_deref()), (false, Some(22), Some("bash")));
     assert!(lines(&asked).contains(&"S:bash:Running".to_owned()));
 
     chat.answer(&asked.approvals[0].id, Answer::Confirm(true));
@@ -642,4 +643,38 @@ async fn a_burst_of_lost_frames_is_one_catch_up() {
     let v = view.borrow().clone();
     let last = v.items.iter().rev().find_map(|i| match &i.block { Block::Text { text, .. } => Some(text.clone()), _ => None }).unwrap();
     assert_eq!(last.trim(), "This is a long answer so that there is time to stop it. ".repeat(40).trim(), "the whole answer is there");
+}
+
+// What the server says about the text of an approval reaches the screen's rules: text it cut,
+// and text from a server that says nothing, cannot be allowed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_says_whether_its_text_is_whole() {
+    use hearth_core::approval;
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    until(&mut view, "attached", |v| v.source == Source::Server).await;
+
+    chat.send("Please delete the cut one");
+    let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
+    assert!(v.approvals[0].truncated);
+    assert_eq!(v.approvals[0].detail_length, Some(12000));
+    assert!(!approval::may_allow(&v.approvals[0], true));
+    chat.answer(&v.approvals[0].id, Answer::Confirm(false));
+    until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty()).await;
+
+    chat.send("Please delete the older one");
+    let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
+    assert_eq!(approval::length(&v.approvals[0].message), 2000);
+    assert!(v.approvals[0].truncated, "a server that says nothing may have cut it");
+    assert!(!approval::may_allow(&v.approvals[0], true));
+    chat.answer(&v.approvals[0].id, Answer::Confirm(false));
+    until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty()).await;
+
+    chat.send("Please delete everything old");
+    let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
+    assert!(!v.approvals[0].truncated);
+    assert!(approval::length(&v.approvals[0].message) < 2000 && v.approvals[0].message.lines().count() == 60);
+    assert!(!approval::may_allow(&v.approvals[0], false) && approval::may_allow(&v.approvals[0], true));
 }

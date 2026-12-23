@@ -164,16 +164,22 @@ pub struct Approval {
     pub id: String,
     /// `confirm`, `select`, `input` or `editor`.
     pub method: String,
-    /// The question.
+    /// A headline only. Never the thing that runs.
     pub title: String,
-    /// The detail (for a command: the command).
+    /// For a `confirm`: the exact thing that runs, unless `truncated`.
     pub message: String,
+    /// True when `message` is not the whole thing. It is never allowed then.
+    pub truncated: bool,
+    /// Characters of the whole thing, when the server said.
+    pub detail_length: Option<usize>,
+    /// The tool that asks (`bash` for a shell command), when the server said.
+    pub tool: Option<String>,
     /// The choices of a `select`.
     pub options: Vec<String>,
 }
 
 impl Approval {
-    fn from_json(v: &Value) -> Option<Approval> {
+    pub fn from_json(v: &Value) -> Option<Approval> {
         let method = v.str_at("method")?;
         if !matches!(method, "confirm" | "select" | "input" | "editor") {
             return None;
@@ -183,6 +189,9 @@ impl Approval {
             method: method.to_owned(),
             title: v.str_at("title").unwrap_or("").to_owned(),
             message: v.str_at("message").unwrap_or("").to_owned(),
+            truncated: method == "confirm" && crate::approval::cut(v.bool_at("truncated"), v.str_at("message").unwrap_or("")),
+            detail_length: v.i64_at("detailLength").filter(|n| *n >= 0).map(|n| n as usize),
+            tool: v.str_at("tool").map(str::to_owned),
             options: v
                 .arr_at("options")
                 .iter()

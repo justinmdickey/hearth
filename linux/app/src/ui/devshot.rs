@@ -40,14 +40,26 @@ fn save_widget(app: &App, w: &gtk::Widget, dir: &str, name: &str) -> bool {
     let window: &gtk::Widget = app.window.upcast_ref();
     // Measured first, as a frame does: a widget that was told to resize and never measured
     // again stays marked, and marks from changes after it no longer reach the window.
-    let _ = window.measure(gtk::Orientation::Horizontal, -1);
-    let _ = window.measure(gtk::Orientation::Vertical, window.width());
-    window.allocate(window.width(), window.height(), -1, None);
-    let paintable = gtk::WidgetPaintable::new(Some(w));
-    let snap = gtk::Snapshot::new();
-    paintable.snapshot(&snap, width as f64, height as f64);
-    let Some(node) = snap.to_node() else {
-        eprintln!("shot {name}: nothing drawn");
+    // A frame lays out again while its layout asks for another (a page that follows its end
+    // down moves during layout); a widget that still waits for one draws nothing. Do the same.
+    let mut node = None;
+    for round in 1..=4 {
+        let _ = window.measure(gtk::Orientation::Horizontal, -1);
+        let _ = window.measure(gtk::Orientation::Vertical, window.width());
+        window.allocate(window.width(), window.height(), -1, None);
+        let paintable = gtk::WidgetPaintable::new(Some(w));
+        let snap = gtk::Snapshot::new();
+        paintable.snapshot(&snap, width as f64, height as f64);
+        node = snap.to_node();
+        if node.is_some() {
+            if round > 1 {
+                println!("layout: {name} needed {round} rounds");
+            }
+            break;
+        }
+    }
+    let Some(node) = node else {
+        eprintln!("shot {name}: nothing drawn; {}", undrawn(window));
         return false;
     };
     let Some(renderer) = app.window.renderer() else {
@@ -90,6 +102,39 @@ async fn frames(app: &App, n: u32) {
 async fn shot(app: &App, dir: &str, name: &str) {
     // Two frames: one lays out what just changed, the next has it on screen.
     frames(app, 2).await;
+    // The picture is what the display painted: taken right after a real frame's own layout
+    // and paint. Laying the window out by hand between frames (below) cannot draw a line of
+    // text that changed since the last frame, which is every moment of a streaming answer.
+    if let Some(clock) = app.window.frame_clock() {
+        let done = Rc::new(Cell::new(None::<bool>));
+        let (d, window, path) = (done.clone(), app.window.clone(), format!("{dir}/{name}.png"));
+        let id = clock.connect_after_paint(move |_| {
+            if d.get().is_some() {
+                return;
+            }
+            let w: &gtk::Widget = window.upcast_ref();
+            let snap = gtk::Snapshot::new();
+            gtk::WidgetPaintable::new(Some(w)).snapshot(&snap, w.width() as f64, w.height() as f64);
+            let saved = match (snap.to_node(), window.renderer()) {
+                (Some(node), Some(renderer)) => renderer.render_texture(&node, None).save_to_png(&path).is_ok(),
+                _ => false,
+            };
+            d.set(Some(saved));
+        });
+        app.window.queue_draw();
+        for _ in 0..150 {
+            if done.get().is_some() {
+                break;
+            }
+            pause(20).await;
+        }
+        clock.disconnect(id);
+        if done.get() == Some(true) {
+            println!("shot: {dir}/{name}.png");
+            return;
+        }
+        println!("shot {name}: no painted frame to take ({:?}); laying out by hand", done.get());
+    }
     for _ in 0..12 {
         if save(app, dir, name) {
             return;
@@ -143,6 +188,82 @@ fn idle(app: &App) -> bool {
 
 /// Finds the first button with this label under `root` and clicks it.
 /// True when a button with this label can be pressed.
+/// Which widgets draw nothing, from the window down: a widget that waits for a layout draws
+/// nothing and neither does anything above it, so the last name is where the wait began.
+fn undrawn(from: &gtk::Widget) -> String {
+    let draws = |w: &gtk::Widget| {
+        let snap = gtk::Snapshot::new();
+        gtk::WidgetPaintable::new(Some(w)).snapshot(&snap, w.width().max(1) as f64, w.height().max(1) as f64);
+        snap.to_node().is_some()
+    };
+    let mut chain = Vec::new();
+    let mut at = from.clone();
+    loop {
+        chain.push(format!("{}{}", at.type_().name(), at.css_classes().iter().map(|c| format!(".{c}")).collect::<String>()));
+        let mut next = None;
+        let mut child = at.first_child();
+        let mut drawn = 0;
+        while let Some(c) = child {
+            if c.is_mapped() && c.width() > 0 && c.height() > 0 {
+                if draws(&c) {
+                    drawn += 1;
+                } else if next.is_none() {
+                    next = Some(c.clone());
+                }
+            }
+            child = c.next_sibling();
+        }
+        chain.push(format!("({drawn} children draw)"));
+        match next {
+            Some(n) => at = n,
+            None => break,
+        }
+    }
+    chain.join(" > ")
+}
+
+/// Counts the frames the display paints from now on, and how many of them had nothing to
+/// draw. Looked at right after each real frame's own layout and paint.
+fn frame_probe(app: &App) -> Rc<std::cell::Cell<(u32, u32)>> {
+    let count = Rc::new(std::cell::Cell::new((0, 0)));
+    let Some(clock) = app.window.frame_clock() else { return count };
+    let (c, window) = (count.clone(), app.window.clone());
+    clock.connect_after_paint(move |_| {
+        let w: &gtk::Widget = window.upcast_ref();
+        let paintable = gtk::WidgetPaintable::new(Some(w));
+        let snap = gtk::Snapshot::new();
+        paintable.snapshot(&snap, w.width() as f64, w.height() as f64);
+        let (painted, empty) = c.get();
+        c.set((painted + 1, empty + u32::from(snap.to_node().is_none())));
+    });
+    count
+}
+
+/// The first widget under `root` that `want` picks.
+fn find(root: &gtk::Widget, want: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if want(root) {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find(&c, want) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// The text of the first label with this style class.
+fn text_of(root: &gtk::Widget, class: &str) -> Option<String> {
+    find(root, &|w| w.has_css_class(class) && w.is::<gtk::Label>()).and_then(|w| w.downcast::<gtk::Label>().ok()).map(|l| l.text().to_string())
+}
+
+/// True when a button with this label is there, pressable or not.
+fn exists(root: &gtk::Widget, label: &str) -> bool {
+    find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))).is_some()
+}
+
 fn pressable(root: &gtk::Widget, label: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {
         if b.label().as_deref() == Some(label) && b.is_sensitive() {
@@ -287,10 +408,18 @@ async fn walk(app: Rc<App>, dir: String) {
     until("the moved chat answers", || idle(&app) && last_answer(&app).map(|(t, e, _)| e == Ending::End && t.contains("Still here")).unwrap_or(false)).await;
 
     // Stop: a long answer is cut short and says so.
+    let probe = frame_probe(&app);
     say(&app, "A long one please");
     until("the long answer is streaming", || last_answer(&app).map(|(t, _, live)| live && t.len() > 40).unwrap_or(false)).await;
     until("Stop is offered while it runs", || app.shell.pane.is_running()).await;
     shot(&app, &dir, "06-streaming").await;
+    pause(1500).await;
+    // What a person would see: every frame the display really painted while the answer came.
+    let (painted, empty) = probe.get();
+    println!("frames: {painted} painted while streaming, {empty} of them empty");
+    if painted == 0 || empty > 0 {
+        fail("the window was painted empty while an answer streamed");
+    }
     app.shell.pane.stop();
     until("Stop ends the run", || idle(&app) && last_answer(&app).map(|(_, e, _)| e == Ending::Stopped).unwrap_or(false)).await;
     shot(&app, &dir, "06b-stopped").await;
@@ -301,6 +430,12 @@ async fn walk(app: Rc<App>, dir: String) {
     frames(&app, 2).await;
     until("the page followed down to the question", || at_end(&app)).await;
     shot(&app, &dir, "07-approval").await;
+    // The title is a headline; the command is its own monospace text, and never the title.
+    let root: &gtk::Widget = app.window.upcast_ref();
+    if text_of(root, "approval-text").as_deref() != Some("rm notes/old-draft.txt") || text_of(root, "approval-title").as_deref() != Some("Run a command") {
+        fail("the approval does not show the headline and the exact command apart");
+    }
+    println!("check ok: headline and exact command are apart");
     // The pretend server fails the first answer: the buttons come back and the second counts.
     until("the buttons wake after a moment", || pressable(app.window.upcast_ref(), "Allow")).await;
     if !click(app.window.upcast_ref(), "Allow") {
@@ -323,11 +458,69 @@ async fn walk(app: Rc<App>, dir: String) {
         fail("Esc does not close the search first");
     }
     app.end_search();
+    app.shell.close_drawer();
     app.shell.pane.focus();
     if !click(app.window.upcast_ref(), "Allow") {
         fail("no Allow button to press the second time");
     }
     until("Allow lets the run finish", || idle(&app)).await;
+
+    // A long command: its own scroll area, and no Allow until its end has been on screen.
+    say(&app, "delete everything old");
+    until("the long question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
+    let root: &gtk::Widget = app.window.upcast_ref();
+    if pressable(root, "Deny") || pressable(root, "Allow") {
+        fail("a new question takes presses at once");
+    }
+    println!("check ok: a new question takes no presses at first");
+    until("Deny wakes after a moment", || pressable(root, "Deny")).await;
+    pause(300).await;
+    if !exists(root, "Allow") || pressable(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Scroll to the end to allow") {
+        fail("Allow is offered before the end of the text was on screen");
+    }
+    println!("check ok: Allow waits for the end of a long text");
+    shot(&app, &dir, "07b-approval-long").await;
+    let Some(area) = find(root, &|w| w.has_css_class("approval-box")).and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok()) else { fail("no scroll area for the text") };
+    let adj = area.vadjustment();
+    adj.set_value(adj.upper() - adj.page_size());
+    until("Allow wakes at the end of the text", || pressable(root, "Allow")).await;
+    click(root, "Deny");
+    until("Deny lets the run finish", || idle(&app)).await;
+
+    // Text the server cut: no Allow at all, and it says why.
+    say(&app, "delete the cut one");
+    until("the cut question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
+    until("Deny wakes after a moment", || pressable(root, "Deny")).await;
+    if exists(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Only part of 12,000 characters is shown, so it can\u{2019}t be allowed") {
+        fail("text that is not whole can be allowed");
+    }
+    println!("check ok: no Allow for text that is not whole");
+    shot(&app, &dir, "07c-approval-cut").await;
+    click(root, "Deny");
+    until("Deny lets the run finish", || idle(&app)).await;
+
+    // An older server, 2,000 characters: the same.
+    say(&app, "delete the older one");
+    until("the older question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
+    until("Deny wakes after a moment", || pressable(root, "Deny")).await;
+    if exists(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Only part is shown, so it can\u{2019}t be allowed") {
+        fail("long text from an older server can be allowed");
+    }
+    println!("check ok: no Allow for long text from an older server");
+    click(root, "Deny");
+    until("Deny lets the run finish", || idle(&app)).await;
+
+    // Characters that hide or reorder text are written out.
+    say(&app, "delete the odd one");
+    until("the odd question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
+    until("Deny wakes after a moment", || pressable(root, "Deny")).await;
+    if text_of(root, "approval-text").as_deref() != Some("echo done\u{27e8}U+202E\u{27e9} ;rm -r notes\u{27e8}U+000D\u{27e9}ls\u{27e8}U+200B\u{27e9} notes") {
+        fail("hidden characters are not written out");
+    }
+    println!("check ok: hidden characters are written out");
+    shot(&app, &dir, "07d-approval-odd").await;
+    click(root, "Deny");
+    until("Deny lets the run finish", || idle(&app)).await;
     until("the work stays above the answer that followed it", || {
         let view = app.shell.pane.current();
         let items = view.as_ref().map(|v| v.items.as_slice()).unwrap_or(&[]);
