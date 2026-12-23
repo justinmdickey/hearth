@@ -2,6 +2,11 @@ package dev.dickey.hearth.feature.profiles
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import dev.dickey.hearth.ui.components.HField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,7 +91,12 @@ fun ProfilesScreen(container: AppContainer, onBack: () -> Unit, onOpen: (String)
 
 /** One profile's settings. Every change is saved at once. */
 @Composable
-fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit) {
+fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, go: (String) -> Unit = {}) {
+    // 1.29: a server with per-profile switches. An older one keeps the Engine section as it was.
+    val feats by container.projects.state.collectAsState()
+    val byAccess = feats.features.profileAccess
+    val accessAll by container.providerAccess.state.collectAsState()
+    LaunchedEffect(id, byAccess) { if (byAccess) { container.providerAccess.load(id); container.profiles.loadAllowed(id) } }
     val st by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
     val p = st.profiles.firstOrNull { it.id == id }
@@ -101,8 +111,26 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsSection("Profile") {
                 TextRow("Name", p.name) { dlg = "name" }
+                if (byAccess) { OpenRow("Instructions") { go("profile/$id/instructions") }; OpenRow("Brain") { go("brain") } }
             }
-            SettingsSection("Engine") {
+            if (byAccess) {
+                val all = container.profiles.allowedFor(st, id).orEmpty()
+                val info = all.firstOrNull { it.ref == p.model }
+                val onClaude = p.model?.provider == ProfileEngines.CLAUDE || (p.model == null && p.engine == ProfileEngines.CLAUDE)
+                val levels = if (onClaude) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(info) else ThinkingLevels.of(info)
+                AccessSections(
+                    accessAll[id] ?: dev.dickey.hearth.data.AccessState(loading = true), p.name,
+                    p.model?.let { m -> ModelFormat.shortModelName(m.modelId, info?.name) } ?: "Server default",
+                    if (levels.size > 1) (p.thinking?.takeIf { !(onClaude && it == "auto") }?.let { ThinkingLevels.nearest(levels, it) } ?: "Server default") else null,
+                    System.currentTimeMillis(),
+                    AccessActions(
+                        onDefault = { dlg = "model" }, onThinking = { dlg = "thinking" },
+                        onOpen = { pr -> go(if (pr.kind == "claude") "profile/$id/claude" else "provider/${pr.id}") },
+                        onSwitch = { pr, v -> switchProvider(container, id, p.name, pr, v) },
+                        onAdd = { go("provideradd") }, onRetry = { scope.launch { container.providerAccess.load(id, refresh = true) } },
+                    ),
+                )
+            } else SettingsSection("Engine") {
                 val onClaude = p.engine == ProfileEngines.CLAUDE
                 ChoiceRow("Engine", if (onClaude) "Claude Code" else "Hearth") { dlg = "engine" }
                 if (claude != null && !claude.available && !onClaude) InfoRow("Claude Code", claude.reason?.takeIf { it.isNotBlank() } ?: "Not set up on the server")
@@ -140,12 +168,14 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit)
             { e -> if (e != p.engine) scope.launch { container.profiles.setEngine(id, e) } }) { dlg = null }
         "model" -> {
             val recent by container.settings.recentModelsFor(st.active).collectAsState(emptyList())
-            val models = container.profiles.modelsFor(st, p)
+            val allowedList = if (byAccess) container.profiles.allowedFor(st, id)?.takeIf { it.isNotEmpty() } else null
+            val models = allowedList ?: container.profiles.modelsFor(st, p)
             // The profile's own model first, then the ones used lately.
             val recents = (listOfNotNull(p.model) + recent.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { ModelRef(it[0], it[1]) } }).distinct()
             ModelSheet(models = models, providerNames = st.providers.associate { it.id to it.name } + (ProfileEngines.CLAUDE to "Claude Code"), current = p.model, recent = recents, profileName = null, picked = null, defaulted = false,
-                onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }) } },
-                onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } })
+                // 1.29: the default model may be on either engine; the profile's engine follows it, so new chats start where the model runs.
+                onPick = { m -> dlg = null; patch { put("model", buildJsonObject { put("provider", m.provider); put("modelId", m.id) }); if (allowedList != null) put("engine", if (m.provider == ProfileEngines.CLAUDE) ProfileEngines.CLAUDE else ProfileEngines.HEARTH) }; if (byAccess) scope.launch { container.providerAccess.load(id) } },
+                onMakeDefault = {}, onDismiss = { dlg = null }, error = st.error, onClear = { dlg = null; patch { put("model", JsonNull) } }, allowed = allowedList != null)
         }
         "thinking" -> PickerDialog("Thinking", listOf<Pair<String?, String>>(null to "Server default") + (if (p.engine == ProfileEngines.CLAUDE) dev.dickey.hearth.feature.chat.EffortLogic.profileLevels(container.profiles.modelsFor(st, p).firstOrNull { it.id == p.model?.modelId }) else ThinkingLevels.of(st.models.firstOrNull { it.id == p.model?.modelId })).map { it to it }, p.thinking, { v -> patch { if (v == null) put("thinking", JsonNull) else put("thinking", v) } }) { dlg = null }
         "shell" -> PickerDialog("Shell", ShellMode.entries.map { it to it.label }, p.permissions.shell, { m -> patch { put("permissions", buildJsonObject { put("shell", m.wire) }) } }) { dlg = null }
@@ -260,30 +290,85 @@ fun deleteWarning(provider: String, profiles: List<String>): String = when (prof
 }
 
 /** Add a custom OpenAI-compatible provider: name, address, optional key. */
+/** What came of adding a provider. [line] is what to show; [kept] = the server still has it although it does not answer. */
+data class ProviderAdded(val how: ProviderAddLogic.Outcome, val line: String? = null, val kept: Boolean = false)
+
+/** Adding a provider: what the server's answer means, and the words for it. Pure. */
+object ProviderAddLogic {
+    enum class Outcome { Added, KeyRejected, Unreachable, Failed }
+    const val LEAD = "Any service that speaks the OpenAI format: OpenAI, OpenRouter, or your own."
+    const val HELP = "The key is kept on the server and never shown again."
+    const val NEEDS = "Needs a name and an http(s) address"
+    fun ready(name: String, url: String) = name.isNotBlank() && validUrl(url)
+    fun checking(name: String) = "Asking ${name.trim()} for its list of models. This can take 15 seconds."
+    /** The server tried the key once: 401 or 403 is the key, anything else is the address or the service. */
+    fun outcome(p: ProviderInfo): Outcome = when {
+        p.status != "error" -> Outcome.Added
+        Regex("\\bHTTP (401|403)\\b").containsMatchIn(p.error.orEmpty()) -> Outcome.KeyRejected
+        else -> Outcome.Unreachable
+    }
+    fun line(how: Outcome, name: String, noKey: Boolean, removed: Boolean): String? = when (how) {
+        Outcome.Added, Outcome.Failed -> null
+        Outcome.KeyRejected -> (if (noKey) "$name needs a key. Paste one and try again." else "$name didn\u2019t accept this key. Check it and paste it again.") +
+            if (removed) " Nothing was added." else " It is in the list without a working key: open it there to change the key."
+        Outcome.Unreachable -> "Nothing answered at that address. Check it, or try again when the service is up." +
+            if (removed) " Nothing was added." else " It is in the list, and will work once the address answers."
+    }
+}
+
+data class ProviderAddUi(val name: String = "", val url: String = "", val key: String = "", val busy: Boolean = false, val problem: String? = null, val keyWrong: Boolean = false, val addressWrong: Boolean = false)
+
+/** The three fields on the page itself; a refusal keeps everything typed and marks the field to fix. */
+@Composable
+fun ProviderAddContent(ui: ProviderAddUi, onName: (String) -> Unit, onUrl: (String) -> Unit, onKey: (String) -> Unit, onAdd: () -> Unit, keyFocus: androidx.compose.ui.focus.FocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }) {
+    val c = Hearth.colors
+    val ok = ProviderAddLogic.ready(ui.name, ui.url)
+    var keyFocused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Text(ProviderAddLogic.LEAD, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
+        HField(ui.name, onName, "Name", enabled = !ui.busy)
+        Spacer(Modifier.height(10.dp))
+        HField(ui.url, onUrl, "Address", placeholder = "https://example.com/v1", wrong = ui.addressWrong, enabled = !ui.busy)
+        Spacer(Modifier.height(10.dp))
+        // The key shows while it is being typed or pasted, and is covered once the field is left.
+        HField(ui.key, onKey, "API key", Modifier.focusRequester(keyFocus).onFocusChanged { keyFocused = it.isFocused }, placeholder = "Optional", secret = !keyFocused, wrong = ui.keyWrong, enabled = !ui.busy)
+        Text(if (ui.busy) ProviderAddLogic.checking(ui.name) else ProviderAddLogic.HELP, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).semantics { if (ui.busy) liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        if (ui.problem != null && !ui.busy) Text(ui.problem, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        Spacer(Modifier.height(8.dp))
+        dev.dickey.hearth.feature.projects.PlainButton(if (ui.busy) "Checking the key\u2026" else "Add provider", onAdd, Modifier.fillMaxWidth(), enabled = ok, busy = ui.busy)
+        if (!ok) Text(ProviderAddLogic.NEEDS, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
 @Composable
 fun ProviderAddScreen(container: AppContainer, onBack: () -> Unit) {
-    val st by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
-    var dlg by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
+    var ui by remember { mutableStateOf(ProviderAddUi()) }
+    val keyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { container.profiles.clearError() }
-    val ok = name.isNotBlank() && validUrl(url)
     Column(Modifier.fillMaxSize()) {
         AppHeader("Add provider", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SettingsSection("OpenAI-compatible") {
-                TextRow("Name", name.ifBlank { "Required" }) { dlg = "name" }
-                TextRow("Address", url.ifBlank { "https://host/v1" }) { dlg = "url" }
-                ChoiceRow("API key", if (key.isBlank()) "Optional" else "•".repeat(8)) { dlg = "key" }
-            }
-            SettingsSection(null) { ActionRow(if (busy) "Adding…" else "Add", { if (ok && !busy) { busy = true; scope.launch { val p = container.profiles.addProvider(name, url, key); busy = false; if (p != null) onBack() } } }, second = if (ok) null else "Needs a name and an http(s) address") }
-            st.error?.let { Text(it, style = HearthType.body, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            ProviderAddContent(ui,
+                onName = { ui = ui.copy(name = it, problem = null) }, onUrl = { ui = ui.copy(url = it, problem = null, addressWrong = false) }, onKey = { ui = ui.copy(key = it, problem = null, keyWrong = false) },
+                onAdd = {
+                    if (!ui.busy && ProviderAddLogic.ready(ui.name, ui.url)) {
+                        val asked = ui; ui = ui.copy(busy = true, problem = null, keyWrong = false, addressWrong = false)
+                        // Not tied to the page: leaving while the server checks must not leave a half-added provider behind.
+                        container.scope.launch {
+                            val r = container.profiles.addProviderChecked(asked.name, asked.url, asked.key)
+                            scope.launch {
+                                if (r.how == ProviderAddLogic.Outcome.Added || r.kept) { if (r.how == ProviderAddLogic.Outcome.Added) onBack() else ui = ui.copy(busy = false, problem = r.line) }
+                                else {
+                                    ui = ui.copy(busy = false, problem = r.line, keyWrong = r.how == ProviderAddLogic.Outcome.KeyRejected, addressWrong = r.how == ProviderAddLogic.Outcome.Unreachable)
+                                    if (r.how == ProviderAddLogic.Outcome.KeyRejected) runCatching { keyFocus.requestFocus() }
+                                }
+                            }
+                        }
+                    }
+                }, keyFocus = keyFocus)
         }
-    }
-    when (dlg) {
-        "name" -> EditDialog("Name", name, { name = it.trim() }, { dlg = null })
-        "url" -> EditDialog("Address", url, { url = it.trim() }, { dlg = null }, placeholder = "https://host/v1")
-        "key" -> EditDialog("API key", "", { key = it.trim() }, { dlg = null }, secret = true, placeholder = "Paste key")
     }
 }
 

@@ -224,10 +224,12 @@ fun <T> PickerDialog(title: String, options: List<Pair<T, String>>, selected: T,
 fun HField(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     placeholder: String? = null, secret: Boolean = false, singleLine: Boolean = true, minLines: Int = 1,
+    /** The field holds something that was refused: outlined in the error color. */
+    wrong: Boolean = false, enabled: Boolean = true,
 ) {
     val c = Hearth.colors
     OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(),
+        value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(), isError = wrong, enabled = enabled,
         label = { Text(label, style = HearthType.body) },
         placeholder = placeholder?.let { { Text(it, style = HearthType.rowTitle, color = c.textMuted) } },
         singleLine = singleLine, minLines = minLines, shape = RoundedCornerShape(10.dp),
@@ -238,6 +240,8 @@ fun HField(
             focusedIndicatorColor = c.accentText, unfocusedIndicatorColor = c.track,
             focusedLabelColor = c.accentText, unfocusedLabelColor = c.textMuted,
             cursorColor = c.accentText, focusedTextColor = c.text, unfocusedTextColor = c.text,
+            errorContainerColor = c.surface, errorIndicatorColor = c.error, errorLabelColor = c.error, errorCursorColor = c.accentText, errorTextColor = c.text,
+            disabledTextColor = c.textSecondary, disabledIndicatorColor = c.track, disabledLabelColor = c.textMuted,
         ),
     )
 }

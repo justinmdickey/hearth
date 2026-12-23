@@ -828,3 +828,22 @@ What the app relies on, all of it optional (an older server leaves it out and th
 - **Stop with messages waiting**: `abort` no longer drops the queue. The server stops the run, then sends the waiting messages on as the next turn, in order, each once, with its images, and answers `abort` with `data: {queueKept: n}` (how many it sends on). Claude Code keeps them listed in `queue_update` until the new run takes the first; the Hearth engine empties the queue first and the entries follow. `clear_queue` before or after Stop still removes them. The app keeps its own waiting messages in the queue row from Stop until the answer: with `queueKept` they stay there until their `entry_appended` arrives; with no `queueKept` (an older server, which dropped them) or a refused `abort` they show "Not sent" with Retry, never as sent. `abort` with `dropQueue: true` asks for the old drop (the server's agent-job API uses it; the app does not send it).
 - **A prompt that got no answer in 20 s** is not echoed and its text stays in the field. If its `entry_appended` arrives after all, the app clears the field so it is not sent twice.
 - **Saved copy**: until `sessions.attach` answers, the transcript on screen is the phone's copy and says so ("Saved copy from 1:51 PM · connecting…"). An attach error is shown there; `not_found` reads "This chat is no longer on the server". The copy is written on attach, when a run settles, when the chat closes, and during a run after 20 new entries or 30 s.
+
+## Projects (1.29)
+
+Everything here is additive and behind `features` in `GET /api/server-info` (`projects`, `perChatModel`, `profileAccess`, `ship`, `handoff`): a server without a key gets the app as it was. Fake: `FakeProjects` (JVM tests); tests under `app/src/test/.../projects/`.
+
+- **Projects**: `GET/POST /api/projects`, `PATCH /api/projects/:id` (name, archived), `GET/PUT …/agents` with `version`/`baseVersion` (409 `conflict` carries `current`; the app keeps the typed text and offers both), `…/clone/retry`, `…/agents-draft`, `GET /api/profiles/:id/repos`, `POST /api/chats/:id/project-draft`. Push `projects.changed` replaces one project; the app ignores one older than what it holds (`updatedAt`).
+- **Changes and checks**: `GET …/changes`, `…/diff?path=`, `GET/POST …/checks`, `…/checks/accept`. A check that has not run, or ran on other files, is shown as not run, never as passed.
+- **Ship**: `POST …/ship/plan` then `…/ship/run {planId}` and `…/ship/stop`; push `projects.ship`. The sheet lists the plan's steps and the exact command behind each; `tree_changed`, `plan_expired`, `checks_failed` and `no_plan` each have their own sentence. A plan is used once.
+- **A model per chat**: `GET /api/models?profile=|chat=&allowed=1` (adds `engine`, `usable`, `reasonCode`, `reason`), `POST /api/chats/:id/model`. When the reply says `switched`, the chat goes on in `chat.sessionId` and the app attaches there; `GET /api/chats/:id/sessions` lists the parts it left (read by attaching to each, then detaching) and the handoffs. The handoff card shows the server's `carried` and `notCarried` labels and nothing of its own.
+- **Models and logins**: `GET/PATCH /api/profiles/:id/access` (`?refresh=1`). A switch shows where it is going while the request is out and goes back if the server refuses. `chatsUsing` feeds the "n chats were using it" line.
+- **Notifications and widget**: no new calls. A chat with `projectId` is titled after its project; the finished-run text uses the project's `changes` and `checks` as last pushed.
+
+### One command id per message (1.29)
+
+The server runs a `prompt` command id once and answers a repeat of the same id as success without running it again. The app
+therefore gives each message one id for its whole life (`m-<uuid>`): a send that got no answer or was refused, the offline
+queue going out again, and Retry on a queued message all reuse it, and the id is kept on disk beside the queue. Two cases get
+a new id on purpose, because the server did take the first one: Retry on a message a Stop dropped ("Not sent"), and Retry
+under a failed answer.

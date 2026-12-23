@@ -66,6 +66,20 @@ class DrawerActions(
     val onFiles: () -> Unit = {}, val onBrain: () -> Unit = {}, val onControls: () -> Unit = {}, val onSettings: () -> Unit = {},
 )
 
+/** 1.29: what the drawer shows of projects. Null on a server without them: the drawer is then exactly the one from before. */
+class DrawerProjects(
+    val projects: List<dev.dickey.hearth.model.Project>, val currentId: String? = null, val note: String? = null, val now: Long = System.currentTimeMillis(),
+    val onOpen: (dev.dickey.hearth.model.Project) -> Unit = {}, val onLong: (dev.dickey.hearth.model.Project) -> Unit = {}, val onNew: () -> Unit = {},
+    /** Every chat of the profile, project chats too: what a title search looks through. */
+    val allChats: List<ChatSummary>? = null,
+    /** How many projects there are in all; more than are listed = an "All projects" row. */
+    val total: Int = projects.size, val onAll: () -> Unit = {},
+    /** Every project of the profile (the menu lists only the first few), and the archived ones once read: what a search looks through. */
+    val all: List<dev.dickey.hearth.model.Project> = projects, val archived: List<dev.dickey.hearth.model.Project> = emptyList(),
+    /** A search began: the archived projects are read now, so they can be found. */
+    val onSearch: () -> Unit = {},
+)
+
 /** The drawer: a search pill, Files / Brain / Controls, the chats grouped by day, and the account row (Settings) at the bottom. */
 @Composable
 fun DrawerPanel(
@@ -73,10 +87,13 @@ fun DrawerPanel(
     search: suspend (String) -> List<SearchHit> = { emptyList() },
     today: LocalDate = LocalDate.now(), initialQuery: String = "",
     profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, onProfile: () -> Unit = {},
+    projects: DrawerProjects? = null,
 ) {
     val c = Hearth.colors
     var query by remember { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
+    val searchingNow = query.isNotBlank()
+    LaunchedEffect(searchingNow) { if (searchingNow) projects?.onSearch?.invoke() }
     LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
     Column(Modifier.fillMaxSize().background(c.background)) {
         // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
@@ -98,7 +115,7 @@ fun DrawerPanel(
                 }
             }
         }
-        if (query.isBlank()) {
+        if (query.isBlank() && projects == null) {
             Column(Modifier.padding(horizontal = 8.dp)) {
                 NavRow(HIcons.File, "Files", null, a.onFiles)
                 NavRow(HIcons.Book, "Brain", null, a.onBrain)
@@ -107,21 +124,48 @@ fun DrawerPanel(
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
             if (query.isBlank()) {
+                if (projects != null) {
+                    item(key = "cap-projects") { Cap("Projects") }
+                    if (projects.note != null) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
+                    items(projects.projects.size, key = { "project-" + projects.projects[it].id }) { i ->
+                        val p = projects.projects[i]
+                        dev.dickey.hearth.feature.projects.ProjectRow(p, p.id == projects.currentId, projects.now, today, { projects.onOpen(p) }, { projects.onLong(p) })
+                    }
+                    if (projects.total > projects.projects.size) item(key = "project-all") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = projects.onAll).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("All projects · ${projects.total}", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
+                            HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+                        }
+                    }
+                    item(key = "project-new") { dev.dickey.hearth.feature.projects.NewProjectRow(projects.onNew) }
+                    if (projects.total == 0) item(key = "project-none") { Text("A project is a folder of code with its own chats. Add a repo, or start from an idea.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
+                }
                 val sections = ChatGroups.group(chats, today)
-                if (sections.isEmpty()) item { State("No chats") }
+                if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); State("No chats") }
                 for (s in sections) {
-                    item(key = "cap-" + s.label) { Cap(s.label) }
+                    item(key = "cap-" + s.label) { Cap(if (projects != null) "Chats · " + s.label else s.label) }
                     items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today) }
                 }
             } else {
-                val titles = chats.filter { it.title.contains(query.trim(), ignoreCase = true) }
+                val (found, old) = dev.dickey.hearth.feature.projects.ProjectLogic.search(query, projects?.all.orEmpty(), projects?.archived.orEmpty())
+                if (found.isNotEmpty()) item { Cap("Projects") }
+                items(found.size) { i -> dev.dickey.hearth.feature.projects.ProjectRow(found[i], false, projects?.now ?: 0L, today, { projects?.onOpen?.invoke(found[i]) }, { projects?.onLong?.invoke(found[i]) }) }
+                val titles = (projects?.allChats ?: chats).filter { it.title.contains(query.trim(), ignoreCase = true) }
                 val msgs = hits.filter { !it.titleMatch }
                 if (titles.isNotEmpty()) item { Cap("Chats") }
                 items(titles.size) { ChatRow(titles[it], titles[it].id == currentId, a, today) }
                 if (msgs.isNotEmpty()) item { Cap("Messages") }
                 items(msgs.size) { HitRow(msgs[it], query.trim(), a, today) }
-                if (titles.isEmpty() && msgs.isEmpty()) item { State(if (query.trim().length < 2) "Type two letters" else "No matches") }
+                if (old.isNotEmpty()) item { Cap("Archived") }
+                items(old.size) { i -> dev.dickey.hearth.feature.projects.ProjectRow(old[i], false, projects?.now ?: 0L, today, { projects?.onOpen?.invoke(old[i]) }, { projects?.onLong?.invoke(old[i]) }, second = "archived project") }
+                if (titles.isEmpty() && msgs.isEmpty() && found.isEmpty() && old.isEmpty()) item { State(if (query.trim().length < 2) "Type two letters" else "No matches") }
             }
+        }
+        // 1.29: with projects in the list, Files / Brain / Controls sit in one row at the bottom.
+        if (projects != null && query.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ToolTab(HIcons.File, "Files", null, a.onFiles, Modifier.weight(1f))
+            ToolTab(HIcons.Book, "Brain", null, a.onBrain, Modifier.weight(1f))
+            ToolTab(HIcons.Shield, "Controls", if (waiting > 0) waiting.toString() else null, a.onControls, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Settings", onClick = a.onSettings).padding(horizontal = 16.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.title, color = c.accentText) }
@@ -140,6 +184,18 @@ fun DrawerPanel(
 @Composable private fun State(t: String) = Text(t, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))
 
 @Composable private fun Cap(t: String) = Text(t.uppercase(), style = HearthType.settingsLabel, color = Hearth.colors.textMuted, modifier = Modifier.padding(start = 24.dp, end = 16.dp, top = 14.dp, bottom = 4.dp))
+
+@Composable
+private fun ToolTab(icon: ImageVector, label: String, badge: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Hearth.colors
+    Column(modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(vertical = 6.dp).semantics(mergeDescendants = true) { if (badge != null) contentDescription = "$label, $badge waiting" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box {
+            HIcon(icon, null, c.textSecondary, size = 22.dp)
+            if (badge != null) Box(Modifier.align(Alignment.TopEnd).padding(start = 16.dp).heightIn(min = 16.dp).clip(RoundedCornerShape(8.dp)).background(c.accent).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) { Text(badge, style = HearthType.caption.copy(fontWeight = FontWeight.Bold), color = c.onAccent) }
+        }
+        Text(label, style = HearthType.caption, color = c.textSecondary, maxLines = 1)
+    }
+}
 
 @Composable
 private fun NavRow(icon: ImageVector, label: String, badge: String?, onClick: () -> Unit) {

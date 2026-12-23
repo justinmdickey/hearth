@@ -2,6 +2,7 @@
 // A small fake pi-host for emulator checks: speaks the Hearth protocol over /ws plus a few REST routes, with fake data only.
 // Usage: node scripts/fake-host/server.js [port]    (the app connects to http://10.0.2.2:<port>, any token)
 // Test hooks (GET): /_log (what the app sent), /_reset
+// Projects (1.29): three invented projects to look at; see projectsApi for what is and is not answered.
 const http = require('http'), crypto = require('crypto');
 const PORT = +(process.argv[2] || 18787);
 const log = [];
@@ -316,6 +317,59 @@ function onReplyDone(sid) {
   if (c.titleSource === 'first-words') { c.title = c.title.split(' ').slice(0, 3).join(' '); c.titleSource = 'model'; pushChat('title', c); } else pushChat('updated', c);
 }
 const searchable = c => (entries[c.id] || []).filter(e => e.type === 'message').map(e => ({ id: e.id, role: e.message.role, ts: e.message.timestamp || 0, text: Array.isArray(e.message.content) ? e.message.content.map(x => x.text || '').join('') : String(e.message.content || '') }));
+// 1.29 projects: a few invented projects to look at (list, page, AGENTS.md, changes, checks, rename, archive, a new empty one).
+// Not here: adding a repo, shipping, per-chat models, profile access. Those answer 404, which the app shows as "not on this server".
+const T0 = Date.now();
+function fakeProject(id, name, over = {}) {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return { id, profile: 'personal', name, slug, folder: '/workspace/projects/' + slug, folderLabel: 'Personal / ' + slug, archived: false, createdAt: T0 - 9 * 864e5, updatedAt: T0 - 36e5,
+    state: 'idle', stateSince: T0 - 36e5, stateDetail: null, lastWorkedAt: T0 - 36e5, chatCount: 0, model: null, repo: null, clone: null,
+    changes: { files: 0, additions: 0, deletions: 0, untracked: 0, at: T0 - 36e5 }, checks: { status: 'unknown', source: 'none', summary: null, at: T0 - 36e5 },
+    lastShipped: null, ship: null, agents: { exists: true, version: 'v1', lines: 3 }, ...over };
+}
+const projectsById = new Map([
+  fakeProject('proj-soda', 'Soda tracker', { state: 'ready_to_ship', changes: { files: 2, additions: 14, deletions: 3, untracked: 0, at: T0 - 6e5 }, checks: { status: 'passed', source: 'command', summary: '12 tests · 20 s', at: T0 - 6e5 }, lastShipped: { version: '1.3.2', at: T0 - 5 * 864e5 }, repo: { source: 'github', fullName: 'sam/soda-tracker', private: true, url: 'https://example.com/sam/soda-tracker', defaultBranch: 'main' } }),
+  fakeProject('proj-tide', 'Tide clock'),
+  fakeProject('proj-old', 'Week planner (old)', { archived: true }),
+].map(p => [p.id, p]));
+const agentsById = new Map([...projectsById.keys()].map(id => [id, { text: '# ' + projectsById.get(id).name + '\n\n## Checks\n', version: 'v1' }]));
+const FAKE_FILES = [{ path: 'index.html', status: 'modified', additions: 9, deletions: 3, binary: false, oldPath: null }, { path: 'notes.md', status: 'added', additions: 5, deletions: 0, binary: false, oldPath: null }];
+function projectsApi(req, res, u, body, json) {
+  const parts = u.pathname.split('/').filter(Boolean);   // api projects [id [what …]]
+  const b = (() => { try { return JSON.parse(body || '{}'); } catch { return {}; } })();
+  const none = () => json({ error: 'not_found', message: 'That project is no longer on the server.' }, 404);
+  if (parts.length === 2 && req.method === 'GET') { const arch = u.searchParams.get('archived') === '1'; return json({ projects: [...projectsById.values()].filter(p => arch || !p.archived) }); }
+  if (parts.length === 2 && req.method === 'POST') {
+    if (b.repo || b.fromChatId) return json({ error: 'not_found', message: 'The fake server only makes empty projects.' }, 404);
+    const name = String(b.name || '').trim(); if (!name) return json({ error: 'bad_request', message: 'A project needs a name.' }, 400);
+    if ([...projectsById.values()].some(p => p.name.toLowerCase() === name.toLowerCase())) return json({ error: 'conflict', message: 'There is already a project called ' + name + '.' }, 409);
+    const p = fakeProject('proj-' + crypto.randomBytes(3).toString('hex'), name, { agents: { exists: !!b.agentsMd, version: b.agentsMd ? 'v1' : 'none', lines: b.agentsMd ? String(b.agentsMd).split('\n').length : 0 } });
+    projectsById.set(p.id, p); agentsById.set(p.id, { text: b.agentsMd || '', version: b.agentsMd ? 'v1' : 'none' });
+    return json({ project: p }, 201);
+  }
+  const p = projectsById.get(parts[2]); if (!p) return none();
+  const what = parts.slice(3).join('/');
+  if (what === '' && req.method === 'GET') return json({ project: p, chats: [], git: { isRepo: true, branch: 'main', detached: false, head: '1a2b3c4', worktrees: [] } });
+  if (what === '' && req.method === 'PATCH') {
+    if (typeof b.name === 'string' && b.name.trim()) p.name = b.name.trim();
+    if (typeof b.archived === 'boolean') p.archived = b.archived;
+    p.updatedAt = Date.now(); return json({ project: p });
+  }
+  if (what === 'agents' && req.method === 'GET') { const a = agentsById.get(p.id); return json({ text: a.text, version: a.version, exists: a.version !== 'none' }); }
+  if (what === 'agents' && req.method === 'PUT') {
+    const a = agentsById.get(p.id);
+    if (b.baseVersion !== a.version) return json({ error: 'conflict', message: 'AGENTS.md was changed somewhere else.', details: { text: a.text, version: a.version } }, 409);
+    a.text = String(b.text || ''); a.version = 'v' + (parseInt(a.version.slice(1) || '0', 10) + 1);
+    p.agents = { exists: true, version: a.version, lines: a.text.split('\n').length };
+    return json({ text: a.text, version: a.version, exists: true });
+  }
+  const files = p.changes.files ? FAKE_FILES : [];
+  if (what === 'changes') return json({ isRepo: true, branch: 'main', detached: false, head: '1a2b3c4', base: { kind: 'default-branch', ref: 'main', commit: '1a2b3c4' }, files, totals: { files: files.length, additions: p.changes.additions, deletions: p.changes.deletions, untracked: 0 }, truncated: false, worktrees: [], fingerprint: 'fp1', at: p.changes.at });
+  if (what === 'diff') { const f = files.find(x => x.path === u.searchParams.get('path')); if (!f) return none(); return json({ path: f.path, status: f.status, binary: false, truncated: false, additions: f.additions, deletions: f.deletions, diff: '@@ -1,2 +1,3 @@\n one line\n-an old line\n+a new line\n+another new line\n' }); }
+  if (what === 'checks' && req.method === 'GET') return json({ status: p.checks.status, source: p.checks.source, stale: false, summary: p.checks.summary, command: p.checks.source === 'command' ? 'npm test' : null, failures: [], output: '', startedAt: p.checks.at - 2e4, finishedAt: p.checks.at, fingerprint: 'fp1', url: null, reason: null, accepted: p.checks.source === 'command' ? true : null, testBuild: { status: 'unknown', source: 'none' } });
+  return json({ error: 'not_found', message: 'The fake server does not do that.' }, 404);
+}
+
 function chatsApi(req, res, u, body, json) {
   const parts = u.pathname.split('/').filter(Boolean);   // api chats ...
   const b = (() => { try { return JSON.parse(body || '{}'); } catch { return {}; } })();
@@ -398,7 +452,8 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/providers' && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); if (!o.name || !/^https?:\/\//.test(o.baseUrl || '')) return json({ error: 'bad_request', message: 'name and an http(s) baseUrl are required' }, 400); let id = String(o.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); const base = id; let n = 2; while (PROVIDERS.some(p => p.id === id)) id = base + '-' + n++; const p = { id, name: o.name, enabled: o.enabled !== false, key: o.apiKey || '', builtin: false, baseUrl: o.baseUrl, fetchedAt: new Date().toISOString() }; PROVIDERS.push(p); res.writeHead(201, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(pv(p))); }); return; }
   { const m = /^\/api\/providers\/([\w-]+)$/.exec(u.pathname); if (m && req.method === 'DELETE') { const p = PROVIDERS.find(x => x.id === m[1]); if (!p) return json({ error: 'not_found', message: 'no such provider' }, 404); if (p.builtin) return json({ error: 'builtin', message: 'built-in providers cannot be deleted' }, 409); PROVIDERS.splice(PROVIDERS.indexOf(p), 1); res.writeHead(204); return res.end(); } if (m && req.method === 'PUT') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const p = PROVIDERS.find(x => x.id === m[1]); if (!p) return json({ error: 'not_found', message: 'no such provider' }, 404); const o = JSON.parse(b || '{}'); if (o.apiKey !== undefined) p.key = o.apiKey; if (!p.builtin) { if (o.name) p.name = o.name; if (o.baseUrl) p.baseUrl = o.baseUrl; } if (o.enabled !== undefined) p.enabled = o.enabled; json(pv(p)); }); return; } }
   { const m = /^\/api\/sessions\/([\w-]+)\/model$/.exec(u.pathname); if (m && req.method === 'POST') { let b = ''; req.on('data', d => b += d); req.on('end', () => { const o = JSON.parse(b || '{}'); const mm = [...MODELS, ...CLAUDE].find(x => x.provider === o.provider && x.id === o.modelId); if (!mm) return json({ error: 'not_found', message: 'no such model' }, 404); curModel = mm; usage.maxTokens = mm.contextWindow; json({ provider: mm.provider, modelId: mm.id }); }); return; } }
-  if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
+  if (u.pathname === '/api/server-info') return json({ version: '0.26.0', piVersion: '1.5.0', profiles: { count: profiles.length, active: activeProfile }, engines: [{ id: 'durable', name: 'Hearth', available: true }], features: { projects: 1, projectsReady: true }, uptimeSeconds: 7260, errors: ['12:01 provider timeout (retrying)', '12:03 tool web_fetch failed: 502'] });
+  if (u.pathname.startsWith('/api/projects')) { let b = ''; req.on('data', d => b += d); req.on('end', () => projectsApi(req, res, u, b, json)); return; }
   if (u.pathname.startsWith('/api/profiles')) { let b = ''; req.on('data', d => b += d); req.on('end', () => profilesApi(req, res, u, b, json)); return; }
   if (u.pathname.startsWith('/api/chats')) { let b = ''; req.on('data', d => b += d); req.on('end', () => chatsApi(req, res, u, b, json)); return; }
   if (u.pathname === '/api/approvals/log') return json({ entries: approvalsLog, nextBefore: null });

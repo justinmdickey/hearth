@@ -87,7 +87,9 @@ class SessionsRepository(
     // ---- 1.13: separate chats. No session exists until the first message is sent. ----
 
     /** The empty new chat: nothing is open. The first send creates the session ([createChat]). */
-    suspend fun blank() { settings.setCurrentSession(null); open.value = null }
+    suspend fun blank() { blanks.value += 1; settings.setCurrentSession(null); open.value = null }
+    /** Counts the times the empty new chat was asked for, so a "new chat in this project" is forgotten by the next plain New chat. */
+    val blanks = MutableStateFlow(0)
 
     /** Open a chat from the drawer, a search result, a widget or a notification. Nothing is archived or hidden. */
     suspend fun openChat(id: String) = lock.withLock { settings.setCurrentSession(id); created += id; Unit }

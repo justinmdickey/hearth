@@ -47,6 +47,8 @@ class FakePiHost(val token: String = "test-token") {
 
     val brain = FakeBrain(token)
     val library = FakeLibrary(token)
+    /** 1.29: the projects routes. Off by default: this fake is then a server from before projects, as every older test expects. */
+    val projects = FakeProjects(token).also { it.enabled = false }
     fun libraryChanged(kind: String, change: String, idOrPath: String, from: String? = null) = push(buildJsonObject {
         put("v", 1); put("type", "library.changed"); put("kind", kind); put(if (kind == "artifact") "id" else "path", idOrPath); put("change", change); if (from != null) put("from", from)
     })
@@ -62,6 +64,8 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var abortDelayMs: Long = 0
     /** True: prompts are taken but never answered, like a server that is too busy to say so. */
     @Volatile var silentPrompts = false
+    /** The next this-many prompts are refused (the server did not take them). */
+    val refusePrompts = java.util.concurrent.atomic.AtomicInteger(0)
     /** The status the attach answer carries ("streaming" = a run is live). */
     @Volatile var attachStatus = "idle"
     /** 1.15: what `compact` answers as its data (null = no data, like before). */
@@ -90,6 +94,7 @@ class FakePiHost(val token: String = "test-token") {
                 when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
                     library.owns(request) -> library.handle(request)
+                    projects.enabled && projects.owns(request) -> projects.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
                     else -> super.dispatch(request)
@@ -228,7 +233,7 @@ class FakePiHost(val token: String = "test-token") {
                         if (cmd?.str("type") == "abort") abortData?.let { put("data", it) }
                     }) }) }
                     val wait = statsDelayMs
-                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
+                    if (cmd?.str("type") == "get_session_stats" && wait > 0) Thread { Thread.sleep(wait); answer() }.start() else if (cmd?.str("type") == "abort" && abortDelayMs > 0) Thread { Thread.sleep(abortDelayMs); answer() }.start() else if (cmd?.str("type") == "prompt" && refusePrompts.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) fail(webSocket, id, "unavailable", "The server is busy. Try again.") else if (cmd?.str("type") == "prompt" && silentPrompts) Unit else answer()
                 }
                 "pi.ui_response" -> {
                     val r = m.obj("response"); val rid = r?.str("id")

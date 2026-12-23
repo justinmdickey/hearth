@@ -94,6 +94,8 @@ data class ComposerState(
     val cursorSeq: Int = 0,
     /** Typed while offline: waiting to go. */
     val outbox: List<String> = emptyList(),
+    /** The command id of each waiting message, beside [outbox]: a message keeps one id however often it is sent (see SendIds). */
+    val outboxIds: List<String> = emptyList(),
     /** The last dictation ended with a tap on the words: show the keyboard. */
     val edit: Boolean = false,
     /** 1.15: the slash commands of this chat's profile (the server's catalogue, else /new and /compact). */
@@ -125,6 +127,10 @@ class ChatActions(
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onResendOutbox: (Int) -> Unit = {},
+    /** 1.29: a project chat's card, drawn as the last thing in the list, and its line above the message box. */
+    val tail: (@Composable () -> Unit)? = null, val aboveComposer: (@Composable () -> Unit)? = null,
+    /** 1.29: a chat that changed engine shows its earlier parts folded above, then [head] (the handoff), then the part it runs in now. */
+    val head: (@Composable () -> Unit)? = null,
     /** Retry on a message that a Stop left unsent (its number in [Transcript.unsent]). */
     val onResendUnsent: (Int) -> Unit = {},
     /** Drawn in place of the list while there is nothing yet (the new chat: profile chips and suggestions). */
@@ -169,8 +175,14 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
     // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
     val stale = a.saved != null
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale) {
-        ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    // 1.29: only a chat that changed engine has parts above it; they are folded rows that open to read.
+    val parts = if (a.head != null && chat.historyTitles.size == chat.history.size) chat.history else emptyList()
+    val partRows = remember(parts, chat.historyTitles, expanded) {
+        if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
+    }
+    val split = partRows.size
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows) {
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
@@ -226,6 +238,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             if (rows.isEmpty() && a.empty != null) a.empty.invoke()
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
+                if (a.head != null && i == split) a.head.invoke()
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
                 when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
@@ -251,6 +264,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                 }
                 }
             }
+            if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }
+            if (a.tail != null && rows.isNotEmpty()) item(key = "project-card") { a.tail.invoke() }
             }
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
@@ -270,6 +285,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var limitTick by remember { mutableLongStateOf(0L) }
         val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
         LaunchedEffect(limit, limitTick) { if (limit != null) { delay(60_000); limitTick++ } }
+        a.aboveComposer?.invoke()
         Composer(composer, line, offline = connection != null, a, chat.usage, running, chat.compactingSince != null, queued = chat.transcript.queueTexts().size, rateLimit = limit)
     }
 }

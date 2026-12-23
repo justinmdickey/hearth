@@ -106,6 +106,15 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         runCatching { api.models(profile = profile, chat = chat?.takeIf { it.isNotEmpty() }) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + (key to m)) } }
     }
 
+    /** 1.29: every model of every provider for [profile] (or [chat]), each saying whether it may be used (`?allowed=1`). Quiet on failure. */
+    suspend fun loadAllowed(profile: String?, chat: String? = null) {
+        val key = modelKey(profile, chat) ?: return
+        runCatching { api.models(profile = profile.takeIf { chat.isNullOrEmpty() }, chat = chat?.takeIf { it.isNotEmpty() }, allowed = true) }.onSuccess { m -> _state.update { it.copy(profileModels = it.profileModels + ("allowed:$key" to m)) } }
+    }
+    /** A switch moved: every "what may be used" list is out of date. */
+    fun forgetAllowed() = _state.update { it.copy(profileModels = it.profileModels.filterKeys { k -> !k.startsWith("allowed:") }) }
+    fun allowedFor(state: ProfilesState, profile: String?, chat: String? = null): List<ModelInfo>? = modelKey(profile, chat)?.let { state.profileModels["allowed:$it"] }
+
     /** The picker's list for [profile] (or [chat] when the profile is unknown) on [engine]: see [dev.dickey.hearth.feature.chat.ModelLogic.forProfile]. */
     fun modelsFor(state: ProfilesState, profile: Profile?, chat: String? = null, engine: String? = profile?.engine): List<ModelInfo> =
         dev.dickey.hearth.feature.chat.ModelLogic.forProfile(engine, modelKey(profile?.id, chat)?.let { state.profileModels[it] }, state.models)
@@ -124,6 +133,20 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
     suspend fun addProvider(name: String, baseUrl: String, apiKey: String?): ProviderInfo? = try {
         api.createProvider(name.trim(), baseUrl.trim(), apiKey?.trim()).also { loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } } }
     } catch (e: ProfileException) { _state.update { it.copy(error = e.message) }; null }
+
+    /**
+     * 1.29: add a provider and say plainly when it cannot be used. The server keeps a provider even when its key is refused or
+     * nothing answers at its address; that one is taken off again, so "nothing was added" is true and what was typed can be fixed.
+     */
+    suspend fun addProviderChecked(name: String, baseUrl: String, apiKey: String?): dev.dickey.hearth.feature.profiles.ProviderAdded = try {
+        val p = api.createProvider(name.trim(), baseUrl.trim(), apiKey?.trim())
+        val how = dev.dickey.hearth.feature.profiles.ProviderAddLogic.outcome(p)
+        val removed = how == dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Added || runCatching { api.deleteProvider(p.id) }.isSuccess
+        loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }
+        dev.dickey.hearth.feature.profiles.ProviderAdded(how, dev.dickey.hearth.feature.profiles.ProviderAddLogic.line(how, name.trim(), apiKey.isNullOrBlank(), removed), kept = !removed)
+    } catch (e: ProfileException) {
+        dev.dickey.hearth.feature.profiles.ProviderAdded(dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Failed, if (e.offline) "Can't reach the server. Nothing was added. Try again." else (e.message ?: "Couldn't add it. Try again."))
+    }
 
     suspend fun deleteProvider(id: String): Boolean = try {
         api.deleteProvider(id); loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }; true

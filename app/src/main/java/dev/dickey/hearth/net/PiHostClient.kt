@@ -244,6 +244,13 @@ class PiHostClient(
         return attachLocks.getOrPut(sessionId) { kotlinx.coroutines.sync.Mutex() }.withLock { rawRequest(type, sessionId, timeoutMs, build) }
     }
 
+    /**
+     * Detach [sessionId] unless [keep] says a screen holds it. The question is asked under the session's attach lock, so a chat
+     * opened a moment ago (its attach waiting on this same lock, or just answered) is never detached underneath itself.
+     */
+    suspend fun detachUnless(sessionId: String, keep: () -> Boolean): Boolean =
+        attachLocks.getOrPut(sessionId) { kotlinx.coroutines.sync.Mutex() }.withLock { if (keep()) false else { rawRequest("sessions.detach", sessionId); true } }
+
     private suspend fun rawRequest(type: String, sessionId: String? = null, timeoutMs: Long = 20_000, build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject {
         val ws = socket ?: throw LinkClosedException()
         if (_state.value != LinkState.Connected) throw LinkClosedException()

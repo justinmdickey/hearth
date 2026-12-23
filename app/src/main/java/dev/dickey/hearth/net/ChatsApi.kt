@@ -61,8 +61,9 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
     open suspend fun get(id: String): ChatSummary = ChatParse.chat(call("GET", "api", "chats", id).obj("chat")) ?: throw ChatsException("Unexpected answer from the server")
 
     /** Create. With [text] the first message goes with it (plain text only); without, a draft: attach and send the first prompt over the socket (photos). */
-    open suspend fun create(text: String?, profile: String?, kind: String? = null, model: ModelRef? = null, thinking: String? = null): CreatedChat {
+    open suspend fun create(text: String?, profile: String?, kind: String? = null, model: ModelRef? = null, thinking: String? = null, project: String? = null, perChatModel: Boolean = false): CreatedChat {
         val o = call("POST", "api", "chats", body = buildJsonObject {
+            project?.let { put("project", it) }; if (perChatModel && model != null) put("perChatModel", true)
             if (!text.isNullOrEmpty()) put("text", text); profile?.let { put("profile", it) }; kind?.let { put("kind", it) }; thinking?.let { put("thinking", it) }
             model?.let { put("model", buildJsonObject { put("provider", it.provider); put("modelId", it.modelId) }) }
         })
@@ -99,6 +100,7 @@ object ChatParse {
             automationId = o.str("automationId"), running = o.bool("running") == true, preview = o.str("preview").orEmpty(),
             model = m?.str("modelId")?.let { ModelRef(m.str("provider").orEmpty(), it) }, deletedAt = o.long("deletedAt"), messageCount = o.long("messageCount")?.toInt() ?: 0,
             titleSource = o.str("titleSource").orEmpty(),
+            projectId = o.str("projectId"), engine = o.str("engine"), sessionId = o.str("sessionId")?.takeIf { it.isNotBlank() } ?: id, engineSwitches = o.long("engineSwitches")?.toInt() ?: 0,
         )
     }
     fun kind(s: String?) = when (s) { "auto" -> ChatKind.Auto; "live" -> ChatKind.Live; else -> ChatKind.Chat }

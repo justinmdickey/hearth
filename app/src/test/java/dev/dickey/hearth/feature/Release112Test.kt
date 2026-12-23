@@ -81,7 +81,7 @@ class Release112Test {
     }
 
     @Test fun `waiting for approval says so in the chip`() {
-        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Waiting on you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
+        live(WidgetState(WidgetState.Phase.NeedsInput, "s1", startedAt = 1)) { onNode(hasText("Needs you")).assertExists(); onNode(hasText("Waiting for your OK")).assertExists() }
     }
 
     @Test fun `idle shows the first line of the last reply and its time`() {

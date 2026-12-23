@@ -44,6 +44,8 @@ data class ChatHeaderUi(
     val onMenu: () -> Unit = {}, val onTitle: () -> Unit = {}, val onNewChat: () -> Unit = {},
     /** 1.14: the profile this chat is in, as a chip under the title (null on a server without profiles). */
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val onProfile: () -> Unit = {},
+    /** 1.29: in a project chat the title is the project's name and this line names the chat and what is going on. It takes the profile chip's place. */
+    val subtitle: String? = null,
 )
 
 /** ☰ (with the unread dot), the title (tap: Pin / Rename / Delete), New chat. */
@@ -54,15 +56,16 @@ fun ChatHeader(h: ChatHeaderUi) {
         Box { IconTap(HIcons.Menu, "Menu", c.text, h.onMenu); if (h.unreadElsewhere) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(9.dp).clip(CircleShape).background(c.accent)) }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (h.id != null) Modifier.clickable(role = Role.Button, onClickLabel = "Chat actions", onClick = h.onTitle) else Modifier),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (h.id != null || h.subtitle != null) Modifier.clickable(role = Role.Button, onClickLabel = if (h.id != null) "Chat actions" else "Project page", onClick = h.onTitle) else Modifier),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             if (h.kind == ChatKind.Auto) HIcon(HIcons.Clock, "Automation", c.textMuted, size = 16.dp)
             if (h.kind == ChatKind.Live) HIcon(HIcons.Wave, "Live", c.textMuted, size = 16.dp)
-            Text(h.title, style = HearthType.title, color = if (h.id == null) c.textSecondary else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(h.title, style = HearthType.title, color = if (h.id == null && h.subtitle == null) c.textSecondary else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (h.running) RunDot()
         }
-        if (h.profile != null) Box(Modifier.padding(bottom = 6.dp)) { dev.dickey.hearth.feature.profiles.ProfileChip(h.profile, h.onProfile) }
+        if (h.subtitle != null) Text(h.subtitle, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp))
+        else if (h.profile != null) Box(Modifier.padding(bottom = 6.dp)) { dev.dickey.hearth.feature.profiles.ProfileChip(h.profile, h.onProfile) }
         }
         Box(Modifier.alpha(if (h.id == null) 0.4f else 1f)) { IconTap(HIcons.NewChat, "New chat", c.text, { if (h.id != null) h.onNewChat() }) }
     }
@@ -91,14 +94,17 @@ fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructiv
 
 /** Pin / Rename / Delete for one chat, with its profile and model underneath its name. */
 @Composable
-fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) {
     val c = Hearth.colors
     HSheet(onDismiss) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             Text(chat.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
             if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
+            if (onProject != null) SheetItem(HIcons.Folder, "Project page", onProject)
             SheetItem(HIcons.Pin, if (chat.pinned) "Unpin" else "Pin", onPin)
             SheetItem(HIcons.Edit, "Rename…", onRename)
+            // 1.29: only a plain chat can become a project.
+            if (onMakeProject != null) SheetItem(HIcons.Folder, "Make this a project", onMakeProject)
             SheetItem(HIcons.Trash, "Delete", onDelete, destructive = true)
         }
     }

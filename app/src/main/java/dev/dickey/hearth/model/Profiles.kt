@@ -75,7 +75,9 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
     /** A few words about the model ("Most capable"). */
     val description: String? = null,
     /** 1.28.1, Claude Code: the version this alias is right now ("Opus 5.6"), as the server read it from Claude Code. Null = not known. */
-    val versionName: String? = null) {
+    val versionName: String? = null,
+    /** 1.29 (`?allowed=1`): the engine that runs it, whether this profile may use it now, and why not ([reason] is the sentence). Null = the server did not say. */
+    val engine: String? = null, val usable: Boolean? = null, val reasonCode: String? = null) {
     val ref get() = ModelRef(provider, id)
     /** Free when both prices are zero; unknown when neither is given. */
     val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0
@@ -84,7 +86,9 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
 /** A provider the server talks to (Settings › Providers). [status] is ok, no_key or error. The key itself is never sent to the phone, only [keyHint]. */
 data class ProviderInfo(val id: String, val name: String, val configured: Boolean, val enabled: Boolean, val modelCount: Int, val status: String, val error: String?, val keyHint: String?,
     val baseUrl: String = "", val builtin: Boolean = true, val fetchedAt: String? = null)
-data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>)
+data class ServerInfo(val version: String, val piVersion: String?, val profileCount: Int, val engines: List<EngineInfo>, val uptimeSeconds: Long?, val errors: List<String>,
+    /** 1.29: what this server can do beyond chats (projects, per-chat models, ship). An older server sends none. */
+    val features: ServerFeatures = ServerFeatures.None)
 
 object ProfileParse {
     fun topic(o: JsonObject): Topic? = o.str("sessionId")?.let { Topic(it, o.str("startedAt"), o.str("title"), o.bool("gone") == true, o.arr("entries")?.mapNotNull { e -> e as? JsonObject }.orEmpty()) }

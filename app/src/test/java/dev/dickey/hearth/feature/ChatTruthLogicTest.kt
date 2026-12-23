@@ -313,4 +313,21 @@ class ChatTruthLogicTest {
         val whole = TranscriptReducer.applyEvent(started, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Closed."}}"""))
         assertEquals("Closed.", (whole.items.single() as AssistantItem).text)
     }
+
+    @Test fun `a chat opened in the middle of an answer that the server sends again from its start is not marked as cut`() {
+        // 1.29 servers: attaching during a run is followed by the answer from its message_start, so nothing is missing.
+        val late = Transcript(running = true, joinedLate = true)
+        val empty = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"assistant","content":[]}}"""))
+        assertFalse(empty.joinedLate)
+        val text = TranscriptReducer.applyEvent(empty, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"The shop is closed since noon."}}"""))
+        assertEquals("The shop is closed since noon.", (text.items.single() as AssistantItem).text)
+        // The start that already carries text (Hearth's own engine): the same.
+        val seeded = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":"The shop is "}]}}"""))
+        val more = TranscriptReducer.applyEvent(seeded, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"closed."}}"""))
+        assertEquals("The shop is closed.", (more.items.single() as AssistantItem).text)
+        // Someone else's start (the user's message) says nothing about the answer: an older server still gets the mark.
+        val users = TranscriptReducer.applyEvent(late, ev("""{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"go"}]}}"""))
+        val cut = TranscriptReducer.applyEvent(users, ev("""{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"closed."}}"""))
+        assertEquals("… closed.", (cut.items.single() as AssistantItem).text)
+    }
 }

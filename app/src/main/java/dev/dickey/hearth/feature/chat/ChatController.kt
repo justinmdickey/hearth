@@ -191,7 +191,7 @@ class ChatController(
         if (sessions.open.value == sessionId) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { if (sessions.open.value != sessionId) runCatching { client.request("sessions.detach", sessionId) } }
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
     }
 
     suspend fun attach() = attachLock.withLock {
@@ -383,7 +383,11 @@ class ChatController(
     }
 
     /** Send a prompt. While a run is live it is steered into it (the server queues it). */
-    suspend fun send(text: String, images: List<ImageData> = emptyList()): Boolean {
+    /**
+     * [id] is the message's command id. The server runs an id once and answers a repeat as done without running it, so a caller
+     * that sends the same message again because it was never taken passes the id it used before; a new message gets a new one.
+     */
+    suspend fun send(text: String, images: List<ImageData> = emptyList(), id: String = SendIds.newId()): Boolean {
         // The same text again after a send that got no answer in time: the server may have taken the first one.
         // Ask what it has before sending a second copy (the catch-up clears the text from [unanswered] when it is there).
         if (images.isEmpty() && text in unanswered) {
@@ -398,7 +402,7 @@ class ChatController(
         // While a run is busy the message waits in the queue row, once; otherwise it is echoed in place at once.
         _state.update { it.copy(transcript = if (busy) it.transcript.withWaiting(n, text, images) else it.transcript.withLocalUser(n, text, images), error = null, runSince = if (busy) it.runSince else runStartedAt) }
         return try {
-            withAttach { sendPrompt(n, text, images, busy) }
+            withAttach { sendPrompt(id, text, images, busy) }
             _state.update { it.copy(transcript = it.transcript.copy(running = true), runSince = it.runSince ?: runStartedAt) }
             true
         } catch (e: Exception) {
@@ -410,11 +414,11 @@ class ChatController(
         }
     }
 
-    private suspend fun sendPrompt(n: Int, text: String, images: List<ImageData>, busy: Boolean) {
+    private suspend fun sendPrompt(id: String, text: String, images: List<ImageData>, busy: Boolean) {
         run {
             client.request("pi.command", sessionId, timeoutMs = sendTimeoutMs) {
                 put("command", buildJsonObject {
-                    put("id", "p$n-${System.nanoTime()}")
+                    put("id", id)
                     put("type", "prompt")
                     put("message", text)
                     if (busy) put("streamingBehavior", "steer")
@@ -454,7 +458,10 @@ class ChatController(
         }
     }
 
-    /** Retry on a message a Stop left unsent: it is sent as a new message, with its pictures. */
+    /**
+     * Retry on a message a Stop left unsent: it is sent as a new message, with its pictures, under a new id. The server took
+     * it once and then dropped it, so its old id would be answered as done and nothing would run.
+     */
     suspend fun resendUnsent(n: Int): Boolean {
         val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return false
         _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
