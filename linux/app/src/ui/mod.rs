@@ -175,6 +175,13 @@ fn dev_server() -> Option<(String, String)> {
     Some((server, std::env::var("HEARTH_DEV_TOKEN").unwrap_or_default()))
 }
 
+/// The least width and height a page is laid out in, at any size.
+pub const LEAST: (i32, i32) = (360, 400);
+
+/// From this width inside, a project's work sits beside its chat: the side list (260), the chat
+/// (340) and the work (320). A window of 1024 has it at the default size.
+pub const ROOMY: i32 = 920;
+
 pub fn activate(application: &adw::Application) {
     if let Some(w) = application.active_window() {
         return w.present();
@@ -189,7 +196,7 @@ pub fn activate(application: &adw::Application) {
     stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     // Everything lives in `bin`, at 100%: the breakpoints look at its width, and the least size
     // holds at every zoom. The scaler draws it larger or smaller.
-    let bin = adw::BreakpointBin::builder().width_request(360).height_request(480).child(&stack).build();
+    let bin = adw::BreakpointBin::builder().width_request(LEAST.0).height_request(LEAST.1).child(&stack).build();
     let size_note = gtk::Label::builder().halign(gtk::Align::Center).valign(gtk::Align::Center).can_target(false).visible(false).build();
     size_note.add_css_class("size-note");
     let over = gtk::Overlay::builder().child(&bin).build();
@@ -230,8 +237,8 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     connect::wire(&app);
     shell::wire(&app);
-    // From 1000 wide a project's work sits beside its chat; under that it has a page of its own.
-    let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1000px").expect("breakpoint"));
+    // From `ROOMY` on a project's work sits beside its chat; under that it has a page of its own.
+    let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {ROOMY}px")).expect("breakpoint"));
     let weak = Rc::downgrade(&app);
     roomy.connect_apply(move |_| {
         if let Some(app) = weak.upgrade() {
@@ -1171,6 +1178,8 @@ impl App {
     /// Ctrl+comma, or the gear under the chat list. Only with a server connected.
     pub fn open_settings(self: &Rc<Self>) {
         let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
+        // The size can change in there, while the conversation is not laid out.
+        self.shell.pane.hold_place();
         self.settings.show(&current_settings(), &server);
         self.stack.set_visible_child_name("settings");
         // Opening Settings is an ask too, as on the phone.

@@ -66,6 +66,8 @@ pub struct Place {
 /// person reaches the top. A long chat is not built whole to show its end.
 const WINDOW: usize = 200;
 const MORE: usize = 200;
+/// The frames a page has to lie still after a change of size.
+const PLACE_STILL: u32 = 8;
 /// Earlier rows are added when the page is within this many pixels of its top.
 const NEAR_TOP: f64 = 600.0;
 
@@ -153,7 +155,8 @@ pub struct ChatPane {
     follow_queued: Cell<bool>,
     /// Where the page has to stay while the size of the interface changes.
     place: RefCell<Option<Place>>,
-    place_serial: Cell<u64>,
+    /// For how many frames it has stayed there.
+    place_still: Cell<u32>,
     generation: Cell<u64>,
 }
 
@@ -317,7 +320,7 @@ impl ChatPane {
             follow: Cell::new(true),
             follow_queued: Cell::new(false),
             place: RefCell::new(None),
-            place_serial: Cell::new(0),
+            place_still: Cell::new(0),
             generation: Cell::new(0),
         });
         pane.composer.set_visible(false);
@@ -540,17 +543,41 @@ impl ChatPane {
     /// The size of the interface is about to change: keeps the line at the top of the page where
     /// it is, however the text wraps then. A page at its end stays at its end by itself.
     pub fn hold_place(self: &Rc<Self>) {
-        let serial = self.place_serial.get() + 1;
-        self.place_serial.set(serial);
-        if self.place.borrow().is_none() && !self.follow.get() {
-            self.place.replace(self.top_line());
+        if self.follow.get() {
+            return;
         }
+        let holding = self.place.borrow().is_some();
+        self.place_still.set(0);
+        if holding {
+            return;
+        }
+        let Some(place) = self.top_line() else { return };
+        self.place.replace(Some(place));
+        // Let go once the new layout is there and has been still for some frames. While Settings
+        // is open the page is not laid out, so nothing counts until it is back.
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
-            if let Some(pane) = weak.upgrade().filter(|p| p.place_serial.get() == serial) {
-                pane.back_to_place();
-                pane.place.take();
+        self.root.add_tick_callback(move |_, _| {
+            let Some(pane) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if !pane.scroller.is_mapped() {
+                return glib::ControlFlow::Continue;
             }
+            let off = pane.place.borrow().as_ref().and_then(|p| pane.strayed(p));
+            match off {
+                None => {
+                    pane.place.take();
+                    return glib::ControlFlow::Break;
+                }
+                Some(off) if off.abs() >= 1.0 => {
+                    pane.back_to_place();
+                    pane.place_still.set(0);
+                }
+                Some(_) => pane.place_still.set(pane.place_still.get() + 1),
+            }
+            if pane.place_still.get() >= PLACE_STILL {
+                pane.place.take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
         });
     }
 
@@ -565,6 +592,11 @@ impl ChatPane {
             let into = (y as f32 - top.y()) / (label.height().max(1) as f32);
             Some(Place { label: label.downgrade(), into, at: y as f32 })
         })
+    }
+
+    /// True while the page is still being laid out for a new size (dev walk).
+    pub fn holds_place(&self) -> bool {
+        self.place.borrow().is_some()
     }
 
     /// How far a place now lies from where it was. `None` when its text is gone.

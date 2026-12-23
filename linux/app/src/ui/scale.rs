@@ -86,7 +86,8 @@ pub fn drawn() -> f64 {
 
 /// Draws everything at `percent` times the desktop's text scaling from now on.
 pub fn set(percent: u32) {
-    let text = gtk::Settings::default().map_or(1.0, |s| text_scaling(s.gtk_xft_dpi()));
+    // The pictures of the walk are the same on every machine.
+    let text = gtk::Settings::default().filter(|_| !super::devshot::headless()).map_or(1.0, |s| text_scaling(s.gtk_xft_dpi()));
     let z = f64::from(size(percent)) / 100.0 * text;
     WANTED.with(|w| w.set(z));
     WINDOW.with(|w| w.set(z));
