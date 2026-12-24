@@ -211,6 +211,18 @@ pub async fn walk(app: Rc<App>, dir: String) {
     };
     wrong("100%");
     super::edges::one_column(&app, "100%", &NAMES).await;
+    // The side list out of the way: the column takes the room, up to its most, in the middle.
+    if !app.shell.root.is_collapsed() {
+        let beside = app.shell.pane.root.width();
+        app.shell.root.set_show_sidebar(false);
+        until("the side list is gone", || app.shell.pane.root.width() > beside + 200).await;
+        pause(400).await;
+        super::edges::one_column(&app, "no side list", &NAMES).await;
+        shot(&app, &dir, "window-no-side-list").await;
+        app.shell.root.set_show_sidebar(true);
+        until("the side list is back", || app.shell.pane.root.width() == beside).await;
+        pause(400).await;
+    }
     super::edges::gives(&app, &dir).await;
     pick::walk(&app, &dir, &NAMES, &answers).await;
     let root: &gtk::Widget = app.window.upcast_ref();
