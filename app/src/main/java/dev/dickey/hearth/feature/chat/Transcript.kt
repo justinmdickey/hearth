@@ -353,6 +353,8 @@ object TranscriptReducer {
      */
     private fun seedLive(t0: Transcript, m: JsonObject): Transcript {
         if (m.str("role") != "assistant") return t0
+        // Hearth's own engine stores a finished message first and then says once more that it starts and ends: it is here already.
+        if (m["timestamp"] != null && stamp(m, null).let { ts -> t0.items.any { it is AssistantItem && it.key.startsWith("a:$ts:") } }) return t0
         val texts = blocks(m["content"]).mapIndexedNotNull { i, b -> (b as? Block.Text)?.takeIf { it.text.isNotEmpty() }?.let { i to it.text } }
         var t = t0.without("a:live").without("k:live").copy(joinedLate = false)
         texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation(), server = byServer(m))) }

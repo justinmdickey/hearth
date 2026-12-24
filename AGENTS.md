@@ -37,7 +37,7 @@ scripts/gradle.sh               the way to run Gradle on shared machines (Docker
 scripts/check-release-dex.sh    CI guard: R8 kept classes that are created by name
 scripts/fake-host/server.js     tiny fake pi-host (fake data only) for emulator checks: node scripts/fake-host/server.js [port]
 .github/workflows/ci.yml        PR + main: unit tests, minified release build, dex check
-.github/workflows/release.yml   tag v*: tests, signed APK, GitHub release
+.github/workflows/release.yml   tag v*: tests unless ci.yml passed for that commit, signed APK, GitHub release
 docs/backend/PROTOCOL.md        wire protocol (Hearth additions at the bottom). docs/backend/BRAIN-API.md is git-ignored on purpose
 docs/design/DESIGN.md           design spec, tokens, screens; docs/design/mockups/ are HTML mockups
 docs/fixtures/                  captured-shape JSON fixtures; app/src/test/resources/fixtures/ for tests
@@ -88,9 +88,9 @@ Rules that have bitten before:
 
 **Emulators and phones.** Prefer Robolectric. Use an emulator only when something truly cannot be seen without one (keyboard and insets, touch, Doze, R8 crashes, services). Always memory-capped, **never alongside a Gradle build**, and only one Android build or emulator at a time on a shared machine (parallel ones have hung the dev box twice). Point the app at the fake server on the host: `node scripts/fake-host/server.js 18787`, app server address `http://10.0.2.2:18787`, any token. Android 17 needs `ACCESS_LOCAL_NETWORK` granted for that. Debug and release builds install side by side (`.debug` suffix) but different signing keys cannot overwrite each other: uninstall first.
 
-**Building without a big machine.** Gradle needs several GB of RAM; don't build on a small VM or sandbox. Push your work to a branch named `agent/<topic>` and let GitHub Actions build it: `git push -u origin agent/<topic>`, then `gh run watch $(gh run list -b agent/<topic> -L1 --json databaseId -q '.[0].databaseId') --exit-status`. On failure read `gh run view --log-failed`. The run uploads an artifact `review` (screenshots from `docs/screenshots/`, plus the unsigned release APK): `gh run download <id> -n review -D <dir>`, then look at the PNGs. Re-run without a push: `gh workflow run ci.yml --ref agent/<topic>`. Merging to main and tagging stay with the owner.
+**Building without a big machine.** Gradle needs several GB of RAM; don't build on a small VM or sandbox. Push your work to a branch named `agent/<topic>` and let GitHub Actions build it: `git push -u origin agent/<topic>`, then `gh run watch $(gh run list -b agent/<topic> -L1 --json databaseId -q '.[0].databaseId') --exit-status`. On failure read `gh run view --log-failed`. The run uploads the artifacts `review` (screenshots from `docs/screenshots/`) and `review-apk` (the unsigned release APK): `gh run download <id> -n review -D <dir>`, then look at the PNGs. Re-run without a push: `gh workflow run ci.yml --ref agent/<topic>`. Merging to main and tagging stay with the owner.
 
-**CI** (`ci.yml`, every PR and push to main): `testDebugUnitTest`, then `assembleRelease` (unsigned, minified), then `scripts/check-release-dex.sh` for `MainActivity`, `UpdateInstallReceiver`, `ListenService`, `ApprovalReceiver`. Actions are pinned to commit SHAs (a hygiene test enforces it); keep it that way.
+**CI** (`ci.yml`, every PR and push to main): two jobs side by side: `testDebugUnitTest` in three JVMs (`HEARTH_TEST_FORKS`), and `assembleRelease` (unsigned, minified) with `scripts/check-release-dex.sh` for `MainActivity`, `UpdateInstallReceiver`, `ListenService`, `ApprovalReceiver`. Actions are pinned to commit SHAs (a hygiene test enforces it); keep it that way.
 
 Server not needed for tests. Live checks against a real server happen only in throwaway chats whose title starts with `e2e-`, deleted afterwards (the server hides `e2e-` chats from lists). Never put a real server address or token anywhere in the repo.
 
