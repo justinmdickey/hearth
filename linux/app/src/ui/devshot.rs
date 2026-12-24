@@ -158,6 +158,7 @@ async fn shot(app: &App, dir: &str, name: &str) {
     if let Some(clock) = app.window.frame_clock() {
         let done = Rc::new(Cell::new(None::<bool>));
         let (d, window, path) = (done.clone(), app.window.clone(), format!("{dir}/{name}.png"));
+        let began = std::time::Instant::now();
         let id = clock.connect_after_paint(move |_| {
             if d.get().is_some() {
                 return;
@@ -168,7 +169,13 @@ async fn shot(app: &App, dir: &str, name: &str) {
             let saved = match (snap.to_node(), window.renderer()) {
                 (Some(node), Some(renderer)) => {
                     let picture = renderer.render_texture(&node, None);
-                    chosen::check(w, &picture);
+                    if let Some(alike) = chosen::check(w, &picture) {
+                        // Buttons fade in when they are new: look again until that is over.
+                        if began.elapsed() < std::time::Duration::from_millis(600) {
+                            return window.queue_draw();
+                        }
+                        fail(&alike);
+                    }
                     picture.save_to_png(&path).is_ok()
                 }
                 _ => false,

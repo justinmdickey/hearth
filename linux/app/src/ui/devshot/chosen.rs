@@ -39,7 +39,8 @@ fn sizes(window: &gtk::Widget) {
     }
 }
 
-pub fn check(window: &gtk::Widget, picture: &gdk::Texture) {
+/// What is drawn alike and should not be.
+pub fn check(window: &gtk::Widget, picture: &gdk::Texture) -> Option<String> {
     sizes(window);
     // Only read out when there is something to look at.
     let chosen = rich::all::<gtk::Widget>(window).into_iter().filter(|w| w.is_mapped() && w.has_css_class("on"));
@@ -58,8 +59,9 @@ pub fn check(window: &gtk::Widget, picture: &gdk::Texture) {
             let (Some(a), Some(b)) = (ground(window, &on, bytes, row), ground(window, &other, bytes, row)) else { continue };
             if (0..3).all(|i| (a[i] - b[i]).abs() < APART) {
                 let name = |w: &gtk::Widget| rich::all::<gtk::Label>(w).first().map(|l| l.text().to_string()).unwrap_or_default();
-                fail(&format!("the chosen {kind} \u{201c}{}\u{201d} is drawn like \u{201c}{}\u{201d}: {a:?} and {b:?}", name(&on), name(&other)));
+                return Some(format!("the chosen {kind} \u{201c}{}\u{201d} is drawn like \u{201c}{}\u{201d}: {a:?} and {b:?}", name(&on), name(&other)));
             }
         }
     }
+    None
 }
