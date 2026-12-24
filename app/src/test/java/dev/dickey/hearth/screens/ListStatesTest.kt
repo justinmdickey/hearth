@@ -136,7 +136,9 @@ class ListStatesTest {
         show { ChatContent(null, chat, 0L, ComposerState(), ChatActions()) }
         rule.mainClock.advanceTimeBy(2_000); assertFalse(onScreen("No messages yet"))
         rule.mainClock.autoAdvance = false
-        chat = ChatState(attached = true); rule.mainClock.advanceTimeBy(300)
+        chat = ChatState(attached = true)
+        // In small steps, each with a pause: a line that comes at once has the time to be drawn.
+        repeat(6) { rule.mainClock.advanceTimeBy(50); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); rule.waitForIdle() }
         assertEquals("a chat that was just made does not flash it", 0, rule.onAllNodes(hasText("No messages yet")).fetchSemanticsNodes().size)
         rule.mainClock.autoAdvance = true; rule.mainClock.advanceTimeBy(700); assertTrue(onScreen("No messages yet")); shoot("chat-empty")
     }

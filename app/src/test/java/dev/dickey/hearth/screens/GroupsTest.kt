@@ -165,12 +165,14 @@ class GroupsTest {
     @Test fun `a button grows with its words`() {
         var big by mutableStateOf(1f)
         show { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, big)) { Column { PillButton("Delete", {}, Modifier.testTag("b"), danger = true) } } }
+        fun height(n: androidx.compose.ui.test.SemanticsNodeInteraction): Float = with(rule.density) { n.fetchSemanticsNode().boundsInRoot.height.toDp().value }
+        fun words() = height(rule.onNodeWithText("Delete", useUnmergedTree = true))
+        val usual = words(); rule.onNodeWithTag("b").assertHeightIsEqualTo(48.dp)
         // At the largest size the pill is taller than 48 dp, so its target is the pill itself.
-        fun room(): Float { val b = rule.onNodeWithTag("b").fetchSemanticsNode().boundsInRoot; val t = rule.onNodeWithText("Delete", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            return with(rule.density) { (t.top - b.top).toDp().value } }
-        rule.onNodeWithTag("b").assertHeightIsEqualTo(48.dp)
         big = 2f; rule.waitForIdle()
-        assertTrue("only ${room()} dp above large words", room() >= 13f)
+        assertTrue("the words are ${words()} dp high, they were $usual", words() > usual * 1.6f)
+        val room = height(rule.onNodeWithTag("b")) - words()
+        assertTrue("only $room dp above and below large words", room >= 26f)
     }
 
     // ---- the pages no other test draws, at the size of a common phone, and narrow with large type
