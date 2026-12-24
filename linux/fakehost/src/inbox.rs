@@ -76,7 +76,7 @@ impl Inner {
                 let approval = |r: &Value| {
                     let at = r["askedAt"].as_i64().unwrap_or(s.updated);
                     let detail = r["message"].as_str().unwrap_or("");
-                    json!({"id": r["id"], "sessionId": self.wire_id(id), "tool": r["tool"], "risk": r["risk"], "summary": r["summary"], "detail": detail, "truncated": r["truncated"],
+                    json!({"id": r["id"], "sessionId": self.wire_id(id), "tool": r["tool"], "risk": r["risk"], "summary": r["summary"], "detail": detail, "truncated": r["truncated"], "connector": r["connector"],
                         "detailLength": r["detailLength"], "createdAt": iso(at), "expiresAt": iso(at + r["timeout"].as_i64().unwrap_or(300_000)), "expiresInMs": 300_000})
                 };
                 s.pending_ui.iter().enumerate().map(|(i, r)| item(format!("{id}:{}", r["id"].as_str().unwrap_or("")), approval(r), i + 1)).collect()
@@ -126,6 +126,18 @@ impl Inner {
         }
     }
 
+    /// Two tools of a connector ask: one that may be always allowed, and one that deletes.
+    pub(crate) fn connector_asks(&mut self) {
+        for (id, tool, risk, can) in [("inb-5", "send_message", "connector", true), ("inb-6", "delete_message", "connector_destructive", false)] {
+            self.clock += MINUTE;
+            let text = format!("Connector: Example Mail\nTool: {tool}\n\n{{\n  \"to\": \"the garden club\"\n}}");
+            let req = json!({"type": "extension_ui_request", "id": id, "method": "confirm", "title": format!("Hearth wants to: use Example Mail: {tool}"), "message": text, "summary": format!("use Example Mail: {tool}"),
+                "timeout": 300_000, "truncated": false, "detailLength": text.len(), "tool": tool, "risk": risk, "connector": {"id": "Example_Mail", "name": "Example Mail", "tool": tool, "canAlwaysAllow": can}});
+            ask_request(self, "chat-units", req);
+        }
+        self.fail_always = true;
+    }
+
     /// Every question is past its time, and the server has not dropped it yet.
     pub(crate) fn run_out(&mut self) {
         for s in self.sessions.values_mut() {
@@ -163,6 +175,15 @@ impl FakeHost {
     /// The last settles and snoozes: the chat and until when (`None`: settled; `Some(0)`: woken).
     pub fn put_away(&self) -> Vec<(String, Option<i64>)> {
         self.inner.lock().unwrap().put_away.clone()
+    }
+
+    pub fn connector_asks(&self) {
+        self.inner.lock().unwrap().connector_asks();
+    }
+
+    /// The tools that run without a question: profile, connector, tool.
+    pub fn always(&self) -> Vec<(String, String, String)> {
+        self.inner.lock().unwrap().always.clone()
     }
 
     /// The next `n` settles and snoozes fail.
@@ -263,6 +284,24 @@ pub(crate) async fn answer(State((st, wake)): State<AppState>, headers: HeaderMa
     g.moved(&chat, "updated");
     wake.notify_waiters();
     Json(json!({"ok": true})).into_response()
+}
+
+/// `PUT /api/profiles/:id/connectors/:connector/always`. The first call after a question fails.
+pub(crate) async fn always(State((st, _)): State<AppState>, headers: HeaderMap, Path((profile, connector)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    if std::mem::take(&mut g.fail_always) {
+        return no(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "The server is busy");
+    }
+    let (Some(tool), Some(allow)) = (body["tool"].as_str(), body["allow"].as_bool()) else { return no(StatusCode::BAD_REQUEST, "bad_request", "tool and allow are needed") };
+    let entry = (profile, connector, tool.to_owned());
+    g.always.retain(|e| *e != entry);
+    if allow {
+        g.always.push(entry);
+    }
+    Json(json!({"connector": {}})).into_response()
 }
 
 /// `PATCH /api/chats/:id`: only "read now".

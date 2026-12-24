@@ -155,18 +155,43 @@ button.tool.round { padding: 0; min-width: 30px; }
 button.swatch { min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; box-shadow: none; border: 2px solid transparent; background-clip: padding-box; }
 button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 
+/* a page's sections: a group on its own ground, and rows that can be pressed */
+.page-head { padding: 0 20px 10px 20px; border-bottom: 1px solid {{track}}; }
+.group { background: {{raised}}; border: 1px solid {{track}}; border-radius: 12px; }
+.group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
+.group-title { font-weight: 700; }
+.group-body > * { border-top: 1px solid {{track}}; }
+.part { padding: 12px 16px 14px 16px; }
+.part.goes-on { padding-top: 0; }
+list.rows { background: transparent; }
+list.rows > row, button.row, menubutton.row > button { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 12px 10px 16px; min-height: 24px; font-weight: 400; }
+list.rows > row + row { border-top: 1px solid {{track}}; }
+list.rows > row:hover, button.row:hover, menubutton.row > button:hover { background: alpha({{track}}, .6); }
+list.rows > row:active, button.row:active, menubutton.row > button:active, menubutton.row > button:checked { background: {{track}}; }
+.chevron { color: {{muted}}; -gtk-icon-size: 12px; }
+.group button.pill.outline, .work button.pill.outline { background: {{track}}; border-color: transparent; }
+.group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
+
 /* projects */
 .good-text { color: {{success}}; }
 list.files { background: transparent; }
 list.files > row { background: transparent; border-radius: 8px; padding: 8px 8px; margin: 0 -8px; }
 list.files > row:hover { background: {{raised}}; }
-.work-side { background: {{bg}}; border-left: 1px solid {{hairline}}; }
+/* what is beside something: the project's work, on its page and beside its chat */
+.work-side, .work-pane { background: {{surface}}; border-left: 1px solid {{track}}; }
+.work-side headerbar { background: transparent; }
+.work-head { padding: 4px 16px 12px 16px; }
+.work-tabs { padding: 10px 12px; border-bottom: 1px solid {{track}}; }
+.work-tabs button.chip { min-height: 30px; border-color: transparent; }
+.work-tabs button.chip:hover { background: alpha({{track}}, .6); }
+.work-tabs button.chip.on { background: {{track}}; border-color: {{track}}; color: {{text}}; }
+.work list.rows { border-top: 1px solid {{track}}; border-bottom: 1px solid {{track}}; }
+.group > .work list.rows { border-bottom: none; }
 button.project-bar { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; box-shadow: none; min-height: 40px; padding: 0 14px; font-weight: 400; }
 button.project-bar:hover { background: {{raised}}; }
 button.project-name { background: transparent; box-shadow: none; padding: 0; min-height: 28px; font-size: 16px; font-weight: 700; color: {{text}}; }
 button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
-menubutton.project-model > button { margin-left: -10px; }
 .doc { line-height: 1.45; }
 textview.doc, textview.doc text { background: transparent; color: {{text}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }

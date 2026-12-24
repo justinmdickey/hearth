@@ -130,8 +130,8 @@ pub async fn walk(app: &Rc<App>, dir: &str) {
     app.open_chat("chat-shopping", true);
     until("a chat of the project is open", || idle(app)).await;
     app.open_project("proj-recipes");
-    until("the page says how long AGENTS.md is", || has_text(&page_root, "14 lines") && pressable(&page_root, "Read and edit")).await;
-    click(&page_root, "Read and edit");
+    until("the page says how long AGENTS.md is", || has_text(&page_root, "14 lines") && page.agents.is_sensitive()).await;
+    page.agents.emit_clicked();
     let agents = &app.shell.agents;
     let agents_root: gtk::Widget = agents.root.clone().upcast();
     let put = |text: &str| agents.text.buffer().set_text(text);
@@ -163,10 +163,10 @@ pub async fn walk(app: &Rc<App>, dir: &str) {
 
     // A project without one.
     app.open_project("proj-kite");
-    until("a project without AGENTS.md offers to write one", || has_text(&page_root, "There is none yet") && pressable(&page_root, "Write one")).await;
+    until("a project without AGENTS.md offers to write one", || has_text(&page_root, "None yet")).await;
     page.work.show_tab("Checks");
     until("no checks: a sentence, not the server's word for it", || has_text(&page_root, "No checks are set up") && !has_text(&page_root, "not_set_up")).await;
-    click(&page_root, "Write one");
+    page.agents.emit_clicked();
     until("it can be drafted or started blank", || pressable(&agents_root, "Draft one from the project") && pressable(&agents_root, "Blank starter")).await;
     shot(app, dir, "19e-agents-none").await;
     click(&agents_root, "Draft one from the project");

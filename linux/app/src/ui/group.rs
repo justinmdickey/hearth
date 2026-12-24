@@ -1,0 +1,91 @@
+//! How a page shows its sections: a group on a ground of its own with its heading on it, and
+//! rows in it that look as if they can be pressed. Every page is built from these.
+
+use adw::prelude::*;
+
+use super::projects::label;
+
+/// A section: its heading, what belongs at the end of the heading's line, and its parts, one
+/// under the other with a line between them.
+pub struct Group {
+    pub root: gtk::Box,
+    head: gtk::Box,
+    pub body: gtk::Box,
+}
+
+fn column() -> gtk::Box {
+    gtk::Box::builder().orientation(gtk::Orientation::Vertical).build()
+}
+
+impl Group {
+    pub fn new(title: &str) -> Group {
+        let name = label(title, &["group-title"]);
+        name.set_hexpand(true);
+        name.set_valign(gtk::Align::Center);
+        let head = gtk::Box::builder().spacing(12).build();
+        head.add_css_class("group-head");
+        head.append(&name);
+        let body = column();
+        body.add_css_class("group-body");
+        let root = column();
+        root.add_css_class("group");
+        // The grounds of its rows end at its round corners.
+        root.set_overflow(gtk::Overflow::Hidden);
+        root.append(&head);
+        root.append(&body);
+        Group { root, head, body }
+    }
+
+    /// Puts `w` at the end of the heading's line.
+    pub fn at_end(&self, w: &impl IsA<gtk::Widget>) {
+        w.as_ref().set_valign(gtk::Align::Center);
+        self.head.append(w);
+    }
+}
+
+/// A part of a group that is words and buttons, not a row.
+pub fn part() -> gtk::Box {
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    b.add_css_class("part");
+    b
+}
+
+/// A list of rows that open something.
+pub fn rows() -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("rows");
+    list
+}
+
+/// The mark at the end of a row that opens something.
+fn chevron(icon: &str) -> gtk::Image {
+    let i = gtk::Image::from_icon_name(icon);
+    i.add_css_class("chevron");
+    i
+}
+
+/// `inside`, as a row of [`rows`].
+pub fn row(inside: &impl IsA<gtk::Widget>) -> gtk::ListBoxRow {
+    let line = gtk::Box::builder().spacing(8).build();
+    inside.as_ref().set_hexpand(true);
+    line.append(inside);
+    line.append(&chevron("go-next-symbolic"));
+    gtk::ListBoxRow::builder().child(&line).build()
+}
+
+/// The inside of a row that is a button of its own: a name, a note under it, and its value.
+/// `down` is for one that opens a list, not a page. Give the button the class "row".
+pub fn value_line(name: &str, note: &str, value: &gtk::Label, down: bool) -> gtk::Box {
+    let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).valign(gtk::Align::Center).build();
+    words.append(&label(name, &[]));
+    if !note.is_empty() {
+        words.append(&label(note, &["small", "muted"]));
+    }
+    value.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    value.add_css_class("dim");
+    let line = gtk::Box::builder().spacing(8).build();
+    line.append(&words);
+    line.append(value);
+    line.append(&chevron(if down { "pan-down-symbolic" } else { "go-next-symbolic" }));
+    line
+}

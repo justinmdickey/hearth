@@ -37,8 +37,11 @@ impl AutoShip {
     pub fn new() -> Rc<AutoShip> {
         let switch = gtk::Switch::new();
         let row = choice(&label(auto_ship::TITLE, &[]), &label(auto_ship::NOTE, &["small", "muted"]), &switch);
-        let more = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(4).build();
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(14).visible(false).build();
+        row.add_css_class("part");
+        let more = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+        more.add_css_class("part");
+        more.add_css_class("goes-on");
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
         root.append(&row);
         root.append(&more);
         switch.update_property(&[gtk::accessible::Property::Label(auto_ship::TITLE), gtk::accessible::Property::Description(auto_ship::NOTE)]);

@@ -53,6 +53,8 @@ pub struct Asked {
     pub truncated: bool,
     pub created_at: i64,
     pub expires_at: i64,
+    /// Set when a tool of a connector asks.
+    pub connector: Option<crate::connector::Ask>,
 }
 
 impl Asked {
@@ -66,6 +68,7 @@ impl Asked {
             truncated: cut(v.bool_at("truncated"), &detail) || whole > length(&detail),
             created_at: stamp(v, "createdAt"),
             expires_at: stamp(v, "expiresAt"),
+            connector: crate::connector::Ask::from_json(v),
             detail,
         })
     }
@@ -86,6 +89,9 @@ impl Asked {
 
     /// "Shell · delete 3 files".
     fn line(&self) -> String {
+        if let Some(title) = self.connector.as_ref().and_then(|c| c.title()) {
+            return title;
+        }
         let tool = match self.tool.trim() {
             "" => String::new(),
             "bash" | "shell" => "Shell".to_owned(),
@@ -306,6 +312,8 @@ pub struct Inbox {
     pub held: Option<Held>,
     /// One short line about something that did not work.
     pub note: Option<String>,
+    /// The tool just always allowed, for as long as its Undo is there.
+    pub allowed: Option<crate::connector::Ask>,
     /// Other profiles that need the person: only that they do.
     pub others: HashSet<String>,
     expired: HashSet<String>,
@@ -389,7 +397,7 @@ impl Inbox {
             return None;
         }
         let asked = self.items().find(|i| i.id == key)?.asked.clone()?;
-        if self.ran_out(&asked, now) || asked.id != seen.id || asked.detail != seen.detail {
+        if self.ran_out(&asked, now) || asked.id != seen.id || asked.detail != seen.detail || asked.connector != seen.connector {
             return None;
         }
         self.answering.insert(key.to_owned());
@@ -430,7 +438,7 @@ impl Inbox {
         let before = self.held.take();
         self.held = Some(Held { chat: chat.to_owned(), profile: self.profile.clone(), until, label, since });
         self.hidden.insert(chat.to_owned());
-        self.note = None;
+        (self.note, self.allowed) = (None, None);
         Some(before)
     }
 
@@ -729,6 +737,21 @@ mod tests {
         let mut b = inbox(vec![asks("a", "1", "rm x")]);
         b.read_failed();
         assert_eq!(b.answer("a:1", &seen("rm x"), NOW), None, "nothing is sent offline");
+    }
+
+    #[test]
+    fn a_connector_is_named_by_its_own_words() {
+        let mut v = asks("a", "1", "Connector: Example Mail");
+        v["approval"]["tool"] = json!("send_message");
+        v["approval"]["risk"] = json!("connector");
+        v["approval"]["connector"] = json!({"id": "Example_Mail", "name": "Example Mail", "tool": "send_message", "canAlwaysAllow": true});
+        let seen = List::from_json(&json!({"items": [v.clone()]}), "personal").items[0].asked.clone().unwrap();
+        assert!(seen.connector.as_ref().unwrap().may_always());
+        let b = inbox(vec![v.clone()]);
+        assert!(b.rows(&[], NOW, UTC)[0].second.contains("Example Mail: send message"));
+        // The same text, asked for another tool since: a yes to the first is not one to this.
+        v["approval"]["connector"]["tool"] = json!("delete_message");
+        assert_eq!(inbox(vec![v]).answer("a:1", &seen, NOW), None);
     }
 
     #[test]

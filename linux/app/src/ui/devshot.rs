@@ -9,6 +9,7 @@ mod auto;
 mod edges;
 mod inbox;
 mod making;
+mod page;
 mod pages;
 mod pick;
 mod rich;
@@ -1287,6 +1288,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }
     });

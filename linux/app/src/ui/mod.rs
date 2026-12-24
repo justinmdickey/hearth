@@ -10,6 +10,7 @@ mod blocks;
 mod chat_pane;
 mod connect;
 pub(crate) mod devshot;
+mod group;
 mod inbox;
 mod new_project;
 mod notes;

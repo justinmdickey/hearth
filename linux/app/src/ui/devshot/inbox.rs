@@ -64,6 +64,24 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     click(&row("chat-units:inb-3").unwrap(), "Deny");
     until("so does a denied one", || gone("chat-units:inb-3") && count().as_deref() == Some("2")).await;
 
+    // A tool of a connector: allowed for good. The server refuses once, and then nothing is answered.
+    say(app, "a connector asks");
+    let mail = "chat-units:inb-5";
+    until("a connector's question can be allowed for good", || row(mail).is_some_and(|r| seen(&r, "Always allow") && has_text(&r, "Example Mail: send message"))).await;
+    until("one that deletes cannot, and says so", || row("chat-units:inb-6").is_some_and(|r| !seen(&r, "Always allow") && has_text(&r, "This can delete or overwrite things"))).await;
+    until("its buttons wake", || row(mail).is_some_and(|r| pressable(&r, "Always allow"))).await;
+    shot(app, dir, "16f-inbox-connector").await;
+    click(&row(mail).unwrap(), "Always allow");
+    until("a refused one is not answered", || app.shell.inbox.said().is_some_and(|s| s.starts_with("Not always allowed")) && !gone(mail)).await;
+    until("it can be pressed again", || row(mail).is_some_and(|r| pressable(&r, "Always allow"))).await;
+    click(&row(mail).unwrap(), "Always allow");
+    until("then it is, with Undo", || gone(mail) && app.shell.inbox.said().as_deref() == Some("Always allowed: send message")).await;
+    ctrl(app, gtk::gdk::Key::z);
+    until("Undo takes it back and leaves the answer", || app.shell.inbox.said().is_none() && gone(mail)).await;
+    until("the last one wakes", || row("chat-units:inb-6").is_some_and(|r| pressable(&r, "Deny"))).await;
+    click(&row("chat-units:inb-6").unwrap(), "Deny");
+    until("and is denied", || gone("chat-units:inb-6") && count().as_deref() == Some("2")).await;
+
     // Settle waits for Undo, and is sent when the page is left.
     row("chat-week").and_then(|r| find(&r, &|w| w.has_css_class("inbox-row"))).unwrap().grab_focus();
     tool(app, "chat-week", "Settle");
