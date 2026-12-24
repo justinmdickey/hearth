@@ -24,6 +24,7 @@ use hearth_core::work::{self, Now, Work};
 use hearth_core::pictures::Picture;
 
 use super::blocks;
+use super::icons;
 use super::picture;
 use super::rich::COLUMN;
 use super::rich_soft;
@@ -198,14 +199,14 @@ pub struct ChatPane {
 
 impl ChatPane {
     pub fn new() -> Rc<ChatPane> {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
-        let make_button = gtk::Button::builder().icon_name("folder-new-symbolic").tooltip_text("Make this a project").visible(false).build();
-        make_button.add_css_class("icon");
+        let make_button = icons::button("folder", "Make this a project");
+        make_button.set_visible(false);
         header.pack_end(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
@@ -238,7 +239,7 @@ impl ChatPane {
             let row = gtk::Box::builder().spacing(4).build();
             row.append(label);
             if icon {
-                let down = gtk::Image::from_icon_name("pan-down-symbolic");
+                let down = icons::image("chevron-down");
                 down.add_css_class("pill-arrow");
                 row.append(&down);
             }
@@ -265,7 +266,7 @@ impl ChatPane {
         let effort_button = gtk::Button::builder().child(&pill(&effort_label, true)).tooltip_text("Effort").visible(false).build();
         effort_button.add_css_class("tool");
         let tools = gtk::Box::builder().spacing(2).build();
-        let attach_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Attach pictures").build();
+        let attach_button = gtk::Button::builder().child(&icons::image("plus")).tooltip_text("Attach pictures").build();
         attach_button.add_css_class("tool");
         attach_button.add_css_class("round");
         tools.append(&attach_button);
@@ -988,7 +989,7 @@ impl ChatPane {
             let line = gtk::Box::builder().spacing(8).build();
             line.append(&text);
             if current.as_ref().is_some_and(|c| m.model_ref().same(c)) {
-                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                let check = icons::image("check");
                 check.add_css_class("accent-text");
                 line.append(&check);
             }
@@ -1079,7 +1080,7 @@ impl ChatPane {
         }
         let pending = self.pending.borrow();
         for p in pending.iter() {
-            let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove").halign(gtk::Align::End).valign(gtk::Align::Start).build();
+            let remove = gtk::Button::builder().child(&icons::image("close")).tooltip_text("Remove").halign(gtk::Align::End).valign(gtk::Align::Start).build();
             remove.add_css_class("thumb-remove");
             let (weak, data) = (Rc::downgrade(self), p.data.clone());
             remove.connect_clicked(move |_| {

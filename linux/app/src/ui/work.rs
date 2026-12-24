@@ -12,6 +12,7 @@ use hearth_core::transcript::{ItemRef, Step, StepState};
 use hearth_core::work::{Work, PAGE};
 
 use super::blocks;
+use super::icons;
 use super::chat_pane::{ChatPane, RowSpec};
 use super::rich::{column, words};
 use super::text;
@@ -38,7 +39,7 @@ pub struct WorkRow {
 
 impl WorkRow {
     pub fn new(pane: &Rc<ChatPane>, work: &Work) -> Rc<WorkRow> {
-        let arrow = gtk::Image::from_icon_name("pan-end-symbolic");
+        let arrow = icons::image("chevron");
         let (label, steps, errors) = (words("", &["small", "dim"]), words("", &["small", "muted"]), words("", &["small", "error-text"]));
         let line = gtk::Box::builder().spacing(8).build();
         line.append(&arrow);
@@ -102,7 +103,7 @@ impl WorkRow {
     fn draw(&self) {
         let work = self.work.borrow();
         let open = self.open.get();
-        self.arrow.set_icon_name(Some(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
+        icons::set(&self.arrow, if open { "chevron-down" } else { "chevron" });
         self.label.set_label(work.label());
         self.steps.set_label(&work.steps());
         self.errors.set_label(&work.errors().unwrap_or_default());

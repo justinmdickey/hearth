@@ -15,7 +15,7 @@ use hearth_core::rich_net::{on_step, Control, DeviceError, DeviceState, FileErro
 use super::picture::{unpack, Unpacked};
 use super::rich::{action, column, pair, pill, plate, row, words, Env};
 use super::rich_draw::Canvas;
-use super::{rich_act, scale};
+use super::{icons, rich_act, scale};
 use crate::rt;
 
 impl rt::Lost for FileError {
@@ -176,7 +176,7 @@ pub fn saves(env: &Rc<Env>, b: &gtk::Button, path: &str, name: &str, line: Optio
 
 pub fn file(env: &Rc<Env>, name: &str, path: &str) -> gtk::Widget {
     let line = row(12);
-    line.append(&gtk::Image::from_icon_name("text-x-generic-symbolic"));
+    line.append(&icons::image("doc"));
     let col = column(0);
     col.set_hexpand(true);
     col.set_valign(gtk::Align::Center);
@@ -188,7 +188,7 @@ pub fn file(env: &Rc<Env>, name: &str, path: &str) -> gtk::Widget {
     col.append(&l);
     col.append(&said);
     line.append(&col);
-    line.append(&gtk::Image::from_icon_name("folder-download-symbolic"));
+    line.append(&icons::image("download"));
     let b = gtk::Button::builder().child(&line).tooltip_text(format!("Save {name}")).build();
     b.add_css_class("option");
     b.update_property(&[gtk::accessible::Property::Label(&format!("Save {name}"))]);

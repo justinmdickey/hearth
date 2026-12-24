@@ -23,7 +23,7 @@ use hearth_core::rich_ui;
 use super::chat_pane::ChatPane;
 use super::rich_draw::{Columns, Lane, Sideways};
 use super::rich_pick::Whole;
-use super::{blocks, rich_act, rich_chart, rich_layout, rich_media, rich_page};
+use super::{blocks, icons, rich_act, rich_chart, rich_layout, rich_media, rich_page};
 use crate::rt;
 
 /// What the blocks of the open chat work with.
@@ -660,7 +660,7 @@ fn checklist(ctx: &Rc<Ctx>, index: usize, items: &[(String, bool)], at: &str) ->
     let mut lines = Vec::new();
     for (markup, _) in items {
         let line = row(12);
-        let tick = gtk::ToggleButton::builder().icon_name("object-select-symbolic").valign(gtk::Align::Start).margin_top(1).accessible_role(gtk::AccessibleRole::Checkbox).build();
+        let tick = gtk::ToggleButton::builder().child(&icons::image("check")).valign(gtk::Align::Start).margin_top(1).accessible_role(gtk::AccessibleRole::Checkbox).build();
         tick.add_css_class("tick");
         let label = marked(&ctx.env, markup, &["answer"]);
         label.set_hexpand(true);
