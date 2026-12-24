@@ -10,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -83,11 +86,15 @@ class HandoffScreensTest {
     @Test fun `handoff - sent folds to one line that opens again`() {
         show { HandoffCard(HandoffLogic.ui(handoff(pending = false), sent = true, zone = utc)) }
         rule.onNodeWithContentDescription("Handed off to Claude Opus · 5:26 AM").assertIsDisplayed()
-        gone("Sent with your next message.")
+        gone("Sent with your next message."); gone("Show")
         shoot("handoff-sent")
         rule.onNodeWithContentDescription("Handed off to Claude Opus · 5:26 AM").performClick()
         rule.onNodeWithContentDescription("Handoff to Claude Opus.", substring = true).assertIsDisplayed()
+        gone("Hide")
         shoot("handoff-sent-open")
+        // The whole row is the target, not only its words.
+        rule.onNodeWithContentDescription("Handed off to Claude Opus \u00b7 5:26 AM").assertWidthIsAtLeast(320.dp).assertHeightIsAtLeast(48.dp).performClick()
+        rule.waitForIdle(); assertEquals(0, rule.onAllNodes(hasContentDescription("Handoff to Claude Opus.", substring = true)).fetchSemanticsNodes().size)
     }
 
     @Test fun `handoff - switching back`() {

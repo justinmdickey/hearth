@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.feature.chat.MarkdownText
 import dev.dickey.hearth.reply.LocalMsg
@@ -97,6 +98,9 @@ class Release122Test {
         dev.dickey.hearth.feature.chat.UiGuard.forgetLoaded()   // a new process: storage is read again
         draw(block(fixture("ui-crash-1219.json")))
         rule.onNodeWithText("This layout could not be drawn").assertExists()
+        rule.onNodeWithText("Needs attention", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Source").performClick()
+        rule.onNodeWithText("Needs attention", substring = true).assertExists()
         rule.onNodeWithText("Needs attention").assertDoesNotExist()
     }
 

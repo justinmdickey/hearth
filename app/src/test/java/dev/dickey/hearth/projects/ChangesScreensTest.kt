@@ -17,6 +17,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -226,7 +229,8 @@ class ChangesScreensTest {
         rule.onNodeWithText("Nothing else is touched. You can stop it between steps.").assertIsDisplayed()
         gone("git tag v1.4.0")
         shoot("ship-confirm")
-        rule.onNodeWithText("Show commands").performClick()
+        rule.onNodeWithText("Commands").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Closed")).performClick()
+        rule.onNodeWithText("Commands").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Open"))
         rule.onNodeWithText("git tag v1.4.0").assertIsDisplayed(); rule.onNodeWithText("git push origin main v1.4.0").assertIsDisplayed()
         shoot("ship-confirm-commands")
         rule.onNodeWithContentDescription("Ship version 1.4.0. Starts now.").performClick(); assertEquals("ship", did)
