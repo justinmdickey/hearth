@@ -111,6 +111,7 @@ button.quiet:hover { background: {{raised}}; color: {{text}}; }
 .approval-title { font-weight: 700; }
 .approval-box { background: {{bg}}; border: 1px solid {{hairline}}; border-radius: 10px; }
 .approval-text { padding: 10px 12px; }
+.approval-fade { margin: 1px; border-radius: 0 0 9px 9px; background: linear-gradient(to top, {{bg}}, alpha({{bg}}, 0)); }
 .warning-text { color: {{warning}}; }
 button.pill { border-radius: 999px; min-height: 34px; padding: 0 18px; box-shadow: none; font-weight: 500; }
 button.pill.outline { background: transparent; border: 1px solid {{track}}; color: {{text}}; }

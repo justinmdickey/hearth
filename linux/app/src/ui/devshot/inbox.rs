@@ -48,10 +48,11 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     let row = |key: &str| app.shell.inbox.line(key);
     let whole = |id: &str| app.shell.inbox.drawn().into_iter().find(|(k, _)| k.ends_with(id)).and_then(|r| r.1);
     until("Ctrl+I opens the Inbox", || app.shows(&View::Inbox) && app.shell.inbox.drawn().len() >= 7).await;
-    until("a short text has Allow, a long one Open", || whole("inb-1") == Some(false) && whole("inb-2") == Some(true)).await;
-    if !row("chat-beds:inb-1").is_some_and(|r| seen(&r, "Open") && !seen(&r, "Allow")) {
-        fail("Allow beside a text that is not all on the row");
+    until("a short text is all there, a long one is not", || whole("inb-1") == Some(false) && whole("inb-2") == Some(true)).await;
+    if !row("chat-beds:inb-1").is_some_and(|r| seen(&r, "Open") && seen(&r, "Allow") && has_text(&r, "3 more lines")) {
+        fail("a long text has no Allow, no Open, or does not say that it goes on");
     }
+    until("Allow of a long text wakes too", || row("chat-beds:inb-1").is_some_and(|r| pressable(&r, "Allow"))).await;
     until("its buttons wake", || row("chat-beds:inb-2").is_some_and(|r| pressable(&r, "Allow"))).await;
     shot(app, dir, "16-inbox").await;
 

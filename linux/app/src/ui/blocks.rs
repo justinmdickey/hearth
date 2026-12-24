@@ -230,6 +230,15 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
 /// The tallest an approval's text is drawn before it scrolls in its own area.
 const APPROVAL_TEXT_HEIGHT: i32 = 260;
 
+/// `text` with a fade over its last lines, shown while it goes on below.
+pub fn going_on(text: &impl IsA<gtk::Widget>) -> (gtk::Overlay, gtk::Box) {
+    let fade = gtk::Box::builder().valign(gtk::Align::End).height_request(40).can_target(false).visible(false).build();
+    fade.add_css_class("approval-fade");
+    let over = gtk::Overlay::builder().child(text).build();
+    over.add_overlay(&fade);
+    (over, fade)
+}
+
 fn pill(label: &str, primary: bool) -> gtk::Button {
     let b = gtk::Button::with_label(label);
     b.add_css_class("pill");
@@ -242,8 +251,6 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     let card = column(8);
     card.add_css_class("approval");
     let confirm = a.method == "confirm";
-    // What Allow waits for: the end of the text on screen. `None` when there is no Allow.
-    let mut allow: Option<gtk::Button> = None;
     if confirm {
         // The title is a headline and looks like one. The thing that runs is the text below
         // it: exact, monospace, line breaks kept, nothing hidden in it.
@@ -263,38 +270,36 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let lines = a.message.lines().count().max(1) as i32;
         scroll.set_min_content_height((lines * 18 + 20).min(APPROVAL_TEXT_HEIGHT));
         scroll.add_css_class("approval-box");
-        card.append(&scroll);
-        let seen = pane.approval_end_seen(&a.id, &a.message);
-        let hold = plain_label(&rules::hold(a, seen).unwrap_or_default(), "small");
-        hold.add_css_class(if a.truncated { "warning-text" } else { "dim" });
-        hold.add_css_class("approval-hold");
-        // "Scroll to the end" only once the text is known not to fit; "only part" always.
-        hold.set_visible(a.truncated);
-        card.append(&hold);
-        if !a.truncated {
-            let yes = pill("Allow", true);
-            yes.set_sensitive(rules::may_allow(a, seen));
-            allow = Some(yes.clone());
-            let adj = scroll.vadjustment();
-            let (weak, id, a2, hold2) = (Rc::downgrade(pane), a.id.clone(), a.clone(), hold.clone());
-            let look = move |adj: &gtk::Adjustment| {
-                let Some(pane) = weak.upgrade() else { return };
-                // Not laid out yet: nothing has been on screen.
-                if adj.page_size() <= 0.0 {
-                    return;
-                }
-                if adj.value() + adj.page_size() >= adj.upper() - 1.0 {
-                    pane.approval_saw_end(&id, &a2.message);
-                }
-                let seen = pane.approval_end_seen(&id, &a2.message);
-                yes.set_sensitive(rules::may_allow(&a2, seen));
-                hold2.set_label(&rules::hold(&a2, seen).unwrap_or_default());
-                hold2.set_visible(!seen);
-            };
-            let l = look.clone();
-            adj.connect_changed(move |adj| l(adj));
-            adj.connect_value_changed(move |adj| look(adj));
+        let (over, fade) = going_on(&scroll);
+        card.append(&over);
+        if let Some(why) = rules::hold(a) {
+            let hold = plain_label(&why, "small");
+            hold.add_css_class("warning-text");
+            hold.add_css_class("approval-hold");
+            card.append(&hold);
         }
+        let more = plain_label("", "small");
+        more.add_css_class("dim");
+        more.add_css_class("approval-more");
+        more.set_visible(false);
+        card.append(&more);
+        let look = move |adj: &gtk::Adjustment| {
+            // Not laid out yet, or in the middle of it.
+            if adj.page_size() <= 0.0 {
+                return;
+            }
+            let layout = text.layout();
+            let line = f64::from(layout.pixel_size().1) / f64::from(layout.line_count().max(1));
+            // The room under the last line is no line.
+            let below = adj.upper() - adj.value() - adj.page_size() - 10.0;
+            let says = rules::more((below / line.max(1.0)).ceil() as i32);
+            fade.set_visible(says.is_some());
+            more.set_visible(says.is_some());
+            more.set_label(&says.unwrap_or_default());
+        };
+        let l = look.clone();
+        scroll.vadjustment().connect_changed(move |adj| l(adj));
+        scroll.vadjustment().connect_value_changed(look);
     } else {
         if !a.title.is_empty() {
             card.append(&plain_label(&rules::visible(&a.title), "approval-title"));
@@ -324,9 +329,10 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
             let no = pill("Deny", false);
             answer_with(&no, Answer::Confirm(false));
             buttons.append(&no);
-            if let Some(yes) = &allow {
-                answer_with(yes, Answer::Confirm(true));
-                buttons.append(yes);
+            if rules::may_allow(a) {
+                let yes = pill("Allow", true);
+                answer_with(&yes, Answer::Confirm(true));
+                buttons.append(&yes);
             }
         }
         "select" => {

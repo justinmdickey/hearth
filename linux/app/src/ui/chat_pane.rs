@@ -157,9 +157,6 @@ pub struct ChatPane {
     /// The buttons of the questions on the page, and whether each takes presses now.
     approval_rows: RefCell<Vec<(glib::WeakRef<gtk::Box>, Hold)>>,
     rows_look_queued: Cell<bool>,
-    /// Questions whose text has been on screen to its end, by id and that text. A row drawn
-    /// again keeps that; the same id with another text is another thing to read.
-    approval_seen: RefCell<std::collections::HashSet<(String, String)>>,
     /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
     answer_texts: RefCell<HashMap<String, String>>,
     /// The runs of work that are open.
@@ -344,7 +341,6 @@ impl ChatPane {
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
             rows_look_queued: Cell::new(false),
-            approval_seen: RefCell::new(Default::default()),
             answer_texts: RefCell::new(HashMap::new()),
             open_work: RefCell::default(),
             seen_answers_failed: Cell::new(0),
@@ -753,7 +749,6 @@ impl ChatPane {
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
-        self.approval_seen.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
         self.pending.replace(kept.pictures);
@@ -1343,16 +1338,6 @@ impl ChatPane {
         earlier.append(&mut rows);
         *rows = earlier;
         self.hidden.set(from);
-    }
-
-    /// Whether the end of this very text of question `id` has been on screen.
-    pub fn approval_end_seen(&self, id: &str, text: &str) -> bool {
-        self.approval_seen.borrow().contains(&(id.to_owned(), text.to_owned()))
-    }
-
-    /// The end of a question's text is on screen now.
-    pub fn approval_saw_end(&self, id: &str, text: &str) {
-        self.approval_seen.borrow_mut().insert((id.to_owned(), text.to_owned()));
     }
 
     /// What was typed in the box of question `id` before its row was drawn again.
