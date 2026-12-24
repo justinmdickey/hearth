@@ -838,7 +838,7 @@ What the app relies on, all of it optional (an older server leaves it out and th
 
 ## Projects (1.29)
 
-Everything here is additive and behind `features` in `GET /api/server-info` (`projects`, `perChatModel`, `profileAccess`, `ship`, `handoff`): a server without a key gets the app as it was. Fake: `FakeProjects` (JVM tests); tests under `app/src/test/.../projects/`.
+Everything here is additive and behind `features` in `GET /api/server-info` (`projects`, `perChatModel`, `profileAccess`, `ship`, `handoff`, `claudeOwnModels`): a server without a key gets the app as it was. Fake: `FakeProjects` (JVM tests); tests under `app/src/test/.../projects/`.
 
 - **Projects**: `GET/POST /api/projects`, `PATCH /api/projects/:id` (name, archived), `GET/PUT …/agents` with `version`/`baseVersion` (409 `conflict` carries `current`; the app keeps the typed text and offers both), `…/clone/retry`, `…/agents-draft`, `GET /api/profiles/:id/repos`, `POST /api/chats/:id/project-draft`. Push `projects.changed` replaces one project; the app ignores one older than what it holds (`updatedAt`).
 - **Changes and checks**: `GET …/changes`, `…/diff?path=`, `GET/POST …/checks`, `…/checks/accept`. A check that has not run, or ran on other files, is shown as not run, never as passed.
@@ -849,6 +849,13 @@ Everything here is additive and behind `features` in `GET /api/server-info` (`pr
   - How a ship ended is an ordinary assistant message with `provider: "hearth"`, `model: "server"`. The app shows it without Retry and without a model's speed line. With the feature on, the chat's "Shipping failed" line is not drawn; a running ship keeps its line with Stop.
   - Without the feature none of this shows.
 - **A model per chat**: `GET /api/models?profile=|chat=&allowed=1` (adds `engine`, `usable`, `reasonCode`, `reason`), `POST /api/chats/:id/model`. When the reply says `switched`, the chat goes on in `chat.sessionId` and the app attaches there; `GET /api/chats/:id/sessions` lists the parts it left (read by attaching to each, then detaching) and the handoffs. The handoff card shows the server's `carried` and `notCarried` labels and nothing of its own.
+- **Own models in Claude chats** (`features.claudeOwnModels: 1`): a chat on the Claude Code engine can answer with a model of the person's own provider and go back to Claude, in one session. Without the feature nothing below applies.
+  - In `GET /api/models?profile=|chat=&allowed=1` such a model carries `"inClaudeChat": true`; its `engine` stays `"durable"`. In a chat whose `engine` is `claude-code`, a model with `inClaudeChat` or with `engine: "claude-code"` changes only the model: `POST /api/chats/:id/model` answers `switched: false, handoff: null`, and `GET /api/chats/:id/sessions` stays one session. Any other model hands off as above. In a `durable` chat nothing changes.
+  - The chat's `engine` says what runs it, never the model's `provider`. A new chat in a profile whose engine is Claude Code starts on `claude-code` with such a model too. A profile's *default* model there stays a Claude one, so the app does not offer "Make default" for an own model.
+  - While an own model is chosen the app shows no effort and no plan limits, and "Connectors" in the + menu says "Off while this model answers".
+  - Each stored assistant message has `provider` and `model`: who wrote it. Once an own model wrote one, the app names the model under the last text of each turn. The server's own words (`provider: "hearth"`) get no name.
+  - A model that was switched off since is refused with an ordinary error ("This model cannot be used in a Claude chat right now. Pick another model."), shown as every other send error.
+  - Fixture: `docs/fixtures/models-own-in-claude.json`. Fakes: `FakeProjects.inClaudeChats` (Android), `FakeHost::own_models` (desktop).
 - **Models and logins**: `GET/PATCH /api/profiles/:id/access` (`?refresh=1`). A switch shows where it is going while the request is out and goes back if the server refuses. `chatsUsing` feeds the "n chats were using it" line.
 - **Notifications and widget**: no new calls. A chat with `projectId` is titled after its project; the finished-run text uses the project's `changes` and `checks` as last pushed.
 

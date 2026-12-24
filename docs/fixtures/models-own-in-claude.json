@@ -1,0 +1,7 @@
+{
+  "models": [
+    { "id": "opus", "name": "Opus", "provider": "claude-code", "contextWindow": 200000, "thinkingLevels": ["auto", "low", "high"], "engine": "claude-code", "usable": true },
+    { "id": "opus", "name": "Magnum 7B", "provider": "my-models", "contextWindow": 64000, "thinkingLevels": ["low", "high"], "engine": "durable", "usable": true, "inClaudeChat": true },
+    { "id": "far", "name": "Far Away", "provider": "elsewhere", "contextWindow": 64000, "engine": "durable", "usable": true }
+  ]
+}
