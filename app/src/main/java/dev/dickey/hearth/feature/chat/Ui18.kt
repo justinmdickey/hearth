@@ -193,7 +193,7 @@ object Ui18 {
         val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null } ?: return null
         if (cols.isEmpty() || cols.size > 8 || rows.size > 60 || rows.any { it.size != cols.size }) return null
         fun cell(t: String) = listOf(Span(t))
-        return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.isNotEmpty() && rows.all { Markdown.number(it[c]) != null } })
+        return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.any { Markdown.number(it[c]) != null } && rows.all { it[c].isEmpty() || Markdown.number(it[c]) != null } })
     }
 
     fun fieldOf(n: UiNode): FormField? {

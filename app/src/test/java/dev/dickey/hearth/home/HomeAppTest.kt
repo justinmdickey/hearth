@@ -77,7 +77,7 @@ class HomeAppTest {
                     if (p.endsWith("/reset")) rev = 0L else if (p.endsWith("/restore")) rev = parseObject(r.body!!.utf8())!!.long("rev")!!
                     json("""{"layout":${docs[rev]},"rev":$rev,"previous":$was}""")
                 }
-                p == "/api/server-info" -> json("""{"version":"0.40.0","profiles":{"count":2},"engines":[],"errors":[],"features":{"inbox":1${if (feature) ",\"layout\":1" else ""}}}""")
+                p == "/api/server-info" -> json("""{"version":"0.40.0","profiles":{"count":2},"engines":[],"errors":[],"features":{"inbox":1${if (feature) ",\"layout\":2" else ""}}}""")
                 fake.owns(r) -> fake.handle(r)
                 else -> null
             }
@@ -135,6 +135,19 @@ class HomeAppTest {
         allReachable()
         // One this app cannot read leaves it as it is.
         set(9, """{"v":9,"home":"?"}"""); until("the line") { there(LayoutLogic.BROKEN_NEW) }; assertTrue(there("Only this")); allReachable()
+    }
+
+    @Test fun `the menu is arranged at once, what it hides opens from Settings, and Home stays the standard one`() {
+        start(feature = true); until("the question to the server") { asked.isNotEmpty() }
+        menu(); rule.onNodeWithText("Files").assertIsDisplayed()
+        set(7, """{"v":1,"menu":{"order":["controls"],"hidden":["files","chats"]}}""")
+        until("Files is gone") { !there("Files") }; rule.onNodeWithText("Controls").assertIsDisplayed(); rule.onNodeWithText("Brain").assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("Settings")[0].performClick(); until("the row") { there(LayoutLogic.HIDDEN) }
+        rule.onNodeWithText(LayoutLogic.HIDDEN).performScrollTo().performClick(); until("the page") { there("Files") && there("Chats") }
+        rule.onNodeWithText("Chats").performClick(); until("the chats") { !there("Files") && there("Chats") }
+        repeat(3) { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
+        until("the chat") { rule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }; assertFalse(home())
+        allReachable()
     }
 
     @Test fun `Settings leads back to the standard one, and Undo brings it back`() {

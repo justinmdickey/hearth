@@ -1225,16 +1225,18 @@ is gone, it says so. Any other `hearth:` address shows its title as plain words.
 
 ## Home layout
 
-The assistant can lay out Home, the page of an empty new chat, and set the theme and the accent. One document per profile. Present when
-`features.layout: 1`; without it nothing is asked and Home is the standard one.
+The assistant can lay out Home, the page of an empty new chat, arrange the side menu, and set the theme and the accent. One document per
+profile. Present when `features.layout` is 1 or more (2 = it may have a `menu`, and may lack a `home`); without it nothing is asked and all is the standard one.
 
 ```json
-{ "v": 1, "theme": "dark", "accent": "teal", "home": [
+{ "v": 1, "theme": "dark", "accent": "teal", "menu": { "order": ["files"], "hidden": ["brain"] }, "home": [
   { "type": "actions", "items": [ { "label": "Plan my day", "prompt": "Plan my day" } ] },
   { "type": "card", "id": "water", "title": "Water", "ui": { "type": "stat", "label": "Fern", "value": "41", "unit": "%" } },
   { "type": "inbox", "limit": 3 }, { "type": "projects", "limit": 4 }, { "type": "chats", "limit": 5 } ] }
 ```
 
+- All but `v` may be absent. Without `home` it is the standard Home, without `menu` the standard side menu.
+- `menu`: the parts `projects`, `chats`, `files`, `brain`, `controls`, in this order unless `order` names some to come first. `hidden` may name any but `controls`.
 - `GET /api/profiles/:id/layout` → `{layout, rev, revs}`. `layout: null`, `rev: 0` is the standard Home.
 - `POST /api/profiles/:id/layout/restore` `{rev}` → `{layout, rev, previous}`; 409 when that one is no longer kept.
 - `POST /api/profiles/:id/layout/reset` `{}` → `{layout: null, rev: 0, previous}`.
@@ -1245,12 +1247,13 @@ The assistant can lay out Home, the page of an empty new chat, and set the theme
 
 What the app holds itself to:
 
-- Settings, the Inbox, New chat, approvals, the menu and the profile switch are not in a layout and cannot be changed by one.
+- Settings, the Inbox, New chat, approvals, the search and the profile switch are not in a layout and cannot be changed by one. Controls can be moved in the
+  menu, never hidden: a `controls` in `hidden` is ignored. What is hidden opens from Settings, "Hidden in the menu".
 - A part it does not know is left out (`apps`, and shortcuts to an app, are drawn by no version yet). When nothing is left, the last good layout
   stays and a line says so.
 - A shortcut puts its text in the message box, under what is there, and never sends it. An approval on Home only opens its chat.
-- A card says that Hearth wrote it. Its nodes are `text stat meter pairs list tags table chart timeline stack grid`, all plain text; nothing in it can be tapped.
-- Nothing moves while a finger is on Home, and a tap within 400 ms of a change does nothing.
+- A card says that Hearth wrote it. Its nodes are `text stat meter pairs list tags table chart timeline stack grid`, text with bold, italic and code; a link is only its words, and nothing in it can be tapped.
+- Nothing moves while a finger is on Home or the menu, and a tap within 400 ms of a change does nothing.
 - "Back to the standard layout" in Settings works without a connection; the server is told later, unless it has another `rev` by then.
 - A theme or an accent the person picks in Settings wins on that phone until the next `rev`.
 - A layout that stopped the app while it was drawn is not drawn again.

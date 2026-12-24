@@ -916,7 +916,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val home = homeState.of(ps.active)
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
         // 1.14: a new chat always goes into the active profile; no profile chips here. A new chat of a project is about that project: no Home.
-        if (draftProject != null || home.shown == null && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        if (draftProject != null || home.shown?.sections.isNullOrEmpty() && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
         else dev.dickey.hearth.feature.home.HomeRoute(container, home, vm::putPrompt, shell.openChat, shell.openProject, shell.go)
     })
 

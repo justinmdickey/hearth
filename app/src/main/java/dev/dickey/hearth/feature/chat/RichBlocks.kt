@@ -235,7 +235,8 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     if (i == 0) LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(b.header[i].joinToString("") { it.text }, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(0.4f))
-                        LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
+                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.body, color = c.textMuted, modifier = Modifier.weight(0.6f))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
                     }
                 }
             }
@@ -263,7 +264,9 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     (0 until cols).forEach { i ->
                         val spans = r.getOrNull(i).orEmpty()
                         val numeric = i > 0 && Markdown.number(spans.joinToString("") { it.text }) != null
-                        LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        // On a card of Home nothing is a quiet dash.
+                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = if (b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
                     }
                 }
             }

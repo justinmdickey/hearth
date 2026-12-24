@@ -34,9 +34,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +60,7 @@ import dev.dickey.hearth.ui.components.Group
 import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.GroupLabel
 import dev.dickey.hearth.ui.components.GroupRow
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.buttonLine
 import dev.dickey.hearth.ui.components.rowTap
@@ -143,24 +141,13 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
     DisposableEffect(state.rev, state.layout, state.profile) { onDispose { a.onDrawn(state) } }
     SideEffect { touch.drawn(u, clock.uptime()) }
     fun tap(act: () -> Unit): () -> Unit = { if (touch.counts) act() }
-    BoxWithConstraints(modifier.pointerInput(touch) {
-        try {
-            awaitPointerEventScope {
-                while (true) {
-                    val e = awaitPointerEvent(PointerEventPass.Initial)
-                    e.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.let { touch.press(clock.landed(it)) }
-                    // The click itself comes between the two passes.
-                    if (e.changes.none { it.pressed }) { awaitPointerEvent(PointerEventPass.Final); touch.lift() }
-                }
-            }
-        } finally { touch.lift() }
-    }) {
+    BoxWithConstraints(modifier.touched(touch, clock)) {
         val page = maxHeight
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = page).padding(vertical = 16.dp).testTag("home"), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(56.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.sectionTitle, color = c.accentText) }
-            if (problem != null) FlowRow(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Dot(c.warning); Text(problem, style = HearthType.body, color = c.textSecondary) }
-                TextAction("Reset", tap(a.onReset))
+            if (problem != null) {
+                Text(problem, style = HearthType.body, color = c.textSecondary, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = GROUP_SIDE + 16.dp).padding(top = 16.dp))
+                PillButton("Reset", tap(a.onReset), quiet = true)
             }
             state.shown?.sections.orEmpty().forEach { s ->
                 when (s) {
@@ -173,7 +160,7 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
                         Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth()) {
                             if (rows.isEmpty()) GroupRow("Nothing needs you", titleColor = c.textSecondary)
                             rows.take(s.limit).forEach { r -> InboxLine(r, tap { a.onInbox(r) }) }
-                            if (rows.size > s.limit) GroupRow("All of the Inbox", titleColor = c.textSecondary, onClick = tap(a.onAllInbox))
+                            if (rows.size > s.limit) GroupRow("Open Inbox", titleColor = c.textSecondary, onClick = tap(a.onAllInbox))
                         }
                     }
                     is HomeSection.Projects -> u.projects?.takeIf { it.isNotEmpty() }?.let { all ->

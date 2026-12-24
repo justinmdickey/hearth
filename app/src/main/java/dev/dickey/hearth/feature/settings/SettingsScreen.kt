@@ -62,6 +62,8 @@ data class SettingsUi(
     val sttModel: String? = null,
     /** Is Home laid out by the assistant? Null on a server that has no layouts (the row is then left out). */
     val customHome: Boolean? = null,
+    /** What the layout hides in the side menu, by name. Null = nothing (the row is then left out). */
+    val hiddenInMenu: String? = null,
 )
 
 class SettingsActions(
@@ -69,7 +71,7 @@ class SettingsActions(
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
     val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onStandardHome: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onStandardHome: () -> Unit = {}, val onHidden: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
@@ -102,6 +104,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
             SettingsSection("Appearance") {
                 ChoiceRow("Theme", ui.appearance.theme.label) { themeDialog = true }
                 AccentRow(ui.appearance.accent, a.onAccent)
+                if (ui.hiddenInMenu != null) dev.dickey.hearth.ui.components.GroupRow(dev.dickey.hearth.feature.home.LayoutLogic.HIDDEN, second = ui.hiddenInMenu, onClick = a.onHidden)
                 if (ui.customHome != null) StandardHomeRow(ui.customHome, a.onStandardHome)
             }
             SettingsSection("About") {
@@ -118,11 +121,11 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 /** The way back from a layout the assistant made. It is always here, and grey while the standard one is in use. */
 @Composable
 private fun StandardHomeRow(custom: Boolean, onReset: () -> Unit) = dev.dickey.hearth.ui.components.GroupRow(
-    dev.dickey.hearth.feature.home.LayoutLogic.RESET, second = if (custom) "Hearth changed your home" else "In use now", onClick = onReset, enabled = custom, chevron = false,
+    dev.dickey.hearth.feature.home.LayoutLogic.RESET, second = if (custom) "Hearth changed your layout" else "In use now", onClick = onReset, enabled = custom, chevron = false,
 )
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onHidden: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -150,6 +153,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
         if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, upd,
         profiles = SettingsLogic.profilesNote(ps.available == true, ps.profiles.count { !it.archived }),
+        hiddenInMenu = home.shown?.menu?.hidden?.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(", ") { it.label },
         customHome = if (home.available) home.custom else null,
         sttModel = if (feats.features.voiceModels) SttModelLogic.label(SttModelLogic.effective(true, sttChoice, stt.enabled)) else null,
     )
@@ -157,6 +161,6 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
         { scope.launch { s.setTheme(it); container.layout.chose(theme = true) } }, { scope.launch { s.setAccent(it); container.layout.chose(accent = true) } }, onLicences,
-        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) },
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) }, onHidden = onHidden,
     ))
 }

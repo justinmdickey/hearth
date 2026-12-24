@@ -118,13 +118,13 @@ class HomeScreenTest {
         val got = ArrayList<String>()
         show { HomeContent(ui(state(7, actions, water, lists)), act(got)) }
         up += 1000
-        for (t in listOf("Plan my day", "Shed plans", "All of the Inbox", "Soda tracker", "All projects", "A bike that fits")) rule.onNodeWithText(t).performScrollTo().assertHeightIsAtLeast(0.dp).performClick()
+        for (t in listOf("Plan my day", "Shed plans", "Open Inbox", "Soda tracker", "All projects", "A bike that fits")) rule.onNodeWithText(t).performScrollTo().assertHeightIsAtLeast(0.dp).performClick()
         assertEquals(listOf("prompt Plan my day from my calendar", "inbox c1", "all inbox", "project p1", "all projects", "chat n1"), got)
         val tops = listOf("Plan my day", "Plants", "Shed plans", "Soda tracker", "A bike that fits").map { rule.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
         assertEquals(tops.sorted(), tops)
         rule.onNodeWithText("Soup").assertDoesNotExist()   // the limit is 3
-        rule.onNodeWithText("Plan my day").performScrollTo(); shoot("home")
     }
+    @Test fun `pictures of it`() { show { HomeContent(ui(state(7, actions, water, lists)), HomeActions()) }; shoot("home") }
 
     @Test fun `an approval on Home only opens, nothing on Home answers it`() {
         show { HomeContent(ui(state(7, lists)), HomeActions()) }
@@ -136,14 +136,15 @@ class HomeScreenTest {
         show { HomeContent(ui(state(7, water, table)), HomeActions()) }
         rule.onAllNodes(hasText(LayoutLogic.BY_HEARTH)).fetchSemanticsNodes().let { assertEquals(2, it.size) }
         for (id in listOf("water", "t")) assertEquals(id, 0, rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("home-card-$id")), useUnmergedTree = true).fetchSemanticsNodes().size)
-        rule.onNodeWithText("Water the basil **today**. See https://example.com").assertExists()
+        rule.onNodeWithText("Water the basil today. See https://example.com").assertExists()
+        rule.onNodeWithText("\u2013").assertExists()   // Tuesday's empty cell
         shoot("home-cards")
     }
 
     @Test fun `gaps in a chart are gaps, not a crash`() {
         fun chart(id: String, kind: String, vararg series: String) = """{"type":"card","id":"$id","title":"$id","ui":{"type":"chart","kind":"$kind","unit":"mi","labels":["Mon","Tue","Wed"],"series":[${series.joinToString(",") { """{"name":"s$it","values":$it}""" }}]}}"""
         show { HomeContent(ui(state(7, chart("bar", "bar", "[3,null,5]"), chart("grouped", "bar", "[3,null,5]", "[null,null,null]"), chart("line", "line", "[3,null,5]"), chart("empty", "line", "[null,null,null]"))), HomeActions()) }
-        rule.onNodeWithText("\u2013 mi").assertExists()
+        rule.onNodeWithText("\u2013").assertExists()
         shoot("home-gaps")
         rule.runOnIdle { }
     }
@@ -218,8 +219,10 @@ class HomeScreenTest {
     @Test fun `the way back is in Settings, grey when there is nothing to go back from, absent without the feature`() {
         var ui by mutableStateOf(settings(true)); var resets = 0
         show { SettingsContent(ui, SettingsActions(onStandardHome = { resets++ })) }
+        rule.onNodeWithText(LayoutLogic.HIDDEN).assertDoesNotExist()
+        ui = ui.copy(hiddenInMenu = "Files, Brain"); rule.waitForIdle()
+        rule.onNodeWithText(LayoutLogic.RESET).performScrollTo(); shoot("settings"); rule.onNodeWithText("Files, Brain").assertExists()
         rule.onNodeWithText(LayoutLogic.RESET).performScrollTo().assertIsEnabled().performClick(); assertEquals(1, resets)
-        shoot("settings")
         ui = settings(false); rule.waitForIdle(); rule.onNodeWithText(LayoutLogic.RESET).assertIsNotEnabled()
         ui = settings(null); rule.waitForIdle(); rule.onNodeWithText(LayoutLogic.RESET).assertDoesNotExist()
         assertFalse(rule.onAllNodes(SemanticsMatcher("click") { it.config.getOrNull(SemanticsActions.OnClick) != null }).fetchSemanticsNodes().isEmpty())

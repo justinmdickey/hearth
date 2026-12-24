@@ -142,7 +142,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
-        "text" -> if (LocalStill.current) T(n.s("text").orEmpty().trim(), HearthType.body) else { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
+        "text" -> if (LocalStill.current) StillText(n.s("text").orEmpty().trim(), HearthType.body) else { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
         "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -194,7 +194,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "list" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) (it["text"] as? JsonPrimitive)?.content.orEmpty() to (it["detail"] as? JsonPrimitive)?.content else (it as? JsonPrimitive)?.content.orEmpty() to null
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { T(t, HearthType.rowTitle); d?.let { T(it, HearthType.body, c.textSecondary) } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
             }
         }
         "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
@@ -214,6 +214,19 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         }
         "choices" -> UiChoices(n, x.choiceId(n))
     }
+}
+
+/** Text on a card of Home: bold, italic and code as in a chat. A link is only its words, a little quieter: there is nothing to tap. */
+@Composable
+private fun StillText(text: String, style: androidx.compose.ui.text.TextStyle, color: Color = Hearth.colors.text) {
+    val c = Hearth.colors
+    val shown = remember(text, c) { androidx.compose.ui.text.buildAnnotatedString {
+        Markdown.inline(text).forEach { s ->
+            val plain = spansToAnnotated(listOf(s.copy(link = null)), c)
+            if (s.link == null) append(plain) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = c.textSecondary)); append(plain); pop() }
+        }
+    } }
+    androidx.compose.material3.Text(shown, style = style, color = color)
 }
 
 /** On a card of Home a chart or a table has its name over it. */

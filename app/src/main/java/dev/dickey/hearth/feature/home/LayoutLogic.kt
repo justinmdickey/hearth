@@ -6,6 +6,7 @@ import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.feature.chat.UiBlock
 import dev.dickey.hearth.net.arr
 import dev.dickey.hearth.net.long
+import dev.dickey.hearth.net.obj
 import dev.dickey.hearth.net.str
 import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.ThemeChoice
@@ -27,10 +28,16 @@ sealed interface HomeSection {
     data class Chats(val limit: Int) : HomeSection
 }
 
-/** One layout as this app can draw it. [sections] may be empty: then the layout only sets colors, or names what this version does not know. */
-data class HomeLayout(val theme: ThemeChoice?, val accent: AccentChoice?, val sections: List<HomeSection>)
+/** What can be moved in the side menu. Search, the profile, the Inbox and Settings are not among them: they stand where they always do. */
+enum class MenuPart(val label: String) { Projects("Projects"), Chats("Chats"), Files("Files"), Brain("Brain"), Controls("Controls") }
 
-/** "Home changed": what the assistant's tool says it did, for the card in the chat. */
+/** The side menu as the assistant arranged it: [order] first, the rest after it as always. [hidden] never holds Controls. */
+data class MenuLayout(val order: List<MenuPart>, val hidden: Set<MenuPart>)
+
+/** One layout as this app can draw it. [sections] may be empty: then Home is the standard one, and the layout sets the menu or colors. */
+data class HomeLayout(val theme: ThemeChoice?, val accent: AccentChoice?, val sections: List<HomeSection>, val menu: MenuLayout? = null)
+
+/** "Layout changed": what the assistant's tool says it did, for the card in the chat. */
 data class LayoutChange(val profile: String, val rev: Long, val previous: Long, val note: String)
 
 /**
@@ -42,13 +49,15 @@ object LayoutLogic {
     private const val MAX_DEPTH = 6; private const val MAX_CHARS = 12_000
     private val nodes = setOf("text", "stat", "meter", "pairs", "list", "tags", "table", "chart", "timeline", "stack", "grid")
 
-    const val CHANGED = "Home changed"
-    const val BROKEN = "Custom home couldn\u2019t be shown"
-    const val BROKEN_NEW = "The newest home couldn\u2019t be shown"
-    const val AS_BEFORE = "Home is as it was before"
+    const val CHANGED = "Layout changed"
+    const val BROKEN = "Your custom home couldn\u2019t be shown. This is the standard one."
+    const val BROKEN_NEW = "The newest home couldn\u2019t be shown. This is the one before."
+    const val AS_BEFORE = "The layout is as it was before"
     const val BY_HEARTH = "Written by Hearth"
     const val RESET = "Back to the standard layout"
-    const val WAS_RESET = "Home is back to the standard layout"
+    const val WAS_RESET = "The standard layout is back"
+
+    const val HIDDEN = "Hidden in the menu"
 
     fun read(doc: JsonObject?): HomeLayout? = try { doc?.let(::parse) } catch (_: Exception) { null } catch (_: StackOverflowError) { null }
 
@@ -58,7 +67,9 @@ object LayoutLogic {
         val accent = doc.str("accent")?.let { name -> AccentChoice.entries.firstOrNull { it.name.lowercase() == name } }
         val seen = HashSet<String>()
         var cards = 0
-        var understood = false
+        val menu = menu(doc.obj("menu"))
+        // Without a home the layout is about the rest: the menu and the colors.
+        var understood = menu != null || "home" !in doc && (theme != null || accent != null)
         val sections = doc.arr("home").orEmpty().take(MAX_SECTIONS).mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             val type = o.str("type") ?: return@mapNotNull null
@@ -73,8 +84,18 @@ object LayoutLogic {
             }
         }
         if (sections.isEmpty() && !understood) return null
-        return HomeLayout(theme, accent, sections)
+        return HomeLayout(theme, accent, sections, menu)
     }
+
+    /** The menu of a layout, without the names this version does not know. Null = nothing in it changes anything. */
+    private fun menu(o: JsonObject?): MenuLayout? {
+        fun parts(key: String) = o?.arr(key).orEmpty().mapNotNull { e -> (e as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { n -> MenuPart.entries.firstOrNull { it.name.lowercase() == n } } }.distinct()
+        val m = MenuLayout(parts("order"), parts("hidden").toSet() - MenuPart.Controls)
+        return m.takeIf { it.order.isNotEmpty() || it.hidden.isNotEmpty() }
+    }
+
+    /** The parts of the menu from top to bottom, of those that are [there] in their standard order. */
+    fun menuOrder(menu: MenuLayout, there: List<MenuPart>): List<MenuPart> = (menu.order.filter { it in there } + (there - menu.order.toSet())) - menu.hidden
 
     private fun limit(o: JsonObject): Int = (o.long("limit") ?: 5L).coerceIn(1L, 10L).toInt()
 

@@ -160,6 +160,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val profileState by container.profiles.state.collectAsState()
     // Between a switch and the new list nothing of the other profile may show.
     val inboxState = inboxNow.of(profileState.active)
+    val layouts by container.layout.state.collectAsState()
+    val layoutNow = layouts.of(profileState.active)
     val profileAccents by container.profiles.accents.collectAsState()
     LaunchedEffect(link) { if (link == dev.dickey.hearth.net.LinkState.Connected) container.profiles.refresh() }
     val profileUi = if (profileState.available == true && profileState.profiles.any { !it.archived }) {
@@ -208,7 +210,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.surface, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
                 dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote,
-                    inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") })
+                    inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") },
+                    arranged = dev.dickey.hearth.feature.home.MenuNow(profileState.active, layoutNow.shown?.menu))
             }
         },
     ) {
@@ -259,7 +262,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("changes/{id}/file?path={path}", arguments = listOf(androidx.navigation.navArgument("path") { defaultValue = "" })) { e -> Page { dev.dickey.hearth.feature.projects.ChangeFileRoute(container, e.arguments?.getString("id").orEmpty(), e.arguments?.getString("path").orEmpty()) { nav.popBackStack() } } }
             composable("checks/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ChecksRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("profile/{id}/instructions") { e -> Page { dev.dickey.hearth.feature.projects.InstructionsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
-            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onProfiles = { nav.navigate("profiles") }) } }
+            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onHidden = { nav.navigate("hidden") }, onProfiles = { nav.navigate("profiles") }) } }
+            composable("hidden") { Page { dev.dickey.hearth.feature.shell.HiddenMenuPage(layoutNow.shown?.menu?.hidden.orEmpty().sorted(), { nav.navigate(it.name.lowercase()) }) { nav.popBackStack() } } }
+            composable("chats") { Page { dev.dickey.hearth.feature.shell.ChatsPage(plainChats, current, drawerActions, notSent) { nav.popBackStack() } } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
             composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }

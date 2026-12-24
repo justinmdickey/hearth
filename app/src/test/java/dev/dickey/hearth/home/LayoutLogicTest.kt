@@ -11,6 +11,8 @@ import dev.dickey.hearth.feature.home.HomeAction
 import dev.dickey.hearth.feature.home.HomeSection
 import dev.dickey.hearth.feature.home.LayoutChange
 import dev.dickey.hearth.feature.home.LayoutLogic
+import dev.dickey.hearth.feature.home.MenuLayout
+import dev.dickey.hearth.feature.home.MenuPart
 import dev.dickey.hearth.model.ServerFeatures
 import dev.dickey.hearth.net.parseObject
 import dev.dickey.hearth.ui.theme.AccentChoice
@@ -82,6 +84,20 @@ class LayoutLogicTest {
         val ui = (home(card("""{"type":"table","columns":["Day","Ran","Left"],"rows":[["Mon",true,3],["Tue",null,false]]}"""))!!.sections.single() as HomeSection.Card).ui
         val t = dev.dickey.hearth.feature.chat.Ui18.tableOf(ui.root)!!
         assertEquals(listOf(listOf("Mon", "Yes", "3"), listOf("Tue", "", "No")), t.rows.map { r -> r.map { cell -> cell.joinToString("") { it.text } } })
+    }
+
+    @Test fun `the menu takes the parts it knows, and Controls is never hidden`() {
+        fun menu(s: String) = read("""{"v":1,"menu":$s}""")?.menu
+        assertEquals(MenuLayout(listOf(MenuPart.Files, MenuPart.Chats), setOf(MenuPart.Brain)), menu("""{"order":["files","settings","chats","files",7],"hidden":["brain","controls","inbox"]}"""))
+        for (bad in listOf("{}", "[]", "7", "null", """{"order":"files"}""", """{"hidden":["controls"]}""", """{"order":["search"]}""")) assertNull(bad, menu(bad))
+        // On top of a home; and a wrong menu costs only the menu.
+        assertEquals(setOf(MenuPart.Files), read("""{"v":1,"menu":{"hidden":["files"]},"home":[{"type":"chats"}]}""")!!.menu!!.hidden)
+        read("""{"v":1,"menu":7,"home":[{"type":"chats"}]}""")!!.let { assertNull(it.menu); assertEquals(1, it.sections.size) }
+        // Without a home: the standard one, and the rest of the layout.
+        read("""{"v":1,"accent":"teal"}""")!!.let { assertEquals(AccentChoice.Teal, it.accent); assertEquals(emptyList<HomeSection>(), it.sections) }
+        val all = MenuPart.entries
+        assertEquals(listOf(MenuPart.Files, MenuPart.Projects, MenuPart.Chats, MenuPart.Controls), LayoutLogic.menuOrder(MenuLayout(listOf(MenuPart.Files), setOf(MenuPart.Brain)), all))
+        assertEquals("what the server does not have is not there", listOf(MenuPart.Chats, MenuPart.Files), LayoutLogic.menuOrder(MenuLayout(listOf(MenuPart.Projects, MenuPart.Chats), emptySet()), listOf(MenuPart.Files, MenuPart.Chats)))
     }
 
     @Test fun `a gap in a chart has no unit`() {
