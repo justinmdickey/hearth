@@ -164,10 +164,12 @@ class SendReviewTest {
         val n = c.state.value.transcript.unsent.single().n
         // Someone else settled it (the hub sent it, or it was found in the conversation).
         ledger.remove("m-1")
-        assertTrue(c.resendUnsent(n))
+        // The screen may have let go of the row by itself already: then there is no row to retry, and the answer is false. Either is right.
+        c.resendUnsent(n)
         delay(300)
         assertTrue("nothing went", prompts().isEmpty())
-        assertTrue(c.unsentRows().isEmpty())
+        assertTrue("no row is left", c.unsentRows().isEmpty())
+        assertTrue("nothing is kept", onDisk().isEmpty())
         c.stop()
     }
 

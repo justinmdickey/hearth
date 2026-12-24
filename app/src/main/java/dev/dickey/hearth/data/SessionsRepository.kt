@@ -103,6 +103,15 @@ class SessionsRepository(
     /** Open a chat from the drawer, a search result, a widget or a notification. Nothing is archived or hidden. */
     suspend fun openChat(id: String) = lock.withLock { settings.setCurrentSession(id); created += id; Unit }
 
+    /**
+     * The chat was deleted: if it is the one that is open, or is being opened right now, the empty new chat takes its place.
+     * An [openChat] that is still being saved is waited for: what [current] says until then is the chat before it.
+     */
+    suspend fun leave(id: String): Boolean = lock.withLock { (settings.currentSession.first() == id).also { if (it) blank() } }
+
+    /** Undo of [leave]: opens the chat again, but only from the empty new chat it left behind ([blank] = [blanks] then). */
+    suspend fun reopen(id: String, blank: Int) = lock.withLock { if (blanks.value == blank && settings.currentSession.first() == null) { settings.setCurrentSession(id); created += id } }
+
     init {
         // Listening before this returns: a connection that completes right now is not missed.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { scope.launch { refresh(); ensureCurrent() } } }

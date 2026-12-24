@@ -23,9 +23,16 @@ data class UiBlock(val title: String?, val root: UiNode, val index: Int = 0, val
 /** A `ui` block that could not be drawn at all: a small card, with the source behind "Source". */
 data class UiFailed(val source: String) : MdBlock
 
-/** The `ui` block (see the server's primitives spec): JSON or tag syntax, validated as a whole; anything wrong returns null (shown as code). */
+/** What became of a `ui` block: the drawing (null: nothing could be drawn), what was cut and which parts fell back to words, each as `type:reason`. */
+class UiRead(val block: UiBlock?, val trims: List<String>, val broken: List<String>)
+
+/**
+ * The `ui` block (see the server's primitives spec): JSON or tag syntax. Too long, too many or too deep is cut back
+ * first ([UiTrim]); a part that breaks a rule is shown as its words while the rest is drawn. Null only when nothing
+ * of it can be read.
+ */
 object Ui18 {
-    private const val MAX_CHARS = 12000; private const val MAX_NODES = 80; private const val MAX_DEPTH = 6; private const val MAX_KIDS = 12
+    private const val MAX_CHARS = UiTrim.CHARS; private const val MAX_NODES = UiTrim.NODES; private const val MAX_DEPTH = UiTrim.DEPTH; private const val MAX_KIDS = UiTrim.CHILDREN
     private class Bad : Exception()
     private fun bad(): Nothing = throw Bad()
 
@@ -36,38 +43,61 @@ object Ui18 {
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
     /**
-     * Strict first; then the same text mended by [LenientJson]; then whatever part of the tree is sound (a bad child is dropped).
-     * Null only when nothing at all can be drawn: the caller shows [UiFailed].
+     * The text as written, or mended by [LenientJson] when it is not quite JSON; then trimmed; then every part that is
+     * sound, with words in place of one that is not. Null only when nothing at all can be drawn: the caller shows [UiFailed].
      */
-    fun parse(info: String, src: String): UiBlock? {
+    fun parse(info: String, src: String): UiBlock? = read(info, src).block
+
+    /** [parse], with what was cut and what fell back to words (for the tests the three apps share). */
+    fun read(info: String, src: String): UiRead {
         val body = src.trim()
-        if (body.isEmpty() || body.length > MAX_CHARS) return null
-        build(info, body, false, strictJson = true)?.let { return it }
-        if (body.startsWith("<")) return build(info, body, true, strictJson = true)
-        build(info, body, false, strictJson = false)?.let { return it }
-        return build(info, body, true, strictJson = false)?.takeIf { it.root.kids.isNotEmpty() || it.root.tabs.isNotEmpty() }
+        if (body.isEmpty() || body.length > MAX_CHARS) return UiRead(null, emptyList(), emptyList())
+        val raw: JsonElement = try {
+            if (body.startsWith("<")) Tags(body).parseRoot()
+            else runCatching { HJson.parseToJsonElement(body) }.getOrNull() ?: LenientJson.parse(body)
+        } catch (_: Exception) { null } ?: return UiRead(null, emptyList(), emptyList())
+        if (raw !is JsonObject) return UiRead(null, emptyList(), emptyList())
+        val trimmed = UiTrim.trim(raw)
+        val trims = ArrayList(trimmed.trims)
+        val title = info.trim().let { t -> UiTrim.cut(t, UiTrim.TITLE).also { if (it != t) trims.add(0, "layout:length") } }
+        val broken = ArrayList<String>()
+        val tree = trimmed.tree as? JsonObject ?: return UiRead(null, trims, broken)
+        return UiRead(build(title, tree, broken), trims, broken)
     }
 
     /** What the chat shows for a `ui` block: the drawing, or a compact card when none can be made. */
     fun block(info: String, src: String): MdBlock = parse(info, src) ?: UiFailed(src.trim())
 
-    private fun build(info: String, body: String, partial: Boolean, strictJson: Boolean): UiBlock? {
+    private fun build(info: String, tree: JsonObject, broken: MutableList<String>): UiBlock? {
         return try {
-            val tree = if (body.startsWith("<")) Tags(body).parseRoot() else if (strictJson) HJson.parseToJsonElement(body) else LenientJson.parse(body) ?: return null
             var count = 0
-            fun node(e: JsonElement, depth: Int, inForm: Boolean): UiNode? {
-                if (++count > MAX_NODES || depth > MAX_DEPTH) bad()
-                if (e is JsonPrimitive && e.isString) return UiNode("text", JsonObject(mapOf("text" to e)))
+            fun node(e: JsonElement, depth: Int, inForm: Boolean): UiNode {
+                if (e is JsonPrimitive && e.isString) { if (++count > MAX_NODES || depth > MAX_DEPTH + 1) bad(); return UiNode("text", JsonObject(mapOf("text" to e))) }
                 val o = e as? JsonObject ?: bad()
+                // Words may lie one level below the last: that is where a part that lay too deep ends up (UiTrim).
+                if (depth > MAX_DEPTH && !(depth == MAX_DEPTH + 1 && (o["type"] as? JsonPrimitive)?.content == "text")) bad()
+                if (++count > MAX_NODES) bad()
                 checkColours(o)
                 var t = (o["type"] as? JsonPrimitive)?.content ?: bad()
                 t = alias[t] ?: t
-                if (t !in known) return o["text"]?.let { UiNode("text", JsonObject(mapOf("text" to it))) }           // unknown: its text, children dropped
+                if (t !in known) bad()                                                                            // unknown: its words, where it stands
+                /** The parts of a container. One that breaks a rule becomes its words, or is left out when it has none. */
+                fun parts(a: JsonArray, max: Int, form: Boolean): List<UiNode> {
+                    if (a.size > max) bad()
+                    val out = ArrayList<UiNode>()
+                    for (c in a) {
+                        try { out += node(c, depth + 1, form) } catch (_: Bad) {
+                            broken += UiTrim.kind(c) + ":broken"
+                            UiTrim.fallbackNode(c)?.let { out += UiNode("text", it) }
+                        }
+                    }
+                    if (a.isNotEmpty() && out.isEmpty()) bad()                                                    // nothing in it can be drawn
+                    return out
+                }
                 val lv = o["level"]; if (lv != null && !(lv is JsonPrimitive && lv.content in levels)) { /* unknown level word: ignored */ }
-                fun kids(key: String, form: Boolean = inForm): List<UiNode> {
+                fun kids(key: String, form: Boolean = inForm, max: Int = MAX_KIDS): List<UiNode> {
                     val a = o[key] as? JsonArray ?: if (o[key] == null) JsonArray(emptyList()) else bad()
-                    if (a.size > MAX_KIDS) bad()
-                    return a.mapNotNull { if (partial) try { node(it, depth + 1, form) } catch (_: Bad) { null } else node(it, depth + 1, form) }
+                    return parts(a, max, form)
                 }
                 fun req(vararg k: String) { k.forEach { if ((o[it] as? JsonPrimitive)?.content.isNullOrEmpty()) bad() } }
                 fun items(min: Int, max: Int): JsonArray { val a = o["items"] as? JsonArray ?: bad(); if (a.size !in min..max) bad(); return a }
@@ -75,12 +105,12 @@ object Ui18 {
                     "stack", "grid", "card" -> UiNode(t, o, kids("children"))
                     "section" -> { req("title"); UiNode(t, o, kids("children")) }
                     "tabs" -> {
-                        val ts = o["tabs"] as? JsonArray ?: bad(); if (ts.size !in 2..5) bad()
+                        val ts = o["tabs"] as? JsonArray ?: bad(); if (ts.size !in 2..UiTrim.TABS) bad()
                         UiNode(t, o, tabs = ts.map { tab ->
                             val to = tab as? JsonObject ?: bad(); checkColours(to)
-                            val title = (to["title"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: bad()
-                            val ch = to["children"] as? JsonArray ?: bad(); if (ch.size > MAX_KIDS) bad()
-                            title to ch.mapNotNull { if (partial) try { node(it, depth + 1, inForm) } catch (_: Bad) { null } else node(it, depth + 1, inForm) }
+                            val title = (to["title"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() && it.length <= UiTrim.TAB_TITLE } ?: bad()
+                            val ch = to["children"] as? JsonArray ?: bad()
+                            title to parts(ch, MAX_KIDS, inForm)
                         })
                     }
                     "text" -> { req("text"); UiNode(t, o) }
@@ -118,18 +148,20 @@ object Ui18 {
                     "button" -> { req("label"); UiNode(t, o) }
                     "form" -> {
                         if (inForm) bad()
-                        val ch = kids("children", true); if (ch.isEmpty() || ch.any { it.type != "field" && it.type != "button" && it.type !in containers && it.type != "text" && it.type != "notice" }) bad()
+                        val ch = kids("children", true, UiTrim.FORM_CHILDREN); if (ch.isEmpty() || ch.any { it.type != "field" && it.type != "button" && it.type !in containers && it.type != "text" && it.type != "notice" }) bad()
+                        fun hasField(l: List<UiNode>): Boolean = l.any { it.type == "field" || hasField(it.kids) }
+                        if (!hasField(ch)) bad()                                                                  // a form with nothing to fill in is its words
                         UiNode(t, o, ch)
                     }
                     "field" -> { if (!inForm) bad(); if (fieldOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     else -> bad()
                 }
             }
-            val root = node(tree, 1, false) ?: return null
+            val root = node(tree, 1, false)
             var forms = 0
-            fun walk(n: UiNode) { if (n.type == "form" && ++forms > 3) bad(); n.kids.forEach(::walk); n.tabs.forEach { it.second.forEach(::walk) } }
+            fun walk(n: UiNode) { if (n.type == "form" && ++forms > UiTrim.FORMS) bad(); n.kids.forEach(::walk); n.tabs.forEach { it.second.forEach(::walk) } }
             walk(root)
-            UiBlock(info.trim().ifEmpty { null }, root, partial = partial)
+            UiBlock(info.ifEmpty { null }, root, partial = broken.isNotEmpty())
         } catch (_: Bad) { null } catch (_: Exception) { null }
     }
 

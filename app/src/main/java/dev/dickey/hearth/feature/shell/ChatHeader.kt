@@ -42,6 +42,7 @@ import dev.dickey.hearth.ui.components.PickChip
 import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.flow.first
 
 /** What the chat header shows. A new chat (nothing sent yet) has no [id]; its New chat button is greyed, unless [canNew] says there is a plain one to go to. */
 data class ChatHeaderUi(
@@ -193,7 +194,12 @@ fun SnackLayer(snacks: kotlinx.coroutines.flow.Flow<Snack>, modifier: Modifier =
     val c = Hearth.colors
     var cur by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Snack?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(snacks) { snacks.collect { s -> cur = s; kotlinx.coroutines.delay(if (s.undo != null) 5000 else 2200); if (cur == s) cur = null } }
+    // One after the other. Undo ends its line at once, and the next one does not wait for the time that was left.
+    androidx.compose.runtime.LaunchedEffect(snacks) { snacks.collect { s ->
+        cur = s
+        kotlinx.coroutines.withTimeoutOrNull(if (s.undo != null) 5000 else 2200) { androidx.compose.runtime.snapshotFlow { cur }.first { it !== s } }
+        if (cur === s) cur = null
+    } }
     val s = cur ?: return
     Row(modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(c.raised).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(s.text, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

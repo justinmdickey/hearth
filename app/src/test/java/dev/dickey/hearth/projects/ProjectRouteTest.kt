@@ -86,10 +86,13 @@ class ProjectRouteTest {
 
     @Test fun `Fix the checks is sent once, however often it is tapped before the chat is there`() {
         fake.project("p1", "Soda tracker", state = "needs_you", files = 5, checks = "failed"); fake.checksOf("p1", status = "failed", summary = "2 of 44 tests failed")
+        // The files themselves too: a server that says "nothing changed" here takes the button away as soon as the page has read it.
+        fake.changesOf("p1", fake.file("notes.txt", 3, 0), total = 5)
         open()
-        until { onScreen("Fix the checks") }
-        // The page still fills in around the row, so a tap may miss it: tapped until one is taken.
-        until { container.chatAsk.value != null || run { rule.onNodeWithText("Fix the checks").performScrollTo().performClick(); container.chatAsk.value != null } }
+        // The project's own read, the changes and the checks each move what is below them: the row stands still when all three are in.
+        until { onScreen("Fix the checks") && onScreen("WHERE IT LIVES") && !container.projectWork("p1").state.value.loading }; rule.waitForIdle()
+        rule.onNodeWithText("Fix the checks").performScrollTo().performClick()
+        assertEquals("c1", container.chatAsk.value?.chatId)
         // The chat took it; the page is still sliding away.
         container.chatAsk.value = null
         rule.onNodeWithText("Fix the checks").performClick()

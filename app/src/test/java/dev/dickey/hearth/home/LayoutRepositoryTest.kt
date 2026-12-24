@@ -207,7 +207,8 @@ class LayoutRepositoryTest {
         push("personal", 7, doc(4, colors)); wait("the figures") { r.state.value.limit() == 4 }
         assertEquals("new figures take nothing back", ThemeChoice.Dark to AccentChoice.Gold, look())
         assertEquals("nor does a restart", ThemeChoice.Dark, repo().also { it.restore() }.state.value.theme(ThemeChoice.Dark))
-        push("personal", 8, doc(4, colors)); wait("the next") { r.state.value.rev == 8L }
+        // The server has it too: the reset below asks it at once, and an older answer would bring that older layout back.
+        api.give("personal", 8, doc(4, colors)); push("personal", 8, doc(4, colors)); wait("the next") { r.state.value.rev == 8L }
         assertEquals(ThemeChoice.Light to AccentChoice.Teal, look())
         r.reset(); assertEquals("the standard one brings no colors", ThemeChoice.Dark to AccentChoice.Gold, look())
     }

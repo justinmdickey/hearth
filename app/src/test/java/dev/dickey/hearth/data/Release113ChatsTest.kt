@@ -27,6 +27,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.launch
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
@@ -145,6 +146,28 @@ class Release113ChatsTest {
         server.takeRequest()
         val body = server.takeRequest().body!!.utf8()
         assertTrue(body, body.contains("\"title\":\"Taxes 2026\""))
+        server.close()
+    }
+
+    @Test fun `a list asked for before a delete does not bring the chat back`() = runTest(UnconfinedTestDispatcher()) {
+        val server = MockWebServer(); val asked = java.util.concurrent.CountDownLatch(1); val let = java.util.concurrent.CountDownLatch(1); val lists = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: mockwebserver3.RecordedRequest): MockResponse {
+                if (request.method == "DELETE") return ok("""{"chat":$chatJson}""")
+                if (lists.incrementAndGet() == 2) { asked.countDown(); let.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+                return ok("""{"chats":[$chatJson],"nextBefore":null,"unreadCount":0}""")
+            }
+        }
+        server.start()
+        val idx = index(server, MutableSharedFlow(), this)
+        idx.refresh(); assertEquals(listOf("c1"), idx.chats.value.map { it.id })
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val slow = launch { idx.refresh() }
+            asked.await(20, java.util.concurrent.TimeUnit.SECONDS); assertTrue(idx.delete("c1"))
+            let.countDown(); slow.join()
+        }
+        assertEquals(emptyList<String>(), idx.chats.value.map { it.id })
+        idx.refresh(); assertEquals("a list asked for after it says what is so", listOf("c1"), idx.chats.value.map { it.id })
         server.close()
     }
 
