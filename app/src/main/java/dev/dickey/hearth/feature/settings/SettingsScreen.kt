@@ -60,6 +60,8 @@ data class SettingsUi(
     val profiles: String? = null,
     /** The speech model of the profile on screen; null on a server that does not list its models (the row then says only whether an address is set). */
     val sttModel: String? = null,
+    /** Is Home laid out by the assistant? Null on a server that has no layouts (the row is then left out). */
+    val customHome: Boolean? = null,
 )
 
 class SettingsActions(
@@ -67,7 +69,7 @@ class SettingsActions(
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
     val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onStandardHome: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
@@ -100,6 +102,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
             SettingsSection("Appearance") {
                 ChoiceRow("Theme", ui.appearance.theme.label) { themeDialog = true }
                 AccentRow(ui.appearance.accent, a.onAccent)
+                if (ui.customHome != null) StandardHomeRow(ui.customHome, a.onStandardHome)
             }
             SettingsSection("About") {
                 OpenRow("Licenses", onClick = a.onLicences)
@@ -112,6 +115,12 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
     if (themeDialog) PickerDialog("Theme", ThemeChoice.entries.map { it to it.label }, ui.appearance.theme, a.onTheme) { themeDialog = false }
 }
 
+/** The way back from a layout the assistant made. It is always here, and grey while the standard one is in use. */
+@Composable
+private fun StandardHomeRow(custom: Boolean, onReset: () -> Unit) = dev.dickey.hearth.ui.components.GroupRow(
+    dev.dickey.hearth.feature.home.LayoutLogic.RESET, second = if (custom) "Hearth changed your home" else "In use now", onClick = onReset, enabled = custom, chevron = false,
+)
+
 @Composable
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
     val s = container.settings
@@ -123,11 +132,15 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
     val approval by s.notifyApproval.collectAsState(true)
     val automation by s.notifyAutomation.collectAsState(true)
     val listen by s.listen.collectAsState(true)
-    val look by s.appearance.collectAsState(Appearance())
+    val own by s.appearance.collectAsState(Appearance())
+    val layouts by container.layout.state.collectAsState()
     val link by container.client.state.collectAsState()
     val upd by container.updates.state.collectAsState()
     val ps by container.profiles.state.collectAsState()
     val feats by container.projects.state.collectAsState()
+    val home = layouts.of(ps.active)
+    // What is on screen now: a layout of Home may have brought it.
+    val look = own.copy(theme = home.theme(own.theme), accent = home.accent(own.accent))
     val sttChoice by remember(ps.active) { container.sttModels.choice(ps.active) }.collectAsState(null)
     androidx.compose.runtime.LaunchedEffect(Unit) { container.profiles.loadProviders() }
     // Opening Settings is the ask for an update check (not more often than UpdateLogic allows).
@@ -137,12 +150,13 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         server, if (server == null) null else link == dev.dickey.hearth.net.LinkState.Connected, stt, tts, NotifyPrefs(done, approval, automation, listen), look,
         if (ps.providers.isNotEmpty()) ps.providers.size.let { if (it == 1) "1 provider" else "$it providers" } else null, upd,
         profiles = SettingsLogic.profilesNote(ps.available == true, ps.profiles.count { !it.archived }),
+        customHome = if (home.available) home.custom else null,
         sttModel = if (feats.features.voiceModels) SttModelLogic.label(SttModelLogic.effective(true, sttChoice, stt.enabled)) else null,
     )
     SettingsContent(ui, SettingsActions(
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
-        { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences,
-        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles,
+        { scope.launch { s.setTheme(it); container.layout.chose(theme = true) } }, { scope.launch { s.setAccent(it); container.layout.chose(accent = true) } }, onLicences,
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) },
     ))
 }

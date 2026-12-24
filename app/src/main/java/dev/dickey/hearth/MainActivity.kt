@@ -66,7 +66,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) shareIntent(intent)
         setContent {
             val look by container.settings.appearance.collectAsState(Appearance())
-            val dark = when (look.theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
+            val profileState by container.profiles.state.collectAsState()
+            val profileAccents by container.profiles.accents.collectAsState()
+            // A layout of Home may bring a theme and an accent; what the person chose since then wins.
+            val layoutState by container.layout.state.collectAsState()
+            val home = layoutState.of(profileState.active)
+            val theme = home.theme(look.theme)
+            val dark = when (theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
             androidx.compose.runtime.DisposableEffect(dark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -74,9 +80,7 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            val profileState by container.profiles.state.collectAsState()
-            val profileAccents by container.profiles.accents.collectAsState()
-            HearthTheme(look.theme, container.profiles.accentFor(profileState, profileAccents, look.accent)) {
+            HearthTheme(theme, home.accent(container.profiles.accentFor(profileState, profileAccents, look.accent))) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     // A link to an older chat: it opens over whatever page is there, or a line says why not.
                     val openChat = androidx.compose.runtime.remember { { l: dev.dickey.hearth.feature.chat.ChatLink ->
@@ -231,7 +235,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
                 androidx.activity.compose.BackHandler(enabled = !drawer.isOpen && dev.dickey.hearth.feature.inbox.InboxLogic.backToInbox(inboxReturn != null && inboxReturn == current, inboxState.available)) {
                     container.inboxReturn.value = null; nav.navigate("inbox") { launchSingleTop = true }
                 }
-                ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it })) } }
+                ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it }, openChat = { cid, inbox -> openChat(cid, null, fromInbox = inbox) }, openProject = { openProject(it) })) } }
             composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
             composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }

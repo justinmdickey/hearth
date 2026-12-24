@@ -202,6 +202,13 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val projects = dev.dickey.hearth.data.ProjectsRepository(
         projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
     )
+    /** The layout the assistant gave Home. On a server without it its state says "not available" and Home is the standard one. */
+    val layout = dev.dickey.hearth.data.LayoutRepository(
+        projectsApi,
+        hasLayout = { try { profilesApi.serverInfo().features.layout } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        profile = activeProfile, server = { serverAddress() }, store = dev.dickey.hearth.data.LayoutStore(File(app.filesDir, "layout")),
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
     /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
     val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
     private val editors = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.DocEditor>()
@@ -265,12 +272,13 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         val first = scopedFor == null
         scopedFor = p
         // First, before anything is asked: no row of the profile just left may stay on screen.
-        inbox.turn()
+        inbox.turn(); layout.turn()
         library.switchProfile(p)
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
         projects.reload()
         inbox.reload()
+        layout.refresh()
     }
 
     /**
@@ -461,11 +469,12 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
         scope.launch { projects.restore() }
         scope.launch(Dispatchers.IO) { inbox.restore() }
+        scope.launch(Dispatchers.IO) { layout.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } } }
         // The widgets show the current profile's name and accent (stored on the phone).
-        combine(profiles.state, profiles.accents, settings.appearance) { st, acc, look -> st.current?.takeIf { st.available == true }?.name to profiles.accentFor(st, acc, look.accent).value }
+        combine(profiles.state, profiles.accents, settings.appearance, layout.state) { st, acc, look, home -> st.current?.takeIf { st.available == true }?.name to home.of(st.active).accent(profiles.accentFor(st, acc, look.accent)).value }
             .onEach { (name, accent) -> widgetBridge.profile(name, accent) }.launchIn(scope)
         // The server tells every connection when an artifact or file is added, renamed, changed or deleted: refresh the open lists.
         library.listen(client.frames, client.connected)

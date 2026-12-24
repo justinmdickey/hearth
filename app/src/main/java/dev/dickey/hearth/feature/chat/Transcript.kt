@@ -76,6 +76,8 @@ data class StepItem(
     val status: StepStatus = StepStatus.Running,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
+    /** This step gave Home another layout. */
+    val layout: dev.dickey.hearth.feature.home.LayoutChange? = null,
 ) : ChatItem {
     /** A result whose call was never stored (older Claude Code chats): there is no name and no input to show. */
     val nameless: Boolean get() = kind == StepKind.Tool && (toolName.isBlank() || toolName == "tool") && input.isBlank()
@@ -269,7 +271,8 @@ object TranscriptReducer {
                     // Of the tools of one message only the last one's end says something: the others may have waited for each other.
                     val at = t.items.indexOfFirst { it.key == base.key }
                     val others = (t.items.getOrNull(at + 1) as? StepItem)?.let { it.kind != StepKind.Thought && it.startedAt == null } == true
-                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done, endedAt = base.endedAt ?: if (others) null else millis(entryTs)))
+                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done, endedAt = base.endedAt ?: if (others) null else millis(entryTs),
+                        layout = if (failed) null else dev.dickey.hearth.feature.home.LayoutLogic.change(m.obj("details"))))
                 }
             }
         }
@@ -316,7 +319,8 @@ object TranscriptReducer {
                 val id = event.str("toolCallId") ?: return t
                 val name = event.str("toolName").orEmpty()
                 val old = t.step("t:$id") ?: StepItem("t:$id", kindOf(name), name)
-                t.withItem(old.copy(output = event["result"]?.let { resultText(it) } ?: old.output, status = if (event.bool("isError") == true) StepStatus.Failed else StepStatus.Done, endedAt = now))
+                t.withItem(old.copy(output = event["result"]?.let { resultText(it) } ?: old.output, status = if (event.bool("isError") == true) StepStatus.Failed else StepStatus.Done, endedAt = now,
+                    layout = if (event.bool("isError") == true) null else dev.dickey.hearth.feature.home.LayoutLogic.change(event.obj("result")?.obj("details"))))
             }
             "subagent_status" -> applySubagentStatus(t, event)
             else -> t

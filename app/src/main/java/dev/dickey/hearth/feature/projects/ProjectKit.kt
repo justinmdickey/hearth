@@ -125,7 +125,7 @@ fun ProjectRow(p: dev.dickey.hearth.model.Project, current: Boolean, now: Long, 
 
 /** A project as a row of a group, on the page of all of them: the same words as in the side menu. */
 @Composable
-fun ProjectGroupRow(p: dev.dickey.hearth.model.Project, now: Long, today: java.time.LocalDate, onClick: () -> Unit, onLongClick: () -> Unit) {
+fun ProjectGroupRow(p: dev.dickey.hearth.model.Project, now: Long, today: java.time.LocalDate, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val line = ProjectLogic.stateLine(p, now, today)
     GroupRow(
         p.name, Modifier.semantics(mergeDescendants = true) { contentDescription = "Project ${p.name}, ${line.text}" }, second = line.text, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Project options", titleLines = 1,

@@ -172,6 +172,12 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun useConnectors(profile: String, on: Boolean) { call("PATCH", "api", "profiles", profile, "access", body = buildJsonObject { put("accountConnectors", on) }) }
     private fun one(o: JsonObject) = ConnectorParse.connector(o.obj("connector")) ?: bad()
 
+    // ---- the layout of Home (PROTOCOL.md "Home layout"). The answers go on as they are: LayoutLogic reads them.
+    open suspend fun layout(profile: String): JsonObject = call("GET", "api", "profiles", profile, "layout")
+    /** Back to a layout the server still keeps; 0 is the standard one. */
+    open suspend fun restoreLayout(profile: String, rev: Long): JsonObject = call("POST", "api", "profiles", profile, "layout", "restore", body = buildJsonObject { put("rev", rev) })
+    open suspend fun resetLayout(profile: String): JsonObject = call("POST", "api", "profiles", profile, "layout", "reset", body = buildJsonObject { })
+
     // ---- per-chat model
     open suspend fun setChatModel(chatId: String, model: ModelRef): ModelSwitch = call("POST", "api", "chats", chatId, "model", body = modelJson(model)).let { o ->
         ModelSwitch(ChatParse.chat(o.obj("chat")) ?: bad(), o.bool("switched") == true, ProjectParse.handoff(o.obj("handoff")))

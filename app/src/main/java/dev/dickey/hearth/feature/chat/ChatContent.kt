@@ -115,6 +115,8 @@ data class ComposerState(
 }
 
 class ChatActions(
+    /** Is the layout of Home this one brought still in use, so that Undo means something? */
+    val canUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Boolean = { false }, val onUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Unit = {},
     val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Pick photos. */ val onAttach: () -> Unit = {},
     /** Pick any files, and the connectors of this chat's profile: each is null where it does not work, and then not in the + menu. */
     val onFile: (() -> Unit)? = null, val onConnectors: (() -> Unit)? = null, val onRemoveFile: (String) -> Unit = {}, val onRetryFile: (String) -> Unit = {},
@@ -295,7 +297,6 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (rows.isEmpty() && a.empty != null) a.empty.invoke()
             androidx.compose.runtime.CompositionLocalProvider(LocalStreamFresh provides opened) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
                 if (a.head != null && i == split) a.head.invoke()
@@ -308,6 +309,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Note -> NoteLine(r.text)
                     is Row.Working -> WorkLine(r, { steps = it }, a.onSendText)
+                    is Row.HomeChanged -> dev.dickey.hearth.feature.home.HomeChangedCard(r.change, if (a.canUndoHome(r.change)) ({ a.onUndoHome(r.change) }) else null)
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
                     is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
@@ -327,6 +329,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             }
             if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }
             } }
+            // Over the empty list, so that what stands on it can be tapped.
+            if (rows.isEmpty() && a.empty != null) a.empty.invoke()
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
