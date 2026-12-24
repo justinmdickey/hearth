@@ -73,9 +73,9 @@ button.icon:hover { background: {{raised}}; color: {{text}}; }
 
 /* Inbox */
 .inbox-head, .inbox-part { background: {{raised}}; border: 1px solid {{track}}; }
-.inbox-head { border-radius: 12px 12px 0 0; padding: 10px 16px; }
+.inbox-head { border-radius: 14px 14px 0 0; padding: 10px 16px; }
 .inbox-part { border-top: none; }
-.inbox-part.ends { border-radius: 0 0 12px 12px; }
+.inbox-part.ends { border-radius: 0 0 14px 14px; }
 button.inbox-row { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 12px 10px 16px; min-height: 20px; font-weight: 400; }
 button.inbox-row:hover { background: alpha({{track}}, .6); }
 button.inbox-row:active { background: {{track}}; }
@@ -175,7 +175,7 @@ button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 
 /* a page's sections: a group on its own ground, and rows that can be pressed */
 .project-head { padding: 0 20px 10px 20px; border-bottom: 1px solid {{track}}; }
-.group { background: {{raised}}; border: 1px solid {{track}}; border-radius: 12px; }
+.group { background: {{raised}}; border: 1px solid {{track}}; border-radius: 14px; }
 .group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
 .group-title { font-weight: 700; }
 .group-body > * { border-top: 1px solid {{track}}; }
