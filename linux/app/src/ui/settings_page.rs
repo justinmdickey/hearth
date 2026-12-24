@@ -128,7 +128,8 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        let column = Columns::new(2);
+        // Server beside Appearance, and Update always last, under both.
+        let column = Columns::new(1).below(2);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
         column.set_margin_start(16);
