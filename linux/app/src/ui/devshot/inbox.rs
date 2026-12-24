@@ -123,4 +123,29 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     // Opening a chat with news reads it: it leaves Done, here and on the phone.
     app.open_chat("chat-lens", true);
     until("the chat is idle", || idle(app)).await;
+
+    // The same question in its chat: refused once, then allowed for good, with Undo.
+    say(app, "a connector asks");
+    app.open_chat("chat-units", true);
+    let page: &gtk::Widget = app.shell.pane.root.upcast_ref();
+    until("the chat asks for a connector's tool by name", || has_text(page, "Example Mail: send message") && has_text(page, "This can delete or overwrite things")).await;
+    let ask = || find(page, &|w| w.has_css_class("approval") && has_text(w, "Example Mail: send message"));
+    let other = find(page, &|w| w.has_css_class("approval") && has_text(w, "Example Mail: delete message")).unwrap_or_else(|| fail("no second question"));
+    if seen(&other, "Always allow") {
+        fail("a tool that deletes can be allowed for good");
+    }
+    until("Always allow wakes in the chat", || ask().is_some_and(|a| pressable(&a, "Always allow"))).await;
+    frames(app, 3).await;
+    shot(app, dir, "16g-chat-connector").await;
+    click(&ask().unwrap(), "Always allow");
+    until("a refused one is not answered in the chat", || has_text(page, "Not always allowed, and not answered. Try again.") && ask().is_some_and(|a| pressable(&a, "Always allow"))).await;
+    click(&ask().unwrap(), "Always allow");
+    // This chat's first answer is refused as well: the question stays, and nothing says "Always".
+    until("an answer that failed can be given again", || has_text(page, "Your answer did not go through") && ask().is_some_and(|a| pressable(&a, "Always allow"))).await;
+    click(page, "OK");
+    click(&ask().unwrap(), "Always allow");
+    until("then it is, with Undo, and the question goes", || has_text(page, "Always allowed: send message") && seen(page, "Undo") && ask().is_none()).await;
+    shot(app, dir, "16h-chat-always").await;
+    click(page, "Undo");
+    until("Undo takes the line away", || !has_text(page, "Always allowed: send message") && !seen(page, "Undo")).await;
 }

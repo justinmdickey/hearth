@@ -120,6 +120,8 @@ button.pill.outline:hover { background: {{raised}}; }
 /* status line and composer */
 .status { font-size: 13px; color: {{text2}}; }
 .status.error-text { color: {{error}}; }
+/* Their words, not their room, end at the edge. */
+.status-row > button { margin-right: -8px; }
 button.stop { background: transparent; box-shadow: none; color: {{accent_text}}; font-weight: 700; font-size: 14px; padding: 2px 8px; min-height: 26px; border-radius: 8px; }
 button.stop:hover { background: {{raised}}; }
 .composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 6px 8px 8px 8px; }

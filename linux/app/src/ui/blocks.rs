@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::pango;
 
 use hearth_core::approval as rules;
+use hearth_core::connector;
 use hearth_core::chat::{Answer, OutState, Outgoing};
 use hearth_core::markdown::MdBlock;
 use hearth_core::transcript::{Approval, Block, Item};
@@ -254,10 +255,11 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     if confirm {
         // The title is a headline and looks like one. The thing that runs is the text below
         // it: exact, monospace, line breaks kept, nothing hidden in it.
-        let over = plain_label("Hearth wants to", "small");
+        let named = a.connector.as_ref().and_then(|c| c.title());
+        let over = plain_label(if a.connector.is_some() { "Hearth wants to use a connector" } else { "Hearth wants to" }, "small");
         over.add_css_class("muted");
         card.append(&over);
-        let head = rules::visible(&rules::headline(&a.title));
+        let head = named.unwrap_or_else(|| rules::visible(&rules::headline(&a.title)));
         let mut letters = head.chars();
         let head = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
         card.append(&plain_label(&head, "approval-title"));
@@ -272,6 +274,9 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         scroll.add_css_class("approval-box");
         let (over, fade) = going_on(&scroll);
         card.append(&over);
+        if a.connector.as_ref().is_some_and(|c| c.destructive) {
+            card.append(&plain_label(connector::DELETES, "warning-text"));
+        }
         if let Some(why) = rules::hold(a) {
             let hold = plain_label(&why, "small");
             hold.add_css_class("warning-text");
@@ -329,6 +334,16 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
             let no = pill("Deny", false);
             answer_with(&no, Answer::Confirm(false));
             buttons.append(&no);
+            if let Some(tool) = a.connector.clone().filter(|_| rules::may_always(a)) {
+                let always = pill(connector::ALWAYS, false);
+                let (weak, id, row) = (Rc::downgrade(pane), a.id.clone(), live.downgrade());
+                always.connect_clicked(move |_| {
+                    if let (Some(pane), Some(row)) = (weak.upgrade(), row.upgrade()) {
+                        pane.always_allow(&row, &id, &tool);
+                    }
+                });
+                buttons.append(&always);
+            }
             if rules::may_allow(a) {
                 let yes = pill("Allow", true);
                 answer_with(&yes, Answer::Confirm(true));
