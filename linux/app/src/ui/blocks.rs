@@ -11,7 +11,8 @@ use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
 use hearth_core::connector;
 use hearth_core::markdown::MdBlock;
-use hearth_core::transcript::{Approval, Block, Item};
+use hearth_core::transcript::{Approval, Block, Item, ItemRef};
+use hearth_core::work;
 
 use hearth_core::pictures::Picture;
 
@@ -164,6 +165,43 @@ fn thumbs(images: &[Picture]) -> gtk::Widget {
     grid.upcast()
 }
 
+/// The room beside the person's words; what can be done with a message stands in it.
+pub const BESIDE: i32 = 60;
+
+/// One of the person's messages. `caption` stands under it.
+pub fn said(env: &Rc<Env>, item: &Item, caption: Option<gtk::Widget>) -> gtk::Widget {
+    let Block::User { text, images, files } = &item.block else { return column(0).upcast() };
+    let b = bubble(&hearth_core::rich_blocks::shown_text(text), images, attach::sent(env, files), caption);
+    b.set_margin_start(0);
+    b
+}
+
+/// A part of a conversation to read only: nothing in it sends or acts.
+pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
+    let page = column(18);
+    page.set_hexpand(true);
+    let rows = work::rows(items, work::Now { running: false, waiting: false, saved: true });
+    for (n, r) in rows.iter().enumerate() {
+        let w = match r {
+            work::Row::Work(w) => plain_label(&w.line(), "step").upcast(),
+            work::Row::Item(i) => match &i.block {
+                Block::User { .. } => said(env, i, None),
+                Block::Text { .. } => {
+                    let later: Vec<String> =
+                        rows[n + 1..].iter().filter_map(|r| if let work::Row::Item(i) = r { Some(&i.block) } else { None }).filter_map(|b| if let Block::User { text, .. } = b { Some(text.clone()) } else { None }).collect();
+                    let answer = AnswerRow::still(env, i, &later);
+                    answer.root.upcast()
+                }
+                Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
+                Block::Subagent(s) => rich::subagent(s, || false),
+                Block::Note(text) => plain_label(text, "note").upcast(),
+            },
+        };
+        page.append(&w);
+    }
+    page.upcast()
+}
+
 fn bubble(text: &str, images: &[Picture], files: Option<gtk::Widget>, caption: Option<gtk::Widget>) -> gtk::Widget {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
     calm(&l);
@@ -173,7 +211,7 @@ fn bubble(text: &str, images: &[Picture], files: Option<gtk::Widget>, caption: O
     l.set_max_width_chars(90);
     let out = column(4);
     out.set_halign(gtk::Align::End);
-    out.set_margin_start(48);
+    out.set_margin_start(BESIDE);
     if !images.is_empty() {
         out.append(&thumbs(images));
     }
@@ -410,9 +448,9 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     card.upcast()
 }
 
-fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
+fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
     match &i.block {
-        Block::User { text, images, files } => bubble(&hearth_core::rich_blocks::shown_text(text), images, attach::sent(&pane.rich, files), None),
+        Block::User { .. } => pane.redo.message(pane, i),
         // An answer is made in `build`.
         Block::Text { text, .. } => plain_label(text, "answer").upcast(),
         Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),

@@ -157,6 +157,18 @@ impl Again {
         }
     }
 
+    /// The server's word on [`begin`](Self::begin), or why there is none.
+    pub fn heard(&mut self, message: &str, ask: Result<Ask, ApiError>) -> Next {
+        match ask {
+            Ok(ask) => self.asked(message, ask),
+            Err(_) if self.open.as_ref().is_none_or(|o| o.message != message) => Next::Nothing,
+            Err(e) => {
+                self.close();
+                Next::Say(e.plain())
+            }
+        }
+    }
+
     pub fn typed(&mut self, text: &str) {
         if let Some(o) = self.open.as_mut().filter(|o| o.text != text) {
             self.drafts.insert(o.message.clone(), text.to_owned());

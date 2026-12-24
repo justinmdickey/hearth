@@ -153,6 +153,10 @@ pub struct ChatPane {
     strip: gtk::Box,
     /// The files of the next message.
     pub tray: Rc<Tray>,
+    pub redo: super::again::Redo,
+    pub aside: super::aside::Aside,
+    /// The versions of the view that is being drawn: the rows ask for theirs.
+    drawing: RefCell<Arc<hearth_core::again::Versions>>,
     /// The line that says which file the message waits for, while it is shown.
     held: RefCell<Option<String>>,
     on_connectors: RefCell<Option<Rc<dyn Fn()>>>,
@@ -293,6 +297,8 @@ impl ChatPane {
 
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
+        let aside = super::aside::Aside::new();
+        bottom.append(&aside.line);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
 
@@ -316,10 +322,18 @@ impl ChatPane {
         root.set_content(Some(&body));
 
         let pane = Rc::new_cyclic(|me: &std::rc::Weak<ChatPane>| ChatPane {
-            picks: super::rich_pick::Picks::new(&page, &scroller, {
-                let me = me.clone();
-                Box::new(move |row| me.upgrade()?.message_of(row))
-            }),
+            picks: super::rich_pick::Picks::new(
+                &page,
+                &scroller,
+                {
+                    let me = me.clone();
+                    Box::new(move |row| me.upgrade()?.message_of(row))
+                },
+                {
+                    let me = me.clone();
+                    Box::new(move |row| me.upgrade().map(|me| me.acts_on(row)).unwrap_or_default())
+                },
+            ),
             rich: super::rich::Env::new(),
             root,
             menu_button,
@@ -356,6 +370,9 @@ impl ChatPane {
             pending: RefCell::new(Vec::new()),
             strip,
             tray,
+            redo: Default::default(),
+            aside,
+            drawing: RefCell::default(),
             held: RefCell::default(),
             on_connectors: RefCell::default(),
             attach_button,
@@ -478,6 +495,7 @@ impl ChatPane {
                 pane.open_add();
             }
         });
+        pane.aside.wire(&pane);
         let (weak, away) = (Rc::downgrade(&pane), Rc::downgrade(&pane));
         pane.tray.wire(
             move || {
@@ -490,6 +508,7 @@ impl ChatPane {
                         pane.draw_status();
                     }
                     pane.update_send();
+                    pane.redo.mark(&pane);
                     pane.keep_soon();
                 }
             },
@@ -1325,6 +1344,9 @@ impl ChatPane {
         if self.tray.offers() {
             rows.push(row("file", "File", |p| p.pick_files()));
         }
+        if self.aside.offers(self) {
+            rows.push(row("chat", hearth_core::side::ASK, |p| p.aside.begin(p)));
+        }
         if self.on_connectors.borrow().is_some() {
             rows.push(row("cloud", "Connectors", |p| {
                 let go = p.on_connectors.borrow().clone();
@@ -1498,6 +1520,33 @@ impl ChatPane {
     }
 
     /// The widgets of the answers, oldest first (dev checks).
+    /// What else can be done with a row of the page.
+    fn acts_on(self: &Rc<Self>, row: &gtk::Widget) -> Vec<super::rich_pick::Act> {
+        let item = self.rows.borrow().iter().find(|r| r.holder == *row).and_then(|r| if let RowSpec::Item(i) = &r.spec { Some(i.clone()) } else { None });
+        let Some(entry) = item.as_ref().and_then(super::again::entry_of) else { return Vec::new() };
+        let act = |(name, change): (&'static str, bool)| -> super::rich_pick::Act {
+            let (me, entry) = (Rc::downgrade(self), entry.to_owned());
+            (name, Box::new(move || me.upgrade().iter().for_each(|me| me.redo.begin(me, &entry, change))))
+        };
+        self.redo.offers(self, entry).into_iter().map(act).collect()
+    }
+
+    /// The versions of the messages, as last heard.
+    pub fn latest_versions(&self) -> Arc<hearth_core::again::Versions> {
+        self.drawing.borrow().clone()
+    }
+
+    /// The connection is back: what was said on the side meanwhile.
+    pub fn connected(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::idle_add_local_once(move || me.aside.read(&me));
+    }
+
+    /// The page goes on at its end.
+    pub fn to_the_end(&self) {
+        self.follow.set(true);
+    }
+
     /// What a row of the page is called in its menu, and all of its text.
     fn message_of(&self, row: &gtk::Widget) -> Option<(&'static str, String)> {
         let rows = self.rows.borrow();
@@ -1710,6 +1759,7 @@ impl ChatPane {
             }
         }
 
+        self.drawing.replace(view.versions.clone());
         let mut specs: Vec<RowSpec> = page_rows(&view);
         specs.extend(view.outbox.iter().cloned().map(RowSpec::Out));
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
@@ -1781,6 +1831,7 @@ impl ChatPane {
         // The picker is drawn again only when what it shows changed, not for every word.
         let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
         self.view.replace(Some(view));
+        self.redo.drawn(self);
         self.draw_status();
         if picker_changed {
             self.draw_picker();

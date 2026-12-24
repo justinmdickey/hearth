@@ -51,8 +51,11 @@ fn standing(s: &Sess) -> Vec<Value> {
     out
 }
 
+/// Status, code and words.
+type Refusal = (u16, &'static str, &'static str);
+
 /// The message, what came after it, and which version it is; or why not.
-fn look(g: &Inner, chat: &str, message: Option<&str>) -> Result<(Value, Vec<Value>, i64), (u16, &'static str, &'static str)> {
+fn look(g: &Inner, chat: &str, message: Option<&str>) -> Result<(Value, Vec<Value>, i64), Refusal> {
     let Some(s) = g.sessions.get(chat) else { return Err((404, "not_found", "No such chat")) };
     let all = standing(s);
     let is_user = |e: &Value| e["message"]["role"] == "user";

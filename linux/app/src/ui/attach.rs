@@ -70,15 +70,15 @@ impl Tray {
         self.can.take();
         self.chat.replace(chat.to_owned());
         self.limits.set(limits);
-        if limits.is_none() {
-            return;
-        }
         let (me, chat) = (Rc::downgrade(self), chat.to_owned());
         let asked = (chat.clone(), profile.to_owned());
         glib::spawn_future_local(async move {
             let Some(can) = rt::net(async move { api.can(&asked.0, &asked.1).await.ok() }).await else { return };
             if let Some(me) = me.upgrade().filter(|me| *me.chat.borrow() == chat) {
                 me.can.replace(can);
+                if let Some(f) = me.changed.borrow().as_ref() {
+                    f();
+                }
             }
         });
     }
@@ -86,6 +86,20 @@ impl Tray {
     /// What the server takes, once it has said so.
     pub fn know(&self, limits: Option<Limits>) {
         self.limits.set(limits);
+    }
+
+    /// What the server says can be done with this chat.
+    pub fn can(&self) -> ChatCan {
+        self.can.borrow().clone()
+    }
+
+    pub fn chat(&self) -> String {
+        self.chat.borrow().clone()
+    }
+
+    /// The server, the profile and the chat.
+    pub fn place_of(&self) -> Option<(Api, String, String)> {
+        self.place.borrow().clone().map(|(api, profile)| (api, profile, self.chat()))
     }
 
     /// Whether File is offered: the server knows files, and this chat did not say no.

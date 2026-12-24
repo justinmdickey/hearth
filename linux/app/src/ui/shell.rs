@@ -732,6 +732,8 @@ pub fn wire(app: &Rc<App>) {
     let app2 = app.clone();
     shell.pane.connect_model_picked(move |model| app2.pick_model(model));
     let app2 = app.clone();
+    shell.pane.aside.connect_open_chat(move |id| app2.open_chat(id, true));
+    let app2 = app.clone();
     shell.pane.connect_always(move |a| app2.always(a));
     let app2 = app.clone();
     shell.new_button.connect_clicked(move |_| app2.new_chat());

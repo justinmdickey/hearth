@@ -140,3 +140,17 @@ button.work-head.on { background: {{surface}}; }
 .file-chip .name { font-weight: 500; }
 .file-chip button.icon { min-width: 30px; min-height: 30px; }
 .composer.dropping { border-color: {{accent}}; }
+
+/* a message of the person's own: what can be done with it, and its words while they change */
+.mine-tools button.icon { min-width: 26px; min-height: 26px; margin: 0 2px; opacity: 0; color: {{muted}}; transition: opacity 120ms; }
+.mine-tools button.icon .line-icon { -gtk-icon-size: 16px; }
+.mine:hover .mine-tools button.icon:not(:disabled), .mine-tools button.icon:focus-visible { opacity: 1; }
+button.version { padding: 0 4px; min-height: 22px; font-size: 12px; color: {{muted}}; }
+.changing { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 12px 14px; }
+.changing textview, .changing textview text { background: transparent; color: {{text}}; }
+.versions-head { padding: 6px 10px; }
+
+/* a question on the side: the line above the message box while its answer waits */
+button.aside-line { background: {{raised}}; border: 1px solid {{hairline}}; box-shadow: none; border-radius: 999px; min-height: 28px; padding: 0 10px 0 14px; font-weight: 400; color: {{text}}; }
+button.aside-line:hover { background: {{track}}; }
+.aside-line .line-icon { -gtk-icon-size: 14px; }
