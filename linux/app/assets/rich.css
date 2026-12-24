@@ -161,3 +161,9 @@ button.aside-line:hover { background: {{track}}; }
 list.commands > row { padding: 8px 10px; }
 list.commands > row:selected { background: {{track}}; color: {{text}}; }
 .command { font-weight: 600; }
+
+/* what a run did, under its answer; the rows of the context page */
+.run-line { margin: -8px 4px -6px 0; }
+button.panel-row { background: transparent; box-shadow: none; border-radius: 10px; min-height: 40px; padding: 0 8px; margin: 0 -8px; font-weight: 400; }
+button.panel-row:hover { background: {{raised}}; }
+.panel-row .line-icon { -gtk-icon-size: 14px; }

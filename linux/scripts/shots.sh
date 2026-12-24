@@ -89,10 +89,10 @@ run() {
       done
       ;;
     # Files on a message, a message changed and tried again, the connectors of a profile, dictation, read aloud,
-    # the commands. Each
+    # the commands, how full a chat is. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands; do
+      for what in attach again connectors dictate aloud commands usage; do
         host 5
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
         host 5

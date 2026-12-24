@@ -103,7 +103,7 @@ pub enum Block {
     Note(String),
     /// Here the earlier part of the chat was shrunk to `summary`. `before`: how many tokens it
     /// was, 0 when unknown.
-    Compacted { summary: String, before: i64 },
+    Compacted { summary: String, before: i64, at: i64 },
 }
 
 /// A block with a key that stays the same while it streams, settles and is stored.
@@ -703,7 +703,7 @@ impl Transcript {
                 }
             }
             if e.str_at("type") == Some("compaction") && !id.is_empty() {
-                let block = Block::Compacted { summary: e.str_at("summary").unwrap_or("").trim().to_owned(), before: e.i64_at("tokensBefore").unwrap_or(0).max(0) };
+                let block = Block::Compacted { summary: e.str_at("summary").unwrap_or("").trim().to_owned(), before: e.i64_at("tokensBefore").unwrap_or(0).max(0), at: e.str_at("timestamp").and_then(crate::inbox::iso_ms).unwrap_or(0) };
                 out.push(Item { key: format!("compacted:{id}"), block, live: false, entry: id.to_owned() });
             }
             let Some(m) = e.get("message") else { continue };
@@ -840,7 +840,7 @@ mod tests {
                 Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
                 Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
-                Block::Compacted { summary, before } => format!("C:{summary}:{before}"),
+                Block::Compacted { summary, before, .. } => format!("C:{summary}:{before}"),
             })
             .collect()
     }

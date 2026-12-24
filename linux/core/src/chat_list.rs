@@ -6,7 +6,7 @@ use crate::api::ChatSummary;
 
 const DAY_MS: i64 = 86_400_000;
 pub(crate) const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+pub(crate) const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 
 /// Servers have sent seconds and milliseconds; this is always milliseconds.
 pub fn to_ms(stamp: i64) -> i64 {

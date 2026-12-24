@@ -221,7 +221,7 @@ mod profile_tests {
     use super::*;
 
     fn p(id: &str) -> Profile {
-        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), template: String::new(), notes: Default::default() }
+        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), ..Default::default() }
     }
 
     #[test]
@@ -320,6 +320,8 @@ pub struct Profile {
     pub icon: String,
     /// What it was made from (`personal`, `work`, `homelab`, `custom`, ...).
     pub template: String,
+    /// How full a chat is, in percent, when it shrinks itself.
+    pub autocompact: Option<u8>,
     /// Whether "finished" notices are on, and its quiet hours.
     pub notes: crate::notify::ProfileNotes,
 }
@@ -925,6 +927,11 @@ impl Api {
         }
     }
 
+    /// What the server draws for `/usage` in a chat. [`crate::usage::why`] says why there is nothing.
+    pub async fn usage_panel(&self, profile: &str, chat: &str, zone: &str) -> Result<crate::usage::Panel, ApiError> {
+        self.get("/api/panels/usage", &[("profile", profile), ("chat", chat), ("tz", zone)]).await.map(|v| crate::usage::Panel::from_json(&v))
+    }
+
     /// The models the chat's profile may use.
     pub async fn models_for_chat(&self, chat: &str) -> Result<Vec<ModelInfo>, ApiError> {
         let v = self.get("/api/models", &[("chat", chat), ("allowed", "1")]).await?;
@@ -953,6 +960,7 @@ impl Api {
                     name: p.str_at("name").unwrap_or("").to_owned(),
                     icon: p.str_at("icon").unwrap_or("").to_owned(),
                     template: p.str_at("template").unwrap_or("custom").to_owned(),
+                    autocompact: p.i64_at("autocompactPercent").filter(|n| (1..100).contains(n)).map(|n| n as u8),
                     notes: crate::notify::ProfileNotes::from_json(p),
                 })
             })
@@ -995,7 +1003,7 @@ mod model_tests {
 
     #[test]
     fn the_profile_used_last_wins_while_it_exists() {
-        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), template: String::new(), notes: Default::default() };
+        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), ..Default::default() };
         let list = [p("personal"), p("work")];
         assert_eq!(pick_profile(&list, "work", "personal"), "work");
         assert_eq!(pick_profile(&list, "gone", "personal"), "personal");

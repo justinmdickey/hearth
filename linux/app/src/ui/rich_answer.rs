@@ -14,6 +14,7 @@ use hearth_core::rich_copy;
 use hearth_core::rich_flow::timing::SETTLED_MS;
 use hearth_core::rich_flow::{Flow, Step};
 use hearth_core::transcript::{Block, Ending, Item};
+use hearth_core::usage::LastRun;
 
 use super::chat_pane::ChatPane;
 use super::rich::{self, column, Ctx, Env};
@@ -61,6 +62,8 @@ struct Inner {
     note: Option<gtk::Widget>,
     /// Copies all of it, reads it aloud; seen under the mouse once the answer is whole.
     tools: gtk::Box,
+    /// What the run did that ended with this answer.
+    run: gtk::Label,
     ticking: bool,
     /// Counts the times frames were asked for: what an earlier time started ends by itself.
     turn: u64,
@@ -97,6 +100,9 @@ impl AnswerRow {
         let arrived: Rc<RefCell<String>> = Rc::default();
         let all = arrived.clone();
         let tools = gtk::Box::builder().spacing(4).halign(gtk::Align::Start).build();
+        let run = rich::words("", &["run-line", "small", "muted", "nums"]);
+        run.set_visible(false);
+        tools.append(&run);
         tools.append(&copy_button(move || rich_copy::answer(&all.borrow())));
         if reads {
             let all = arrived.clone();
@@ -115,6 +121,7 @@ impl AnswerRow {
             moving: Vec::new(),
             note: None,
             tools,
+            run,
             ticking: false,
             turn: 0,
             ends: false,
@@ -123,6 +130,10 @@ impl AnswerRow {
         let row = AnswerRow { root, ctx, inner: Rc::new(RefCell::new(inner)) };
         row.update(item);
         row
+    }
+
+    pub fn set_run(&self, run: Option<LastRun>) {
+        self.inner.borrow_mut().set_run(run);
     }
 
     pub fn update(&self, item: &Item) {
@@ -267,6 +278,15 @@ impl Inner {
                 let text = flow.drawn();
                 self.draw(&text, Some((step == Step::Words && rich_soft::moves()).then_some(now)));
             }
+        }
+    }
+
+    /// What the last run did, under the answer it ended with.
+    fn set_run(&mut self, run: Option<LastRun>) {
+        let says = run.map(|r| r.line()).unwrap_or_default();
+        if self.run.label() != says {
+            self.run.set_label(&says);
+            self.run.set_visible(!says.is_empty());
         }
     }
 

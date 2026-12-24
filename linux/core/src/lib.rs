@@ -70,6 +70,7 @@ pub mod spring;
 pub mod steps;
 pub mod transcript;
 pub mod update;
+pub mod usage;
 pub mod wire;
 pub mod work;
 

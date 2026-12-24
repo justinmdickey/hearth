@@ -29,6 +29,7 @@ mod rich;
 mod side;
 mod sizes;
 mod stream;
+mod usage;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1340,6 +1341,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "connectors" => connectors::walk(app, dir).await,
             "aloud" => aloud::walk(app, dir).await,
             "commands" => commands::walk(app, dir).await,
+            "usage" => usage::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

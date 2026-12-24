@@ -195,7 +195,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
-                Block::Compacted { summary, before } => super::commands::compacted(summary, *before),
+                Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
             },
         };
         page.append(&w);
@@ -460,7 +460,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
             rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
-        Block::Compacted { summary, before } => super::commands::compacted(summary, *before),
+        Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
     }
 }
 

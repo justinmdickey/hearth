@@ -35,6 +35,7 @@ mod projects;
 mod questions;
 mod releases;
 pub mod rich;
+mod usage;
 pub mod voice;
 pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
@@ -89,6 +90,9 @@ struct Sess {
 struct Inner {
     compacted: Vec<Option<String>>,
     no_commands: bool,
+    no_panels: bool,
+    limits: HashMap<String, Value>,
+    stats_asked: usize,
     /// How many chats were made: an id is never used twice.
     chats_made: usize,
     /// The next new chat in a project is refused.
@@ -323,6 +327,7 @@ impl FakeHost {
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/commands", get(commands::list))
+            .route("/api/panels/usage", get(usage::panel))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
@@ -787,7 +792,7 @@ async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Respon
         return r;
     }
     Json(json!({"profiles":[
-        {"id":"personal","name":"Personal","icon":"home","template":"personal","archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
+        {"id":"personal","name":"Personal","icon":"home","template":"personal","autocompactPercent":70,"archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
         {"id":"work","name":"Work","icon":"briefcase","template":"work","archived":false,"active":false,"engine":"durable"}
     ],"active":"personal"}))
     .into_response()
@@ -1196,6 +1201,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         }
                         g.conns.clear();
                     }
+                    usage::said(&mut g, &sid, &text);
                     if g.sessions[&sid].run.is_some() {
                         let s = g.sessions.get_mut(&sid).unwrap();
                         s.queue.push((cid.clone(), text));
@@ -1223,6 +1229,10 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     }
                     ok(tx, &id, answer(Some(json!({"queueKept": kept}))));
                     wake.notify_waiters();
+                }
+                "get_session_stats" => {
+                    let all = usage::stats(&mut g, &sid);
+                    ok(tx, &id, answer(Some(all)));
                 }
                 "compact" => commands::compact(&mut g, st, tx, &id, &sid, c),
                 "clear_queue" => {

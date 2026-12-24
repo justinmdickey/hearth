@@ -53,6 +53,7 @@ mod speech_page;
 mod steps;
 mod text;
 mod update;
+mod usage;
 mod work;
 
 use std::cell::{Cell, RefCell};

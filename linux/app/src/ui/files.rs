@@ -24,7 +24,7 @@ const TILE: i32 = 40;
 /// Small pictures kept while the app runs.
 const THUMBS_KEPT: usize = 300;
 
-fn offset_at(ms: i64) -> i64 {
+pub fn offset_at(ms: i64) -> i64 {
     glib::DateTime::from_unix_local(ms / 1000).map(|t| t.utc_offset().as_seconds()).unwrap_or(0)
 }
 

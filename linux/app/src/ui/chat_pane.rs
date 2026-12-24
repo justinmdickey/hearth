@@ -167,6 +167,8 @@ pub struct ChatPane {
     pub aside: super::aside::Aside,
     pub dictate: super::dictate::Dictate,
     pub slash: super::commands::Slash,
+    /// How full the chat is, and what the plan says.
+    pub meters: super::usage::Meters,
     /// The project of a new chat, over its box.
     pub pick: Rc<super::project_pick::ProjectPick>,
     /// The versions of the view that is being drawn: the rows ask for theirs.
@@ -314,6 +316,8 @@ impl ChatPane {
         tools.append(&effort_button);
         tools.append(&gtk::Box::builder().hexpand(true).build());
         let dictate = super::dictate::Dictate::new();
+        let meters = super::usage::Meters::new();
+        tools.append(&meters.ring);
         tools.append(&dictate.button);
         tools.append(&send_button);
         let composer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
@@ -331,6 +335,7 @@ impl ChatPane {
         bottom.append(&status_row);
         let aside = super::aside::Aside::new();
         bottom.append(&aside.line);
+        bottom.append(&meters.limit);
         bottom.append(&dictate.row);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
@@ -412,6 +417,7 @@ impl ChatPane {
             aside,
             dictate,
             slash: super::commands::Slash::new(),
+            meters,
             pick,
             drawing: RefCell::default(),
             held: RefCell::default(),
@@ -543,6 +549,7 @@ impl ChatPane {
             }
         });
         pane.aside.wire(&pane);
+        pane.meters.wire(&pane);
         let (weak, away) = (Rc::downgrade(&pane), Rc::downgrade(&pane));
         pane.tray.wire(
             move || {
@@ -1009,6 +1016,7 @@ impl ChatPane {
         self.composer.set_visible(chat.is_some());
         self.draw_status();
         self.dictate.know(self);
+        self.meters.draw(self);
         self.came_back.replace(kept.came_back);
         let Some(chat) = chat else { return };
         for (words, id) in self.came_back.borrow().iter() {
@@ -1731,6 +1739,11 @@ impl ChatPane {
     }
 
     /// The versions of the messages, as last heard.
+    /// The chat as it was last drawn.
+    pub fn latest(&self) -> Option<Arc<ChatView>> {
+        self.view.borrow().clone()
+    }
+
     pub fn latest_versions(&self) -> Arc<hearth_core::again::Versions> {
         self.drawing.borrow().clone()
     }
@@ -2026,6 +2039,15 @@ impl ChatPane {
                 _ => {}
             }
         }
+        // What the last run did stands under the answer it ended with.
+        let mut run = view.last_run.filter(|_| !view.running);
+        for row in rows.iter().rev() {
+            if let Some(answer) = &row.answer {
+                answer.set_run(run.take());
+            } else if !matches!(row.spec, RowSpec::Work(_)) {
+                run = None;
+            }
+        }
         drop(rows);
         let arrived = view.model.as_ref().is_some_and(|m| self.pending_model.borrow().as_ref().is_some_and(|p| p.same(m)));
         if arrived {
@@ -2039,6 +2061,7 @@ impl ChatPane {
         if picker_changed {
             self.draw_picker();
         }
+        self.meters.draw(self);
     }
 
     fn notice(&self) -> Option<String> {

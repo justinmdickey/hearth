@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use hearth_core::api::Api;
 use hearth_core::commands::{self, Entry, Invocation, Pick, Run, Sends};
 
 use super::chat_pane::ChatPane;
@@ -62,16 +63,20 @@ impl Slash {
         });
     }
 
-    /// Reads what the open chat offers. Without an answer the last list of its profile stays.
-    pub fn read(&self, pane: &Rc<ChatPane>) {
-        let Some(app) = self.app.borrow().upgrade() else { return };
-        let Some((api, id, profile)) = app.session.borrow().as_ref().and_then(|s| {
+    /// The open chat, its profile, and where to ask about them.
+    pub fn place(&self) -> Option<(Rc<App>, Api, String, String)> {
+        let app = self.app.borrow().upgrade()?;
+        let (api, id, profile) = app.session.borrow().as_ref().and_then(|s| {
             let id = s.open_id.clone()?;
             let own = s.chats.iter().find(|c| c.id == id).map(|c| c.profile.clone()).filter(|p| !p.is_empty());
             Some((s.api.clone(), id, own.unwrap_or_else(|| s.profile.clone())))
-        }) else {
-            return;
-        };
+        })?;
+        Some((app, api, id, profile))
+    }
+
+    /// Reads what the open chat offers. Without an answer the last list of its profile stays.
+    pub fn read(&self, pane: &Rc<ChatPane>) {
+        let Some((app, api, id, profile)) = self.place() else { return };
         self.all.replace(self.known.borrow().get(&profile).cloned().unwrap_or_else(commands::builtin));
         let (pane, generation) = (pane.clone(), app.generation());
         glib::spawn_future_local(async move {
@@ -214,7 +219,9 @@ impl Slash {
             },
             Run::Effort if !i.args.is_empty() => pane.effort_named(&i.args),
             Run::Model | Run::Effort => pane.open_picker(),
-            Run::Context | Run::Usage | Run::Prompt => {}
+            Run::Context => pane.meters.open_context(pane),
+            Run::Usage => pane.meters.open_usage(pane),
+            Run::Prompt => {}
         }
     }
 }
