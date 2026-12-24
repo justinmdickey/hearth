@@ -506,9 +506,23 @@ async fn walk(app: Rc<App>, dir: String) {
     println!("check ok: a new question takes no presses at first");
     until("Deny wakes after a moment", || pressable(root, "Deny")).await;
     let below = || text_of(root, "approval-more").filter(|_| find(root, &|w| w.has_css_class("approval-fade")).is_some_and(|f| f.is_visible())).and_then(|t| t.strip_suffix(" more lines")?.parse::<u32>().ok());
-    // Deny and Allow sleep together. If the page still moves after they woke, they sleep for one
-    // more moment, but never until the text was read.
-    until("Allow wakes with the text not read", || pressable(root, "Allow")).await;
+    let woke = std::time::Instant::now();
+    while !pressable(root, "Allow") {
+        if woke.elapsed().as_secs() >= 2 {
+            fail("Allow still sleeps 2 s after Deny woke");
+        }
+        pause(20).await;
+    }
+    println!("Allow woke {} ms after Deny", woke.elapsed().as_millis());
+    // Nothing moves the buttons away once they can be pressed.
+    let row_at = || find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| says(b, "Allow"))).and_then(|b| b.compute_point(root, &gtk::graphene::Point::new(0.0, 0.0))).map(|p| p.y());
+    frames(&app, 3).await;
+    let lay = row_at();
+    pause(600).await;
+    if row_at() != lay || !pressable(root, "Allow") {
+        fail(&format!("the buttons moved by themselves: {lay:?} to {:?}", row_at()));
+    }
+    println!("check ok: the buttons stay where they are");
     if text_was_scrolled(root) {
         fail("the long text was scrolled before Allow woke");
     }
