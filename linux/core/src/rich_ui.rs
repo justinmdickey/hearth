@@ -1,18 +1,23 @@
 //! The `ui` block: a whole layout, written as JSON or as tags, checked as one tree. The same
-//! rules as the phone's `Ui18.kt`: read strictly first, then with the usual slips mended, then
-//! whatever part of the tree is sound.
+//! rules as the phone's `Ui18.kt`: read as written, or with the usual slips mended; cut back
+//! what is too long, too many or too deep ([`trim`]); then draw every part that is sound, with
+//! its words in place of one that is not.
 
 use serde_json::{Map, Value};
 
 use crate::rich_blocks::{self as blocks, Audio, Board, BoardRow, BoardStatus, Chart, ChartKind, Choices, Device, Field, Form, MapCard, Series, Source, Timeline, Weather};
 use crate::rich_json;
 
-const MAX_CHARS: usize = 12_000;
-const MAX_NODES: usize = 80;
-const MAX_DEPTH: usize = 6;
-const MAX_KIDS: usize = 12;
-/// The phone and the server stop at 5, which a week of days is more than.
-const MAX_TABS: usize = 12;
+/// The trimming pass and the limits, the same on the server and the phone.
+#[path = "rich_trim.rs"]
+pub mod trim;
+
+const MAX_CHARS: usize = trim::CHARS;
+const MAX_NODES: usize = trim::NODES;
+const MAX_DEPTH: usize = trim::DEPTH;
+const MAX_KIDS: usize = trim::CHILDREN;
+/// A week of days and one to spare. More are folded into the last one before this is checked.
+const MAX_TABS: usize = trim::TABS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -44,10 +49,19 @@ pub struct Node {
 pub struct Ui {
     pub title: Option<String>,
     pub root: Node,
-    /// Some of it could not be read and was left out.
+    /// Some of it could not be drawn as written: it is shown as its words, or left out.
     pub partial: bool,
-    /// What was left out and why, in words for the person.
+    /// What could not be drawn and why, in words for the person.
     pub missing: Vec<String>,
+}
+
+/// What became of a `ui` block: the drawing, what was cut and which parts fell back to words,
+/// each as `type:reason`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub ui: Result<Ui, String>,
+    pub trims: Vec<String>,
+    pub broken: Vec<String>,
 }
 
 /// The words of a plain value, `null` included, as the phone reads them.
@@ -255,51 +269,66 @@ pub fn problem(src: &str) -> String {
 }
 
 fn read(info: &str, src: &str) -> Result<Ui, String> {
-    let body = src.trim();
-    if body.is_empty() {
-        return Err("there is nothing in it".into());
-    }
-    if blocks::len(body) > MAX_CHARS {
-        return Err("it is longer than 12,000 characters".into());
-    }
-    if body.starts_with('<') {
-        let tree = Tags { s: body, i: 0, depth: 0 }.root().ok_or("its tags do not close as they open")?;
-        return build(info, &tree, false).or_else(|_| build(info, &tree, true));
-    }
-    let strict: Option<Value> = serde_json::from_str(body).ok();
-    if let Some(ui) = strict.and_then(|t| build(info, &t, false).ok()) {
-        return Ok(ui);
-    }
-    let tree = rich_json::parse(body).ok_or("it is neither JSON nor tags")?;
-    build(info, &tree, false).or_else(|_| {
-        let ui = build(info, &tree, true)?;
-        if ui.root.kids.is_empty() && ui.root.tabs.is_empty() {
-            return Err(ui.missing.first().cloned().unwrap_or_else(|| "nothing in it can be drawn".into()));
-        }
-        Ok(ui)
-    })
+    reading(info, src).ui
 }
 
-fn build(info: &str, tree: &Value, partial: bool) -> Result<Ui, String> {
-    let mut b = Builder { partial, count: 0, missing: Vec::new() };
-    let root = b.node(tree, 1, false)?.ok_or("this app does not know it")?;
+/// [`parse`], with what was cut and what fell back to words (for the cases the three apps share).
+pub fn reading(info: &str, src: &str) -> Reading {
+    let no = |why: &str| Reading { ui: Err(why.to_owned()), trims: Vec::new(), broken: Vec::new() };
+    let body = src.trim();
+    if body.is_empty() {
+        return no("there is nothing in it");
+    }
+    if blocks::len(body) > MAX_CHARS {
+        return no("it is longer than 12,000 characters");
+    }
+    let tree = if body.starts_with('<') {
+        match (Tags { s: body, i: 0, depth: 0 }).root() {
+            Some(t) => t,
+            None => return no("its tags do not close as they open"),
+        }
+    } else {
+        match serde_json::from_str::<Value>(body).ok().or_else(|| rich_json::parse(body)) {
+            Some(t) => t,
+            None => return no("it is neither JSON nor tags"),
+        }
+    };
+    if !tree.is_object() {
+        return no("it is neither text nor an object");
+    }
+    let (trimmed, mut trims) = trim::trim(&tree);
+    let written = info.trim();
+    let title = trim::cut(written, trim::TITLE);
+    if title != written {
+        trims.insert(0, "layout:length".to_owned());
+    }
+    let Some(trimmed) = trimmed else {
+        return Reading { ui: Err("nothing in it can be drawn".into()), trims, broken: Vec::new() };
+    };
+    let mut b = Builder { count: 0, missing: Vec::new(), broken: Vec::new() };
+    let ui = build(&title, &trimmed, &mut b);
+    Reading { ui, trims, broken: b.broken }
+}
+
+fn build(title: &str, tree: &Value, b: &mut Builder) -> Result<Ui, String> {
+    let root = b.node(tree, 1, false)?;
     let mut forms = 0;
     root.walk(&mut |n| forms += usize::from(n.kind == "form"));
-    if forms > 3 {
+    if forms > trim::FORMS {
         return Err("it has more than 3 forms".into());
     }
-    let title = info.trim();
-    Ok(Ui { title: (!title.is_empty()).then(|| title.to_owned()), root, partial, missing: b.missing })
+    Ok(Ui { title: (!title.is_empty()).then(|| title.to_owned()), root, partial: !b.broken.is_empty(), missing: std::mem::take(&mut b.missing) })
 }
 
 const CONTAINERS: &[&str] = &["stack", "grid", "card", "section", "tabs"];
 const LEAVES: &[&str] = &["text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board"];
 
 struct Builder {
-    /// Leave out a child that is wrong rather than refuse the whole tree.
-    partial: bool,
     count: usize,
+    /// What could not be drawn and why, in words for the person.
     missing: Vec<String>,
+    /// The same parts by type only, as `type:broken`.
+    broken: Vec<String>,
 }
 
 /// "3 cells", "1 cell".
@@ -361,27 +390,39 @@ fn needs(n: &Node) -> String {
 type Read<T> = Result<T, String>;
 
 impl Builder {
-    /// The children in `v`: a list, or one thing alone.
-    fn kids(&mut self, v: Option<&Value>, depth: usize, in_form: bool) -> Read<Vec<Node>> {
+    /// The children in `v`, at most `most`. One that breaks a rule does not take the rest with
+    /// it: it becomes its words, or is left out when it has none.
+    fn kids(&mut self, v: Option<&Value>, depth: usize, in_form: bool, most: usize) -> Read<Vec<Node>> {
         let list = match v {
             None => return Ok(Vec::new()),
             Some(v) => v.as_array().ok_or("its children are not a list")?,
         };
-        if list.len() > MAX_KIDS {
-            return Err(format!("it holds {} pieces, and {MAX_KIDS} is the most", list.len()));
+        if list.len() > most {
+            return Err(format!("it holds {} pieces, and {most} is the most", list.len()));
         }
         let mut out = Vec::new();
         for v in list {
             match self.node(v, depth + 1, in_form) {
-                Ok(n) => out.extend(n),
-                Err(why) if self.partial => {
-                    let kind = v.get("type").and_then(Value::as_str).filter(|k| !k.is_empty() && k.len() <= 30).unwrap_or("a piece");
-                    let mut c = kind.chars();
+                Ok(n) => out.push(n),
+                Err(why) => {
+                    let kind = trim::kind(v);
+                    self.broken.push(format!("{kind}:broken"));
+                    // The sentence is for the person and may name the piece as it was written; `broken` never does.
+                    let written = v.get("type").and_then(Value::as_str).filter(|k| !k.is_empty() && k.len() <= 30).unwrap_or("a piece");
+                    let mut c = written.chars();
                     let name = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-                    self.missing.push(format!("{name} left out: {why}"));
+                    match trim::fallback_node(v) {
+                        Some(Value::Object(words)) => {
+                            self.missing.push(format!("{name} shown as words: {why}"));
+                            out.push(Node::leaf("text", words));
+                        }
+                        _ => self.missing.push(format!("{name} left out: {why}")),
+                    }
                 }
-                Err(why) => return Err(why),
             }
+        }
+        if !list.is_empty() && out.is_empty() {
+            return Err(self.missing.last().cloned().unwrap_or_else(|| "nothing in it can be drawn".into()));
         }
         Ok(out)
     }
@@ -402,23 +443,24 @@ impl Builder {
             let inner = t.get("children").or_else(|| t.get("content")).ok_or_else(|| format!("the tab “{title}” has nothing in it"))?;
             // One thing alone needs no list.
             let one = (inner.is_string() || inner.is_object()).then(|| Value::Array(vec![inner.clone()]));
-            out.push((title, self.kids(Some(one.as_ref().unwrap_or(inner)), depth, in_form)?));
+            out.push((title, self.kids(Some(one.as_ref().unwrap_or(inner)), depth, in_form, MAX_KIDS)?));
         }
         Ok(out)
     }
 
-    /// `Err` is a node that breaks a rule, `Ok(None)` one that draws nothing.
-    fn node(&mut self, v: &Value, depth: usize, in_form: bool) -> Read<Option<Node>> {
+    /// `Err` is a node that breaks a rule.
+    fn node(&mut self, v: &Value, depth: usize, in_form: bool) -> Read<Node> {
         self.count += 1;
         if self.count > MAX_NODES {
             return Err(format!("the layout has more than {MAX_NODES} pieces"));
         }
-        if depth > MAX_DEPTH {
+        // Words may lie one level below the last: that is where a part that lay too deep ends up.
+        let words = v.is_string() || v.get("type").and_then(Value::as_str) == Some("text");
+        if depth > MAX_DEPTH && !(words && depth == MAX_DEPTH + 1) {
             return Err(format!("it lies deeper than {MAX_DEPTH} levels"));
         }
-        let text = |t: &Value| Node::leaf("text", Map::from_iter([("text".to_owned(), t.clone())]));
         if v.is_string() {
-            return Ok(Some(text(v)));
+            return Ok(Node::leaf("text", Map::from_iter([("text".to_owned(), v.clone())])));
         }
         let o = v.as_object().ok_or("it is neither text nor an object")?;
         plain_colours(o)?;
@@ -429,12 +471,7 @@ impl Builder {
             k => k,
         };
         if !CONTAINERS.contains(&kind) && !LEAVES.contains(&kind) {
-            if o.get("text").is_none() {
-                let mut c = kind.chars();
-                let name = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-                self.missing.push(format!("{} left out: this app does not know it", blocks::take(&name, 30)));
-            }
-            return Ok(o.get("text").map(text));
+            return Err("this app does not know it".into());
         }
         let mut n = Node::leaf(kind, o.clone());
         let has = |k: &str| o.get(k).and_then(content).is_some_and(|t| !t.is_empty());
@@ -444,7 +481,7 @@ impl Builder {
                 if kind == "section" && !has("title") {
                     return Err("it has no title".into());
                 }
-                n.kids = self.kids(o.get("children"), depth, in_form)?;
+                n.kids = self.kids(o.get("children"), depth, in_form, MAX_KIDS)?;
                 true
             }
             "tabs" => {
@@ -473,14 +510,16 @@ impl Builder {
                 if in_form {
                     return Err("a form cannot be in a form".into());
                 }
-                n.kids = self.kids(o.get("children"), depth, true)?;
-                !n.kids.is_empty() && n.kids.iter().all(|k| CONTAINERS.contains(&k.kind.as_str()) || ["field", "button", "text", "notice"].contains(&k.kind.as_str()))
+                n.kids = self.kids(o.get("children"), depth, true, trim::FORM_CHILDREN)?;
+                let mut fields = 0;
+                n.kids.iter().for_each(|k| k.walk(&mut |x| fields += usize::from(x.kind == "field")));
+                fields > 0 && n.kids.iter().all(|k| CONTAINERS.contains(&k.kind.as_str()) || ["field", "button", "text", "notice"].contains(&k.kind.as_str()))
             }
             "field" => in_form && n.field().is_some(),
             _ => false,
         };
         if ok {
-            Ok(Some(n))
+            Ok(n)
         } else {
             Err(needs(&n))
         }

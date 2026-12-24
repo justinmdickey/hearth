@@ -1,0 +1,3949 @@
+{
+ "about": "One set of cases that the server, the phone app and the desktop app read alike. The same file, byte for byte, in all three. Each has a test that fails when its own limits differ from `spec` or when a case comes out differently. `trims` and `broken` are sorted. `outline` is null when the block is refused, and then `reason` says why.",
+ "spec": {
+  "version": 1,
+  "chars": 12000,
+  "title": 80,
+  "nodes": 80,
+  "depth": 6,
+  "children": 12,
+  "formChildren": 16,
+  "forms": 3,
+  "tabs": 8,
+  "tabTitle": 24,
+  "fallback": 600,
+  "more": "More",
+  "words": {
+   "card": [
+    [
+     "title",
+     100
+    ]
+   ],
+   "section": [
+    [
+     "title",
+     100
+    ]
+   ],
+   "text": [
+    [
+     "text",
+     600
+    ]
+   ],
+   "stat": [
+    [
+     "label",
+     40
+    ],
+    [
+     "value",
+     30
+    ],
+    [
+     "unit",
+     40
+    ],
+    [
+     "delta",
+     30
+    ]
+   ],
+   "meter": [
+    [
+     "label",
+     80
+    ],
+    [
+     "unit",
+     40
+    ]
+   ],
+   "notice": [
+    [
+     "title",
+     100
+    ],
+    [
+     "text",
+     300
+    ]
+   ],
+   "tags": [
+    [
+     "items[]",
+     40
+    ]
+   ],
+   "pairs": [
+    [
+     "items[].label",
+     40
+    ],
+    [
+     "items[].value",
+     120
+    ],
+    [
+     "total.label",
+     40
+    ],
+    [
+     "total.value",
+     120
+    ]
+   ],
+   "list": [
+    [
+     "items[]",
+     160
+    ],
+    [
+     "items[].text",
+     160
+    ],
+    [
+     "items[].detail",
+     200
+    ]
+   ],
+   "sources": [
+    [
+     "items[].title",
+     100
+    ],
+    [
+     "items[].note",
+     160
+    ]
+   ],
+   "image": [
+    [
+     "alt",
+     120
+    ],
+    [
+     "caption",
+     120
+    ]
+   ],
+   "chart": [
+    [
+     "title",
+     100
+    ],
+    [
+     "unit",
+     40
+    ],
+    [
+     "labels[]",
+     30
+    ],
+    [
+     "series[].name",
+     60
+    ]
+   ],
+   "table": [
+    [
+     "title",
+     100
+    ],
+    [
+     "columns[]",
+     60
+    ],
+    [
+     "rows[][]",
+     80
+    ]
+   ],
+   "timeline": [
+    [
+     "title",
+     80
+    ],
+    [
+     "events[].when",
+     30
+    ],
+    [
+     "events[].title",
+     80
+    ],
+    [
+     "events[].detail",
+     200
+    ]
+   ],
+   "board": [
+    [
+     "title",
+     80
+    ],
+    [
+     "footer",
+     160
+    ],
+    [
+     "rows[].title",
+     80
+    ],
+    [
+     "rows[].detail",
+     200
+    ],
+    [
+     "rows[].version",
+     40
+    ]
+   ],
+   "choices": [
+    [
+     "prompt",
+     200
+    ]
+   ],
+   "button": [
+    [
+     "label",
+     40
+    ]
+   ],
+   "form": [
+    [
+     "title",
+     80
+    ],
+    [
+     "submit",
+     30
+    ]
+   ],
+   "field": [
+    [
+     "label",
+     60
+    ],
+    [
+     "placeholder",
+     60
+    ]
+   ]
+  },
+  "lists": {
+   "tags": [
+    [
+     "items",
+     40
+    ]
+   ],
+   "pairs": [
+    [
+     "items",
+     40
+    ]
+   ],
+   "list": [
+    [
+     "items",
+     40
+    ]
+   ],
+   "sources": [
+    [
+     "items",
+     8
+    ]
+   ],
+   "chart": [
+    [
+     "labels",
+     40
+    ],
+    [
+     "series",
+     6
+    ]
+   ],
+   "table": [
+    [
+     "columns",
+     8
+    ],
+    [
+     "rows",
+     60
+    ]
+   ],
+   "timeline": [
+    [
+     "events",
+     20
+    ]
+   ],
+   "board": [
+    [
+     "rows",
+     12
+    ]
+   ]
+  },
+  "fallbackWords": [
+   "when",
+   "title",
+   "label",
+   "prompt",
+   "text",
+   "value",
+   "unit",
+   "detail",
+   "note",
+   "caption",
+   "alt",
+   "footer"
+  ],
+  "fallbackLists": [
+   "items",
+   "options",
+   "columns",
+   "rows",
+   "events",
+   "total",
+   "children",
+   "tabs",
+   "content"
+  ]
+ },
+ "cases": [
+  {
+   "name": "fine as written",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Hello\"},{\"type\":\"stat\",\"label\":\"Steps\",\"value\":8100},{\"type\":\"list\",\"items\":[\"One\",{\"text\":\"Two\",\"detail\":\"second\"}]}]}",
+   "outline": "stack[text(Hello),stat,list]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Hello"
+     },
+     {
+      "type": "stat",
+      "label": "Steps",
+      "value": 8100
+     },
+     {
+      "type": "list",
+      "items": [
+       "One",
+       {
+        "text": "Two",
+        "detail": "second"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "text over 600 is cut",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}",
+   "outline": "stack[text(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…)]",
+   "trims": [
+    "text:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a cut never splits a pair",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀bb\"}]}",
+   "outline": "stack[text(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…)]",
+   "trims": [
+    "text:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+     }
+    ]
+   }
+  },
+  {
+   "name": "text of exactly 600 stays",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}",
+   "outline": "stack[text(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the title of the block is cut at 80",
+   "info": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Hello\"}]}",
+   "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt…",
+   "outline": "stack[text(Hello)]",
+   "trims": [
+    "layout:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Hello"
+     }
+    ]
+   }
+  },
+  {
+   "name": "stat words are cut, numbers stay",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"llllllllllllllllllllllllllllllllllllllllllllllllll\",\"value\":\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\",\"unit\":\"uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu\",\"delta\":12},{\"type\":\"stat\",\"label\":\"Count\",\"value\":123456789012}]}",
+   "outline": "stack[stat,stat]",
+   "trims": [
+    "stat:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "lllllllllllllllllllllllllllllllllllllll…",
+      "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvv…",
+      "unit": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu…",
+      "delta": 12
+     },
+     {
+      "type": "stat",
+      "label": "Count",
+      "value": 123456789012
+     }
+    ]
+   }
+  },
+  {
+   "name": "card, section and notice titles",
+   "body": "{\"type\":\"card\",\"title\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"children\":[{\"type\":\"section\",\"title\":\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",\"children\":[{\"type\":\"notice\",\"level\":\"info\",\"title\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]}]}",
+   "outline": "card[section[notice]]",
+   "trims": [
+    "card:length",
+    "notice:length",
+    "section:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "card",
+    "title": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc…",
+    "children": [
+     {
+      "type": "section",
+      "title": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss…",
+      "children": [
+       {
+        "type": "notice",
+        "level": "info",
+        "title": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a string child over 600",
+   "body": "{\"type\":\"stack\",\"children\":[\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\",\"short\"]}",
+   "outline": "stack[text(wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww…),text(short)]",
+   "trims": [
+    "text:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww…",
+     "short"
+    ]
+   }
+  },
+  {
+   "name": "list over 40 items, long items",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"list\",\"items\":[{\"text\":\"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\",\"detail\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"},\"iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\",\"Item 44\",\"Item 43\",\"Item 42\",\"Item 41\",\"Item 40\",\"Item 39\",\"Item 38\",\"Item 37\",\"Item 36\",\"Item 35\",\"Item 34\",\"Item 33\",\"Item 32\",\"Item 31\",\"Item 30\",\"Item 29\",\"Item 28\",\"Item 27\",\"Item 26\",\"Item 25\",\"Item 24\",\"Item 23\",\"Item 22\",\"Item 21\",\"Item 20\",\"Item 19\",\"Item 18\",\"Item 17\",\"Item 16\",\"Item 15\",\"Item 14\",\"Item 13\",\"Item 12\",\"Item 11\",\"Item 10\",\"Item 9\",\"Item 8\",\"Item 7\",\"Item 6\",\"Item 5\",\"Item 4\",\"Item 3\",\"Item 2\",\"Item 1\"]}]}",
+   "outline": "stack[list]",
+   "trims": [
+    "list:count",
+    "list:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "list",
+      "items": [
+       {
+        "text": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt…",
+        "detail": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd…"
+       },
+       "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii…",
+       "Item 44",
+       "Item 43",
+       "Item 42",
+       "Item 41",
+       "Item 40",
+       "Item 39",
+       "Item 38",
+       "Item 37",
+       "Item 36",
+       "Item 35",
+       "Item 34",
+       "Item 33",
+       "Item 32",
+       "Item 31",
+       "Item 30",
+       "Item 29",
+       "Item 28",
+       "Item 27",
+       "Item 26",
+       "Item 25",
+       "Item 24",
+       "Item 23",
+       "Item 22",
+       "Item 21",
+       "Item 20",
+       "Item 19",
+       "Item 18",
+       "Item 17",
+       "Item 16",
+       "Item 15",
+       "Item 14",
+       "Item 13",
+       "Item 12",
+       "Item 11",
+       "Item 10",
+       "Item 9",
+       "Item 8",
+       "Item 7"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tags and pairs",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"tags\",\"items\":[\"gggggggggggggggggggggggggggggggggggggggggggggggggg\",\"tag1\",\"tag2\",\"tag3\",\"tag4\",\"tag5\",\"tag6\",\"tag7\",\"tag8\",\"tag9\",\"tag10\",\"tag11\",\"tag12\",\"tag13\",\"tag14\",\"tag15\",\"tag16\",\"tag17\",\"tag18\",\"tag19\",\"tag20\",\"tag21\",\"tag22\",\"tag23\",\"tag24\",\"tag25\",\"tag26\",\"tag27\",\"tag28\",\"tag29\",\"tag30\",\"tag31\",\"tag32\",\"tag33\",\"tag34\",\"tag35\",\"tag36\",\"tag37\",\"tag38\",\"tag39\",\"tag40\",\"tag41\",\"tag42\",\"tag43\",\"tag44\"]},{\"type\":\"pairs\",\"items\":[{\"label\":\"lllllllllllllllllllllllllllllllllllllllllllll\",\"value\":\"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\"},{\"label\":\"L1\",\"value\":\"V1\"},{\"label\":\"L2\",\"value\":\"V2\"},{\"label\":\"L3\",\"value\":\"V3\"},{\"label\":\"L4\",\"value\":\"V4\"},{\"label\":\"L5\",\"value\":\"V5\"},{\"label\":\"L6\",\"value\":\"V6\"},{\"label\":\"L7\",\"value\":\"V7\"},{\"label\":\"L8\",\"value\":\"V8\"},{\"label\":\"L9\",\"value\":\"V9\"},{\"label\":\"L10\",\"value\":\"V10\"},{\"label\":\"L11\",\"value\":\"V11\"},{\"label\":\"L12\",\"value\":\"V12\"},{\"label\":\"L13\",\"value\":\"V13\"},{\"label\":\"L14\",\"value\":\"V14\"},{\"label\":\"L15\",\"value\":\"V15\"},{\"label\":\"L16\",\"value\":\"V16\"},{\"label\":\"L17\",\"value\":\"V17\"},{\"label\":\"L18\",\"value\":\"V18\"},{\"label\":\"L19\",\"value\":\"V19\"},{\"label\":\"L20\",\"value\":\"V20\"},{\"label\":\"L21\",\"value\":\"V21\"},{\"label\":\"L22\",\"value\":\"V22\"},{\"label\":\"L23\",\"value\":\"V23\"},{\"label\":\"L24\",\"value\":\"V24\"},{\"label\":\"L25\",\"value\":\"V25\"},{\"label\":\"L26\",\"value\":\"V26\"},{\"label\":\"L27\",\"value\":\"V27\"},{\"label\":\"L28\",\"value\":\"V28\"},{\"label\":\"L29\",\"value\":\"V29\"},{\"label\":\"L30\",\"value\":\"V30\"},{\"label\":\"L31\",\"value\":\"V31\"},{\"label\":\"L32\",\"value\":\"V32\"},{\"label\":\"L33\",\"value\":\"V33\"},{\"label\":\"L34\",\"value\":\"V34\"},{\"label\":\"L35\",\"value\":\"V35\"},{\"label\":\"L36\",\"value\":\"V36\"},{\"label\":\"L37\",\"value\":\"V37\"},{\"label\":\"L38\",\"value\":\"V38\"},{\"label\":\"L39\",\"value\":\"V39\"},{\"label\":\"L40\",\"value\":\"V40\"},{\"label\":\"L41\",\"value\":\"V41\"}],\"total\":{\"label\":\"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\",\"value\":\"SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS\"}}]}",
+   "outline": "stack[tags,pairs]",
+   "trims": [
+    "pairs:count",
+    "pairs:length",
+    "tags:count",
+    "tags:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "tags",
+      "items": [
+       "ggggggggggggggggggggggggggggggggggggggg…",
+       "tag1",
+       "tag2",
+       "tag3",
+       "tag4",
+       "tag5",
+       "tag6",
+       "tag7",
+       "tag8",
+       "tag9",
+       "tag10",
+       "tag11",
+       "tag12",
+       "tag13",
+       "tag14",
+       "tag15",
+       "tag16",
+       "tag17",
+       "tag18",
+       "tag19",
+       "tag20",
+       "tag21",
+       "tag22",
+       "tag23",
+       "tag24",
+       "tag25",
+       "tag26",
+       "tag27",
+       "tag28",
+       "tag29",
+       "tag30",
+       "tag31",
+       "tag32",
+       "tag33",
+       "tag34",
+       "tag35",
+       "tag36",
+       "tag37",
+       "tag38",
+       "tag39"
+      ]
+     },
+     {
+      "type": "pairs",
+      "items": [
+       {
+        "label": "lllllllllllllllllllllllllllllllllllllll…",
+        "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv…"
+       },
+       {
+        "label": "L1",
+        "value": "V1"
+       },
+       {
+        "label": "L2",
+        "value": "V2"
+       },
+       {
+        "label": "L3",
+        "value": "V3"
+       },
+       {
+        "label": "L4",
+        "value": "V4"
+       },
+       {
+        "label": "L5",
+        "value": "V5"
+       },
+       {
+        "label": "L6",
+        "value": "V6"
+       },
+       {
+        "label": "L7",
+        "value": "V7"
+       },
+       {
+        "label": "L8",
+        "value": "V8"
+       },
+       {
+        "label": "L9",
+        "value": "V9"
+       },
+       {
+        "label": "L10",
+        "value": "V10"
+       },
+       {
+        "label": "L11",
+        "value": "V11"
+       },
+       {
+        "label": "L12",
+        "value": "V12"
+       },
+       {
+        "label": "L13",
+        "value": "V13"
+       },
+       {
+        "label": "L14",
+        "value": "V14"
+       },
+       {
+        "label": "L15",
+        "value": "V15"
+       },
+       {
+        "label": "L16",
+        "value": "V16"
+       },
+       {
+        "label": "L17",
+        "value": "V17"
+       },
+       {
+        "label": "L18",
+        "value": "V18"
+       },
+       {
+        "label": "L19",
+        "value": "V19"
+       },
+       {
+        "label": "L20",
+        "value": "V20"
+       },
+       {
+        "label": "L21",
+        "value": "V21"
+       },
+       {
+        "label": "L22",
+        "value": "V22"
+       },
+       {
+        "label": "L23",
+        "value": "V23"
+       },
+       {
+        "label": "L24",
+        "value": "V24"
+       },
+       {
+        "label": "L25",
+        "value": "V25"
+       },
+       {
+        "label": "L26",
+        "value": "V26"
+       },
+       {
+        "label": "L27",
+        "value": "V27"
+       },
+       {
+        "label": "L28",
+        "value": "V28"
+       },
+       {
+        "label": "L29",
+        "value": "V29"
+       },
+       {
+        "label": "L30",
+        "value": "V30"
+       },
+       {
+        "label": "L31",
+        "value": "V31"
+       },
+       {
+        "label": "L32",
+        "value": "V32"
+       },
+       {
+        "label": "L33",
+        "value": "V33"
+       },
+       {
+        "label": "L34",
+        "value": "V34"
+       },
+       {
+        "label": "L35",
+        "value": "V35"
+       },
+       {
+        "label": "L36",
+        "value": "V36"
+       },
+       {
+        "label": "L37",
+        "value": "V37"
+       },
+       {
+        "label": "L38",
+        "value": "V38"
+       },
+       {
+        "label": "L39",
+        "value": "V39"
+       }
+      ],
+      "total": {
+       "label": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT…",
+       "value": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS…"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "table over 8 columns and 60 rows",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"title\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\",\"columns\":[\"ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"C1\",\"C2\",\"C3\",\"C4\",\"C5\",\"C6\",\"C7\",\"C8\",\"C9\"],\"rows\":[[\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"r0c1\",\"r0c2\",\"r0c3\",\"r0c4\",\"r0c5\",\"r0c6\",\"r0c7\",\"r0c8\",\"r0c9\"],[\"r1c0\",\"r1c1\",\"r1c2\",\"r1c3\",\"r1c4\",\"r1c5\",\"r1c6\",\"r1c7\",\"r1c8\",\"r1c9\"],[\"r2c0\",\"r2c1\",\"r2c2\",\"r2c3\",\"r2c4\",\"r2c5\",\"r2c6\",\"r2c7\",\"r2c8\",\"r2c9\"],[\"r3c0\",\"r3c1\",\"r3c2\",\"r3c3\",\"r3c4\",\"r3c5\",\"r3c6\",\"r3c7\",\"r3c8\",\"r3c9\"],[\"r4c0\",\"r4c1\",\"r4c2\",\"r4c3\",\"r4c4\",\"r4c5\",\"r4c6\",\"r4c7\",\"r4c8\",\"r4c9\"],[\"r5c0\",\"r5c1\",\"r5c2\",\"r5c3\",\"r5c4\",\"r5c5\",\"r5c6\",\"r5c7\",\"r5c8\",\"r5c9\"],[\"r6c0\",\"r6c1\",\"r6c2\",\"r6c3\",\"r6c4\",\"r6c5\",\"r6c6\",\"r6c7\",\"r6c8\",\"r6c9\"],[\"r7c0\",\"r7c1\",\"r7c2\",\"r7c3\",\"r7c4\",\"r7c5\",\"r7c6\",\"r7c7\",\"r7c8\",\"r7c9\"],[\"r8c0\",\"r8c1\",\"r8c2\",\"r8c3\",\"r8c4\",\"r8c5\",\"r8c6\",\"r8c7\",\"r8c8\",\"r8c9\"],[\"r9c0\",\"r9c1\",\"r9c2\",\"r9c3\",\"r9c4\",\"r9c5\",\"r9c6\",\"r9c7\",\"r9c8\",\"r9c9\"],[\"r10c0\",\"r10c1\",\"r10c2\",\"r10c3\",\"r10c4\",\"r10c5\",\"r10c6\",\"r10c7\",\"r10c8\",\"r10c9\"],[\"r11c0\",\"r11c1\",\"r11c2\",\"r11c3\",\"r11c4\",\"r11c5\",\"r11c6\",\"r11c7\",\"r11c8\",\"r11c9\"],[\"r12c0\",\"r12c1\",\"r12c2\",\"r12c3\",\"r12c4\",\"r12c5\",\"r12c6\",\"r12c7\",\"r12c8\",\"r12c9\"],[\"r13c0\",\"r13c1\",\"r13c2\",\"r13c3\",\"r13c4\",\"r13c5\",\"r13c6\",\"r13c7\",\"r13c8\",\"r13c9\"],[\"r14c0\",\"r14c1\",\"r14c2\",\"r14c3\",\"r14c4\",\"r14c5\",\"r14c6\",\"r14c7\",\"r14c8\",\"r14c9\"],[\"r15c0\",\"r15c1\",\"r15c2\",\"r15c3\",\"r15c4\",\"r15c5\",\"r15c6\",\"r15c7\",\"r15c8\",\"r15c9\"],[\"r16c0\",\"r16c1\",\"r16c2\",\"r16c3\",\"r16c4\",\"r16c5\",\"r16c6\",\"r16c7\",\"r16c8\",\"r16c9\"],[\"r17c0\",\"r17c1\",\"r17c2\",\"r17c3\",\"r17c4\",\"r17c5\",\"r17c6\",\"r17c7\",\"r17c8\",\"r17c9\"],[\"r18c0\",\"r18c1\",\"r18c2\",\"r18c3\",\"r18c4\",\"r18c5\",\"r18c6\",\"r18c7\",\"r18c8\",\"r18c9\"],[\"r19c0\",\"r19c1\",\"r19c2\",\"r19c3\",\"r19c4\",\"r19c5\",\"r19c6\",\"r19c7\",\"r19c8\",\"r19c9\"],[\"r20c0\",\"r20c1\",\"r20c2\",\"r20c3\",\"r20c4\",\"r20c5\",\"r20c6\",\"r20c7\",\"r20c8\",\"r20c9\"],[\"r21c0\",\"r21c1\",\"r21c2\",\"r21c3\",\"r21c4\",\"r21c5\",\"r21c6\",\"r21c7\",\"r21c8\",\"r21c9\"],[\"r22c0\",\"r22c1\",\"r22c2\",\"r22c3\",\"r22c4\",\"r22c5\",\"r22c6\",\"r22c7\",\"r22c8\",\"r22c9\"],[\"r23c0\",\"r23c1\",\"r23c2\",\"r23c3\",\"r23c4\",\"r23c5\",\"r23c6\",\"r23c7\",\"r23c8\",\"r23c9\"],[\"r24c0\",\"r24c1\",\"r24c2\",\"r24c3\",\"r24c4\",\"r24c5\",\"r24c6\",\"r24c7\",\"r24c8\",\"r24c9\"],[\"r25c0\",\"r25c1\",\"r25c2\",\"r25c3\",\"r25c4\",\"r25c5\",\"r25c6\",\"r25c7\",\"r25c8\",\"r25c9\"],[\"r26c0\",\"r26c1\",\"r26c2\",\"r26c3\",\"r26c4\",\"r26c5\",\"r26c6\",\"r26c7\",\"r26c8\",\"r26c9\"],[\"r27c0\",\"r27c1\",\"r27c2\",\"r27c3\",\"r27c4\",\"r27c5\",\"r27c6\",\"r27c7\",\"r27c8\",\"r27c9\"],[\"r28c0\",\"r28c1\",\"r28c2\",\"r28c3\",\"r28c4\",\"r28c5\",\"r28c6\",\"r28c7\",\"r28c8\",\"r28c9\"],[\"r29c0\",\"r29c1\",\"r29c2\",\"r29c3\",\"r29c4\",\"r29c5\",\"r29c6\",\"r29c7\",\"r29c8\",\"r29c9\"],[\"r30c0\",\"r30c1\",\"r30c2\",\"r30c3\",\"r30c4\",\"r30c5\",\"r30c6\",\"r30c7\",\"r30c8\",\"r30c9\"],[\"r31c0\",\"r31c1\",\"r31c2\",\"r31c3\",\"r31c4\",\"r31c5\",\"r31c6\",\"r31c7\",\"r31c8\",\"r31c9\"],[\"r32c0\",\"r32c1\",\"r32c2\",\"r32c3\",\"r32c4\",\"r32c5\",\"r32c6\",\"r32c7\",\"r32c8\",\"r32c9\"],[\"r33c0\",\"r33c1\",\"r33c2\",\"r33c3\",\"r33c4\",\"r33c5\",\"r33c6\",\"r33c7\",\"r33c8\",\"r33c9\"],[\"r34c0\",\"r34c1\",\"r34c2\",\"r34c3\",\"r34c4\",\"r34c5\",\"r34c6\",\"r34c7\",\"r34c8\",\"r34c9\"],[\"r35c0\",\"r35c1\",\"r35c2\",\"r35c3\",\"r35c4\",\"r35c5\",\"r35c6\",\"r35c7\",\"r35c8\",\"r35c9\"],[\"r36c0\",\"r36c1\",\"r36c2\",\"r36c3\",\"r36c4\",\"r36c5\",\"r36c6\",\"r36c7\",\"r36c8\",\"r36c9\"],[\"r37c0\",\"r37c1\",\"r37c2\",\"r37c3\",\"r37c4\",\"r37c5\",\"r37c6\",\"r37c7\",\"r37c8\",\"r37c9\"],[\"r38c0\",\"r38c1\",\"r38c2\",\"r38c3\",\"r38c4\",\"r38c5\",\"r38c6\",\"r38c7\",\"r38c8\",\"r38c9\"],[\"r39c0\",\"r39c1\",\"r39c2\",\"r39c3\",\"r39c4\",\"r39c5\",\"r39c6\",\"r39c7\",\"r39c8\",\"r39c9\"],[\"r40c0\",\"r40c1\",\"r40c2\",\"r40c3\",\"r40c4\",\"r40c5\",\"r40c6\",\"r40c7\",\"r40c8\",\"r40c9\"],[\"r41c0\",\"r41c1\",\"r41c2\",\"r41c3\",\"r41c4\",\"r41c5\",\"r41c6\",\"r41c7\",\"r41c8\",\"r41c9\"],[\"r42c0\",\"r42c1\",\"r42c2\",\"r42c3\",\"r42c4\",\"r42c5\",\"r42c6\",\"r42c7\",\"r42c8\",\"r42c9\"],[\"r43c0\",\"r43c1\",\"r43c2\",\"r43c3\",\"r43c4\",\"r43c5\",\"r43c6\",\"r43c7\",\"r43c8\",\"r43c9\"],[\"r44c0\",\"r44c1\",\"r44c2\",\"r44c3\",\"r44c4\",\"r44c5\",\"r44c6\",\"r44c7\",\"r44c8\",\"r44c9\"],[\"r45c0\",\"r45c1\",\"r45c2\",\"r45c3\",\"r45c4\",\"r45c5\",\"r45c6\",\"r45c7\",\"r45c8\",\"r45c9\"],[\"r46c0\",\"r46c1\",\"r46c2\",\"r46c3\",\"r46c4\",\"r46c5\",\"r46c6\",\"r46c7\",\"r46c8\",\"r46c9\"],[\"r47c0\",\"r47c1\",\"r47c2\",\"r47c3\",\"r47c4\",\"r47c5\",\"r47c6\",\"r47c7\",\"r47c8\",\"r47c9\"],[\"r48c0\",\"r48c1\",\"r48c2\",\"r48c3\",\"r48c4\",\"r48c5\",\"r48c6\",\"r48c7\",\"r48c8\",\"r48c9\"],[\"r49c0\",\"r49c1\",\"r49c2\",\"r49c3\",\"r49c4\",\"r49c5\",\"r49c6\",\"r49c7\",\"r49c8\",\"r49c9\"],[\"r50c0\",\"r50c1\",\"r50c2\",\"r50c3\",\"r50c4\",\"r50c5\",\"r50c6\",\"r50c7\",\"r50c8\",\"r50c9\"],[\"r51c0\",\"r51c1\",\"r51c2\",\"r51c3\",\"r51c4\",\"r51c5\",\"r51c6\",\"r51c7\",\"r51c8\",\"r51c9\"],[\"r52c0\",\"r52c1\",\"r52c2\",\"r52c3\",\"r52c4\",\"r52c5\",\"r52c6\",\"r52c7\",\"r52c8\",\"r52c9\"],[\"r53c0\",\"r53c1\",\"r53c2\",\"r53c3\",\"r53c4\",\"r53c5\",\"r53c6\",\"r53c7\",\"r53c8\",\"r53c9\"],[\"r54c0\",\"r54c1\",\"r54c2\",\"r54c3\",\"r54c4\",\"r54c5\",\"r54c6\",\"r54c7\",\"r54c8\",\"r54c9\"],[\"r55c0\",\"r55c1\",\"r55c2\",\"r55c3\",\"r55c4\",\"r55c5\",\"r55c6\",\"r55c7\",\"r55c8\",\"r55c9\"],[\"r56c0\",\"r56c1\",\"r56c2\",\"r56c3\",\"r56c4\",\"r56c5\",\"r56c6\",\"r56c7\",\"r56c8\",\"r56c9\"],[\"r57c0\",\"r57c1\",\"r57c2\",\"r57c3\",\"r57c4\",\"r57c5\",\"r57c6\",\"r57c7\",\"r57c8\",\"r57c9\"],[\"r58c0\",\"r58c1\",\"r58c2\",\"r58c3\",\"r58c4\",\"r58c5\",\"r58c6\",\"r58c7\",\"r58c8\",\"r58c9\"],[\"r59c0\",\"r59c1\",\"r59c2\",\"r59c3\",\"r59c4\",\"r59c5\",\"r59c6\",\"r59c7\",\"r59c8\",\"r59c9\"],[\"r60c0\",\"r60c1\",\"r60c2\",\"r60c3\",\"r60c4\",\"r60c5\",\"r60c6\",\"r60c7\",\"r60c8\",\"r60c9\"],[\"r61c0\",\"r61c1\",\"r61c2\",\"r61c3\",\"r61c4\",\"r61c5\",\"r61c6\",\"r61c7\",\"r61c8\",\"r61c9\"],[\"r62c0\",\"r62c1\",\"r62c2\",\"r62c3\",\"r62c4\",\"r62c5\",\"r62c6\",\"r62c7\",\"r62c8\",\"r62c9\"],[\"r63c0\",\"r63c1\",\"r63c2\",\"r63c3\",\"r63c4\",\"r63c5\",\"r63c6\",\"r63c7\",\"r63c8\",\"r63c9\"],[\"r64c0\",\"r64c1\",\"r64c2\",\"r64c3\",\"r64c4\",\"r64c5\",\"r64c6\",\"r64c7\",\"r64c8\",\"r64c9\"]]}]}",
+   "outline": "stack[table]",
+   "trims": [
+    "table:count",
+    "table:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "title": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh…",
+      "columns": [
+       "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc…",
+       "C1",
+       "C2",
+       "C3",
+       "C4",
+       "C5",
+       "C6",
+       "C7"
+      ],
+      "rows": [
+       [
+        "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz…",
+        "r0c1",
+        "r0c2",
+        "r0c3",
+        "r0c4",
+        "r0c5",
+        "r0c6",
+        "r0c7"
+       ],
+       [
+        "r1c0",
+        "r1c1",
+        "r1c2",
+        "r1c3",
+        "r1c4",
+        "r1c5",
+        "r1c6",
+        "r1c7"
+       ],
+       [
+        "r2c0",
+        "r2c1",
+        "r2c2",
+        "r2c3",
+        "r2c4",
+        "r2c5",
+        "r2c6",
+        "r2c7"
+       ],
+       [
+        "r3c0",
+        "r3c1",
+        "r3c2",
+        "r3c3",
+        "r3c4",
+        "r3c5",
+        "r3c6",
+        "r3c7"
+       ],
+       [
+        "r4c0",
+        "r4c1",
+        "r4c2",
+        "r4c3",
+        "r4c4",
+        "r4c5",
+        "r4c6",
+        "r4c7"
+       ],
+       [
+        "r5c0",
+        "r5c1",
+        "r5c2",
+        "r5c3",
+        "r5c4",
+        "r5c5",
+        "r5c6",
+        "r5c7"
+       ],
+       [
+        "r6c0",
+        "r6c1",
+        "r6c2",
+        "r6c3",
+        "r6c4",
+        "r6c5",
+        "r6c6",
+        "r6c7"
+       ],
+       [
+        "r7c0",
+        "r7c1",
+        "r7c2",
+        "r7c3",
+        "r7c4",
+        "r7c5",
+        "r7c6",
+        "r7c7"
+       ],
+       [
+        "r8c0",
+        "r8c1",
+        "r8c2",
+        "r8c3",
+        "r8c4",
+        "r8c5",
+        "r8c6",
+        "r8c7"
+       ],
+       [
+        "r9c0",
+        "r9c1",
+        "r9c2",
+        "r9c3",
+        "r9c4",
+        "r9c5",
+        "r9c6",
+        "r9c7"
+       ],
+       [
+        "r10c0",
+        "r10c1",
+        "r10c2",
+        "r10c3",
+        "r10c4",
+        "r10c5",
+        "r10c6",
+        "r10c7"
+       ],
+       [
+        "r11c0",
+        "r11c1",
+        "r11c2",
+        "r11c3",
+        "r11c4",
+        "r11c5",
+        "r11c6",
+        "r11c7"
+       ],
+       [
+        "r12c0",
+        "r12c1",
+        "r12c2",
+        "r12c3",
+        "r12c4",
+        "r12c5",
+        "r12c6",
+        "r12c7"
+       ],
+       [
+        "r13c0",
+        "r13c1",
+        "r13c2",
+        "r13c3",
+        "r13c4",
+        "r13c5",
+        "r13c6",
+        "r13c7"
+       ],
+       [
+        "r14c0",
+        "r14c1",
+        "r14c2",
+        "r14c3",
+        "r14c4",
+        "r14c5",
+        "r14c6",
+        "r14c7"
+       ],
+       [
+        "r15c0",
+        "r15c1",
+        "r15c2",
+        "r15c3",
+        "r15c4",
+        "r15c5",
+        "r15c6",
+        "r15c7"
+       ],
+       [
+        "r16c0",
+        "r16c1",
+        "r16c2",
+        "r16c3",
+        "r16c4",
+        "r16c5",
+        "r16c6",
+        "r16c7"
+       ],
+       [
+        "r17c0",
+        "r17c1",
+        "r17c2",
+        "r17c3",
+        "r17c4",
+        "r17c5",
+        "r17c6",
+        "r17c7"
+       ],
+       [
+        "r18c0",
+        "r18c1",
+        "r18c2",
+        "r18c3",
+        "r18c4",
+        "r18c5",
+        "r18c6",
+        "r18c7"
+       ],
+       [
+        "r19c0",
+        "r19c1",
+        "r19c2",
+        "r19c3",
+        "r19c4",
+        "r19c5",
+        "r19c6",
+        "r19c7"
+       ],
+       [
+        "r20c0",
+        "r20c1",
+        "r20c2",
+        "r20c3",
+        "r20c4",
+        "r20c5",
+        "r20c6",
+        "r20c7"
+       ],
+       [
+        "r21c0",
+        "r21c1",
+        "r21c2",
+        "r21c3",
+        "r21c4",
+        "r21c5",
+        "r21c6",
+        "r21c7"
+       ],
+       [
+        "r22c0",
+        "r22c1",
+        "r22c2",
+        "r22c3",
+        "r22c4",
+        "r22c5",
+        "r22c6",
+        "r22c7"
+       ],
+       [
+        "r23c0",
+        "r23c1",
+        "r23c2",
+        "r23c3",
+        "r23c4",
+        "r23c5",
+        "r23c6",
+        "r23c7"
+       ],
+       [
+        "r24c0",
+        "r24c1",
+        "r24c2",
+        "r24c3",
+        "r24c4",
+        "r24c5",
+        "r24c6",
+        "r24c7"
+       ],
+       [
+        "r25c0",
+        "r25c1",
+        "r25c2",
+        "r25c3",
+        "r25c4",
+        "r25c5",
+        "r25c6",
+        "r25c7"
+       ],
+       [
+        "r26c0",
+        "r26c1",
+        "r26c2",
+        "r26c3",
+        "r26c4",
+        "r26c5",
+        "r26c6",
+        "r26c7"
+       ],
+       [
+        "r27c0",
+        "r27c1",
+        "r27c2",
+        "r27c3",
+        "r27c4",
+        "r27c5",
+        "r27c6",
+        "r27c7"
+       ],
+       [
+        "r28c0",
+        "r28c1",
+        "r28c2",
+        "r28c3",
+        "r28c4",
+        "r28c5",
+        "r28c6",
+        "r28c7"
+       ],
+       [
+        "r29c0",
+        "r29c1",
+        "r29c2",
+        "r29c3",
+        "r29c4",
+        "r29c5",
+        "r29c6",
+        "r29c7"
+       ],
+       [
+        "r30c0",
+        "r30c1",
+        "r30c2",
+        "r30c3",
+        "r30c4",
+        "r30c5",
+        "r30c6",
+        "r30c7"
+       ],
+       [
+        "r31c0",
+        "r31c1",
+        "r31c2",
+        "r31c3",
+        "r31c4",
+        "r31c5",
+        "r31c6",
+        "r31c7"
+       ],
+       [
+        "r32c0",
+        "r32c1",
+        "r32c2",
+        "r32c3",
+        "r32c4",
+        "r32c5",
+        "r32c6",
+        "r32c7"
+       ],
+       [
+        "r33c0",
+        "r33c1",
+        "r33c2",
+        "r33c3",
+        "r33c4",
+        "r33c5",
+        "r33c6",
+        "r33c7"
+       ],
+       [
+        "r34c0",
+        "r34c1",
+        "r34c2",
+        "r34c3",
+        "r34c4",
+        "r34c5",
+        "r34c6",
+        "r34c7"
+       ],
+       [
+        "r35c0",
+        "r35c1",
+        "r35c2",
+        "r35c3",
+        "r35c4",
+        "r35c5",
+        "r35c6",
+        "r35c7"
+       ],
+       [
+        "r36c0",
+        "r36c1",
+        "r36c2",
+        "r36c3",
+        "r36c4",
+        "r36c5",
+        "r36c6",
+        "r36c7"
+       ],
+       [
+        "r37c0",
+        "r37c1",
+        "r37c2",
+        "r37c3",
+        "r37c4",
+        "r37c5",
+        "r37c6",
+        "r37c7"
+       ],
+       [
+        "r38c0",
+        "r38c1",
+        "r38c2",
+        "r38c3",
+        "r38c4",
+        "r38c5",
+        "r38c6",
+        "r38c7"
+       ],
+       [
+        "r39c0",
+        "r39c1",
+        "r39c2",
+        "r39c3",
+        "r39c4",
+        "r39c5",
+        "r39c6",
+        "r39c7"
+       ],
+       [
+        "r40c0",
+        "r40c1",
+        "r40c2",
+        "r40c3",
+        "r40c4",
+        "r40c5",
+        "r40c6",
+        "r40c7"
+       ],
+       [
+        "r41c0",
+        "r41c1",
+        "r41c2",
+        "r41c3",
+        "r41c4",
+        "r41c5",
+        "r41c6",
+        "r41c7"
+       ],
+       [
+        "r42c0",
+        "r42c1",
+        "r42c2",
+        "r42c3",
+        "r42c4",
+        "r42c5",
+        "r42c6",
+        "r42c7"
+       ],
+       [
+        "r43c0",
+        "r43c1",
+        "r43c2",
+        "r43c3",
+        "r43c4",
+        "r43c5",
+        "r43c6",
+        "r43c7"
+       ],
+       [
+        "r44c0",
+        "r44c1",
+        "r44c2",
+        "r44c3",
+        "r44c4",
+        "r44c5",
+        "r44c6",
+        "r44c7"
+       ],
+       [
+        "r45c0",
+        "r45c1",
+        "r45c2",
+        "r45c3",
+        "r45c4",
+        "r45c5",
+        "r45c6",
+        "r45c7"
+       ],
+       [
+        "r46c0",
+        "r46c1",
+        "r46c2",
+        "r46c3",
+        "r46c4",
+        "r46c5",
+        "r46c6",
+        "r46c7"
+       ],
+       [
+        "r47c0",
+        "r47c1",
+        "r47c2",
+        "r47c3",
+        "r47c4",
+        "r47c5",
+        "r47c6",
+        "r47c7"
+       ],
+       [
+        "r48c0",
+        "r48c1",
+        "r48c2",
+        "r48c3",
+        "r48c4",
+        "r48c5",
+        "r48c6",
+        "r48c7"
+       ],
+       [
+        "r49c0",
+        "r49c1",
+        "r49c2",
+        "r49c3",
+        "r49c4",
+        "r49c5",
+        "r49c6",
+        "r49c7"
+       ],
+       [
+        "r50c0",
+        "r50c1",
+        "r50c2",
+        "r50c3",
+        "r50c4",
+        "r50c5",
+        "r50c6",
+        "r50c7"
+       ],
+       [
+        "r51c0",
+        "r51c1",
+        "r51c2",
+        "r51c3",
+        "r51c4",
+        "r51c5",
+        "r51c6",
+        "r51c7"
+       ],
+       [
+        "r52c0",
+        "r52c1",
+        "r52c2",
+        "r52c3",
+        "r52c4",
+        "r52c5",
+        "r52c6",
+        "r52c7"
+       ],
+       [
+        "r53c0",
+        "r53c1",
+        "r53c2",
+        "r53c3",
+        "r53c4",
+        "r53c5",
+        "r53c6",
+        "r53c7"
+       ],
+       [
+        "r54c0",
+        "r54c1",
+        "r54c2",
+        "r54c3",
+        "r54c4",
+        "r54c5",
+        "r54c6",
+        "r54c7"
+       ],
+       [
+        "r55c0",
+        "r55c1",
+        "r55c2",
+        "r55c3",
+        "r55c4",
+        "r55c5",
+        "r55c6",
+        "r55c7"
+       ],
+       [
+        "r56c0",
+        "r56c1",
+        "r56c2",
+        "r56c3",
+        "r56c4",
+        "r56c5",
+        "r56c6",
+        "r56c7"
+       ],
+       [
+        "r57c0",
+        "r57c1",
+        "r57c2",
+        "r57c3",
+        "r57c4",
+        "r57c5",
+        "r57c6",
+        "r57c7"
+       ],
+       [
+        "r58c0",
+        "r58c1",
+        "r58c2",
+        "r58c3",
+        "r58c4",
+        "r58c5",
+        "r58c6",
+        "r58c7"
+       ],
+       [
+        "r59c0",
+        "r59c1",
+        "r59c2",
+        "r59c3",
+        "r59c4",
+        "r59c5",
+        "r59c6",
+        "r59c7"
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "chart over 40 labels and 6 series",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"chart\",\"kind\":\"bar\",\"title\":\"Sales\",\"labels\":[\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"D1\",\"D2\",\"D3\",\"D4\",\"D5\",\"D6\",\"D7\",\"D8\",\"D9\",\"D10\",\"D11\",\"D12\",\"D13\",\"D14\",\"D15\",\"D16\",\"D17\",\"D18\",\"D19\",\"D20\",\"D21\",\"D22\",\"D23\",\"D24\",\"D25\",\"D26\",\"D27\",\"D28\",\"D29\",\"D30\",\"D31\",\"D32\",\"D33\",\"D34\",\"D35\",\"D36\",\"D37\",\"D38\",\"D39\",\"D40\",\"D41\",\"D42\",\"D43\",\"D44\"],\"series\":[{\"name\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\",\"values\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44]},{\"name\":\"S1\",\"values\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45]},{\"name\":\"S2\",\"values\":[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46]},{\"name\":\"S3\",\"values\":[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47]},{\"name\":\"S4\",\"values\":[4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48]},{\"name\":\"S5\",\"values\":[5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49]},{\"name\":\"S6\",\"values\":[6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50]}]}]}",
+   "outline": "stack[chart]",
+   "trims": [
+    "chart:count",
+    "chart:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "chart",
+      "kind": "bar",
+      "title": "Sales",
+      "labels": [
+       "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb…",
+       "D1",
+       "D2",
+       "D3",
+       "D4",
+       "D5",
+       "D6",
+       "D7",
+       "D8",
+       "D9",
+       "D10",
+       "D11",
+       "D12",
+       "D13",
+       "D14",
+       "D15",
+       "D16",
+       "D17",
+       "D18",
+       "D19",
+       "D20",
+       "D21",
+       "D22",
+       "D23",
+       "D24",
+       "D25",
+       "D26",
+       "D27",
+       "D28",
+       "D29",
+       "D30",
+       "D31",
+       "D32",
+       "D33",
+       "D34",
+       "D35",
+       "D36",
+       "D37",
+       "D38",
+       "D39"
+      ],
+      "series": [
+       {
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…",
+        "values": [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39
+        ]
+       },
+       {
+        "name": "S1",
+        "values": [
+         1,
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39,
+         40
+        ]
+       },
+       {
+        "name": "S2",
+        "values": [
+         2,
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39,
+         40,
+         41
+        ]
+       },
+       {
+        "name": "S3",
+        "values": [
+         3,
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39,
+         40,
+         41,
+         42
+        ]
+       },
+       {
+        "name": "S4",
+        "values": [
+         4,
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39,
+         40,
+         41,
+         42,
+         43
+        ]
+       },
+       {
+        "name": "S5",
+        "values": [
+         5,
+         6,
+         7,
+         8,
+         9,
+         10,
+         11,
+         12,
+         13,
+         14,
+         15,
+         16,
+         17,
+         18,
+         19,
+         20,
+         21,
+         22,
+         23,
+         24,
+         25,
+         26,
+         27,
+         28,
+         29,
+         30,
+         31,
+         32,
+         33,
+         34,
+         35,
+         36,
+         37,
+         38,
+         39,
+         40,
+         41,
+         42,
+         43,
+         44
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "timeline over 20 events",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"timeline\",\"title\":\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\",\"events\":[{\"when\":\"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\",\"title\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"detail\":\"ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"},{\"when\":\"Day 1\",\"title\":\"Event 1\",\"detail\":\"detail\"},{\"when\":\"Day 2\",\"title\":\"Event 2\",\"detail\":\"detail\"},{\"when\":\"Day 3\",\"title\":\"Event 3\",\"detail\":\"detail\"},{\"when\":\"Day 4\",\"title\":\"Event 4\",\"detail\":\"detail\"},{\"when\":\"Day 5\",\"title\":\"Event 5\",\"detail\":\"detail\"},{\"when\":\"Day 6\",\"title\":\"Event 6\",\"detail\":\"detail\"},{\"when\":\"Day 7\",\"title\":\"Event 7\",\"detail\":\"detail\"},{\"when\":\"Day 8\",\"title\":\"Event 8\",\"detail\":\"detail\"},{\"when\":\"Day 9\",\"title\":\"Event 9\",\"detail\":\"detail\"},{\"when\":\"Day 10\",\"title\":\"Event 10\",\"detail\":\"detail\"},{\"when\":\"Day 11\",\"title\":\"Event 11\",\"detail\":\"detail\"},{\"when\":\"Day 12\",\"title\":\"Event 12\",\"detail\":\"detail\"},{\"when\":\"Day 13\",\"title\":\"Event 13\",\"detail\":\"detail\"},{\"when\":\"Day 14\",\"title\":\"Event 14\",\"detail\":\"detail\"},{\"when\":\"Day 15\",\"title\":\"Event 15\",\"detail\":\"detail\"},{\"when\":\"Day 16\",\"title\":\"Event 16\",\"detail\":\"detail\"},{\"when\":\"Day 17\",\"title\":\"Event 17\",\"detail\":\"detail\"},{\"when\":\"Day 18\",\"title\":\"Event 18\",\"detail\":\"detail\"},{\"when\":\"Day 19\",\"title\":\"Event 19\",\"detail\":\"detail\"},{\"when\":\"Day 20\",\"title\":\"Event 20\",\"detail\":\"detail\"},{\"when\":\"Day 21\",\"title\":\"Event 21\",\"detail\":\"detail\"},{\"when\":\"Day 22\",\"title\":\"Event 22\",\"detail\":\"detail\"},{\"when\":\"Day 23\",\"title\":\"Event 23\",\"detail\":\"detail\"},{\"when\":\"Day 24\",\"title\":\"Event 24\",\"detail\":\"detail\"}]}]}",
+   "outline": "stack[timeline]",
+   "trims": [
+    "timeline:count",
+    "timeline:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "timeline",
+      "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt…",
+      "events": [
+       {
+        "when": "wwwwwwwwwwwwwwwwwwwwwwwwwwwww…",
+        "title": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee…",
+        "detail": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd…"
+       },
+       {
+        "when": "Day 1",
+        "title": "Event 1",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 2",
+        "title": "Event 2",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 3",
+        "title": "Event 3",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 4",
+        "title": "Event 4",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 5",
+        "title": "Event 5",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 6",
+        "title": "Event 6",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 7",
+        "title": "Event 7",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 8",
+        "title": "Event 8",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 9",
+        "title": "Event 9",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 10",
+        "title": "Event 10",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 11",
+        "title": "Event 11",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 12",
+        "title": "Event 12",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 13",
+        "title": "Event 13",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 14",
+        "title": "Event 14",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 15",
+        "title": "Event 15",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 16",
+        "title": "Event 16",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 17",
+        "title": "Event 17",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 18",
+        "title": "Event 18",
+        "detail": "detail"
+       },
+       {
+        "when": "Day 19",
+        "title": "Event 19",
+        "detail": "detail"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "board over 12 rows",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"board\",\"title\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"footer\":\"fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"rows\":[{\"title\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\",\"detail\":\"ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"status\":\"deployed\"},{\"title\":\"Row 1\",\"detail\":\"detail\",\"status\":\"ready\"},{\"title\":\"Row 2\",\"detail\":\"detail\",\"status\":\"next\"},{\"title\":\"Row 3\",\"detail\":\"detail\",\"status\":\"deployed\"},{\"title\":\"Row 4\",\"detail\":\"detail\",\"status\":\"ready\"},{\"title\":\"Row 5\",\"detail\":\"detail\",\"status\":\"next\"},{\"title\":\"Row 6\",\"detail\":\"detail\",\"status\":\"deployed\"},{\"title\":\"Row 7\",\"detail\":\"detail\",\"status\":\"ready\"},{\"title\":\"Row 8\",\"detail\":\"detail\",\"status\":\"next\"},{\"title\":\"Row 9\",\"detail\":\"detail\",\"status\":\"deployed\"},{\"title\":\"Row 10\",\"detail\":\"detail\",\"status\":\"ready\"},{\"title\":\"Row 11\",\"detail\":\"detail\",\"status\":\"next\"},{\"title\":\"Row 12\",\"detail\":\"detail\",\"status\":\"deployed\"},{\"title\":\"Row 13\",\"detail\":\"detail\",\"status\":\"ready\"}]}]}",
+   "outline": "stack[board]",
+   "trims": [
+    "board:count",
+    "board:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "board",
+      "title": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb…",
+      "footer": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff…",
+      "rows": [
+       {
+        "title": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr…",
+        "detail": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd…",
+        "status": "deployed"
+       },
+       {
+        "title": "Row 1",
+        "detail": "detail",
+        "status": "ready"
+       },
+       {
+        "title": "Row 2",
+        "detail": "detail",
+        "status": "next"
+       },
+       {
+        "title": "Row 3",
+        "detail": "detail",
+        "status": "deployed"
+       },
+       {
+        "title": "Row 4",
+        "detail": "detail",
+        "status": "ready"
+       },
+       {
+        "title": "Row 5",
+        "detail": "detail",
+        "status": "next"
+       },
+       {
+        "title": "Row 6",
+        "detail": "detail",
+        "status": "deployed"
+       },
+       {
+        "title": "Row 7",
+        "detail": "detail",
+        "status": "ready"
+       },
+       {
+        "title": "Row 8",
+        "detail": "detail",
+        "status": "next"
+       },
+       {
+        "title": "Row 9",
+        "detail": "detail",
+        "status": "deployed"
+       },
+       {
+        "title": "Row 10",
+        "detail": "detail",
+        "status": "ready"
+       },
+       {
+        "title": "Row 11",
+        "detail": "detail",
+        "status": "next"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "sources over 8",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"sources\",\"items\":[{\"title\":\"sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",\"url\":\"https://example.com/0\",\"note\":\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"},{\"title\":\"Source 1\",\"url\":\"https://example.com/1\",\"note\":\"note\"},{\"title\":\"Source 2\",\"url\":\"https://example.com/2\",\"note\":\"note\"},{\"title\":\"Source 3\",\"url\":\"https://example.com/3\",\"note\":\"note\"},{\"title\":\"Source 4\",\"url\":\"https://example.com/4\",\"note\":\"note\"},{\"title\":\"Source 5\",\"url\":\"https://example.com/5\",\"note\":\"note\"},{\"title\":\"Source 6\",\"url\":\"https://example.com/6\",\"note\":\"note\"},{\"title\":\"Source 7\",\"url\":\"https://example.com/7\",\"note\":\"note\"},{\"title\":\"Source 8\",\"url\":\"https://example.com/8\",\"note\":\"note\"},{\"title\":\"Source 9\",\"url\":\"https://example.com/9\",\"note\":\"note\"}]}]}",
+   "outline": "stack[sources]",
+   "trims": [
+    "sources:count",
+    "sources:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "sources",
+      "items": [
+       {
+        "title": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss…",
+        "url": "https://example.com/0",
+        "note": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…"
+       },
+       {
+        "title": "Source 1",
+        "url": "https://example.com/1",
+        "note": "note"
+       },
+       {
+        "title": "Source 2",
+        "url": "https://example.com/2",
+        "note": "note"
+       },
+       {
+        "title": "Source 3",
+        "url": "https://example.com/3",
+        "note": "note"
+       },
+       {
+        "title": "Source 4",
+        "url": "https://example.com/4",
+        "note": "note"
+       },
+       {
+        "title": "Source 5",
+        "url": "https://example.com/5",
+        "note": "note"
+       },
+       {
+        "title": "Source 6",
+        "url": "https://example.com/6",
+        "note": "note"
+       },
+       {
+        "title": "Source 7",
+        "url": "https://example.com/7",
+        "note": "note"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "image words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"image\",\"src\":\"files/a.png\",\"alt\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"caption\":\"ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}]}",
+   "outline": "stack[image]",
+   "trims": [
+    "image:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "image",
+      "src": "files/a.png",
+      "alt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+      "caption": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc…"
+     }
+    ]
+   }
+  },
+  {
+   "name": "button, choices, form and field words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"button\",\"label\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"send\":\"Go\"},{\"type\":\"choices\",\"id\":\"pick\",\"prompt\":\"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\",\"options\":[\"Yes\",\"No\"]},{\"type\":\"form\",\"id\":\"f\",\"title\":\"fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"submit\":\"sssssssssssssssssssssssssssssss\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll\",\"kind\":\"text\",\"placeholder\":\"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"}]}]}",
+   "outline": "stack[button,choices,form[field]]",
+   "trims": [
+    "button:length",
+    "choices:length",
+    "field:length",
+    "form:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "button",
+      "label": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb…",
+      "send": "Go"
+     },
+     {
+      "type": "choices",
+      "id": "pick",
+      "prompt": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp…",
+      "options": [
+       "Yes",
+       "No"
+      ]
+     },
+     {
+      "type": "form",
+      "id": "f",
+      "title": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff…",
+      "submit": "sssssssssssssssssssssssssssss…",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "lllllllllllllllllllllllllllllllllllllllllllllllllllllllllll…",
+        "kind": "text",
+        "placeholder": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp…"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "six tabs are fine",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Mon\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Mon\"}]},{\"title\":\"Tue\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Tue\"}]},{\"title\":\"Wed\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Wed\"}]},{\"title\":\"Thu\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Thu\"}]},{\"title\":\"Fri\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Fri\"}]},{\"title\":\"Sat\",\"children\":[{\"type\":\"text\",\"text\":\"Plan for Sat\"}]}]}",
+   "outline": "tabs{Mon:[text(Plan for Mon)],Tue:[text(Plan for Tue)],Wed:[text(Plan for Wed)],Thu:[text(Plan for Thu)],Fri:[text(Plan for Fri)],Sat:[text(Plan for Sat)]}",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "Mon",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Mon"
+       }
+      ]
+     },
+     {
+      "title": "Tue",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Tue"
+       }
+      ]
+     },
+     {
+      "title": "Wed",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Wed"
+       }
+      ]
+     },
+     {
+      "title": "Thu",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Thu"
+       }
+      ]
+     },
+     {
+      "title": "Fri",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Fri"
+       }
+      ]
+     },
+     {
+      "title": "Sat",
+      "children": [
+       {
+        "type": "text",
+        "text": "Plan for Sat"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "eight tabs are fine",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Tab 1\",\"children\":[{\"type\":\"text\",\"text\":\"T1\"}]},{\"title\":\"Tab 2\",\"children\":[{\"type\":\"text\",\"text\":\"T2\"}]},{\"title\":\"Tab 3\",\"children\":[{\"type\":\"text\",\"text\":\"T3\"}]},{\"title\":\"Tab 4\",\"children\":[{\"type\":\"text\",\"text\":\"T4\"}]},{\"title\":\"Tab 5\",\"children\":[{\"type\":\"text\",\"text\":\"T5\"}]},{\"title\":\"Tab 6\",\"children\":[{\"type\":\"text\",\"text\":\"T6\"}]},{\"title\":\"Tab 7\",\"children\":[{\"type\":\"text\",\"text\":\"T7\"}]},{\"title\":\"Tab 8\",\"children\":[{\"type\":\"text\",\"text\":\"T8\"}]}]}",
+   "outline": "tabs{Tab 1:[text(T1)],Tab 2:[text(T2)],Tab 3:[text(T3)],Tab 4:[text(T4)],Tab 5:[text(T5)],Tab 6:[text(T6)],Tab 7:[text(T7)],Tab 8:[text(T8)]}",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "Tab 1",
+      "children": [
+       {
+        "type": "text",
+        "text": "T1"
+       }
+      ]
+     },
+     {
+      "title": "Tab 2",
+      "children": [
+       {
+        "type": "text",
+        "text": "T2"
+       }
+      ]
+     },
+     {
+      "title": "Tab 3",
+      "children": [
+       {
+        "type": "text",
+        "text": "T3"
+       }
+      ]
+     },
+     {
+      "title": "Tab 4",
+      "children": [
+       {
+        "type": "text",
+        "text": "T4"
+       }
+      ]
+     },
+     {
+      "title": "Tab 5",
+      "children": [
+       {
+        "type": "text",
+        "text": "T5"
+       }
+      ]
+     },
+     {
+      "title": "Tab 6",
+      "children": [
+       {
+        "type": "text",
+        "text": "T6"
+       }
+      ]
+     },
+     {
+      "title": "Tab 7",
+      "children": [
+       {
+        "type": "text",
+        "text": "T7"
+       }
+      ]
+     },
+     {
+      "title": "Tab 8",
+      "children": [
+       {
+        "type": "text",
+        "text": "T8"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "nine tabs fold into More",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Tab 1\",\"children\":[{\"type\":\"text\",\"text\":\"T1\"}]},{\"title\":\"Tab 2\",\"children\":[{\"type\":\"text\",\"text\":\"T2\"}]},{\"title\":\"Tab 3\",\"children\":[{\"type\":\"text\",\"text\":\"T3\"}]},{\"title\":\"Tab 4\",\"children\":[{\"type\":\"text\",\"text\":\"T4\"}]},{\"title\":\"Tab 5\",\"children\":[{\"type\":\"text\",\"text\":\"T5\"}]},{\"title\":\"Tab 6\",\"children\":[{\"type\":\"text\",\"text\":\"T6\"}]},{\"title\":\"Tab 7\",\"children\":[{\"type\":\"text\",\"text\":\"T7\"}]},{\"title\":\"Tab 8\",\"children\":[{\"type\":\"text\",\"text\":\"T8\"}]},{\"title\":\"Tab 9\",\"children\":[{\"type\":\"text\",\"text\":\"T9\"}]}]}",
+   "outline": "tabs{Tab 1:[text(T1)],Tab 2:[text(T2)],Tab 3:[text(T3)],Tab 4:[text(T4)],Tab 5:[text(T5)],Tab 6:[text(T6)],Tab 7:[text(T7)],More:[section[text(T8)],section[text(T9)]]}",
+   "trims": [
+    "tabs:tabs"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "Tab 1",
+      "children": [
+       {
+        "type": "text",
+        "text": "T1"
+       }
+      ]
+     },
+     {
+      "title": "Tab 2",
+      "children": [
+       {
+        "type": "text",
+        "text": "T2"
+       }
+      ]
+     },
+     {
+      "title": "Tab 3",
+      "children": [
+       {
+        "type": "text",
+        "text": "T3"
+       }
+      ]
+     },
+     {
+      "title": "Tab 4",
+      "children": [
+       {
+        "type": "text",
+        "text": "T4"
+       }
+      ]
+     },
+     {
+      "title": "Tab 5",
+      "children": [
+       {
+        "type": "text",
+        "text": "T5"
+       }
+      ]
+     },
+     {
+      "title": "Tab 6",
+      "children": [
+       {
+        "type": "text",
+        "text": "T6"
+       }
+      ]
+     },
+     {
+      "title": "Tab 7",
+      "children": [
+       {
+        "type": "text",
+        "text": "T7"
+       }
+      ]
+     },
+     {
+      "title": "More",
+      "children": [
+       {
+        "type": "section",
+        "title": "Tab 8",
+        "children": [
+         {
+          "type": "text",
+          "text": "T8"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 9",
+        "children": [
+         {
+          "type": "text",
+          "text": "T9"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "twenty-two tabs fold, More keeps 12",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Tab 1\",\"children\":[{\"type\":\"text\",\"text\":\"T1\"}]},{\"title\":\"Tab 2\",\"children\":[{\"type\":\"text\",\"text\":\"T2\"}]},{\"title\":\"Tab 3\",\"children\":[{\"type\":\"text\",\"text\":\"T3\"}]},{\"title\":\"Tab 4\",\"children\":[{\"type\":\"text\",\"text\":\"T4\"}]},{\"title\":\"Tab 5\",\"children\":[{\"type\":\"text\",\"text\":\"T5\"}]},{\"title\":\"Tab 6\",\"children\":[{\"type\":\"text\",\"text\":\"T6\"}]},{\"title\":\"Tab 7\",\"children\":[{\"type\":\"text\",\"text\":\"T7\"}]},{\"title\":\"Tab 8\",\"children\":[{\"type\":\"text\",\"text\":\"T8\"}]},{\"title\":\"Tab 9\",\"children\":[{\"type\":\"text\",\"text\":\"T9\"}]},{\"title\":\"Tab 10\",\"children\":[{\"type\":\"text\",\"text\":\"T10\"}]},{\"title\":\"Tab 11\",\"children\":[{\"type\":\"text\",\"text\":\"T11\"}]},{\"title\":\"Tab 12\",\"children\":[{\"type\":\"text\",\"text\":\"T12\"}]},{\"title\":\"Tab 13\",\"children\":[{\"type\":\"text\",\"text\":\"T13\"}]},{\"title\":\"Tab 14\",\"children\":[{\"type\":\"text\",\"text\":\"T14\"}]},{\"title\":\"Tab 15\",\"children\":[{\"type\":\"text\",\"text\":\"T15\"}]},{\"title\":\"Tab 16\",\"children\":[{\"type\":\"text\",\"text\":\"T16\"}]},{\"title\":\"Tab 17\",\"children\":[{\"type\":\"text\",\"text\":\"T17\"}]},{\"title\":\"Tab 18\",\"children\":[{\"type\":\"text\",\"text\":\"T18\"}]},{\"title\":\"Tab 19\",\"children\":[{\"type\":\"text\",\"text\":\"T19\"}]},{\"title\":\"Tab 20\",\"children\":[{\"type\":\"text\",\"text\":\"T20\"}]},{\"title\":\"Tab 21\",\"children\":[{\"type\":\"text\",\"text\":\"T21\"}]},{\"title\":\"Tab 22\",\"children\":[{\"type\":\"text\",\"text\":\"T22\"}]}]}",
+   "outline": "tabs{Tab 1:[text(T1)],Tab 2:[text(T2)],Tab 3:[text(T3)],Tab 4:[text(T4)],Tab 5:[text(T5)],Tab 6:[text(T6)],Tab 7:[text(T7)],More:[section[text(T8)],section[text(T9)],section[text(T10)],section[text(T11)],section[text(T12)],section[text(T13)],section[text(T14)],section[text(T15)],section[text(T16)],section[text(T17)],section[text(T18)],section[text(T19)]]}",
+   "trims": [
+    "tabs:count",
+    "tabs:tabs"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "Tab 1",
+      "children": [
+       {
+        "type": "text",
+        "text": "T1"
+       }
+      ]
+     },
+     {
+      "title": "Tab 2",
+      "children": [
+       {
+        "type": "text",
+        "text": "T2"
+       }
+      ]
+     },
+     {
+      "title": "Tab 3",
+      "children": [
+       {
+        "type": "text",
+        "text": "T3"
+       }
+      ]
+     },
+     {
+      "title": "Tab 4",
+      "children": [
+       {
+        "type": "text",
+        "text": "T4"
+       }
+      ]
+     },
+     {
+      "title": "Tab 5",
+      "children": [
+       {
+        "type": "text",
+        "text": "T5"
+       }
+      ]
+     },
+     {
+      "title": "Tab 6",
+      "children": [
+       {
+        "type": "text",
+        "text": "T6"
+       }
+      ]
+     },
+     {
+      "title": "Tab 7",
+      "children": [
+       {
+        "type": "text",
+        "text": "T7"
+       }
+      ]
+     },
+     {
+      "title": "More",
+      "children": [
+       {
+        "type": "section",
+        "title": "Tab 8",
+        "children": [
+         {
+          "type": "text",
+          "text": "T8"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 9",
+        "children": [
+         {
+          "type": "text",
+          "text": "T9"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 10",
+        "children": [
+         {
+          "type": "text",
+          "text": "T10"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 11",
+        "children": [
+         {
+          "type": "text",
+          "text": "T11"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 12",
+        "children": [
+         {
+          "type": "text",
+          "text": "T12"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 13",
+        "children": [
+         {
+          "type": "text",
+          "text": "T13"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 14",
+        "children": [
+         {
+          "type": "text",
+          "text": "T14"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 15",
+        "children": [
+         {
+          "type": "text",
+          "text": "T15"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 16",
+        "children": [
+         {
+          "type": "text",
+          "text": "T16"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 17",
+        "children": [
+         {
+          "type": "text",
+          "text": "T17"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 18",
+        "children": [
+         {
+          "type": "text",
+          "text": "T18"
+         }
+        ]
+       },
+       {
+        "type": "section",
+        "title": "Tab 19",
+        "children": [
+         {
+          "type": "text",
+          "text": "T19"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tab title over 24",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"A title that is much longer than a tab\",\"children\":[{\"type\":\"text\",\"text\":\"One\"}]},{\"title\":\"B\",\"children\":[{\"type\":\"text\",\"text\":\"Two\"}]}]}",
+   "outline": "tabs{A title that is much lo…:[text(One)],B:[text(Two)]}",
+   "trims": [
+    "tabs:length"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "A title that is much lo…",
+      "children": [
+       {
+        "type": "text",
+        "text": "One"
+       }
+      ]
+     },
+     {
+      "title": "B",
+      "children": [
+       {
+        "type": "text",
+        "text": "Two"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "fifteen children, twelve kept",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"C1\"},{\"type\":\"text\",\"text\":\"C2\"},{\"type\":\"text\",\"text\":\"C3\"},{\"type\":\"text\",\"text\":\"C4\"},{\"type\":\"text\",\"text\":\"C5\"},{\"type\":\"text\",\"text\":\"C6\"},{\"type\":\"text\",\"text\":\"C7\"},{\"type\":\"text\",\"text\":\"C8\"},{\"type\":\"text\",\"text\":\"C9\"},{\"type\":\"text\",\"text\":\"C10\"},{\"type\":\"text\",\"text\":\"C11\"},{\"type\":\"text\",\"text\":\"C12\"},{\"type\":\"text\",\"text\":\"C13\"},{\"type\":\"text\",\"text\":\"C14\"},{\"type\":\"text\",\"text\":\"C15\"}]}",
+   "outline": "stack[text(C1),text(C2),text(C3),text(C4),text(C5),text(C6),text(C7),text(C8),text(C9),text(C10),text(C11),text(C12)]",
+   "trims": [
+    "stack:count"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "C1"
+     },
+     {
+      "type": "text",
+      "text": "C2"
+     },
+     {
+      "type": "text",
+      "text": "C3"
+     },
+     {
+      "type": "text",
+      "text": "C4"
+     },
+     {
+      "type": "text",
+      "text": "C5"
+     },
+     {
+      "type": "text",
+      "text": "C6"
+     },
+     {
+      "type": "text",
+      "text": "C7"
+     },
+     {
+      "type": "text",
+      "text": "C8"
+     },
+     {
+      "type": "text",
+      "text": "C9"
+     },
+     {
+      "type": "text",
+      "text": "C10"
+     },
+     {
+      "type": "text",
+      "text": "C11"
+     },
+     {
+      "type": "text",
+      "text": "C12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "fifteen children in a tab",
+   "body": "{\"type\":\"tabs\",\"tabs\":[{\"title\":\"A\",\"children\":[{\"type\":\"text\",\"text\":\"C1\"},{\"type\":\"text\",\"text\":\"C2\"},{\"type\":\"text\",\"text\":\"C3\"},{\"type\":\"text\",\"text\":\"C4\"},{\"type\":\"text\",\"text\":\"C5\"},{\"type\":\"text\",\"text\":\"C6\"},{\"type\":\"text\",\"text\":\"C7\"},{\"type\":\"text\",\"text\":\"C8\"},{\"type\":\"text\",\"text\":\"C9\"},{\"type\":\"text\",\"text\":\"C10\"},{\"type\":\"text\",\"text\":\"C11\"},{\"type\":\"text\",\"text\":\"C12\"},{\"type\":\"text\",\"text\":\"C13\"},{\"type\":\"text\",\"text\":\"C14\"},{\"type\":\"text\",\"text\":\"C15\"}]},{\"title\":\"B\",\"children\":[{\"type\":\"text\",\"text\":\"Two\"}]}]}",
+   "outline": "tabs{A:[text(C1),text(C2),text(C3),text(C4),text(C5),text(C6),text(C7),text(C8),text(C9),text(C10),text(C11),text(C12)],B:[text(Two)]}",
+   "trims": [
+    "tabs:count"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "A",
+      "children": [
+       {
+        "type": "text",
+        "text": "C1"
+       },
+       {
+        "type": "text",
+        "text": "C2"
+       },
+       {
+        "type": "text",
+        "text": "C3"
+       },
+       {
+        "type": "text",
+        "text": "C4"
+       },
+       {
+        "type": "text",
+        "text": "C5"
+       },
+       {
+        "type": "text",
+        "text": "C6"
+       },
+       {
+        "type": "text",
+        "text": "C7"
+       },
+       {
+        "type": "text",
+        "text": "C8"
+       },
+       {
+        "type": "text",
+        "text": "C9"
+       },
+       {
+        "type": "text",
+        "text": "C10"
+       },
+       {
+        "type": "text",
+        "text": "C11"
+       },
+       {
+        "type": "text",
+        "text": "C12"
+       }
+      ]
+     },
+     {
+      "title": "B",
+      "children": [
+       {
+        "type": "text",
+        "text": "Two"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "too deep becomes words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Deep\",\"value\":7}]}]}]}]}]}]}]}",
+   "outline": "stack[stack[stack[stack[stack[stack[text(Deep · 7)]]]]]]",
+   "trims": [
+    "stack:depth"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "stack",
+          "children": [
+           {
+            "type": "stack",
+            "children": [
+             {
+              "type": "stack",
+              "children": [
+               {
+                "type": "text",
+                "text": "Deep · 7"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "words one level below the last stay",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"At the edge\"}]}]}]}]}]}]}",
+   "outline": "stack[stack[stack[stack[stack[stack[text(At the edge)]]]]]]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "stack",
+          "children": [
+           {
+            "type": "stack",
+            "children": [
+             {
+              "type": "stack",
+              "children": [
+               {
+                "type": "text",
+                "text": "At the edge"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "too deep, a meter becomes its number",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"meter\",\"value\":5},{\"type\":\"text\",\"text\":\"Kept\"}]}]}]}]}]}]}",
+   "outline": "stack[stack[stack[stack[stack[stack[text(5),text(Kept)]]]]]]",
+   "trims": [
+    "meter:depth"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "stack",
+          "children": [
+           {
+            "type": "stack",
+            "children": [
+             {
+              "type": "stack",
+              "children": [
+               {
+                "type": "text",
+                "text": "5"
+               },
+               {
+                "type": "text",
+                "text": "Kept"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "too deep with no words is left out",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"image\",\"src\":\"files/a.png\"},{\"type\":\"text\",\"text\":\"Kept\"}]}]}]}]}]}]}",
+   "outline": "stack[stack[stack[stack[stack[stack[text(Kept)]]]]]]",
+   "trims": [
+    "image:depth"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "stack",
+          "children": [
+           {
+            "type": "stack",
+            "children": [
+             {
+              "type": "stack",
+              "children": [
+               {
+                "type": "text",
+                "text": "Kept"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a broken form leaves no form behind",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"form\",\"id\":\"x\",\"title\":\"Broken\",\"children\":[{\"type\":\"field\",\"label\":\"No name\"}]},{\"type\":\"form\",\"id\":\"b\",\"title\":\"Form b\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]}]}",
+   "outline": "stack[text(Broken\n\nNo name),form[field]]",
+   "trims": [],
+   "broken": [
+    "field:broken",
+    "form:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "form",
+      "id": "x",
+      "title": "Broken",
+      "children": [
+       {
+        "type": "field",
+        "label": "No name"
+       }
+      ]
+     },
+     {
+      "type": "form",
+      "id": "b",
+      "title": "Form b",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "Name",
+        "kind": "text"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "broken tabs with a form in them",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"tabs\",\"tabs\":[{\"title\":\"A\",\"children\":[{\"type\":\"form\",\"id\":\"a\",\"title\":\"Form a\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]}]},5]},{\"type\":\"form\",\"id\":\"b\",\"title\":\"Form b\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]}]}",
+   "outline": "stack[text(A\n\nForm a\n\nName\n\n5),form[field]]",
+   "trims": [],
+   "broken": [
+    "tabs:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "tabs",
+      "tabs": [
+       {
+        "title": "A",
+        "children": [
+         {
+          "type": "form",
+          "id": "a",
+          "title": "Form a",
+          "children": [
+           {
+            "type": "field",
+            "name": "n",
+            "label": "Name",
+            "kind": "text"
+           }
+          ]
+         }
+        ]
+       },
+       5
+      ]
+     },
+     {
+      "type": "form",
+      "id": "b",
+      "title": "Form b",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "Name",
+        "kind": "text"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "over 80 parts, the rest is left out",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P0-0\"},{\"type\":\"text\",\"text\":\"P0-1\"},{\"type\":\"text\",\"text\":\"P0-2\"},{\"type\":\"text\",\"text\":\"P0-3\"},{\"type\":\"text\",\"text\":\"P0-4\"},{\"type\":\"text\",\"text\":\"P0-5\"},{\"type\":\"text\",\"text\":\"P0-6\"},{\"type\":\"text\",\"text\":\"P0-7\"},{\"type\":\"text\",\"text\":\"P0-8\"},{\"type\":\"text\",\"text\":\"P0-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P1-0\"},{\"type\":\"text\",\"text\":\"P1-1\"},{\"type\":\"text\",\"text\":\"P1-2\"},{\"type\":\"text\",\"text\":\"P1-3\"},{\"type\":\"text\",\"text\":\"P1-4\"},{\"type\":\"text\",\"text\":\"P1-5\"},{\"type\":\"text\",\"text\":\"P1-6\"},{\"type\":\"text\",\"text\":\"P1-7\"},{\"type\":\"text\",\"text\":\"P1-8\"},{\"type\":\"text\",\"text\":\"P1-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P2-0\"},{\"type\":\"text\",\"text\":\"P2-1\"},{\"type\":\"text\",\"text\":\"P2-2\"},{\"type\":\"text\",\"text\":\"P2-3\"},{\"type\":\"text\",\"text\":\"P2-4\"},{\"type\":\"text\",\"text\":\"P2-5\"},{\"type\":\"text\",\"text\":\"P2-6\"},{\"type\":\"text\",\"text\":\"P2-7\"},{\"type\":\"text\",\"text\":\"P2-8\"},{\"type\":\"text\",\"text\":\"P2-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P3-0\"},{\"type\":\"text\",\"text\":\"P3-1\"},{\"type\":\"text\",\"text\":\"P3-2\"},{\"type\":\"text\",\"text\":\"P3-3\"},{\"type\":\"text\",\"text\":\"P3-4\"},{\"type\":\"text\",\"text\":\"P3-5\"},{\"type\":\"text\",\"text\":\"P3-6\"},{\"type\":\"text\",\"text\":\"P3-7\"},{\"type\":\"text\",\"text\":\"P3-8\"},{\"type\":\"text\",\"text\":\"P3-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P4-0\"},{\"type\":\"text\",\"text\":\"P4-1\"},{\"type\":\"text\",\"text\":\"P4-2\"},{\"type\":\"text\",\"text\":\"P4-3\"},{\"type\":\"text\",\"text\":\"P4-4\"},{\"type\":\"text\",\"text\":\"P4-5\"},{\"type\":\"text\",\"text\":\"P4-6\"},{\"type\":\"text\",\"text\":\"P4-7\"},{\"type\":\"text\",\"text\":\"P4-8\"},{\"type\":\"text\",\"text\":\"P4-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P5-0\"},{\"type\":\"text\",\"text\":\"P5-1\"},{\"type\":\"text\",\"text\":\"P5-2\"},{\"type\":\"text\",\"text\":\"P5-3\"},{\"type\":\"text\",\"text\":\"P5-4\"},{\"type\":\"text\",\"text\":\"P5-5\"},{\"type\":\"text\",\"text\":\"P5-6\"},{\"type\":\"text\",\"text\":\"P5-7\"},{\"type\":\"text\",\"text\":\"P5-8\"},{\"type\":\"text\",\"text\":\"P5-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P6-0\"},{\"type\":\"text\",\"text\":\"P6-1\"},{\"type\":\"text\",\"text\":\"P6-2\"},{\"type\":\"text\",\"text\":\"P6-3\"},{\"type\":\"text\",\"text\":\"P6-4\"},{\"type\":\"text\",\"text\":\"P6-5\"},{\"type\":\"text\",\"text\":\"P6-6\"},{\"type\":\"text\",\"text\":\"P6-7\"},{\"type\":\"text\",\"text\":\"P6-8\"},{\"type\":\"text\",\"text\":\"P6-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P7-0\"},{\"type\":\"text\",\"text\":\"P7-1\"},{\"type\":\"text\",\"text\":\"P7-2\"},{\"type\":\"text\",\"text\":\"P7-3\"},{\"type\":\"text\",\"text\":\"P7-4\"},{\"type\":\"text\",\"text\":\"P7-5\"},{\"type\":\"text\",\"text\":\"P7-6\"},{\"type\":\"text\",\"text\":\"P7-7\"},{\"type\":\"text\",\"text\":\"P7-8\"},{\"type\":\"text\",\"text\":\"P7-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P8-0\"},{\"type\":\"text\",\"text\":\"P8-1\"},{\"type\":\"text\",\"text\":\"P8-2\"},{\"type\":\"text\",\"text\":\"P8-3\"},{\"type\":\"text\",\"text\":\"P8-4\"},{\"type\":\"text\",\"text\":\"P8-5\"},{\"type\":\"text\",\"text\":\"P8-6\"},{\"type\":\"text\",\"text\":\"P8-7\"},{\"type\":\"text\",\"text\":\"P8-8\"},{\"type\":\"text\",\"text\":\"P8-9\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"P9-0\"},{\"type\":\"text\",\"text\":\"P9-1\"},{\"type\":\"text\",\"text\":\"P9-2\"},{\"type\":\"text\",\"text\":\"P9-3\"},{\"type\":\"text\",\"text\":\"P9-4\"},{\"type\":\"text\",\"text\":\"P9-5\"},{\"type\":\"text\",\"text\":\"P9-6\"},{\"type\":\"text\",\"text\":\"P9-7\"},{\"type\":\"text\",\"text\":\"P9-8\"},{\"type\":\"text\",\"text\":\"P9-9\"}]}]}",
+   "outline": "stack[stack[text(P0-0),text(P0-1),text(P0-2),text(P0-3),text(P0-4),text(P0-5),text(P0-6),text(P0-7),text(P0-8),text(P0-9)],stack[text(P1-0),text(P1-1),text(P1-2),text(P1-3),text(P1-4),text(P1-5),text(P1-6),text(P1-7),text(P1-8),text(P1-9)],stack[text(P2-0),text(P2-1),text(P2-2),text(P2-3),text(P2-4),text(P2-5),text(P2-6),text(P2-7),text(P2-8),text(P2-9)],stack[text(P3-0),text(P3-1),text(P3-2),text(P3-3),text(P3-4),text(P3-5),text(P3-6),text(P3-7),text(P3-8),text(P3-9)],stack[text(P4-0),text(P4-1),text(P4-2),text(P4-3),text(P4-4),text(P4-5),text(P4-6),text(P4-7),text(P4-8),text(P4-9)],stack[text(P5-0),text(P5-1),text(P5-2),text(P5-3),text(P5-4),text(P5-5),text(P5-6),text(P5-7),text(P5-8),text(P5-9)],stack[text(P6-0),text(P6-1),text(P6-2),text(P6-3),text(P6-4),text(P6-5),text(P6-6),text(P6-7),text(P6-8),text(P6-9)],stack[text(P7-0)]]",
+   "trims": [
+    "layout:nodes"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P0-0"
+       },
+       {
+        "type": "text",
+        "text": "P0-1"
+       },
+       {
+        "type": "text",
+        "text": "P0-2"
+       },
+       {
+        "type": "text",
+        "text": "P0-3"
+       },
+       {
+        "type": "text",
+        "text": "P0-4"
+       },
+       {
+        "type": "text",
+        "text": "P0-5"
+       },
+       {
+        "type": "text",
+        "text": "P0-6"
+       },
+       {
+        "type": "text",
+        "text": "P0-7"
+       },
+       {
+        "type": "text",
+        "text": "P0-8"
+       },
+       {
+        "type": "text",
+        "text": "P0-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P1-0"
+       },
+       {
+        "type": "text",
+        "text": "P1-1"
+       },
+       {
+        "type": "text",
+        "text": "P1-2"
+       },
+       {
+        "type": "text",
+        "text": "P1-3"
+       },
+       {
+        "type": "text",
+        "text": "P1-4"
+       },
+       {
+        "type": "text",
+        "text": "P1-5"
+       },
+       {
+        "type": "text",
+        "text": "P1-6"
+       },
+       {
+        "type": "text",
+        "text": "P1-7"
+       },
+       {
+        "type": "text",
+        "text": "P1-8"
+       },
+       {
+        "type": "text",
+        "text": "P1-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P2-0"
+       },
+       {
+        "type": "text",
+        "text": "P2-1"
+       },
+       {
+        "type": "text",
+        "text": "P2-2"
+       },
+       {
+        "type": "text",
+        "text": "P2-3"
+       },
+       {
+        "type": "text",
+        "text": "P2-4"
+       },
+       {
+        "type": "text",
+        "text": "P2-5"
+       },
+       {
+        "type": "text",
+        "text": "P2-6"
+       },
+       {
+        "type": "text",
+        "text": "P2-7"
+       },
+       {
+        "type": "text",
+        "text": "P2-8"
+       },
+       {
+        "type": "text",
+        "text": "P2-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P3-0"
+       },
+       {
+        "type": "text",
+        "text": "P3-1"
+       },
+       {
+        "type": "text",
+        "text": "P3-2"
+       },
+       {
+        "type": "text",
+        "text": "P3-3"
+       },
+       {
+        "type": "text",
+        "text": "P3-4"
+       },
+       {
+        "type": "text",
+        "text": "P3-5"
+       },
+       {
+        "type": "text",
+        "text": "P3-6"
+       },
+       {
+        "type": "text",
+        "text": "P3-7"
+       },
+       {
+        "type": "text",
+        "text": "P3-8"
+       },
+       {
+        "type": "text",
+        "text": "P3-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P4-0"
+       },
+       {
+        "type": "text",
+        "text": "P4-1"
+       },
+       {
+        "type": "text",
+        "text": "P4-2"
+       },
+       {
+        "type": "text",
+        "text": "P4-3"
+       },
+       {
+        "type": "text",
+        "text": "P4-4"
+       },
+       {
+        "type": "text",
+        "text": "P4-5"
+       },
+       {
+        "type": "text",
+        "text": "P4-6"
+       },
+       {
+        "type": "text",
+        "text": "P4-7"
+       },
+       {
+        "type": "text",
+        "text": "P4-8"
+       },
+       {
+        "type": "text",
+        "text": "P4-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P5-0"
+       },
+       {
+        "type": "text",
+        "text": "P5-1"
+       },
+       {
+        "type": "text",
+        "text": "P5-2"
+       },
+       {
+        "type": "text",
+        "text": "P5-3"
+       },
+       {
+        "type": "text",
+        "text": "P5-4"
+       },
+       {
+        "type": "text",
+        "text": "P5-5"
+       },
+       {
+        "type": "text",
+        "text": "P5-6"
+       },
+       {
+        "type": "text",
+        "text": "P5-7"
+       },
+       {
+        "type": "text",
+        "text": "P5-8"
+       },
+       {
+        "type": "text",
+        "text": "P5-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P6-0"
+       },
+       {
+        "type": "text",
+        "text": "P6-1"
+       },
+       {
+        "type": "text",
+        "text": "P6-2"
+       },
+       {
+        "type": "text",
+        "text": "P6-3"
+       },
+       {
+        "type": "text",
+        "text": "P6-4"
+       },
+       {
+        "type": "text",
+        "text": "P6-5"
+       },
+       {
+        "type": "text",
+        "text": "P6-6"
+       },
+       {
+        "type": "text",
+        "text": "P6-7"
+       },
+       {
+        "type": "text",
+        "text": "P6-8"
+       },
+       {
+        "type": "text",
+        "text": "P6-9"
+       }
+      ]
+     },
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "text",
+        "text": "P7-0"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a fourth form becomes words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"form\",\"id\":\"a\",\"title\":\"Form a\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]},{\"type\":\"form\",\"id\":\"b\",\"title\":\"Form b\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]},{\"type\":\"form\",\"id\":\"c\",\"title\":\"Form c\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]},{\"type\":\"form\",\"id\":\"d\",\"title\":\"Form d\",\"children\":[{\"type\":\"field\",\"name\":\"n\",\"label\":\"Name\",\"kind\":\"text\"}]}]}",
+   "outline": "stack[form[field],form[field],form[field],text(Form d\n\nName)]",
+   "trims": [
+    "form:forms"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "form",
+      "id": "a",
+      "title": "Form a",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "Name",
+        "kind": "text"
+       }
+      ]
+     },
+     {
+      "type": "form",
+      "id": "b",
+      "title": "Form b",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "Name",
+        "kind": "text"
+       }
+      ]
+     },
+     {
+      "type": "form",
+      "id": "c",
+      "title": "Form c",
+      "children": [
+       {
+        "type": "field",
+        "name": "n",
+        "label": "Name",
+        "kind": "text"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Form d\n\nName"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a broken part becomes its words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"stat\",\"label\":\"Beds\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Before),text(Beds),text(After)]",
+   "trims": [],
+   "broken": [
+    "stat:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "stat",
+      "label": "Beds"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a broken part with no words is left out",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"meter\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Before),text(After)]",
+   "trims": [],
+   "broken": [
+    "meter:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "meter"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an unknown part becomes its words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"title\":\"Plans\",\"rows\":[[\"Price\",\"$10\",\"$12\"],[\"Seats\",3,5]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Plans\n\nPrice · $10 · $12\n\nSeats · 3 · 5),text(After)]",
+   "trims": [],
+   "broken": [
+    "unknown:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "title": "Plans",
+      "rows": [
+       [
+        "Price",
+        "$10",
+        "$12"
+       ],
+       [
+        "Seats",
+        3,
+        5
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "choices over 4 are not cut",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"choices\",\"id\":\"day\",\"prompt\":\"Which day?\",\"options\":[\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\"]}]}",
+   "outline": "stack[text(Which day?\n\nMon · Tue · Wed · Thu · Fri · Sat)]",
+   "trims": [],
+   "broken": [
+    "choices:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "choices",
+      "id": "day",
+      "prompt": "Which day?",
+      "options": [
+       "Mon",
+       "Tue",
+       "Wed",
+       "Thu",
+       "Fri",
+       "Sat"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a notice with no level",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"notice\",\"title\":\"Heads up\",\"text\":\"The store closes early.\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Heads up · The store closes early.),text(After)]",
+   "trims": [],
+   "broken": [
+    "notice:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "notice",
+      "title": "Heads up",
+      "text": "The store closes early."
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a section with no title",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"section\",\"children\":[{\"type\":\"text\",\"text\":\"Inside\"},{\"type\":\"stat\",\"label\":\"Beds\",\"value\":3}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Inside\n\nBeds · 3),text(After)]",
+   "trims": [],
+   "broken": [
+    "section:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "section",
+      "children": [
+       {
+        "type": "text",
+        "text": "Inside"
+       },
+       {
+        "type": "stat",
+        "label": "Beds",
+        "value": 3
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "tabs with one tab",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"tabs\",\"tabs\":[{\"title\":\"Only\",\"children\":[{\"type\":\"text\",\"text\":\"Alone\"}]}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Only\n\nAlone),text(After)]",
+   "trims": [],
+   "broken": [
+    "tabs:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "tabs",
+      "tabs": [
+       {
+        "title": "Only",
+        "children": [
+         {
+          "type": "text",
+          "text": "Alone"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a source that is not https",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"sources\",\"items\":[{\"title\":\"A page\",\"url\":\"http://example.com/a\",\"note\":\"plain http\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(A page · plain http),text(After)]",
+   "trims": [],
+   "broken": [
+    "sources:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "sources",
+      "items": [
+       {
+        "title": "A page",
+        "url": "http://example.com/a",
+        "note": "plain http"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "an image outside the files",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"image\",\"src\":\"https://example.com/a.png\",\"alt\":\"A harbor at dusk\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(A harbor at dusk),text(After)]",
+   "trims": [],
+   "broken": [
+    "image:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "image",
+      "src": "https://example.com/a.png",
+      "alt": "A harbor at dusk"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a number where a part should be",
+   "body": "{\"type\":\"stack\",\"children\":[5,{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(5),text(After)]",
+   "trims": [],
+   "broken": [
+    "unknown:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     5,
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a broken field in a form",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"form\",\"id\":\"trip\",\"title\":\"Trip\",\"children\":[{\"type\":\"field\",\"name\":\"nights\",\"label\":\"Nights\",\"kind\":\"number\"},{\"type\":\"field\",\"name\":\"tone\",\"label\":\"Tone\",\"kind\":\"color\"}]}]}",
+   "outline": "stack[form[field,text(Tone)]]",
+   "trims": [],
+   "broken": [
+    "field:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "form",
+      "id": "trip",
+      "title": "Trip",
+      "children": [
+       {
+        "type": "field",
+        "name": "nights",
+        "label": "Nights",
+        "kind": "number"
+       },
+       {
+        "type": "field",
+        "name": "tone",
+        "label": "Tone",
+        "kind": "color"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a broken part inside a broken part",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"card\",\"title\":\"Outer\",\"children\":[{\"type\":\"stat\",\"label\":\"Only label\"},{\"type\":\"chart\",\"kind\":\"pie\",\"title\":\"Share\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[card[text(Only label),text(Share)],text(After)]",
+   "trims": [],
+   "broken": [
+    "chart:broken",
+    "stat:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "card",
+      "title": "Outer",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Only label"
+       },
+       {
+        "type": "chart",
+        "kind": "pie",
+        "title": "Share"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "everything in it is broken",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"meter\"},{\"type\":\"meter\"}]}",
+   "outline": null,
+   "reason": "stack",
+   "trims": [],
+   "broken": [
+    "meter:broken",
+    "meter:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "meter"
+     },
+     {
+      "type": "meter"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the outermost part is broken",
+   "body": "{\"type\":\"stat\",\"label\":\"Beds\"}",
+   "outline": null,
+   "reason": "stat",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stat",
+    "label": "Beds"
+   }
+  },
+  {
+   "name": "the outermost part is unknown",
+   "body": "{\"type\":\"compare\",\"title\":\"Plans\"}",
+   "outline": null,
+   "reason": "unknown",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "compare",
+    "title": "Plans"
+   }
+  },
+  {
+   "name": "not JSON and not tags",
+   "body": "just words",
+   "outline": null,
+   "reason": "json",
+   "trims": [],
+   "broken": []
+  },
+  {
+   "name": "over 12,000 characters",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}]}",
+   "outline": null,
+   "reason": "size",
+   "trims": [],
+   "broken": []
+  },
+  {
+   "name": "tags, fine as written",
+   "body": "<stack><stat label=\"Steps\" value=\"8100\"/><text>Hello there</text></stack>",
+   "outline": "stack[stat,text(Hello there)]",
+   "trims": [],
+   "broken": []
+  },
+  {
+   "name": "tags, a long title is cut",
+   "body": "<card title=\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"><text>Inside</text></card>",
+   "outline": "card[text(Inside)]",
+   "trims": [
+    "card:length"
+   ],
+   "broken": []
+  },
+  {
+   "name": "tags, a broken part becomes its words",
+   "body": "<stack><stat label=\"Beds\"/><text>After</text></stack>",
+   "outline": "stack[text(Beds),text(After)]",
+   "trims": [],
+   "broken": [
+    "stat:broken"
+   ]
+  }
+ ],
+ "fallbacks": [
+  {
+   "value": "  plain words  ",
+   "text": "plain words"
+  },
+  {
+   "value": 42,
+   "text": "42"
+  },
+  {
+   "value": -3.5,
+   "text": "-3.5"
+  },
+  {
+   "value": 0.125,
+   "text": "0.125"
+  },
+  {
+   "value": 1.0000004,
+   "text": "1"
+  },
+  {
+   "value": true,
+   "text": ""
+  },
+  {
+   "value": null,
+   "text": ""
+  },
+  {
+   "value": [],
+   "text": ""
+  },
+  {
+   "value": {
+    "type": "stat",
+    "label": "Beds",
+    "value": 3,
+    "unit": "rooms"
+   },
+   "text": "Beds · 3 · rooms"
+  },
+  {
+   "value": {
+    "type": "table",
+    "title": "Costs",
+    "columns": [
+     "Item",
+     "Price"
+    ],
+    "rows": [
+     [
+      "Tea",
+      4
+     ],
+     [
+      "Cake",
+      6.5
+     ]
+    ]
+   },
+   "text": "Costs\n\nItem · Price\n\nTea · 4\n\nCake · 6.5"
+  },
+  {
+   "value": {
+    "type": "tabs",
+    "tabs": [
+     {
+      "title": "A",
+      "children": [
+       {
+        "type": "text",
+        "text": "One"
+       }
+      ]
+     },
+     {
+      "title": "B",
+      "children": [
+       "Two"
+      ]
+     }
+    ]
+   },
+   "text": "A\n\nOne\n\nB\n\nTwo"
+  },
+  {
+   "value": {
+    "type": "choices",
+    "prompt": "Which day?",
+    "options": [
+     "Mon",
+     "Tue"
+    ]
+   },
+   "text": "Which day?\n\nMon · Tue"
+  },
+  {
+   "value": {
+    "type": "pairs",
+    "items": [
+     {
+      "label": "Rent",
+      "value": "1200"
+     }
+    ],
+    "total": {
+     "label": "Total",
+     "value": "1200"
+    }
+   },
+   "text": "Rent · 1200\n\nTotal · 1200"
+  },
+  {
+   "value": {
+    "type": "timeline",
+    "events": [
+     {
+      "when": "9 AM",
+      "title": "Start",
+      "detail": "Coffee"
+     }
+    ]
+   },
+   "text": "9 AM · Start · Coffee"
+  },
+  {
+   "value": {
+    "type": "list",
+    "items": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    ]
+   },
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx · yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…"
+  },
+  {
+   "value": {
+    "type": "meter",
+    "value": 5
+   },
+   "text": "5"
+  },
+  {
+   "value": {
+    "type": "card",
+    "title": "Outer",
+    "children": [
+     {
+      "type": "notice",
+      "level": "info",
+      "text": "Inner"
+     }
+    ]
+   },
+   "text": "Outer\n\nInner"
+  }
+ ]
+}

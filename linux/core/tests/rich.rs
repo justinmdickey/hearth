@@ -514,9 +514,9 @@ fn kinds(u: &rich_ui::Ui) -> Vec<&str> {
 fn a_layout_reads_from_json_and_from_tags() {
     let json = r#"{"type":"stack","children":["A sentence.",{"type":"metric","label":"Steps","value":"8,200","unit":"today"},{"type":"stack","row":true,"children":[{"type":"notice","level":"warning","text":"Low"},{"type":"tags","items":["a","b"]}]},{"type":"section","title":"More","collapsed":true,"children":[{"type":"pairs","items":[{"label":"x","value":"1"}],"total":{"label":"Sum","value":"1"}}]},{"type":"choices","id":"food","options":["Pizza","Tacos"]},{"type":"mystery","text":"fallback text","children":[{"type":"stat","label":"x","value":"1"}]}]}"#;
     let u = get!(one(&fence("ui Dashboard", json)), Block::Ui { block, .. } => block);
-    assert_eq!((u.title.as_deref(), u.partial), (Some("Dashboard"), false));
+    assert_eq!((u.title.as_deref(), u.partial), (Some("Dashboard"), true)); // the piece it does not know is shown as words
     assert_eq!(kinds(&u), ["text", "stat", "stack", "section", "choices", "text"]);
-    assert_eq!(u.root.kids[5].s("text").as_deref(), Some("fallback text"));
+    assert_eq!(u.root.kids[5].s("text").as_deref(), Some("fallback text\n\nx · 1"));
     let t = a_layout("<stack><stat label=\"Steps\" value=\"8,200\"/><tags items=\"a|b\"/><notice level=\"info\">Hello &amp; bye</notice></stack>");
     assert_eq!(kinds(&t), ["stat", "tags", "notice"]);
     assert_eq!((t.root.kids[2].s("text").as_deref(), t.root.kids[1].words("items").len()), (Some("Hello & bye"), 2));
@@ -528,7 +528,7 @@ fn a_layout_that_breaks_a_rule_becomes_the_small_card() {
     for b in [
         r#"{"type":"stat","label":"x"}"#,
         r#"{"type":"notice","level":"loud","text":"x"}"#,
-        r##"{"type":"card","children":[{"type":"stat","label":"x","value":"#ff0000"}]}"##,
+        r##"{"type":"card","title":"#ff0000","children":["x"]}"##,
         r#"{"type":"tabs","tabs":[{"title":"a","children":[]}]}"#,
         r#"{"type":"choices","options":["only"]}"#,
         r#"{"type":"sources","items":[{"title":"x","url":"http://x"}]}"#,
@@ -536,12 +536,16 @@ fn a_layout_that_breaks_a_rule_becomes_the_small_card() {
         r#"{"type":"field","name":"a","label":"A","kind":"text"}"#,
         "not json",
         "word",
-        &wide,
         r#"{"type":"image","src":"files/../x.png","alt":"a"}"#,
         "<stack><a",
     ] {
         assert_eq!(one(&fence("ui", b)), Block::UiFailed(text(b)));
     }
+    // Too many pieces are cut to twelve, not refused; a piece that asks for a color is shown as its words.
+    let u = a_layout(&wide);
+    assert_eq!((u.root.kids.len(), u.partial), (12, false));
+    let u = a_layout(r##"{"type":"card","children":[{"type":"stat","label":"x","value":"#ff0000"}]}"##);
+    assert_eq!((kinds(&u), u.root.kids[0].s("text").as_deref(), u.partial), (vec!["text"], Some("x · #ff0000"), true));
 }
 
 const BROKEN: &str = r#"{"type":"stack","children":[
@@ -574,7 +578,8 @@ fn the_usual_slips_are_mended() {
 #[test]
 fn the_sound_part_of_a_layout_is_drawn_and_says_so() {
     let u = a_layout(r#"{"type":"stack","children":[{"type":"text","text":"Fine"},{"type":"stat","label":"Broken"}]}"#);
-    assert_eq!((kinds(&u), u.partial), (vec!["text"], true));
+    assert_eq!((kinds(&u), u.partial), (vec!["text", "text"], true));
+    assert_eq!(u.root.kids[1].s("text").as_deref(), Some("Broken"));
 }
 
 #[test]
