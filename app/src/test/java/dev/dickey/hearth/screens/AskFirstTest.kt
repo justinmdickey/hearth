@@ -138,7 +138,7 @@ class AskFirstTest {
                 p == "/api/profiles" -> json("""{"profiles":[${profile("\"/srv/garden\",\"/srv/recipes\"")}],"active":"work"}""")
                 p == "/api/profiles/work" && r.method == "PATCH" -> json("""{"profile":${profile("\"/srv/recipes\"")}}""")
                 p == "/api/providers" -> json("""{"providers":[${provider("\"…abcd\"")}]}""")
-                p == "/api/providers/example" -> json("""{"provider":${provider("null")}}""")
+                p == "/api/providers/example" -> json(provider("null"))
                 else -> MockResponse.Builder().code(404).build()
             }
         }
