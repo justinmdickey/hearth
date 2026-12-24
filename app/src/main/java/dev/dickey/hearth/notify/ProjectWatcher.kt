@@ -80,7 +80,8 @@ class ProjectWatcher(
     }
 
     private suspend fun on(st: ProjectsState) {
-        if (!st.available) return
+        // Projects that were not read yet are not projects that are gone.
+        if (!st.available || !st.loaded && st.projects.isEmpty()) return
         changes(st).forEach { n ->
             if (watching() == n.projectId) return@forEach
             if (!allowed(n.chatId)) return@forEach

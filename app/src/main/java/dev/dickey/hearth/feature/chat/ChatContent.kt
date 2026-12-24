@@ -333,6 +333,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             } }
             // Over the empty list, so that what stands on it can be tapped.
             if (rows.isEmpty() && a.empty != null) a.empty.invoke()
+            else if (rows.isEmpty() && chat.attached && a.head == null && !chat.transcript.running) NoMessages()
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -622,3 +623,11 @@ private fun DictatedText(d: DictView, a: ChatActions) {
 /** The first message of a new chat, waiting for its session. */
 /** [id]: the id of the copy already written down for the new chat, when there is one. */
 data class PendingFirst(val text: String, val images: List<ImageData> = emptyList(), val id: String? = null)
+
+/** An open chat that is empty on the server. A chat just made is that for a moment, so it is said a little later. */
+@Composable
+private fun NoMessages() {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(600); late = true }
+    if (late) dev.dickey.hearth.ui.components.StateBlock("No messages yet")
+}

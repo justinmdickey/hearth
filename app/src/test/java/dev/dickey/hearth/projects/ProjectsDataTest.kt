@@ -218,6 +218,20 @@ class ProjectsDataTest {
         assertEquals(1, again.state.value.projects.size); assertNotNull(again.state.value.problem)
     }
 
+    @Test fun `a list that could not be read is not a server without projects, and not an empty list`() = runBlocking {
+        fake.project("p_1", "Soda tracker"); fake.project("p_2", "Work thing", profile = "work")
+        val r = repo(cache = null)
+        fake.failNext("GET /api/projects", 503, "down", "The server is resting.")
+        assertFalse(r.refresh())
+        r.state.value.let { assertTrue(it.available); assertFalse(it.loaded); assertEquals("The server is resting.", it.problem) }
+        assertTrue(r.refresh())
+        r.state.value.let { assertTrue(it.loaded); assertNull(it.problem); assertEquals(listOf("p_1"), it.projects.map { p -> p.id }) }
+        // Another profile that cannot be read: still projects, none of the first one.
+        profile = "work"; fake.failNext("GET /api/projects", 503, "down", "The server is resting.")
+        assertFalse(r.reload())
+        r.state.value.let { assertTrue(it.available); assertFalse(it.loaded); assertEquals("work", it.profile); assertTrue(it.projects.isEmpty()) }
+    }
+
     @Test fun `switching profile shows nothing of the other one`() = runBlocking {
         fake.project("p_1", "Soda tracker"); fake.project("p_2", "Work thing", profile = "work")
         val r = repo(); r.refresh()

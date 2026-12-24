@@ -148,7 +148,7 @@ private fun ChatsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
     var all by rememberSaveable(p.id) { mutableStateOf(false) }
     val chats = ProjectLogic.pageOrder(ui.chats)
     SettingsSection("Chats") {
-        if (chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        if (chats.isEmpty()) Text(if (ui.loading) "Loading" else if (ui.problem != null) "Couldn\u2019t load the chats" else "No chats yet", style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         val fold = !all && chats.size > ProjectLogic.PAGE_CHATS + 1
         (if (fold) chats.take(ProjectLogic.PAGE_CHATS) else chats).forEach { chat -> androidx.compose.runtime.key(chat.id) { PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } } }
         if (fold) ActionRow("All chats · ${chats.size}", { all = true })
@@ -348,13 +348,13 @@ private fun androidx.compose.ui.semantics.SemanticsPropertyReceiver.selectedTab(
 
 /** The list of archived projects, each with Restore. */
 @Composable
-fun ArchivedProjectsPage(projects: List<Project>?, problem: String?, onBack: () -> Unit, onRestore: (Project) -> Unit, onOpen: (Project) -> Unit) {
+fun ArchivedProjectsPage(projects: List<Project>?, problem: String?, onBack: () -> Unit, onRestore: (Project) -> Unit, onOpen: (Project) -> Unit, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Archived projects", onBack = onBack)
         LoadLine(projects == null && problem == null)
         when {
-            problem != null && projects == null -> StateBlock(problem)
+            problem != null && projects == null -> StateBlock(problem, action = "Try again", onAction = onRetry)
             projects != null && projects.isEmpty() -> StateBlock("No archived projects")
             else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Archiving never deletes a file. Restore brings a project back to the side menu.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp))

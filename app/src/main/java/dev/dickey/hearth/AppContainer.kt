@@ -295,6 +295,9 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         layout.refresh()
     }
 
+    /** "Try again" of the menu: connect if the connection is gone (the lists are read then), else read them again. */
+    fun retryLists() { if (!client.isConnected) client.reconnectNow() else scope.launch { chatIndex.refresh(); projects.refresh() } }
+
     /**
      * Switch profile like switching account: the lists follow, the old profile's last chat is remembered, and this one's last chat
      * (or the empty new chat) opens. False when the server refused.

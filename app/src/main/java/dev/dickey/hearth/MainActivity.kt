@@ -140,6 +140,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val current by container.sessions.current.collectAsState()
     val sessions by container.sessions.sessions.collectAsState()
     val link by container.client.state.collectAsState()
+    val chatsLoaded by container.chatIndex.loaded.collectAsState()
+    val chatsProblem by container.chatIndex.problem.collectAsState()
+    val chatsListed = dev.dickey.hearth.feature.shell.ListNow.of(chatsLoaded, chatsProblem, link)
     val waiting = sessions.count { it.status == "needs_input" }
     var longChat by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
     var renaming by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.data.ChatSummary?>(null) }
@@ -206,6 +209,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             note = projectsState.problem ?: if (!projectsState.features.projectsReady) projectsState.features.projectsReason else null,
             onOpen = { openProject(it) }, onLong = { longProject = it.id }, onNew = { newProject = "menu" }, allChats = chats, total = ordered.size, onAll = { page("projects") },
             all = ordered, archived = projectsState.archived.orEmpty(), onSearch = { if (projectsState.archived == null) scope.launch { container.projects.loadArchived() } },
+            listed = dev.dickey.hearth.feature.shell.ListNow.of(projectsState.loaded, projectsState.problem, link),
         )
     } else null
     // Show in chat: open the chat that made the item and land on its message.
@@ -213,6 +217,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val drawerActions = dev.dickey.hearth.feature.shell.DrawerActions(
         onOpenChat = { id, m -> openChat(id, m) }, onLongChat = { longChat = it },
         onFiles = { page("files") }, onBrain = { page("brain") }, onControls = { page("controls") }, onSettings = { page("settings") },
+        onRetry = { container.retryLists() },
     )
     // Chats with a message shown as not sent get a quiet mark; a line about a removed message is said once, then goes when the drawer closes.
     val sendChanges by container.sendLedger.changes.collectAsState()
@@ -226,7 +231,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.surface, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
                 dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote,
                     inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") },
-                    arranged = dev.dickey.hearth.feature.home.MenuNow(profileState.active, layoutNow.shown?.menu))
+                    arranged = dev.dickey.hearth.feature.home.MenuNow(profileState.active, layoutNow.shown?.menu), listed = chatsListed)
             }
         },
     ) {
@@ -283,7 +288,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("profile/{id}/instructions") { e -> Page { dev.dickey.hearth.feature.projects.InstructionsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onHidden = { nav.navigate("hidden") }, onProfiles = { nav.navigate("profiles") }, onDeleted = { nav.navigate("deleted") }) } }
             composable("hidden") { Page { dev.dickey.hearth.feature.shell.HiddenMenuPage(layoutNow.shown?.menu?.hidden.orEmpty().sorted(), { nav.navigate(it.name.lowercase()) }) { nav.popBackStack() } } }
-            composable("chats") { Page { dev.dickey.hearth.feature.shell.ChatsPage(plainChats, current, drawerActions, notSent) { nav.popBackStack() } } }
+            composable("chats") { Page { dev.dickey.hearth.feature.shell.ChatsPage(plainChats, current, drawerActions, notSent, listed = chatsListed) { nav.popBackStack() } } }
             composable("deleted") { Page { dev.dickey.hearth.feature.settings.DeletedChatsRoute(container) { nav.popBackStack() } } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }

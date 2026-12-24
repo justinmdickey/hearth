@@ -34,6 +34,7 @@ import java.io.File
 /**
  * What the app knows about projects in the profile on screen.
  * [available] false = the server has no projects (older server): no projects UI anywhere, the app looks as it did before.
+ * [loaded] false while [available] = this server has projects, and those of this profile are not here yet ([problem] = could not be read).
  * [saved] true = this is the copy from the phone, the server has not answered yet (offline opening).
  */
 data class ProjectsState(
@@ -116,7 +117,7 @@ class ProjectsRepository(
     suspend fun reload(): Boolean {
         val p = profile()
         val saved = cache?.load(p)
-        _state.value = if (saved != null && saved.first.projects) ProjectsState(available = true, features = saved.first, profile = p, projects = saved.second.filter { !it.archived }, loaded = true, saved = true) else ProjectsState(profile = p)
+        _state.value = if (saved != null && saved.first.projects) ProjectsState(available = true, features = saved.first, profile = p, projects = saved.second.filter { !it.archived }, loaded = true, saved = true) else _state.value.features.let { f -> ProjectsState(available = f.projects, features = f, profile = p) }        // what the server can do is the same for every profile
         return refresh()
     }
 
@@ -132,6 +133,7 @@ class ProjectsRepository(
 
     private suspend fun read(): Boolean {
         val p = profile()
+        if (!_state.value.loaded) _state.update { it.copy(problem = null) }
         val feats = try { features() } catch (_: Exception) {
             // Could not ask: keep what is shown (the saved copy), say so.
             _state.update { it.copy(problem = "Offline. Showing the last saved copy.") }
@@ -150,7 +152,7 @@ class ProjectsRepository(
                 return true
             } catch (e: ProjectsException) {
                 if (e.oldServer) { _state.value = ProjectsState(features = feats.copy(projects = false), profile = p, loaded = true); return true }
-                _state.update { it.copy(features = feats, problem = if (e.offline) "Offline. Showing the last saved copy." else e.message) }
+                _state.update { it.copy(available = true, features = feats, profile = if (it.loaded) it.profile else p, problem = if (e.offline) "Offline. Showing the last saved copy." else e.message) }
                 return false
             }
         }
@@ -166,7 +168,7 @@ class ProjectsRepository(
 
     private fun onChanged(raw: JsonObject) {
         pushes++
-        if (!_state.value.available) { if (_state.value.loaded && !_state.value.features.projects) return; scope.launch { refresh() }; return }
+        if (!_state.value.available || !_state.value.loaded) { if (_state.value.loaded && !_state.value.features.projects) return; scope.launch { refresh() }; return }
         if (raw.str("change") == "removed") { raw.str("projectId")?.let { forget(it) }; return }
         val p = ProjectParse.project(raw.obj("project"))
         if (p == null) { scope.launch { refresh() }; return }
@@ -224,7 +226,7 @@ class ProjectsRepository(
     /** Try to make the repo again. Null = made (the card goes); else the reason now, which the card shows. */
     suspend fun retryRepo(id: String): String? = createRepo(id).also { e -> _repoProblems.update { if (e == null) it - id else it + (id to e) } }
 
-    private fun save() { val s = _state.value; if (s.available) cache?.save(s.profile, s.features, s.projects) }
+    private fun save() { val s = _state.value; if (s.available && s.loaded) cache?.save(s.profile, s.features, s.projects) }
 
     // ---- what the person does. Each answers null on success, else one plain line.
 
