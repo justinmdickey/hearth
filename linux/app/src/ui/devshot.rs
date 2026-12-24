@@ -20,6 +20,7 @@ mod files;
 mod first;
 mod handoff;
 mod inbox;
+mod latest;
 mod layouts;
 mod links;
 mod making;
@@ -1349,6 +1350,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "aloud" => aloud::walk(app, dir).await,
             "commands" => commands::walk(app, dir).await,
             "usage" => usage::walk(app, dir).await,
+            "latest" => latest::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

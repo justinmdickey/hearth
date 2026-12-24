@@ -169,3 +169,7 @@ list.commands > row:selected { background: {{track}}; color: {{text}}; }
 button.row.lined + button.row.lined { border-top: 1px solid {{track}}; }
 .group .part > .plate { background: transparent; padding: 0; }
 .by-mark { min-width: 2px; min-height: 14px; background: {{track}}; }
+
+/* the way back to the end of a chat, over the page */
+button.jump { background: {{raised}}; border: 1px solid {{hairline}}; box-shadow: none; border-radius: 999px; min-height: 34px; padding: 0 16px; font-size: 13px; font-weight: 500; color: {{text}}; }
+button.jump:hover { background: {{track}}; }

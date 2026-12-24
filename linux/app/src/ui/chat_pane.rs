@@ -236,6 +236,8 @@ pub struct ChatPane {
     seen_retracted: Cell<u64>,
     /// True while the page follows the newest line.
     follow: Cell<bool>,
+    /// The way back to the end, there while the page does not follow it.
+    latest_button: gtk::Button,
     follow_queued: Cell<bool>,
     gliding: Cell<bool>,
     /// Where the page has to stay while the size of the interface changes.
@@ -373,7 +375,14 @@ impl ChatPane {
         let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        body.append(&scroller);
+        // Over the page, so that nothing moves when it comes and goes.
+        let latest_button = gtk::Button::builder().label("Jump to latest").halign(gtk::Align::Center).valign(gtk::Align::End).margin_bottom(12).visible(false).build();
+        latest_button.add_css_class("jump");
+        let page_over = gtk::Overlay::builder().child(&scroller).build();
+        page_over.add_overlay(&latest_button);
+        // Home stands in the place of the page.
+        scroller.bind_property("visible", &page_over, "visible").sync_create().build();
+        body.append(&page_over);
         let home = super::home::Home::new();
         body.append(&home.root);
         body.append(&bar_clamp);
@@ -477,6 +486,7 @@ impl ChatPane {
             draft_key: RefCell::new(String::new()),
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
+            latest_button: latest_button.clone(),
             follow_queued: Cell::new(false),
             gliding: Cell::new(false),
             place: RefCell::new(None),
@@ -629,6 +639,14 @@ impl ChatPane {
             }
         });
 
+        let weak = Rc::downgrade(&pane);
+        pane.latest_button.connect_clicked(move |_| {
+            let Some(pane) = weak.upgrade() else { return };
+            // Before the button goes, and the keyboard with it.
+            pane.input.grab_focus();
+            pane.set_follow(true);
+            pane.to_end();
+        });
         // Follow the newest line unless the person moved up. Only a move UP to somewhere above the
         // end lets go: the page growing, or the space for it shrinking, never moves the value up.
         let adj = pane.scroller.vadjustment();
@@ -643,9 +661,9 @@ impl ChatPane {
             }
             let at_end = a.value() + a.page_size() >= a.upper() - 48.0;
             if at_end {
-                pane.follow.set(true);
+                pane.set_follow(true);
             } else if a.value() < last.get() - 0.5 {
-                pane.follow.set(false);
+                pane.set_follow(false);
             }
             last.set(a.value());
             pane.look_at_rows_soon();
@@ -840,7 +858,7 @@ impl ChatPane {
             if pane.place_still.get() >= PLACE_STILL {
                 pane.place.take();
                 let a = pane.scroller.vadjustment();
-                pane.follow.set(a.value() + a.page_size() >= a.upper() - 48.0);
+                pane.set_follow(a.value() + a.page_size() >= a.upper() - 48.0);
                 return glib::ControlFlow::Break;
             }
             glib::ControlFlow::Continue
@@ -915,7 +933,7 @@ impl ChatPane {
         }
         let row = self.rows.borrow().get(at.wrapping_sub(self.hidden.get())).map(|r| (r.holder.clone(), r.work.clone()));
         let Some((holder, work)) = row else { return };
-        self.follow.set(false);
+        self.set_follow(false);
         self.keep_at(Place { label: holder.upcast_ref::<gtk::Widget>().downgrade(), into: 0.0, at: LANDS_AT });
         match work.filter(|_| steps) {
             Some(work) => self.steps.open(&work.work()),
@@ -1143,7 +1161,7 @@ impl ChatPane {
         self.pending_model.replace(None);
         self.model_button.popdown();
         self.draw_picker();
-        self.follow.set(true);
+        self.set_follow(true);
         self.set_text(&kept.text);
         self.set_title(title);
         self.composer.set_visible(chat.is_some());
@@ -1463,7 +1481,7 @@ impl ChatPane {
         self.set_text("");
         self.draw_strip();
         self.keep_now(false);
-        self.follow.set(true);
+        self.set_follow(true);
     }
 
     /// Sends what a button in an answer says, as the person's message. False when it could not go.
@@ -1474,7 +1492,7 @@ impl ChatPane {
             return false;
         }
         self.own_notice.replace(None);
-        self.follow.set(true);
+        self.set_follow(true);
         self.draw_status();
         true
     }
@@ -1887,9 +1905,15 @@ impl ChatPane {
         glib::idle_add_local_once(move || me.aside.read(&me));
     }
 
+    /// Whether the page goes along with what comes at its end; while it does not, a button leads there.
+    fn set_follow(&self, on: bool) {
+        self.follow.set(on);
+        self.latest_button.set_visible(!on);
+    }
+
     /// The page goes on at its end.
     pub fn to_the_end(&self) {
-        self.follow.set(true);
+        self.set_follow(true);
     }
 
     /// What a row of the page is called in its menu, and all of its text.

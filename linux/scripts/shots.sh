@@ -108,10 +108,10 @@ run() {
       done
       ;;
     # Files on a message, a message changed and tried again, the connectors of a profile, dictation, read aloud,
-    # the commands, how full a chat is. Each
+    # the commands, how full a chat is, the way back to the end. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage layout handoff; do
+      for what in attach again connectors dictate aloud commands usage latest layout handoff; do
         host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
         host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
