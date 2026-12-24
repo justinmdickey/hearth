@@ -1,0 +1,152 @@
+//! The layouts of the pretend server: one line of revisions for each profile, as the real one
+//! keeps them (its docs/apps.md, section 9).
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+
+use crate::{refuse, AppState, FakeHost, Inner};
+
+#[derive(Default)]
+pub(crate) struct Layouts {
+    /// The server is from before layouts.
+    off: bool,
+    made: i64,
+    kept: Vec<(String, i64, Value)>,
+    now: Vec<(String, i64)>,
+}
+
+impl Layouts {
+    pub(crate) fn feature(&self) -> Value {
+        if self.off {
+            Value::Null
+        } else {
+            json!(2)
+        }
+    }
+
+    fn rev(&self, profile: &str) -> i64 {
+        self.now.iter().find(|n| n.0 == profile).map_or(0, |n| n.1)
+    }
+
+    fn doc(&self, profile: &str, rev: i64) -> Value {
+        self.kept.iter().find(|k| k.0 == profile && k.1 == rev).map_or(Value::Null, |k| k.2.clone())
+    }
+
+    fn turn(&mut self, profile: &str, rev: i64) {
+        self.now.retain(|n| n.0 != profile);
+        self.now.push((profile.to_owned(), rev));
+    }
+}
+
+fn tell(g: &Inner, profile: &str) {
+    let rev = g.layouts.rev(profile);
+    g.push_all(json!({"v": 1, "type": "layout.changed", "profile": profile, "rev": rev, "layout": g.layouts.doc(profile, rev)}));
+}
+
+fn set(g: &mut Inner, profile: &str, doc: Value) -> (i64, i64) {
+    let was = g.layouts.rev(profile);
+    g.layouts.made += 1;
+    let rev = g.layouts.made;
+    g.layouts.kept.push((profile.to_owned(), rev, doc));
+    g.layouts.turn(profile, rev);
+    tell(g, profile);
+    (rev, was)
+}
+
+pub(crate) async fn read(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    let rev = g.layouts.rev(&id);
+    Json(json!({"layout": g.layouts.doc(&id, rev), "rev": rev, "revs": []})).into_response()
+}
+
+fn go(g: &mut Inner, profile: &str, rev: i64) -> Response {
+    let was = g.layouts.rev(profile);
+    g.layouts.turn(profile, rev);
+    tell(g, profile);
+    Json(json!({"layout": g.layouts.doc(profile, rev), "rev": rev, "previous": was})).into_response()
+}
+
+pub(crate) async fn restore(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let rev = b["rev"].as_i64().unwrap_or(-1);
+    if rev != 0 && g.layouts.doc(&id, rev).is_null() {
+        return (StatusCode::CONFLICT, Json(json!({"error": "conflict", "message": "That layout is no longer kept"}))).into_response();
+    }
+    go(&mut g, &id, rev)
+}
+
+pub(crate) async fn reset(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    go(&mut g, &id, 0)
+}
+
+/// The pretend agent's layouts, by the words asked with.
+fn doc(what: &str) -> Value {
+    let day = json!({"type": "actions", "items": [
+        {"label": "Plan my day", "prompt": "Plan my day with what is in my calendar."},
+        {"label": "Water the plants", "prompt": "Which plants need water today?"},
+        {"label": "Shopping list", "prompt": "Show me the shopping list."},
+        {"label": "Open the board", "app": "board"}]});
+    let water = json!({"type": "card", "id": "water", "title": "Plants", "ui": {"type": "stack", "children": [
+        {"type": "grid", "children": [{"type": "stat", "label": "Fern", "value": "41", "unit": "%"}, {"type": "stat", "label": "Basil", "value": "18", "unit": "%"}]},
+        {"type": "meter", "label": "Water tank", "value": 62, "max": 100},
+        {"type": "text", "text": "More at [the notes](https://example.com/plants)."},
+        {"type": "button", "label": "Water now", "send": "Water the plants"}]}});
+    let week = json!({"type": "card", "id": "week", "title": "This week", "ui": {"type": "table", "columns": ["Day", "What", "Done"],
+        "rows": [["Mon", "Bike to the shop", true], ["Wed", "Call the dentist", false], ["Sat", "Repot the fern", null]]}});
+    match what {
+        "nothing you know" => json!({"v": 7, "home": []}),
+        "the menu" => json!({"v": 1, "menu": {"order": ["chats", "projects"], "hidden": ["brain", "files"]}}),
+        "only chats" => json!({"v": 1, "theme": "light", "accent": "purple", "home": [day, {"type": "chats", "limit": 4}]}),
+        _ => json!({"v": 1, "theme": "dark", "accent": "teal", "menu": {"order": ["files", "projects", "chats"], "hidden": ["brain", "chats"]},
+            "home": [day, water, {"type": "inbox", "limit": 3}, {"type": "projects", "limit": 2}, week, {"type": "chats", "limit": 4}]}),
+    }
+}
+
+/// The agent's tool sets a layout: the call, its result with what changed, and the push.
+pub(crate) fn by_agent(g: &mut Inner, sid: &str, what: &str, ts: i64) -> i64 {
+    let profile = g.sessions[sid].profile.clone();
+    let call = format!("layout-{ts}");
+    let message = json!({"role": "assistant", "timestamp": ts, "stopReason": "toolUse", "content": [{"type": "toolCall", "id": call, "name": "hearth_layout", "arguments": {}}]});
+    g.event(sid, json!({"type": "message_start", "message": {"role": "assistant", "timestamp": ts, "content": []}}));
+    g.event(sid, json!({"type": "message_end", "message": message}));
+    let entry = g.store(sid, ts, message);
+    g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
+    g.event(sid, json!({"type": "tool_execution_start", "toolCallId": call, "toolName": "hearth_layout", "args": {}}));
+    let (rev, previous) = set(g, &profile, doc(what));
+    let details = json!({"kind": "layout", "action": "set", "profile": profile, "rev": rev, "previous": previous, "note": "Shortcuts and your plants first"});
+    let content = json!([{"type": "text", "text": "Set."}]);
+    g.event(sid, json!({"type": "tool_execution_end", "toolCallId": call, "toolName": "hearth_layout", "isError": false, "result": {"content": content, "details": details}}));
+    let rts = g.tick();
+    let entry = g.store(sid, rts, json!({"role": "toolResult", "toolCallId": call, "toolName": "hearth_layout", "timestamp": rts, "isError": false, "content": content, "details": details}));
+    g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
+    let ts = g.tick();
+    if let Some(r) = g.sessions.get_mut(sid).and_then(|s| s.run.as_mut()) {
+        r.ts = ts;
+    }
+    ts
+}
+
+impl FakeHost {
+    /// From now on a server from before layouts.
+    pub fn no_layouts(&self) {
+        self.inner.lock().unwrap().layouts.off = true;
+    }
+
+    /// The agent lays the profile out anew: the new `rev`.
+    pub fn lay_out(&self, profile: &str, layout: Value) -> i64 {
+        set(&mut self.inner.lock().unwrap(), profile, layout).0
+    }
+}

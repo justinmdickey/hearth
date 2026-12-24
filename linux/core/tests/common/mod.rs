@@ -112,6 +112,7 @@ pub fn lines(v: &ChatView) -> Vec<String> {
             Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
             Block::Subagent(s) => format!("S:{}:{:?}", s.description, s.state),
             Block::Note(n) => format!("N:{n}"),
+            Block::Layout(c) => format!("L:{}", c.note),
         })
         .collect()
 }

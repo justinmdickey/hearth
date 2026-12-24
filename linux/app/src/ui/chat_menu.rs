@@ -269,6 +269,11 @@ impl App {
         if !self.chat_gone.root.is_visible() || !self.chat_gone.undo.is_visible() {
             return false;
         }
+        if let Some(rev) = self.layout_undo.take() {
+            self.chat_gone.root.set_visible(false);
+            self.layout_back(rev);
+            return true;
+        }
         let Some(chat) = self.session.borrow().as_ref().and_then(|s| s.deleted.as_ref().map(|d| d.chat.clone())) else { return false };
         self.chat_gone.root.set_visible(false);
         self.after_delete(chat, Deleted::undo, None);
@@ -327,6 +332,7 @@ impl App {
     /// A line at the bottom of the window for a moment.
     pub(super) fn say_at_bottom(self: &Rc<Self>, text: &str, undo: bool) {
         let bar = &self.chat_gone;
+        self.layout_undo.set(None);
         bar.text.set_label(text);
         bar.undo.set_visible(undo);
         bar.root.set_visible(true);

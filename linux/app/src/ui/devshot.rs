@@ -17,6 +17,7 @@ mod edges;
 mod files;
 mod first;
 mod inbox;
+mod layouts;
 mod links;
 mod making;
 mod new_chat;
@@ -1344,6 +1345,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "layout" => layouts::walk(app, dir).await,
             "links" => links::walk(app, dir).await,
             "switches" => switches::alone(app, dir).await,
             "chatmenu" => chat_menu::alone(app, dir).await,

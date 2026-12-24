@@ -137,6 +137,14 @@ pub struct ChatPane {
     title_arrow: gtk::Image,
     pub scroller: gtk::ScrolledWindow,
     page: gtk::Box,
+    /// What an empty chat shows with a layout, in the place of the conversation.
+    pub home: super::home::Home,
+    /// Called when the chat is found to be empty, or no longer.
+    on_blank: super::Callback<()>,
+    blank: Cell<bool>,
+    /// The profile and `rev` of the layout in use, and the Undo of each "Layout changed" here.
+    layout_now: RefCell<Option<(String, i64)>>,
+    layout_cards: RefCell<Vec<(glib::WeakRef<gtk::Button>, hearth_core::layout::Change)>>,
     rows: RefCell<Vec<Row>>,
     status_row: gtk::Box,
     status: gtk::Label,
@@ -356,6 +364,8 @@ impl ChatPane {
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
+        let home = super::home::Home::new();
+        body.append(&home.root);
         body.append(&bar_clamp);
         let pick = super::project_pick::ProjectPick::new();
         body.append(&pick.root);
@@ -390,6 +400,11 @@ impl ChatPane {
             title_button,
             title_arrow,
             scroller,
+            home,
+            on_blank: super::Callback::default(),
+            blank: Cell::new(false),
+            layout_now: RefCell::default(),
+            layout_cards: RefCell::default(),
             page,
             rows: RefCell::new(Vec::new()),
             status_row,
@@ -677,6 +692,48 @@ impl ChatPane {
         let b = self.input.buffer();
         b.set_text(text);
         b.place_cursor(&b.end_iter());
+    }
+
+    /// The open chat is known to have nothing in it.
+    pub fn is_blank(&self) -> bool {
+        let nothing = |v: &ChatView| matches!(v.source, Source::Server) && !v.running && v.items.is_empty() && v.outbox.is_empty() && v.queued_elsewhere.is_empty() && v.approvals.is_empty();
+        self.view.borrow().as_ref().is_some_and(|v| nothing(v)) && self.questions.borrow().is_empty()
+    }
+
+    fn note_blank(&self) {
+        let blank = self.is_blank();
+        if self.blank.replace(blank) != blank {
+            self.on_blank.borrow().iter().for_each(|f| f(()));
+        }
+    }
+
+    pub fn connect_blank(&self, f: impl Fn(()) + 'static) {
+        self.on_blank.replace(Some(Box::new(f)));
+    }
+
+    /// Puts `prompt` in the box, to be sent or changed. What was typed stays, above it; one of
+    /// `others` that was put there before goes.
+    pub fn offer(&self, prompt: &str, others: &[String]) {
+        let typed = self.text();
+        let typed = typed.trim_end();
+        if typed.is_empty() || others.iter().any(|o| o == typed) {
+            self.set_text(prompt);
+        } else {
+            self.set_text(&format!("{typed}\n{prompt}"));
+        }
+        self.focus();
+    }
+
+    /// Which layout is in use, for the Undo of the ones that were made in this chat.
+    pub fn set_layout_now(&self, now: Option<(String, i64)>) {
+        self.layout_cards.borrow_mut().retain(|(undo, change)| undo.upgrade().map(|b| b.set_visible(super::layouts::can_undo(change, &now))).is_some());
+        self.layout_now.replace(now);
+    }
+
+    pub(super) fn layout_card(&self, change: &hearth_core::layout::Change) -> gtk::Widget {
+        let (card, undo) = super::layouts::change_card(change, &self.layout_now.borrow());
+        self.layout_cards.borrow_mut().push((undo.downgrade(), change.clone()));
+        card
     }
 
     pub fn focus(&self) {
@@ -1006,6 +1063,7 @@ impl ChatPane {
         self.aim.take();
         self.place.take();
         self.view.replace(None);
+        self.note_blank();
         self.own_notice.replace(None);
         self.allowed.replace(None);
         self.seen_returned.set(0);
@@ -2053,6 +2111,7 @@ impl ChatPane {
         // The picker is drawn again only when what it shows changed, not for every word.
         let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
         self.view.replace(Some(view));
+        self.note_blank();
         self.redo.drawn(self);
         self.take_aim();
         self.draw_status();

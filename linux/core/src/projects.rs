@@ -28,6 +28,8 @@ pub struct Features {
     pub reminders: bool,
     /// The connectors of the Claude account can be seen and switched per profile.
     pub connectors: bool,
+    /// The assistant can lay out Home and the side menu.
+    pub layout: bool,
     /// Dictation can name its speech model; and a finished recording can be written down.
     pub voice_models: bool,
     pub voice_recordings: bool,
@@ -47,6 +49,7 @@ impl Features {
             questions: on("questions"),
             reminders: on("reminders"),
             connectors: on("connectors"),
+            layout: on("layout"),
             voice_models: on("voiceModels"),
             voice_recordings: on("voiceTranscribe"),
         }

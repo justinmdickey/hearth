@@ -195,6 +195,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
+                Block::Layout(change) => super::layouts::change_card(change, &None).0,
             },
         };
         page.append(&w);
@@ -459,6 +460,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
             rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
+        Block::Layout(change) => pane.layout_card(change),
     }
 }
 

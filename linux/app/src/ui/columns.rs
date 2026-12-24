@@ -28,6 +28,9 @@ mod imp {
         /// those lies under both, as wide as both.
         pub left: Cell<usize>,
         pub beside: Cell<usize>,
+        /// Each child goes to the column that is shorter so far; one with the class "whole"
+        /// lies across both.
+        pub flows: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -49,6 +52,9 @@ mod imp {
         /// Each child that shows, with its place: x, y, width, height.
         pub fn places(&self, width: i32) -> Vec<(gtk::Widget, [i32; 4])> {
             let two = halves(width);
+            if let Some(one) = two.filter(|_| self.flows.get()) {
+                return self.flow(width, one);
+            }
             let mut one = two.unwrap_or(width);
             let (mut x, mut y, mut places) = (0, 0, Vec::new());
             let mut child = self.obj().first_child();
@@ -68,6 +74,34 @@ mod imp {
                 }
                 nth += 1;
                 child = c.next_sibling();
+            }
+            places
+        }
+
+        fn flow(&self, width: i32, one: i32) -> Vec<(gtk::Widget, [i32; 4])> {
+            let mut children: Vec<gtk::Widget> = Vec::new();
+            let mut child = self.obj().first_child();
+            while let Some(c) = child {
+                child = c.next_sibling();
+                if c.should_layout() {
+                    children.push(c);
+                }
+            }
+            let whole = |c: Option<&gtk::Widget>| c.is_none_or(|c| c.has_css_class("whole"));
+            let (mut places, mut ys) = (Vec::new(), [0, 0]);
+            for (i, c) in children.iter().enumerate() {
+                let alone = whole(i.checked_sub(1).and_then(|b| children.get(b))) && whole(children.get(i + 1));
+                let (across, wide) = (whole(Some(c)), if whole(Some(c)) { width } else { one });
+                let high = c.measure(gtk::Orientation::Vertical, wide).1;
+                let side = usize::from(ys[1] < ys[0]);
+                // One by itself stands in the middle.
+                let (x, y) = if across || alone { ((width - wide) / 2, ys[0].max(ys[1])) } else { (side as i32 * (one + GAP), ys[side]) };
+                places.push((c.clone(), [x, y, wide, high]));
+                if across || alone {
+                    ys = [y + high + GAP; 2];
+                } else {
+                    ys[side] = y + high + GAP;
+                }
             }
             places
         }
@@ -114,6 +148,13 @@ impl Columns {
         let me: Columns = glib::Object::new();
         me.imp().left.set(left);
         me.imp().beside.set(usize::MAX);
+        me
+    }
+
+    /// Two columns that fill evenly.
+    pub fn flowing() -> Columns {
+        let me = Columns::new(usize::MAX);
+        me.imp().flows.set(true);
         me
     }
 

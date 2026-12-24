@@ -99,6 +99,8 @@ pub enum Block {
     Step(Step),
     /// A step that is a subagent at work.
     Subagent(crate::rich_sub::Subagent),
+    /// The assistant laid out Home anew.
+    Layout(crate::layout::Change),
     /// A quiet one-line note (an error text, a summary marker).
     Note(String),
 }
@@ -711,6 +713,9 @@ impl Transcript {
             if let Some(last) = steps.last_mut() {
                 last.at.1 = ended.get(last.call_id.as_str()).copied();
             }
+            if let Some(change) = m.get("details").filter(|_| m.str_at("role") == Some("toolResult") && m.bool_at("isError") != Some(true)).and_then(crate::layout::change) {
+                out.push(Item { key: format!("layout:{id}"), block: Block::Layout(change), live: false, entry: id.to_owned() });
+            }
             self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
         let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named, versions: Arc::new(versions) });
@@ -823,6 +828,7 @@ mod tests {
                 Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
                 Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
+                Block::Layout(c) => format!("L:{}", c.note),
             })
             .collect()
     }
@@ -865,6 +871,15 @@ mod tests {
         // Of two calls in one message it is not known when the second began or the first ended.
         assert!(steps[1].at.0.is_some() && steps[1].at.1.is_none() && steps[2].at.0.is_none() && steps[2].at.1.is_some());
         assert_eq!(steps[2].at.1.unwrap() - steps[1].at.0.unwrap(), 6000);
+    }
+
+    #[test]
+    fn a_new_layout_stands_in_the_chat() {
+        let details = json!({"kind":"layout","action":"set","profile":"personal","rev":2,"previous":1,"note":"Teal"});
+        let result = |id: &str, failed: bool| json!({"type":"message","id":id,"message":{"role":"toolResult","toolCallId":"a","isError":failed,"details":details,"content":[]}});
+        let call = json!({"type":"message","id":"e1","message":{"role":"assistant","timestamp":1,"content":[{"type":"toolCall","id":"a","name":"hearth_layout","arguments":{}}]}});
+        assert_eq!(texts(&Transcript::from_entries(vec![call.clone(), result("e2", false)])), ["S:hearth_layout:Done", "L:Teal"]);
+        assert_eq!(texts(&Transcript::from_entries(vec![call, result("e2", true)])), ["S:hearth_layout:Failed"]);
     }
 
     #[test]

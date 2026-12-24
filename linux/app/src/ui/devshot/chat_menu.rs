@@ -171,7 +171,7 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     pause(300).await;
     shot(app, dir, "21f-no-deleted-chats").await;
     app.settings_back();
-    if app.settings.deleted_open() || !app.settings_open() {
+    if app.settings.page_is("deleted") || !app.settings_open() {
         fail("Back goes to Settings first");
     }
     app.settings_back();

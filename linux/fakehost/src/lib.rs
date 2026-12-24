@@ -27,6 +27,7 @@ mod connectors;
 mod controls;
 mod files;
 mod inbox;
+mod layouts;
 mod line;
 mod make;
 mod projects;
@@ -87,6 +88,7 @@ struct Sess {
 
 #[derive(Default)]
 struct Inner {
+    layouts: layouts::Layouts,
     /// How many chats were made: an id is never used twice.
     chats_made: usize,
     /// The next new chat in a project is refused.
@@ -337,6 +339,9 @@ impl FakeHost {
             .route("/api/profiles/{id}/connectors/{connector}/sign-in", post(connectors::sign_in))
             .route("/api/profiles/{id}/connectors/{connector}/check", post(connectors::check))
             .route("/api/profiles/{id}/access", axum::routing::patch(connectors::access))
+            .route("/api/profiles/{id}/layout", get(layouts::read))
+            .route("/api/profiles/{id}/layout/restore", post(layouts::restore))
+            .route("/api/profiles/{id}/layout/reset", post(layouts::reset))
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
@@ -486,6 +491,12 @@ impl FakeHost {
     /// When on, prompts get no answer at all.
     pub fn set_silent_prompts(&self, on: bool) {
         self.inner.lock().unwrap().silent_prompts = on;
+    }
+
+    /// Whether some connection is attached to this session now.
+    pub fn is_attached(&self, session: &str) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.chat_of(session).is_some_and(|chat| g.conns.iter().any(|c| c.attached.contains(&chat)))
     }
 
     /// Every prompt the server really ran: (chat, command id, text).
@@ -768,11 +779,11 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let (on, ship_chat, inbox, files) = {
+    let (on, ship_chat, inbox, files, layout) = {
         let g = st.lock().unwrap();
-        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off))
+        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1461,6 +1472,11 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
                 r.ts = ts;
             }
         }
+    }
+
+    // "lay out ..." gives the profile's Home and side menu another layout, by a tool as the agent does.
+    if let Some(what) = text.strip_prefix("lay out ") {
+        ts = layouts::by_agent(&mut st.lock().unwrap(), &sid, what, ts);
     }
 
     // Three subagents, as the server tells about them while they work.

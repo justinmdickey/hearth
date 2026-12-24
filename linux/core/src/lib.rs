@@ -37,6 +37,7 @@ pub mod hub;
 pub mod ids;
 pub mod inbox;
 pub mod json;
+pub mod layout;
 pub mod link;
 pub mod links;
 pub mod markdown;

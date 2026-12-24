@@ -217,6 +217,10 @@ pub fn profile_to_list(shown: &str, server: Option<&(Vec<Profile>, String)>, las
     Some(pick_profile(profiles, last, active)).filter(|p| !p.is_empty())
 }
 
+fn layout_of(v: Value) -> (i64, Option<Value>) {
+    (v.i64_at("rev").unwrap_or(0), v.get("layout").filter(|l| l.is_object()).cloned())
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::*;
@@ -479,6 +483,21 @@ impl Api {
             Err(ApiError::Server { status: 404, .. }) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// The layout of a profile's Home: its `rev`, and the document unless it is the standard one.
+    pub async fn layout(&self, profile: &str) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.get(&format!("/api/profiles/{}/layout", seg(profile)), &[]).await?))
+    }
+
+    /// An earlier layout again; 0 is the standard one.
+    pub async fn restore_layout(&self, profile: &str, rev: i64) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/restore", seg(profile)), json!({"rev": rev})).await?))
+    }
+
+    /// Back to the standard layout.
+    pub async fn reset_layout(&self, profile: &str) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/reset", seg(profile)), json!({})).await?))
     }
 
     /// The deleted chats of `profile` that can still be restored, the last deleted first.

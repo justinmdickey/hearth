@@ -9,6 +9,7 @@ use gtk::{gdk, gio, glib};
 
 use hearth_core::api::{ChatSummary, Profile, SearchHit};
 use hearth_core::chat_list::{self, Mark};
+use hearth_core::layout::{Menu, Part};
 use hearth_core::link::LinkState;
 use hearth_core::projects::Project;
 
@@ -57,6 +58,9 @@ pub struct Shell {
     pub side_body: gtk::Box,
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Row>>,
+    /// The order of the parts as drawn last, and when it changed under the person.
+    order: RefCell<Option<Vec<Part>>>,
+    moved: Cell<Option<std::time::Instant>>,
     new_button: gtk::Button,
     /// Search (Ctrl+K): a box above the list; while it is open the list shows what was found.
     pub search: gtk::SearchEntry,
@@ -92,6 +96,12 @@ pub enum Row {
     Project(String),
     AllProjects,
     NewProject,
+}
+
+/// The pages and lists under the Inbox: which page is open, and the order the layout gives them.
+pub struct SideParts {
+    pub page: Option<Row>,
+    pub menu: Option<Menu>,
 }
 
 /// What a search found, in the order it is listed (the phone's): projects by name, chats by
@@ -323,6 +333,8 @@ impl Shell {
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
+            order: RefCell::default(),
+            moved: Cell::new(None),
             new_button,
             search,
             search_button,
@@ -342,7 +354,7 @@ impl Shell {
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
     /// newest status heard for each chat.
-    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, inbox: Option<&SideInbox>, pages: Option<Option<Row>>, projects: Option<&SideProjects>) {
+    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, inbox: Option<&SideInbox>, parts: Option<&SideParts>, projects: Option<&SideProjects>) {
         // While searching, the list belongs to the results.
         if self.searching() {
             return;
@@ -376,100 +388,128 @@ impl Shell {
             }
             ids.push(Row::Inbox);
         }
-        if let Some(open) = pages {
-            for (icon, name, leads) in [("file", "Files", Row::Files), ("book", "Brain", Row::Brain), ("shield", "Controls", Row::Controls)] {
-                let line = gtk::Box::builder().spacing(10).build();
-                line.append(&icons::in_column(Some(icon)));
-                line.append(&gtk::Label::builder().label(name).xalign(0.0).build());
-                let row = gtk::ListBoxRow::builder().child(&line).build();
-                self.list.append(&row);
-                if open.as_ref() == Some(&leads) {
-                    self.list.select_row(Some(&row));
-                }
-                ids.push(leads);
-            }
+        let order = match parts.and_then(|p| p.menu.as_ref()) {
+            Some(menu) => menu.parts(),
+            None => vec![Part::Files, Part::Brain, Part::Controls, Part::Projects, Part::Chats],
+        };
+        if self.order.borrow().as_ref().is_some_and(|was| *was != order) {
+            self.moved.set(Some(std::time::Instant::now()));
         }
-        if let Some(side) = projects {
-            self.list.append(&heading("Projects"));
-            ids.push(Row::Nothing);
-            if let Some(note) = side.note {
-                let l = super::projects::label(note, &["small", "muted"]);
-                let row = gtk::ListBoxRow::builder().child(&l).selectable(false).activatable(false).can_focus(false).build();
-                self.list.append(&row);
-                ids.push(Row::Nothing);
-            }
-            for p in side.rows.iter() {
-                let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
-                self.list.append(&row);
-                if side.open == Some(p.id.as_str()) {
-                    self.list.select_row(Some(&row));
-                }
-                ids.push(Row::Project(p.id.clone()));
-            }
-            let more = |text: &str, mark: &gtk::Box| {
-                let line = gtk::Box::builder().spacing(10).build();
-                line.append(mark);
-                line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
-                line.add_css_class("dim");
-                gtk::ListBoxRow::builder().child(&line).selectable(false).build()
-            };
-            if !side.list.is_empty() {
-                let row = more(&format!("All projects · {}", side.list.len()), &icons::in_column(None));
-                if let Some(line) = row.child().and_downcast::<gtk::Box>() {
-                    let end = icons::image("chevron");
-                    end.add_css_class("chevron");
-                    line.append(&end);
-                }
-                self.list.append(&row);
-                ids.push(Row::AllProjects);
-            }
-            self.list.append(&more("New project", &icons::folder_tile(true)));
-            ids.push(Row::NewProject);
-        }
-        for section in chat_list::sections(chats, now, offset) {
-            self.list.append(&heading(&section.label));
-            ids.push(Row::Nothing);
-            for chat in &section.chats {
-                let mark = chat_list::mark_of(chat, statuses);
-                let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
-                let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
-                time.add_css_class("chat-time");
-                let line = gtk::Box::builder().spacing(8).build();
-                // The phone marks these two kinds of chat, and no others.
-                if let Some((icon, name)) = [("auto", "clock", "Automation"), ("live", "wave", "Live")].iter().find(|k| k.0 == chat.kind).map(|k| (k.1, k.2)) {
-                    let i = icons::image(icon);
-                    i.add_css_class("chat-kind");
-                    i.set_tooltip_text(Some(name));
-                    line.append(&i);
-                }
-                line.append(&title);
-                if let Some(dot) = dot(mark) {
-                    line.append(&dot);
-                    if mark != Mark::Working {
-                        title.add_css_class("strong");
+        let mut after_list = false;
+        for part in &order {
+            match part {
+                Part::Files | Part::Brain | Part::Controls => {
+                    let Some(open) = parts else { continue };
+                    let (icon, name, leads) = match part {
+                        Part::Files => ("file", "Files", Row::Files),
+                        Part::Brain => ("book", "Brain", Row::Brain),
+                        _ => ("shield", "Controls", Row::Controls),
+                    };
+                    let line = gtk::Box::builder().spacing(10).build();
+                    line.append(&icons::in_column(Some(icon)));
+                    line.append(&gtk::Label::builder().label(name).xalign(0.0).build());
+                    let row = gtk::ListBoxRow::builder().child(&line).build();
+                    // Under a list a page is not one of its rows.
+                    if after_list {
+                        row.add_css_class("apart");
                     }
+                    after_list = false;
+                    self.list.append(&row);
+                    if open.page.as_ref() == Some(&leads) {
+                        self.list.select_row(Some(&row));
+                    }
+                    ids.push(leads);
                 }
-                // "More" stands where the time is while the row is pointed at.
-                let more = icons::button("more", "Pin, rename or delete");
-                more.add_css_class("row-more");
-                more.set_can_focus(false);
-                more.set_halign(gtk::Align::End);
-                more.set_valign(gtk::Align::Center);
-                more.set_action_name(Some("side.menu"));
-                more.set_action_target_value(Some(&chat.id.to_variant()));
-                let end = gtk::Overlay::builder().child(&time).build();
-                end.add_overlay(&more);
-                end.set_measure_overlay(&more, true);
-                time.set_halign(gtk::Align::End);
-                line.append(&end);
-                let row = gtk::ListBoxRow::builder().child(&line).build();
-                self.list.append(&row);
-                if Some(chat.id.as_str()) == open {
-                    self.list.select_row(Some(&row));
+                Part::Projects => {
+                    if let Some(side) = projects {
+                        self.list.append(&heading("Projects"));
+                        ids.push(Row::Nothing);
+                        if let Some(note) = side.note {
+                            let l = super::projects::label(note, &["small", "muted"]);
+                            let row = gtk::ListBoxRow::builder().child(&l).selectable(false).activatable(false).can_focus(false).build();
+                            self.list.append(&row);
+                            ids.push(Row::Nothing);
+                        }
+                        for p in side.rows.iter() {
+                            let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
+                            self.list.append(&row);
+                            if side.open == Some(p.id.as_str()) {
+                                self.list.select_row(Some(&row));
+                            }
+                            ids.push(Row::Project(p.id.clone()));
+                        }
+                        let more = |text: &str, mark: &gtk::Box| {
+                            let line = gtk::Box::builder().spacing(10).build();
+                            line.append(mark);
+                            line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
+                            line.add_css_class("dim");
+                            gtk::ListBoxRow::builder().child(&line).selectable(false).build()
+                        };
+                        if !side.list.is_empty() {
+                            let row = more(&format!("All projects · {}", side.list.len()), &icons::in_column(None));
+                            if let Some(line) = row.child().and_downcast::<gtk::Box>() {
+                                let end = icons::image("chevron");
+                                end.add_css_class("chevron");
+                                line.append(&end);
+                            }
+                            self.list.append(&row);
+                            ids.push(Row::AllProjects);
+                        }
+                        self.list.append(&more("New project", &icons::folder_tile(true)));
+                        ids.push(Row::NewProject);
+                    }
+                    after_list = true;
                 }
-                ids.push(Row::Chat(chat.id.clone()));
+                Part::Chats => {
+                    for section in chat_list::sections(chats, now, offset) {
+                        self.list.append(&heading(&section.label));
+                        ids.push(Row::Nothing);
+                        for chat in &section.chats {
+                            let mark = chat_list::mark_of(chat, statuses);
+                            let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                            let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
+                            time.add_css_class("chat-time");
+                            let line = gtk::Box::builder().spacing(8).build();
+                            // The phone marks these two kinds of chat, and no others.
+                            if let Some((icon, name)) = [("auto", "clock", "Automation"), ("live", "wave", "Live")].iter().find(|k| k.0 == chat.kind).map(|k| (k.1, k.2)) {
+                                let i = icons::image(icon);
+                                i.add_css_class("chat-kind");
+                                i.set_tooltip_text(Some(name));
+                                line.append(&i);
+                            }
+                            line.append(&title);
+                            if let Some(dot) = dot(mark) {
+                                line.append(&dot);
+                                if mark != Mark::Working {
+                                    title.add_css_class("strong");
+                                }
+                            }
+                            // "More" stands where the time is while the row is pointed at.
+                            let more = icons::button("more", "Pin, rename or delete");
+                            more.add_css_class("row-more");
+                            more.set_can_focus(false);
+                            more.set_halign(gtk::Align::End);
+                            more.set_valign(gtk::Align::Center);
+                            more.set_action_name(Some("side.menu"));
+                            more.set_action_target_value(Some(&chat.id.to_variant()));
+                            let end = gtk::Overlay::builder().child(&time).build();
+                            end.add_overlay(&more);
+                            end.set_measure_overlay(&more, true);
+                            time.set_halign(gtk::Align::End);
+                            line.append(&end);
+                            let row = gtk::ListBoxRow::builder().child(&line).build();
+                            self.list.append(&row);
+                            if Some(chat.id.as_str()) == open {
+                                self.list.select_row(Some(&row));
+                            }
+                            ids.push(Row::Chat(chat.id.clone()));
+                        }
+                    }
+                    after_list = true;
+                }
             }
         }
+        self.order.replace(parts.map(|_| order));
         *self.ids.borrow_mut() = ids;
     }
 
@@ -776,6 +816,10 @@ pub fn wire(app: &Rc<App>) {
     let shell = &app.shell;
     let app2 = app.clone();
     shell.list.connect_row_activated(move |_, row| {
+        // Meant for the row that stood there a moment ago.
+        if app2.shell.moved.get().is_some_and(|at| at.elapsed() < super::home::SETTLE) {
+            return;
+        }
         let picked = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned();
         match picked {
             Some(Row::Files) => app2.show_files(),
