@@ -59,7 +59,7 @@ Source under `app/src/main/java/dev/dickey/hearth/`:
 | `reply/` | Rendering of reply blocks: Mermaid (WebView; assets in `app/src/main/assets/mermaid`), TeX, highlight, calc, speech |
 | `notify/` | `RunService`/`RunWatcher` (foreground run), `Notifier`, `ApprovalReceiver`, `ListenService`, `LiveService` |
 | `voice/`, `widget/`, `update/` | Live STT + audio; Glance home-screen widgets; in-app updater (`UpdateConfig.REPO` names the repo it polls) |
-| `ui/theme/`, `ui/components/` | Design tokens (`Theme.kt`, `Type.kt`, `Motion.kt`), shared components (`SettingsKit`, `TabBar`, `Icons`) |
+| `ui/theme/`, `ui/components/` | Design tokens (`Theme.kt`, `Type.kt`, `Motion.kt`), shared components (`SettingsKit`, `TabBar`, `Icons`). What cannot be got back is asked for first: `Asks` holds every question, `AskStep` draws it, `AskSheet` (`feature/shell`) shows it on its own; a button that asks ends in "…". What can be put back gets Undo and no question |
 
 Tests: `app/src/test/java/dev/dickey/hearth/` mirrors the packages. `FakePiHost.kt` (an in-process fake server over MockWebServer), `FakeBrain.kt`, `FakeLibrary.kt`, `Eventually.kt` are the shared helpers. `Release*Test.kt` and `screens/*Test.kt` are per-version feature tests; `RepoHygieneTest.kt` guards secrets, backup flags and workflow pinning.
 

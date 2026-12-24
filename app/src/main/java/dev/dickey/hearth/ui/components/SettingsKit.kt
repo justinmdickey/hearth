@@ -232,16 +232,18 @@ fun HField(
     )
 }
 
-/** One-field dialog: Save, Cancel, optional Remove. */
+/** One-field dialog: Save, Cancel, optional Remove. [removeStep] asks first, in place of the dialog; its Cancel comes back here with what was typed. */
 @Composable
-fun EditDialog(title: String, initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit, onRemove: (() -> Unit)? = null, secret: Boolean = false, singleLine: Boolean = true, placeholder: String? = null) {
+fun EditDialog(title: String, initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit, removeStep: (@Composable (back: () -> Unit) -> Unit)? = null, secret: Boolean = false, singleLine: Boolean = true, placeholder: String? = null) {
     val c = Hearth.colors
     var v = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(initial) }
+    val asking = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (asking.value && removeStep != null) { removeStep { asking.value = false }; return }
     HDialog(
         title, onDismiss,
         confirm = {
             Row {
-                if (onRemove != null) TextAction("Remove", { onRemove(); onDismiss() }, color = c.error)
+                if (removeStep != null) TextAction("Remove\u2026", { asking.value = true }, color = c.error)
                 TextAction("Save", { onSave(v.value.trim()); onDismiss() })
             }
         },

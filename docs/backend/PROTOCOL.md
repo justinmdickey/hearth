@@ -1170,6 +1170,8 @@ beside the texts in `steering` and `followUp`. A given-back file goes by its id 
 
 - "Clear" puts the text, pictures and files of `messages` into the message box. The answer comes once: when the connection breaks before it,
   what is then neither in the queue nor in the chat shows as "Not sent" with Retry (`ChatController.clearQueue`).
+- Undo stands where Clear was for 10 s, while the box still holds just what came back: the messages go again one by one, under new command
+  ids (`TookBack`). It is not offered when one has `mayBeRead`.
 - `data/Uploads.kt` copies the file into the app's own folder first (the right to read another app's file ends with its screen),
   counts the bytes itself, and sends 2 MB at a time. A broken connection goes on from what arrived. The copy goes with the
   message, with the X, or after a day.

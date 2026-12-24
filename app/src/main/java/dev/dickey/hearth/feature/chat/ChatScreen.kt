@@ -277,7 +277,37 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
 
     /** What waited is in the box again. Files are on the server already and go by their ids, in this chat only. */
-    fun cleared(c: Cleared) = _composer.update { ComposerLogic.takenBack(it, c) }
+    fun cleared(c: Cleared) {
+        _composer.update { ComposerLogic.takenBack(it, c).let { after -> after.copy(tookBack = TookBack.of(it, after, c)) } }
+        val offered = _composer.value.tookBack ?: return
+        container.scope.launch { kotlinx.coroutines.delay(UNDO_CLEAR_MS); _composer.update { if (it.tookBack === offered) it.copy(tookBack = null) else it } }
+    }
+
+    fun clearQueue() { container.scope.launch {
+        // The engine hands the messages back: they land in the box, so nothing the person typed or added is lost.
+        val c = controller.clearQueue()
+        if (c == null) notice("Couldn\u2019t clear the queue") else cleared(c)
+    } }
+
+    /** Undo of Clear: the messages wait for the run again, each as it was, and the box is what it was. */
+    fun undoClear() {
+        val t = _composer.value.tookBack ?: return
+        if (!t.stillIn(_composer.value)) return
+        if (!container.client.isConnected) { notice("Not connected"); return }
+        if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
+        // One tap, once.
+        _composer.update { it.copy(tookBack = null) }
+        container.scope.launch {
+            // All on disk before the box lets go of them.
+            val ids = t.each.map { SendIds.newId() }
+            val kept = t.each.withIndex().all { (i, m) -> controller.keepOff(ids[i], m.text, m.images) }
+            var out = false
+            if (kept) _composer.update { out = t.stillIn(it); if (out) t.undo(it) else it }
+            if (!out) { ids.forEach { container.sendLedger.remove(it); container.sendLedger.landed(it) }; if (!kept) notice(SAVE_FAILED); return@launch }
+            // One that does not go shows as not sent, with Retry.
+            t.each.forEachIndexed { i, m -> controller.send(m.text, m.images, ids[i], home = null) }
+        }
+    }
 
     fun removeImage(i: Int) = _composer.update { it.copy(attachments = it.attachments.filterIndexed { n, _ -> n != i }) }
     fun setDictationAvailable(v: Boolean) = _composer.update { if (it.dictationAvailable == v) it else it.copy(dictationAvailable = v) }
@@ -572,8 +602,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** A message that a Stop left unsent, and the person taps Retry on. */
     fun resendUnsent(n: Int) { if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }; container.scope.launch { if (controller.resendUnsent(n)) flushOutbox() else if (controller.state.value.error == SAVE_FAILED) notice(SAVE_FAILED) } }
 
-    /** Remove on a message shown as not sent: the person lets it go. */
-    fun removeUnsent(n: Int) = controller.removeUnsent(n)
+    /** Remove on a message shown as not sent: the person lets it go, and may take that back. */
+    fun removeUnsent(n: Int) { container.scope.launch {
+        val undo = controller.removeUnsent(n) ?: return@launch
+        container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Message removed", undo = { container.scope.launch { undo() } }))
+    } }
 
     /** An outbox message (typed offline) that the person taps Retry on. */
     fun resendOutbox(i: Int) {
@@ -981,10 +1014,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
                 try { container.setAlways(id, ask, false) } catch (e: dev.dickey.hearth.net.ProjectsException) { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Still always allowed. Change it under Connectors.")) }
             } }))
         } },
-        onClearQueue = { container.scope.launch {
-            // The engine hands the messages back: they land in the box, so nothing the person typed or added is lost.
-            vm.controller.clearQueue()?.let(vm::cleared)
-        } },
+        onClearQueue = vm::clearQueue, onUndoClear = vm::undoClear,
     )
     val againUi by vm.again.ui.collectAsState()
     // The new version is in the chat: whatever became of the answer to the request, it was sent.
@@ -1048,6 +1078,9 @@ object ChatMeta {
 
 /** What was in the box when a chat went over to another session. */
 data class Carried(val text: String, val images: List<dev.dickey.hearth.model.ImageData> = emptyList(), val files: List<dev.dickey.hearth.model.BoxFile> = emptyList())
+
+/** How long Undo stays where Clear was. */
+private const val UNDO_CLEAR_MS = 10_000L
 
 object ComposerLogic {
     const val SENT_AFTER_ALL = "That message was sent after all"

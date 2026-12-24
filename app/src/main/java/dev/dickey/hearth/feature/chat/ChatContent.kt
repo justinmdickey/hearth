@@ -109,6 +109,8 @@ data class ComposerState(
     val commands: List<dev.dickey.hearth.model.CommandEntry> = SlashCommands.BUILTIN,
     /** 1.15: one quiet line after a command did what was asked ("Effort: high"). */
     val quiet: String? = null,
+    /** The waiting messages just came back into the box: Undo stands above it for a moment. */
+    val tookBack: TookBack? = null,
 ) {
     /** What goes with the message: the pictures and the files that have arrived. */
     val goes: List<ImageData> get() = attachments + files.filter { it.ready }.mapNotNull { f -> f.sent?.let { ImageData.of(it) } }
@@ -139,7 +141,7 @@ class ChatActions(
     /** 1.13: the header (menu, title, New chat) and the Try again on the offline bar. */
     val header: dev.dickey.hearth.feature.shell.ChatHeaderUi = dev.dickey.hearth.feature.shell.ChatHeaderUi(),
     /** Issue #6: drop the messages queued behind the running run. */
-    val onClearQueue: () -> Unit = {},
+    val onClearQueue: () -> Unit = {}, val onUndoClear: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     /** What the server says works in this chat; null until it has said. */
     val can: dev.dickey.hearth.model.ChatCan? = null,
@@ -382,7 +384,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // 1.15: Claude's plan limit, only while it warns or refuses.
         if (rateLimit != null) RateLimitLine(rateLimit)
-        if (line != null) ComposerLineRow(line, a)
+        if (line != null) ComposerLineRow(line, a, s.recordings?.count ?: 1)
         val suggestions = remember(s.text, s.commands) { SlashCommands.suggest(s.text, s.commands) }
         if (suggestions.isNotEmpty() && dict == null) SlashPopup(suggestions, { cmd ->
             when (val t = SlashCommands.tap(cmd)) { is SlashTap.Fill -> a.onText(t.text); is SlashTap.Run -> a.onRunCommand(t.command) }
@@ -403,10 +405,9 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 .heightIn(min = 48.dp).padding(horizontal = 12.dp).wrapContentHeight().semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
-        if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(ChatLogic.queueLine(queued), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text("Clear", style = HearthType.label, color = c.accentText, modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { a.onClearQueue() }.heightIn(min = 40.dp).padding(horizontal = 8.dp).wrapContentHeight(Alignment.CenterVertically))
-        }
+        // Cleared, the messages are in the box, and Undo stands where Clear stood until the box changes.
+        if (queued > 0) QueueRow(ChatLogic.queueLine(queued), "Clear", a.onClearQueue)
+        else if (s.tookBack?.stillIn(s) == true) QueueRow(TookBack.LINE, "Undo", a.onUndoClear)
         // Two rows in one rounded box. Row 1: the field, full width. Row 2: Plus and the context ring at the left, mic, wave and Send at the right.
         // Nothing here ever appears, leaves, moves or changes meaning.
         var sheet by remember { mutableStateOf(false) }
@@ -567,16 +568,27 @@ private fun ComposerButton(icon: androidx.compose.ui.graphics.vector.ImageVector
     Box(Modifier.size(46.dp).padding(3.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick), contentAlignment = Alignment.Center) { HIcon(icon, label, tint) }
 }
 
+@Composable
+private fun QueueRow(line: String, action: String, onAction: () -> Unit) {
+    val c = Hearth.colors
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(line, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        Text(action, style = HearthType.label, color = c.accentText, modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onAction).heightIn(min = 48.dp).padding(horizontal = 8.dp).wrapContentHeight(Alignment.CenterVertically))
+    }
+}
+
 /** The one line above the field: Working · 13 s · Stop, Offline, or a notice (the microphone is off · Open settings). */
 @Composable
-private fun ComposerLineRow(line: ComposerLine, a: ChatActions) {
+private fun ComposerLineRow(line: ComposerLine, a: ChatActions, recordings: Int) {
     val c = Hearth.colors
+    var asking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
         Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
         if (line.action != null) dev.dickey.hearth.ui.components.PillButton(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } }, quiet = true)
-        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.PillButton("Delete", a.onDropRecording, quiet = true)
+        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.PillButton("Delete\u2026", { asking = true }, quiet = true)
     }
+    if (asking && line.kind == LineKind.Recording) dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.recording(recordings), { asking = false; a.onDropRecording() }) { asking = false }
 }
 
 /** What is being dictated: your words, then the grey words still settling, and a line under them that moves with your voice. Tap to stop and edit. */

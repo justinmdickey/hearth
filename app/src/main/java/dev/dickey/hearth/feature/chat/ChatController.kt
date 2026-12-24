@@ -332,13 +332,28 @@ class ChatController(
         return sendKeptLocked(queue = false).clear
     }
 
-    /** The person lets go of a message shown as not sent. */
-    fun removeUnsent(n: Int) {
-        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return
+    /** The person lets go of a message shown as not sent. What comes back is Undo, or null when nothing was removed. */
+    suspend fun removeUnsent(n: Int): (suspend () -> Unit)? {
+        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return null
         // A Retry has this row: the message is going out, and it is too late to take it back.
-        if ((w.kept ?: "n:$n") in retrying) return
-        w.kept?.let { sends?.ledger?.remove(it) }
-        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+        val claim = w.kept ?: "n:$n"
+        if (!retrying.add(claim)) return null
+        try {
+            val ledger = sends?.ledger
+            val copy = w.kept?.let { ledger?.get(it) }
+            // Its pictures go from the disk with it, so Undo holds them.
+            val images = copy?.let { ledger?.images(it.id) } ?: w.images
+            w.kept?.let { ledger?.remove(it) }
+            _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+            return {
+                if (copy != null && ledger != null) {
+                    // Under its own id and in its own place, but it never goes out by itself: the person looks at it, and Retry sends it.
+                    val back = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ledger.put(copy.copy(images = images, pics = 0, state = KeptSend.UNSENT)) }
+                    if (back == null) _state.update { it.copy(error = SAVE_FAILED) }
+                    showKept()
+                } else _state.update { st -> if (st.transcript.unsent.any { it.n == n }) st else st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent + w)) }
+            }
+        } finally { retrying.remove(claim) }
     }
 
     private fun applyEarlier(page: dev.dickey.hearth.model.TimelinePage, replace: Boolean) {
@@ -770,7 +785,7 @@ class ChatController(
         val texts = if (server.isNotEmpty()) server + before.copy(queued = server).queueTexts().drop(server.size) else before.queueTexts()
         val left = before.waiting.toMutableList()
         val mine = texts.map { t -> left.firstOrNull { it.isThis(t) }?.also { left.remove(it) } }
-        return Cleared(texts.mapIndexed { i, t -> mine[i]?.text ?: t }.filter { it.isNotBlank() }.joinToString("\n\n"), mine.flatMap { it?.images.orEmpty() })
+        return Cleared.of(texts.mapIndexed { i, t -> Cleared(mine[i]?.text ?: t, mine[i]?.images.orEmpty()) })
     }
 
     /**

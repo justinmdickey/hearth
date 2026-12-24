@@ -269,6 +269,7 @@ fun DocEditorPage(
     var compare by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
     var aside by remember { mutableStateOf<String?>(null) }
+    var dropping by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -305,8 +306,9 @@ fun DocEditorPage(
     if (discarding) ConfirmDialog("Discard what you typed?", "The saved text comes back.", "Discard", onDiscard) { discarding = false }
     val theirs = s.theirs
     if (compare && theirs != null) TwoVersions(title, s.text, theirs.text, onKeepMine = { compare = false; onKeepMine() }, onKeepSaved = { compare = false; onUseTheirs() }) { compare = false }
+    if (dropping) dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.setAside(), { dropping = false; onDeleteAside() }) { dropping = false; aside = asideText() }
     aside?.let { t ->
-        dev.dickey.hearth.ui.components.HDialog("Set aside", { aside = null }, confirm = { TextAction("Delete this copy", { aside = null; onDeleteAside() }, color = c.error) }, dismissLabel = "Close", body = {
+        dev.dickey.hearth.ui.components.HDialog("Set aside", { aside = null }, confirm = { TextAction("Delete this copy\u2026", { aside = null; dropping = true }, color = c.error) }, dismissLabel = "Close", body = {
             Column {
                 Text("This version was replaced. It stays on this phone until you delete it.", style = HearthType.caption, color = c.textMuted)
                 Box(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { androidx.compose.foundation.text.selection.SelectionContainer { Text(t.ifEmpty { "(empty)" }, style = HearthType.code, color = c.textSecondary) } }

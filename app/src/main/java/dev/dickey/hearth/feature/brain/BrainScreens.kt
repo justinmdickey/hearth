@@ -169,7 +169,7 @@ fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit
         }
     }
     if (adding) EditDialog("Remember", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false }, singleLine = false)
-    editing?.let { f -> EditDialog("Memory", f.text, { if (it.isNotBlank()) onEdit(f, it) }, { editing = null }, onRemove = { onForget(f) }, singleLine = false).also { } }
+    editing?.let { f -> EditDialog("Memory", f.text, { if (it.isNotBlank()) onEdit(f, it) }, { editing = null }, removeStep = { back -> dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.memory(f.text), { editing = null; onForget(f) }, back) }, singleLine = false) }
 }
 
 @Composable
