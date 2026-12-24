@@ -54,6 +54,13 @@ class MermaidRenderer(private val context: Context) : DiagramSource {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (request.url.toString().startsWith("file:///android_asset/mermaid/")) null else WebResourceResponse("text/plain", "utf-8", null)
             override fun onPageFinished(view: WebView, url: String) { ok.complete(true) }
+            /** Its process ended, perhaps because of another page in it: the next diagram gets a new one. false would end the app. */
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (web === view) release() else view.post { view.destroy() }
+                waiting.values.toList().forEach { it.complete("") }
+                ok.complete(false)
+                return true
+            }
         }
         w.layout(0, 0, 1200, 1200)
         w.loadUrl("file:///android_asset/mermaid/index.html")

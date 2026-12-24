@@ -822,13 +822,15 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     fun hasMic() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { if (hasMic()) vm.setMicDenied(false) }
     val reduce = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    val env = remember(vm, reduce, gone, focus) {
+    val sealed = if (dev.dickey.hearth.feature.sealed.Sealed.ON) dev.dickey.hearth.feature.sealed.rememberSealedPool(vm::putPrompt) else null
+    val env = remember(vm, reduce, gone, focus, sealed) {
         dev.dickey.hearth.reply.ReplyEnv(
             files = container.files, checks = vm.checks, diagrams = container.diagrams, state = vm.replyState, reduceMotion = reduce,
             saveFile = { path, name -> dev.dickey.hearth.reply.saveToDownloads(ctx, container.files, path, name) },
             session = id, artifactGone = { it in gone }, focusEntry = focus?.takeIf { it.chat == id }?.message, focusDone = { container.chatFocus.value = null },
             send = vm::sendBlock, blocks = dev.dickey.hearth.reply.PrefsBlockStore(ctx), devices = container.devices, cacheDir = ctx.cacheDir,
             openMaps = { uri -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
+            sealed = sealed,
         )
     }
 

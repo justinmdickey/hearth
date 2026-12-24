@@ -39,6 +39,8 @@ data class ReplyEnv(
     val cacheDir: java.io.File? = null,
     /** Fire a maps intent. False when nothing can handle it. */
     val openMaps: (uri: String) -> Boolean = { false },
+    /** Pages drawn inside a reply (feature/sealed). null = off: such a block is the card or the code it always was. */
+    val sealed: dev.dickey.hearth.feature.sealed.SealedPool? = null,
 )
 
 /** Small key/value memory for what a person did to a block. */

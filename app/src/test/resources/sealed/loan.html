@@ -1,0 +1,12 @@
+<div class="card">
+<label>Amount <span id="a">$240,000</span><input type="range" id="amount" min="50" max="500" step="10" value="240"></label>
+<label>Years <span id="y">20</span><input type="range" id="years" min="5" max="30" value="20"></label>
+<p class="big" id="pay">$1,733 a month</p>
+<p class="muted" id="all">$175,994 interest in all, at 6.1%</p>
+</div>
+<div class="row"><button data-say="Make it 25 years">25 years</button><button class="primary" data-say="Compare 15 and 30 years">Compare</button></div>
+<script>
+var f=function(n){return '$'+Math.round(n).toLocaleString('en-US')};
+function draw(){var p=amount.value*1000,n=years.value*12,r=.061/12,m=p*r/(1-Math.pow(1+r,-n));a.textContent=f(p);y.textContent=years.value;pay.textContent=f(m)+' a month';all.textContent=f(m*n-p)+' interest in all, at 6.1%'}
+amount.oninput=years.oninput=draw;draw();
+</script>

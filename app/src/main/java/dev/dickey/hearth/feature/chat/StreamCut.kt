@@ -5,10 +5,10 @@ package dev.dickey.hearth.feature.chat
  * formula, a table) is held back while it is being written and appears whole, once.
  */
 object StreamCut {
-    /** [half] = the text was cut at one of our places already, so half a line of code at its end is meant. */
-    fun visible(text: String, half: Boolean = false): String {
+    /** [half] = the text was cut at one of our places already, so half a line of code at its end is meant. [pages] as in [SoftCuts.find]. */
+    fun visible(text: String, half: Boolean = false, pages: Boolean = false): String {
         val s = text.replace("\r\n", "\n")
-        val at = SoftCuts.find(s, 0, live = true).openAt
+        val at = SoftCuts.find(s, 0, live = true, pages = pages).openAt
         if (at >= 0) return s.substring(0, (at - 1).coerceAtLeast(0))
         // Code that is still being written: its whole lines, without an empty one at the end.
         var open: Fence? = null

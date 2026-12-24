@@ -57,7 +57,10 @@ class ArtifactThumbs(private val context: Context, private val api: LibraryApi, 
             val pw = (w * d).toInt(); val ph = (h * d).toInt()
             val loaded = withTimeoutOrNull(6000) {
                 suspendCancellableCoroutine { k ->
-                    web.webViewClient = object : WebViewClient() { override fun onPageFinished(v: WebView?, url: String?) { if (k.isActive) k.resume(true) } }
+                    web.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(v: WebView?, url: String?) { if (k.isActive) k.resume(true) }
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { if (k.isActive) k.resume(false); return true }   // false would end the app
+                    }
                     web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     web.measure(View.MeasureSpec.makeMeasureSpec(pw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(ph, View.MeasureSpec.EXACTLY))
                     web.layout(0, 0, pw, ph)

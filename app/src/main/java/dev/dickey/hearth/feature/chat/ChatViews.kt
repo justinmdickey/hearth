@@ -224,7 +224,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
             Box(Modifier.softMark(soft).padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
             words(b.spans, HearthType.rowTitle, c.textSecondary)
         }
-        is MdBlock.Code -> CodeBlockView(b, soft)
+        is MdBlock.Code -> if (dev.dickey.hearth.feature.sealed.drawnInside(b, idx)) dev.dickey.hearth.feature.sealed.SealedDraft(b.text, idx) else CodeBlockView(b, soft)
         MdBlock.Rule -> HorizontalDivider(color = c.hairline)
         is MdBlock.Table -> TableView(b, idx)
         is MdBlock.Checklist -> ChecklistView(b, idx, soft)
@@ -236,7 +236,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
         is MdBlock.Chart -> ChartView(b, idx)
         is MdBlock.Card -> CardView(b)
         is MdBlock.Calc -> CalcView(b, idx)
-        is MdBlock.Artifact -> ArtifactCard(b)
+        is MdBlock.Artifact -> if (dev.dickey.hearth.feature.sealed.drawnInside(b, idx)) dev.dickey.hearth.feature.sealed.SealedReply(b, idx) else ArtifactCard(b)
         is ChoicesBlock -> ChoicesView(b)
         is FormBlock -> FormView(b)
         is MapBlock -> MapView(b)

@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.chat
 
+import dev.dickey.hearth.feature.sealed.Sealed
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -46,8 +47,8 @@ object SoftCuts {
     /** [cuts] = the places, in order. [openAt] = where something begins that has to be whole first and is not, or -1. */
     class Result(val cuts: IntArray, val openAt: Int)
 
-    /** The places after [from] (a boundary between blocks). [live] = more may come. [patience] = how long the end was waited for: 1 = half a word may go, 2 = also half a line of code and an open link, 3 = nothing came for that long: also half an address. */
-    fun find(s: String, from: Int, live: Boolean, patience: Int = 0): Result {
+    /** The places after [from] (a boundary between blocks). [live] = more may come. [patience] = how long the end was waited for: 1 = half a word may go, 2 = also half a line of code and an open link, 3 = nothing came for that long: also half an address. [pages] = a piece of HTML is drawn while it is written (feature/sealed), so it comes line by line. */
+    fun find(s: String, from: Int, live: Boolean, patience: Int = 0, pages: Boolean = false): Result {
         val out = ArrayList<Int>(); var openAt = -1
         var p = from
         while (p < s.length) {
@@ -63,8 +64,10 @@ object SoftCuts {
                     q = e + 1
                 }
                 if (nl < 0 && live) { openAt = p; break }                      // the name of the block may still be coming
+                val drawn = if (pages && closed < 0 && f.info.substringBefore(' ').equals("artifact", ignoreCase = true)) lines.filter { Sealed.beginsPiece(s, next, it) } else emptyList()
+                out += drawn
                 if (!drawnWhole(f)) { out += lines; if (closed < 0 && live && patience >= 2 && lines.isNotEmpty() && s.last() != '\n' && !s.substring(lines.last()).trim().let { t -> t.isNotEmpty() && t.all { it == f.char } }) out += s.length }
-                if (closed < 0) { if (live) { if (drawnWhole(f) || lines.isEmpty()) openAt = p } else out += s.length; break }
+                if (closed < 0) { if (live) { if (if (drawnWhole(f)) drawn.isEmpty() else lines.isEmpty()) openAt = p } else out += s.length; break }
                 out += closed; p = minOf(closed + 1, s.length)
                 continue
             }
@@ -199,7 +202,7 @@ object SoftMarks {
 }
 
 /** Lets out what has arrived, a whole word at a time and evenly, each arrival within [Soft.SPREAD_MS]. Time is passed in. */
-class WordPace(private val plain: Boolean = false) {
+class WordPace(private val plain: Boolean = false, private val pages: Boolean = false) {
     private class Cut(val end: Int, val weight: Int, val at: Long)
 
     /** Characters of the text on screen. */
@@ -264,7 +267,7 @@ class WordPace(private val plain: Boolean = false) {
         if (key == cutsFor) return
         cutsFor = key
         val from = base.coerceAtMost(shown)
-        val r = if (plain) SoftCuts.words(s, from, live, patience) else SoftCuts.find(s, from, live, patience)
+        val r = if (plain) SoftCuts.words(s, from, live, patience) else SoftCuts.find(s, from, live, patience, pages)
         openAt = r.openAt
         val old = waiting.associateBy { it.end }; var p = shown
         waiting = r.cuts.filter { it > shown }.map { e -> old[e] ?: Cut(e, (e - p).coerceIn(1, BIG), if (patience > 0) now - Soft.SPREAD_MS else now).also { p = e } }
@@ -313,7 +316,7 @@ class SoftBlock(val block: MdBlock, val fade: BlockFade, val runs: SoftRuns)
  * It outlives the list item that shows it: the finished copy of the reply, or the same one scrolled back, carries on with it.
  */
 @Stable
-class SoftStream(private val calm: Boolean = false, private val plain: Boolean = false) {
+class SoftStream(private val calm: Boolean = false, private val plain: Boolean = false, private val pages: Boolean = false) {
     var blocks by mutableStateOf<List<SoftBlock>>(emptyList())
         private set
     var now by mutableLongStateOf(0L)
@@ -333,14 +336,14 @@ class SoftStream(private val calm: Boolean = false, private val plain: Boolean =
         private set
     /** The one row that calls [step]: the newest. It gives this back when it leaves, and a row still on screen takes it. */
     var owner by mutableStateOf<Any?>(null)
-    val pace = WordPace(plain)
+    val pace = WordPace(plain, pages)
     val shown get() = pace.shown
-    private val model = StreamModel()
+    private val model = StreamModel(pages)
 
     /** Start with [s] already there, still. */
     fun seed(s: String, live: Boolean = true) {
         text = s; this.live = live
-        val at = if (live && !plain) SoftCuts.find(s, 0, true).cuts.lastOrNull() ?: 0 else s.length
+        val at = if (live && !plain) SoftCuts.find(s, 0, true, pages = pages).cuts.lastOrNull() ?: 0 else s.length
         pace.seed(at); build(0, still = true)
     }
 
@@ -391,7 +394,7 @@ class SoftStream(private val calm: Boolean = false, private val plain: Boolean =
  * A streaming reply as blocks, built append-only: whatever ends at a blank line outside any fence is parsed once and kept; only the
  * open region after it (the paragraph or block still being written) is parsed again as more text is shown.
  */
-class StreamModel {
+class StreamModel(private val pages: Boolean = false) {
     /** Everything before this is parsed for good. */
     var base = 0
         private set
@@ -403,7 +406,7 @@ class StreamModel {
     /** The blocks of the first [shown] characters of [full]. */
     fun update(full: String, shown: Int = full.length, live: Boolean = true): Snapshot {
         if (shown < base) { base = 0; stable = emptyList(); checklists = 0 }
-        val vis = StreamCut.visible(full.substring(base, shown), half = true)
+        val vis = StreamCut.visible(full.substring(base, shown), half = true, pages = pages)
         val (done, open) = StreamSplit.split(vis)
         if (done.isNotEmpty()) {
             stable = stable + Markdown.parse(done, checklists)

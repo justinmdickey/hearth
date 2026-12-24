@@ -86,7 +86,8 @@ fun SoftPlainText(text: String, streaming: Boolean, style: TextStyle, color: Col
 private fun rememberSoft(text: String, streaming: Boolean, plain: Boolean): SoftStream? {
     val calm = LocalReplyEnv.current.reduceMotion
     val fresh = LocalStreamFresh.current
-    fun start(seeded: Boolean) = SoftStream(calm, plain).also { if (seeded) it.seed(text); if (!plain) StreamHandoff.put(it) }
+    val pages = LocalReplyEnv.current.sealed != null
+    fun start(seeded: Boolean) = SoftStream(calm, plain, pages).also { if (seeded) it.seed(text); if (!plain) StreamHandoff.put(it) }
     var soft by remember { mutableStateOf((if (plain) null else StreamHandoff.take(text)) ?: if (streaming) start(plain || !fresh) else null) }
     if (soft == null && streaming) soft = start(true)
     val s = soft ?: return null

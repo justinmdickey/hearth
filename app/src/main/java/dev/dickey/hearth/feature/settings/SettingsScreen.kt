@@ -71,7 +71,7 @@ class SettingsActions(
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
     val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onDeleted: () -> Unit = {}, val onStandardHome: () -> Unit = {}, val onHidden: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onDeleted: () -> Unit = {}, val onStandardHome: () -> Unit = {}, val onHidden: () -> Unit = {}, val onSeal: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
@@ -112,6 +112,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
             }
             SettingsSection("About") {
                 OpenRow("Licenses", onClick = a.onLicences)
+                OpenRow(dev.dickey.hearth.feature.sealed.SealTestText.TITLE, onClick = a.onSeal)
             }
             // Last on the page: the installed version and the whole update, in place.
             UpdateSection(ui.update, ui.version, a.onUpdateCheck, a.onUpdateInstall, a.onUpdateAllow, a.onUpdateConfirm)
@@ -128,7 +129,7 @@ private fun StandardHomeRow(custom: Boolean, onReset: () -> Unit) = dev.dickey.h
 )
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onHidden: () -> Unit = {}, onDeleted: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onHidden: () -> Unit = {}, onDeleted: () -> Unit = {}, onSeal: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -164,6 +165,6 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
         { scope.launch { s.setTheme(it); container.layout.chose(theme = true) } }, { scope.launch { s.setAccent(it); container.layout.chose(accent = true) } }, onLicences,
-        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onDeleted, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) }, onHidden = onHidden,
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onDeleted, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) }, onHidden = onHidden, onSeal = onSeal,
     ))
 }
