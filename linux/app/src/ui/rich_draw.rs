@@ -199,7 +199,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Columns {
-        const NAME: &'static str = "HearthColumns";
+        const NAME: &'static str = "HearthRichColumns";
         type Type = super::Columns;
         type ParentType = gtk::Widget;
     }
@@ -544,5 +544,27 @@ mod tests {
             assert_eq!(x + w, width);
             assert!((1..n).all(|i| place(width, n, i - 1).0 + place(width, n, i - 1).1 + GAP == place(width, n, i).0));
         }
+    }
+
+    /// Two of our types under one name end the app when the second is made.
+    #[test]
+    fn every_type_has_a_name_of_its_own() {
+        fn look(dir: &std::path::Path, names: &mut Vec<(String, String)>) {
+            for path in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+                if path.is_dir() {
+                    look(&path, names);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let ours = text.lines().map(str::trim).filter(|l| l.starts_with("const NAME: ")).filter_map(|l| l.split('"').nth(1));
+                    names.extend(ours.map(|n| (n.to_owned(), path.display().to_string())));
+                }
+            }
+        }
+        let mut names = Vec::new();
+        look(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut names);
+        assert!(names.len() > 5, "{names:?}");
+        names.sort();
+        let twice: Vec<_> = names.windows(2).filter(|w| w[0].0 == w[1].0).collect();
+        assert!(twice.is_empty(), "{twice:?}");
     }
 }

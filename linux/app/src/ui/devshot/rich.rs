@@ -198,6 +198,13 @@ pub async fn walk(app: Rc<App>, dir: String) {
     app.connect.fill(&server, &token);
     app.connect_with(server, token).await;
     until("the list arrives", || app.session.borrow().as_ref().is_some_and(|s| s.chats.iter().any(|c| c.id == "chat-rich"))).await;
+    // The other pages first: their widgets and those of the answers live in one app.
+    app.open_settings();
+    until("Settings is open", || app.settings_open()).await;
+    frames(&app, 3).await;
+    app.close_settings();
+    app.show_controls();
+    until("Controls is open", || app.shows(&crate::ui::View::Controls) && has_text(app.shell.controls.root.upcast_ref(), "Shell and files")).await;
     app.new_chat();
     until("an empty chat", || idle(&app) && app.shell.pane.answers().is_empty()).await;
     env.start(kept(&dir, &app));

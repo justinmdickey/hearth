@@ -30,7 +30,7 @@ fn inside(w: &gtk::Widget, root: &gtk::Widget, edge: (f32, f32), wrong: &mut Vec
         }
     }
     let kids: Vec<gtk::Widget> = std::iter::successors(w.first_child(), |c| c.next_sibling()).collect();
-    if w.type_().name() == "HearthColumns" {
+    if w.type_().name() == "HearthRichColumns" {
         let end = span(w, root).map_or(0.0, |s| s.1);
         let y = |k: &gtk::Widget| k.compute_bounds(root).map_or(0.0, |b| b.y());
         for (i, k) in kids.iter().enumerate() {
