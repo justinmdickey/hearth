@@ -116,7 +116,15 @@ button.stop:hover { background: {{raised}}; }
 .composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 6px 8px 8px 8px; }
 button.tool, menubutton.tool > button { background: transparent; box-shadow: none; min-height: 30px; padding: 0 10px; border-radius: 999px; color: {{text2}}; font-size: 13px; font-weight: 500; }
 button.tool:hover, menubutton.tool > button:hover { background: {{raised}}; color: {{text}}; }
-.pill-arrow { color: {{muted}}; -gtk-icon-size: 12px; }
+.line-icon { -gtk-icon-size: 20px; }
+.step-mark { -gtk-icon-size: 16px; }
+.side-icon { color: {{text2}}; }
+.chat-kind { color: {{muted}}; -gtk-icon-size: 16px; }
+.avatar { border-radius: 999px; font-size: 13px; font-weight: 700; }
+.folder-tile { background: alpha({{text}}, .08); border-radius: 8px; color: {{text2}}; }
+.folder-tile .line-icon, .new-tile .line-icon { -gtk-icon-size: 17px; }
+.new-tile { border: 1px solid {{track}}; border-radius: 8px; color: {{text2}}; }
+.pill-arrow { color: {{muted}}; -gtk-icon-size: 14px; }
 popover.picker > contents { padding: calc(10px * {{scale}}); border-radius: 14px; border: 1px solid {{hairline}}; }
 list.models { background: transparent; }
 list.models > row { border-radius: 8px; padding: 7px 8px; }
@@ -159,7 +167,7 @@ list.rows > row, button.row, menubutton.row > button { background: transparent; 
 list.rows > row + row { border-top: 1px solid {{track}}; }
 list.rows > row:hover, button.row:hover, menubutton.row > button:hover { background: alpha({{track}}, .6); }
 list.rows > row:active, button.row:active, menubutton.row > button:active, menubutton.row > button:checked { background: {{track}}; }
-.chevron { color: {{muted}}; -gtk-icon-size: 12px; }
+.chevron { color: {{muted}}; -gtk-icon-size: 16px; }
 .group button.pill.outline, .work button.pill.outline { background: {{track}}; border-color: transparent; }
 .group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
 

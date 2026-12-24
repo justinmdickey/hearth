@@ -18,6 +18,7 @@ use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project,
 
 use super::auto_ship::AutoShip;
 use super::group::{self, Group};
+use super::icons;
 use super::scale::scaled;
 use super::shell::clock;
 use super::App;
@@ -166,8 +167,7 @@ impl WorkPanel {
         let changes_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         let (checks_box, ship_box) = (group::part(), group::part());
 
-        let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back to the changes").build();
-        back.add_css_class("icon");
+        let back = icons::button("back", "Back to the changes");
         let diff_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Start).build();
         diff_title.add_css_class("strong");
         let diff_counts = gtk::Label::new(None);
@@ -719,7 +719,16 @@ impl WorkPanel {
     fn steps(b: &gtk::Box, steps: &[projects::ShipStep], run: bool) {
         for (i, s) in steps.iter().enumerate() {
             let head = gtk::Box::builder().spacing(10).build();
-            head.append(&label(&format!("{}", i + 1), &["muted", "step-n"]));
+            // As on the phone: a tick, or a cross, where the step has ended.
+            match s.status.as_str() {
+                "done" | "failed" if run => {
+                    let mark = icons::image(if s.status == "done" { "check" } else { "close" });
+                    mark.add_css_class("step-mark");
+                    mark.add_css_class(tone_class(s.tone()));
+                    head.append(&mark);
+                }
+                _ => head.append(&label(&format!("{}", i + 1), &["muted", "step-n"])),
+            }
             let title = label(&rules::visible(&s.title), &[]);
             title.set_hexpand(true);
             head.append(&title);
@@ -984,8 +993,8 @@ pub struct ProjectPage {
 
 impl ProjectPage {
     pub fn new() -> ProjectPage {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
@@ -998,15 +1007,19 @@ impl ProjectPage {
         let problem = label("", &["small", "error-text"]);
         problem.set_visible(false);
         let name_line = gtk::Box::builder().spacing(8).build();
+        name_line.append(&icons::image("edit"));
         name_line.append(&rename);
         name_line.append(&rename_button);
         let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build();
         menu.append(&name_line);
         menu.append(&problem);
-        menu.append(&archive);
+        let archive_line = gtk::Box::builder().spacing(8).build();
+        archive_line.append(&icons::image("download"));
+        archive_line.append(&archive);
+        menu.append(&archive_line);
         let popover = gtk::Popover::builder().child(&scaled(&menu)).build();
-        let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Rename or archive").popover(&popover).build();
-        more.add_css_class("icon");
+        let more = icons::menu_button("more", "Rename or archive");
+        more.set_popover(Some(&popover));
         header.pack_end(&more);
         let state = gtk::Box::builder().spacing(16).build();
         state.add_css_class("page-head");
@@ -1401,8 +1414,8 @@ pub struct AllProjects {
 
 impl AllProjects {
     pub fn new() -> AllProjects {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::new(Some("Projects"));
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
@@ -1427,6 +1440,7 @@ impl AllProjects {
         let repo_words = label("One you already have on GitHub or Forgejo", &["small", "dim"]);
         repo_words.set_hexpand(true);
         let add_repo = pill("Add a repo", false);
+        repo.append(&icons::image("download"));
         repo.append(&repo_words);
         repo.append(&add_repo);
         body.append(&repo);
@@ -1529,5 +1543,9 @@ pub fn project_row(p: &Project, now: i64, offset: i64) -> gtk::Box {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
     row.append(&top);
     row.append(&state);
-    row
+    row.set_hexpand(true);
+    let line_up = gtk::Box::builder().spacing(10).build();
+    line_up.append(&icons::folder_tile(false));
+    line_up.append(&row);
+    line_up
 }

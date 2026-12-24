@@ -98,9 +98,15 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
         None => (p.accent, p.accent_text),
     };
     let mut css = include_str!("../assets/style.css").to_owned();
-    // One class per accent for the swatches in Settings.
+    css.push_str(&format!(".avatar.own {{ background: alpha({fill}, .22); color: {}; }}\n", if dark { fill } else { p.text }));
+    // One class per accent, for the swatches in Settings and the pictures of the profiles.
     for (name, fill, _) in ACCENTS {
-        css.push_str(&format!("button.swatch.{} {{ background: {fill}; }}\n", name.to_lowercase()));
+        let class = name.to_lowercase();
+        css.push_str(&format!("button.swatch.{class} {{ background: {fill}; }}\n"));
+        // No profile wears gold unless it is the app's own accent (`.avatar.own`).
+        if name != "Gold" {
+            css.push_str(&format!(".avatar.{class} {{ background: alpha({fill}, .22); color: {}; }}\n", if dark { fill } else { p.text }));
+        }
     }
     for (key, value) in [
         ("bg", p.bg),

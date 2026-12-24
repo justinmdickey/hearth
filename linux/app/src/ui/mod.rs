@@ -11,6 +11,7 @@ mod chat_pane;
 mod connect;
 pub(crate) mod devshot;
 mod group;
+mod icons;
 mod inbox;
 mod new_project;
 mod notes;

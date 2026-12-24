@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
+use super::icons;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
 use crate::settings::Settings;
@@ -55,8 +56,7 @@ fn row(title: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {
 
 impl SettingsPage {
     pub fn new() -> SettingsPage {
-        let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Esc)").build();
-        back.add_css_class("icon");
+        let back = icons::button("back", "Back (Esc)");
         let header = adw::HeaderBar::builder().title_widget(&gtk::Label::builder().label("Settings").css_classes(["title"]).build()).build();
         header.pack_start(&back);
 

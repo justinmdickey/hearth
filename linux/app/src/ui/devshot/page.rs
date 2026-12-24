@@ -11,6 +11,10 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     until("connected", || app.session.borrow().as_ref().is_some_and(|s| !s.chats.is_empty()) && idle(&app)).await;
     let page = &app.shell.project_page;
     let root: gtk::Widget = page.root.clone().upcast();
+    shot(&app, &dir, "side").await;
+    app.shell.profile_button.popup();
+    shot(&app, &dir, "profiles").await;
+    app.shell.profile_button.popdown();
     app.open_project("proj-recipes");
     until("the project is open", || text_of(&root, "changes-total").is_some() && has_text(&root, "Cups to grams")).await;
     shot(&app, &dir, "project").await;

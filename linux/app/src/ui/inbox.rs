@@ -14,6 +14,7 @@ use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
 use hearth_core::link::LinkState;
 
+use super::icons;
 use super::projects::{label, pill, section};
 use super::scale::{self, scaled};
 use super::{App, View};
@@ -86,9 +87,9 @@ pub struct InboxPage {
 }
 
 fn tool(icon: &str, name: &str) -> gtk::Button {
-    let b = gtk::Button::builder().icon_name(icon).tooltip_text(name).valign(gtk::Align::Start).margin_top(4).build();
-    b.add_css_class("icon");
-    b.update_property(&[gtk::accessible::Property::Label(name)]);
+    let b = icons::button(icon, name);
+    b.set_valign(gtk::Align::Start);
+    b.set_margin_top(4);
     b
 }
 
@@ -100,8 +101,8 @@ fn one_line(classes: &[&str]) -> gtk::Label {
 
 impl InboxPage {
     pub fn new() -> Rc<InboxPage> {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::new(Some("Inbox"));
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
@@ -175,7 +176,13 @@ impl InboxPage {
             Kind::Failed => mark.add_css_class("bad"),
             Kind::Working => mark.add_css_class("live"),
             Kind::Done => mark.add_css_class("unread"),
-            Kind::Snoozed => mark.set_opacity(0.0),
+            Kind::Snoozed => {
+                mark.remove_css_class("dot");
+                mark.set_margin_top(2);
+                let i = icons::image("clock");
+                i.add_css_class("chat-kind");
+                mark.append(&i);
+            }
         }
         let title = one_line(if matches!(row.kind, Kind::Working | Kind::Snoozed) { &["plain"] } else { &["strong"] });
         title.set_hexpand(true);
@@ -207,13 +214,13 @@ impl InboxPage {
             tools.append(&self.snooze_button(app, &row.chat));
         }
         if row.kind.can_wake() {
-            let wake = tool("alarm-symbolic", "Wake");
+            let wake = tool("clock", "Wake");
             let (weak, chat) = (Rc::downgrade(app), row.chat.clone());
             wake.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.wake_chat(&chat)));
             tools.append(&wake);
         }
         if row.kind.can_settle() {
-            let settle = tool("object-select-symbolic", "Settle");
+            let settle = tool("check", "Settle");
             let (weak, chat) = (Rc::downgrade(app), row.chat.clone());
             settle.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.put_away(&chat, None)));
             tools.append(&settle);
@@ -275,9 +282,9 @@ impl InboxPage {
     }
 
     fn snooze_button(self: &Rc<Self>, app: &Rc<App>, chat: &str) -> gtk::MenuButton {
-        let b = gtk::MenuButton::builder().icon_name("alarm-symbolic").tooltip_text("Snooze").valign(gtk::Align::Start).margin_top(4).build();
-        b.add_css_class("icon");
-        b.update_property(&[gtk::accessible::Property::Label("Snooze")]);
+        let b = icons::menu_button("clock", "Snooze");
+        b.set_valign(gtk::Align::Start);
+        b.set_margin_top(4);
         let (weak, chat) = (Rc::downgrade(app), chat.to_owned());
         // The times are worked out when they are asked for.
         b.set_create_popup_func(move |b| {
