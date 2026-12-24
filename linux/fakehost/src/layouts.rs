@@ -108,6 +108,18 @@ fn doc(what: &str) -> Value {
         "rows": [["Mon", "Bike to the shop", true], ["Wed", "Call the dentist", false], ["Sat", "Repot the fern", null]]}});
     match what {
         "nothing you know" => json!({"v": 7, "home": []}),
+        "too much" => {
+            let deep = (0..9).fold(json!({"type": "text", "text": "At the bottom"}), |kid, _| json!({"type": "stack", "children": [kid]}));
+            let mut kids = vec![json!({"type": "text", "text": "The first line of a long card."}), deep];
+            kids.extend((1..=30).map(|n| json!({"type": "stat", "label": format!("Bed {n}"), "value": n.to_string()})));
+            let long = json!({"type": "card", "id": "long", "title": "Every bed in the garden and all that grows in it", "ui": {"type": "stack", "children": kids}});
+            let rows: Vec<Value> = (1..=70).map(|n| json!([format!("Row {n}"), "Beans"])).collect();
+            let table = json!({"type": "card", "id": "rows", "title": "Rows", "ui": {"type": "table", "columns": ["Row", "What"], "rows": rows}});
+            let mut home = vec![day, long, table, water, week];
+            home.push(json!({"type": "card", "id": "fifth", "title": "The fifth card", "ui": {"type": "text", "text": "One too many"}}));
+            home.extend([json!({"type": "inbox"}), json!({"type": "projects"}), json!({"type": "chats"})]);
+            json!({"v": 1, "home": home})
+        }
         "the menu" => json!({"v": 1, "menu": {"order": ["chats", "projects"], "hidden": ["brain", "files"]}}),
         "only chats" => json!({"v": 1, "theme": "light", "accent": "purple", "home": [day, {"type": "chats", "limit": 4}]}),
         _ => json!({"v": 1, "theme": "dark", "accent": "teal", "menu": {"order": ["files", "projects", "chats"], "hidden": ["brain", "chats"]},

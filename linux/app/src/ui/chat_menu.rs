@@ -219,17 +219,22 @@ impl App {
     }
 
     /// Deletes a chat: only from the second step of its menu.
-    fn delete_chat(self: &Rc<Self>, id: &str) {
+    pub(super) fn delete_chat(self: &Rc<Self>, id: &str) {
         let Some(chat) = self.known_chat(id) else { return };
-        let (api, open) = {
+        let (api, open, nr) = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
             let open = s.open_id.as_deref() == Some(id);
-            s.deleted = Some(Deleted::new(chat.clone(), open, [&mut s.chats, &mut s.page_chats]));
-            (s.api.clone(), open)
+            let nr = s.left.delete(id);
+            s.deleted = Some(Deleted::new(chat.clone(), nr, [&mut s.chats, &mut s.page_chats]));
+            s.left_to = None;
+            (s.api.clone(), open, nr)
         };
         if open {
             self.leave_deleted(&chat);
+            if let Some(s) = self.session.borrow_mut().as_mut() {
+                s.left_to = Some((s.view.clone(), s.open_id.clone()));
+            }
         }
         self.show_chats();
         self.say_at_bottom("Chat deleted", true);
@@ -240,7 +245,13 @@ impl App {
             if app.generation() != generation {
                 return;
             }
-            app.after_delete(chat, |d| d.answer(done.is_ok()), done.as_ref().err().map(|e| e.while_at("Couldn’t delete")));
+            if let Some(s) = app.session.borrow_mut().as_mut().filter(|s| s.deleted.as_ref().is_none_or(|d| d.nr == nr || d.chat.id != id)) {
+                match &done {
+                    Ok(_) => s.left.deleted(&id),
+                    Err(_) => s.left.back(&id),
+                }
+            }
+            app.after_delete(chat, nr, |d| d.answer(done.is_ok()), done.as_ref().err().map(|e| e.while_at("Couldn’t delete")));
         });
     }
 
@@ -274,28 +285,28 @@ impl App {
             self.layout_back(rev);
             return true;
         }
-        let Some(chat) = self.session.borrow().as_ref().and_then(|s| s.deleted.as_ref().map(|d| d.chat.clone())) else { return false };
+        let Some((chat, nr)) = self.session.borrow().as_ref().and_then(|s| s.deleted.as_ref().map(|d| (d.chat.clone(), d.nr))) else { return false };
         self.chat_gone.root.set_visible(false);
-        self.after_delete(chat, Deleted::undo, None);
+        self.after_delete(chat, nr, Deleted::undo, None);
         true
     }
 
     /// One step of a delete, and what follows from it. `chat` is the one it is about: another one
-    /// may have been deleted since.
-    fn after_delete(self: &Rc<Self>, chat: ChatSummary, step: impl FnOnce(&mut Deleted) -> Next, problem: Option<String>) {
-        let (next, open) = {
+    /// may have been deleted since, or the same one again.
+    fn after_delete(self: &Rc<Self>, chat: ChatSummary, nr: u64, step: impl FnOnce(&mut Deleted) -> Next, problem: Option<String>) {
+        let next = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
-            match s.deleted.as_mut().filter(|d| d.chat.id == chat.id) {
+            match s.deleted.as_mut().filter(|d| d.nr == nr) {
                 Some(d) => {
                     let next = step(d);
                     if next != Next::Nothing && chat.profile == s.profile {
                         d.put_back(&mut s.chats);
                     }
-                    (next, d.was_open && chat.profile == s.profile)
+                    next
                 }
-                None if problem.is_some() => (Next::Back, false),
-                None => (Next::Nothing, false),
+                None if problem.is_some() => Next::Back,
+                None => Next::Nothing,
             }
         };
         match next {
@@ -319,8 +330,22 @@ impl App {
             }
             match done {
                 // Only now: a deleted chat cannot be opened.
-                Ok(()) if open => app.open_chat(&chat.id, true),
-                Ok(()) => {}
+                Ok(()) => {
+                    let open = {
+                        let mut session = app.session.borrow_mut();
+                        let Some(s) = session.as_mut() else { return };
+                        let last = s.deleted.as_ref().is_some_and(|d| d.nr == nr);
+                        // The same chat was deleted again meanwhile: it stays away.
+                        if last || s.deleted.as_ref().is_none_or(|d| d.chat.id != chat.id) {
+                            s.left.back(&chat.id);
+                        }
+                        last && chat.profile == s.profile && s.still_left()
+                    };
+                    if open {
+                        app.open_chat(&chat.id, true);
+                    }
+                    app.request_refresh(generation);
+                }
                 Err(e) => {
                     app.say_at_bottom(&format!("The chat could not be brought back. {}", e.plain()), false);
                     app.request_refresh(generation);
@@ -344,5 +369,13 @@ impl App {
                 app.chat_gone.root.set_visible(false);
             }
         });
+    }
+}
+
+impl super::Session {
+    /// The person is still on what took the place of the open chat that was deleted.
+    fn still_left(&self) -> bool {
+        let fresh = || self.open_id.is_none() || self.open_id == self.fresh.as_ref().map(|f| f.chat.id.clone());
+        self.left_to.as_ref().is_some_and(|(view, id)| *view == self.view && if id.is_some() || *view != View::Chat { *id == self.open_id } else { fresh() })
     }
 }

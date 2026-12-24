@@ -2,6 +2,8 @@
 //! deleted chat for 30 days, so it is told right away. Undo before it has answered waits for the
 //! answer: a chat brought back too early would be deleted after.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use crate::api::{order_chats, ChatSummary};
@@ -47,22 +49,79 @@ pub enum Next {
     Back,
 }
 
+/// Which chats left the lists, and before which list was asked for: an answer that was on its way
+/// meanwhile still names them.
+#[derive(Clone, Debug, Default)]
+pub struct Left {
+    /// How many lists were asked for.
+    asked: u64,
+    /// How many chats were deleted here.
+    deletes: u64,
+    /// By chat: lists up to this one do not count. `u64::MAX` until the server has answered.
+    gone: HashMap<String, u64>,
+}
+
+impl Left {
+    /// A list is asked for: its number.
+    pub fn ask(&mut self) -> u64 {
+        self.asked += 1;
+        self.asked
+    }
+
+    /// Deleted here, and the server is being told: the number of the delete.
+    pub fn delete(&mut self, id: &str) -> u64 {
+        self.gone.insert(id.to_owned(), u64::MAX);
+        self.deletes += 1;
+        self.deletes
+    }
+
+    /// The server has deleted it.
+    pub fn deleted(&mut self, id: &str) {
+        self.gone.insert(id.to_owned(), self.asked);
+    }
+
+    /// It is there again, or still.
+    pub fn back(&mut self, id: &str) {
+        self.gone.remove(id);
+    }
+
+    /// Takes what left since out of the list that was asked for as number `asked`.
+    pub fn sift(&self, asked: u64, list: &mut Vec<ChatSummary>) {
+        list.retain(|c| self.gone.get(&c.id).is_none_or(|n| asked > *n));
+    }
+
+    /// A `chats.changed` push. False: it was sent before the server heard of the delete, and says
+    /// nothing.
+    pub fn heard(&mut self, push: &Value) -> bool {
+        let chat = push.get("chat");
+        let Some(id) = push.str_at("chatId").or_else(|| chat?.str_at("id")) else { return true };
+        if matches!(push.str_at("change"), Some("purged" | "deleted")) || chat.is_some_and(|c| c.val_at("deletedAt").is_some()) {
+            self.deleted(id);
+            return true;
+        }
+        if self.gone.get(id) == Some(&u64::MAX) {
+            return false;
+        }
+        self.back(id);
+        true
+    }
+}
+
 /// The chat that was deleted last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deleted {
     pub chat: ChatSummary,
-    /// It was the open one, which Undo opens again.
-    pub was_open: bool,
+    /// Which delete this is: the same chat can be brought back and deleted again.
+    pub nr: u64,
     answered: bool,
     undone: bool,
-    refused: bool,
 }
 
 impl Deleted {
     /// Takes it out of the lists.
-    pub fn new(chat: ChatSummary, was_open: bool, lists: [&mut Vec<ChatSummary>; 2]) -> Deleted {
+    pub fn new(chat: ChatSummary, nr: u64, lists: [&mut Vec<ChatSummary>; 2]) -> Deleted {
         lists.into_iter().for_each(|l| l.retain(|c| c.id != chat.id));
-        Deleted { chat, was_open, answered: false, undone: false, refused: false }
+        Deleted { chat, nr, answered: false, undone: false }
     }
 
     /// Undo was pressed.
@@ -81,18 +140,10 @@ impl Deleted {
     /// The server answered whether it is deleted.
     pub fn answer(&mut self, worked: bool) -> Next {
         self.answered = true;
-        self.refused = !worked;
         match (worked, self.undone) {
             (true, true) => Next::Restore,
             (false, _) => Next::Back,
             _ => Next::Nothing,
-        }
-    }
-
-    /// A list that was read meanwhile may still have it.
-    pub fn hide(&self, list: &mut Vec<ChatSummary>) {
-        if !self.undone && !self.refused {
-            list.retain(|c| c.id != self.chat.id);
         }
     }
 
@@ -126,34 +177,67 @@ mod tests {
     #[test]
     fn it_leaves_both_lists_and_undo_puts_it_where_it_was() {
         let (mut all, mut page) = (vec![chat("a", 3), chat("b", 2), chat("c", 1)], vec![chat("b", 2)]);
-        let mut d = Deleted::new(chat("b", 2), true, [&mut all, &mut page]);
+        let mut d = Deleted::new(chat("b", 2), 1, [&mut all, &mut page]);
         assert_eq!((ids(&all), ids(&page)), (vec!["a", "c"], vec![]));
-        let mut read_late = vec![chat("b", 2)];
-        d.hide(&mut read_late);
-        assert_eq!(ids(&read_late), Vec::<&str>::new());
         assert_eq!(d.answer(true), Next::Nothing);
         assert_eq!(d.undo(), Next::Restore);
         assert_eq!(d.undo(), Next::Nothing, "pressed twice");
         d.put_back(&mut all);
         d.put_back(&mut all);
         assert_eq!(ids(&all), ["a", "b", "c"]);
-        d.hide(&mut all);
-        assert_eq!(ids(&all), ["a", "b", "c"], "undone: nothing to hide");
+    }
+
+    #[test]
+    fn a_list_asked_for_before_a_delete_does_not_bring_the_chat_back() {
+        let mut left = Left::default();
+        let read = |left: &Left, nr: u64| {
+            let mut list = vec![chat("a", 2), chat("b", 1)];
+            left.sift(nr, &mut list);
+            list.into_iter().map(|c| c.id).collect::<String>()
+        };
+        let before = left.ask();
+        assert_eq!((left.delete("a"), left.delete("b")), (1, 2), "two in a row: both stay away");
+        let meanwhile = left.ask();
+        assert_eq!((read(&left, before), read(&left, meanwhile)), (String::new(), String::new()));
+        left.deleted("a");
+        left.deleted("b");
+        assert_eq!(read(&left, meanwhile), "", "asked before the server had deleted them");
+        let after = left.ask();
+        assert_eq!(read(&left, after), "ab", "restored elsewhere: the server says so");
+        left.back("b");
+        assert_eq!(read(&left, before), "b", "undone");
+    }
+
+    #[test]
+    fn a_push_from_before_the_delete_does_not_bring_it_back_and_one_after_a_restore_does() {
+        use serde_json::json;
+        let mut left = Left::default();
+        let old = left.ask();
+        let renamed = json!({"change": "updated", "chat": {"id": "a", "title": "Beds"}});
+        assert!(left.heard(&renamed));
+        left.delete("a");
+        assert!(!left.heard(&renamed));
+        assert!(left.heard(&json!({"change": "deleted", "chat": {"id": "a", "deletedAt": 5}})));
+        assert!(left.heard(&json!({"change": "purged", "chatId": "b"})), "deleted on another device");
+        let mut list = vec![chat("a", 1), chat("b", 1)];
+        left.sift(old, &mut list);
+        assert_eq!(ids(&list), Vec::<&str>::new());
+        assert!(left.heard(&json!({"change": "restored", "chat": {"id": "a"}})));
+        let mut list = vec![chat("a", 1), chat("b", 1)];
+        left.sift(old, &mut list);
+        assert_eq!(ids(&list), ["a"]);
     }
 
     #[test]
     fn undo_waits_for_the_answer_and_a_refusal_is_not_restored() {
-        let mut d = Deleted::new(chat("b", 2), false, [&mut Vec::new(), &mut Vec::new()]);
+        let mut d = Deleted::new(chat("b", 2), 1, [&mut Vec::new(), &mut Vec::new()]);
         assert_eq!(d.undo(), Next::Nothing);
         assert_eq!(d.answer(true), Next::Restore);
-        let mut d = Deleted::new(chat("b", 2), false, [&mut Vec::new(), &mut Vec::new()]);
+        let mut d = Deleted::new(chat("b", 2), 1, [&mut Vec::new(), &mut Vec::new()]);
         d.undo();
         assert_eq!(d.answer(false), Next::Back);
-        let mut list = vec![chat("b", 2)];
-        let mut d = Deleted::new(chat("b", 2), false, [&mut Vec::new(), &mut Vec::new()]);
+        let mut d = Deleted::new(chat("b", 2), 1, [&mut Vec::new(), &mut Vec::new()]);
         assert_eq!(d.answer(false), Next::Back);
-        d.hide(&mut list);
-        assert_eq!(ids(&list), ["b"], "refused: the list that is read next has it");
     }
 
     #[test]

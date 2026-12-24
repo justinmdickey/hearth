@@ -18,6 +18,7 @@ use hearth_core::chat_list::{self, Mark};
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Opens, Project, ShipPlan, ShipRun, Tone};
 
 use super::auto_ship::AutoShip;
+use super::diff_view::{self, DiffView};
 use super::group::{self, Group};
 use super::icons;
 use super::scale::scaled;
@@ -127,7 +128,7 @@ pub struct WorkPanel {
     pub ship_box: gtk::Box,
     diff_title: gtk::Label,
     diff_counts: gtk::Label,
-    diff_view: gtk::TextView,
+    diff_view: DiffView,
     diff_note: gtk::Label,
     diff_scroll: gtk::ScrolledWindow,
     /// A deleted file or a very large change: what it is, and the button that opens it.
@@ -180,7 +181,7 @@ impl WorkPanel {
         diff_head.append(&back);
         diff_head.append(&diff_title);
         diff_head.append(&diff_counts);
-        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar).indent(-32).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        let diff_view = DiffView::new();
         diff_view.add_css_class("mono");
         diff_view.add_css_class("diff");
         let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::Never).build();
@@ -601,8 +602,9 @@ impl WorkPanel {
             c
         };
         let muted = gtk::gdk::RGBA::parse(pal.muted).unwrap_or(gtk::gdk::RGBA::BLACK);
-        let add = buffer.create_tag(Some("add"), &[("paragraph-background-rgba", &wash(pal.success))]);
-        let del = buffer.create_tag(Some("del"), &[("paragraph-background-rgba", &wash(pal.error))]);
+        self.diff_view.set_grounds(wash(pal.success), wash(pal.error));
+        let add = buffer.create_tag(Some(diff_view::ADD), &[]);
+        let del = buffer.create_tag(Some(diff_view::DEL), &[]);
         let place = buffer.create_tag(Some("place"), &[("foreground-rgba", &muted), ("pixels-above-lines", &8i32)]);
         let mut end = buffer.end_iter();
         for (i, piece) in pieces.into_iter().enumerate() {

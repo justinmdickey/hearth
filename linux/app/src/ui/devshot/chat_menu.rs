@@ -31,6 +31,76 @@ async fn picture(app: &Rc<App>, menu: &gtk::Popover, dir: &str, name: &str) {
     }
 }
 
+/// What is on its way while a chat is deleted does not bring it back, and Undo takes nobody away
+/// from what they went on to.
+async fn races(app: &Rc<App>) {
+    let listed = |id: &str| app.session.borrow().as_ref().is_some_and(|s| s.chats.iter().any(|c| c.id == id));
+    let open = || app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).unwrap_or_default();
+    let bar = &app.chat_gone;
+    let show = |id: &'static str| async move {
+        app.open_chat(id, true);
+        until("the chat is open", || app.shows(&View::Chat) && idle(app)).await;
+    };
+
+    // A list that was asked for first, and is answered last. Two chats are deleted meanwhile.
+    super::questions::tell(app, "the next list is late").await;
+    show("chat-bike").await;
+    app.request_refresh(app.generation());
+    pause(500).await;
+    app.delete_chat("chat-lens");
+    app.delete_chat("chat-bike");
+    pause(1000).await;
+    if listed("chat-lens") || listed("chat-bike") || !app.refreshing.get() {
+        fail("two chats are deleted while a list is on its way");
+    }
+    until("the late list came", || !app.refreshing.get()).await;
+    if listed("chat-lens") || listed("chat-bike") || ["chat-lens", "chat-bike"].contains(&open().as_str()) {
+        fail("a list from before the delete brings the chats back");
+    }
+
+    // Undo is for the last one, which was open: it opens again, and what is said next shows at once.
+    app.undo_chat_delete();
+    app.say_at_bottom("The next line", false);
+    if !bar.root.is_visible() || bar.text.text() != "The next line" {
+        fail("a line right after Undo is held back");
+    }
+    until("the last one is back and open", || listed("chat-bike") && open() == "chat-bike").await;
+    if listed("chat-lens") {
+        fail("Undo brought both back");
+    }
+    let Some(api) = app.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+    let _ = crate::rt::net(async move { api.restore_chat("chat-lens").await }).await;
+    until("one that is restored elsewhere is listed again", || listed("chat-lens")).await;
+
+    // Gone on to another chat: Undo only lists it.
+    show("chat-lens").await;
+    app.delete_chat("chat-lens");
+    show("chat-shopping").await;
+    app.undo_chat_delete();
+    until("it is back in the list", || listed("chat-lens")).await;
+    pause(700).await;
+    if open() != "chat-shopping" {
+        fail("Undo takes the person away from another chat");
+    }
+
+    // Deleted again while Undo is on its way: it stays closed.
+    super::questions::tell(app, "the next restore is late").await;
+    app.delete_chat("chat-lens");
+    pause(400).await;
+    app.undo_chat_delete();
+    pause(400).await;
+    app.delete_chat("chat-lens");
+    pause(3000).await;
+    if listed("chat-lens") || open() == "chat-lens" {
+        fail("a chat that was deleted again is opened by the first Undo");
+    }
+    app.undo_chat_delete();
+    until("and its own Undo opens nothing else", || listed("chat-lens")).await;
+    pause(500).await;
+    show("chat-lens").await;
+    println!("check ok: deleting and what is on its way");
+}
+
 pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     let alone = std::env::var("HEARTH_WALK").is_ok_and(|w| w == "chatmenu");
     let lens = Row::Chat("chat-lens".to_owned());
@@ -147,6 +217,8 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     if !listed() {
         fail("an early Undo is not lost");
     }
+
+    races(app).await;
 
     // Refused: it is still there, and why is said.
     super::questions::tell(app, "keep the next chat").await;

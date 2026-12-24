@@ -116,6 +116,9 @@ struct Inner {
     chats_made: usize,
     /// The next new chat in a project is refused.
     refuse_chat: bool,
+    /// The next chat list, or restored chat, is answered this many ms after it was made.
+    late_list: u64,
+    late_restore: u64,
     /// The next chat is not deleted.
     refuse_delete: bool,
     conns: Vec<Conn>,
@@ -1015,14 +1018,22 @@ async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Qu
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let g = st.lock().unwrap();
+    let (list, late) = {
+        let mut g = st.lock().unwrap();
+        (chat_list(&g, &q), std::mem::take(&mut g.late_list))
+    };
+    tokio::time::sleep(Duration::from_millis(late)).await;
+    Json(list).into_response()
+}
+
+fn chat_list(g: &Inner, q: &HashMap<String, String>) -> Value {
     let deleted = q.get("deleted").is_some_and(|d| d == "1");
     let mut ids: Vec<&String> = if deleted { g.sessions.iter().filter(|(_, s)| s.gone.is_some()).map(|(id, _)| id).collect() } else { g.order.iter().collect() };
     ids.retain(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true));
     ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].gone.unwrap_or(g.sessions[*id].updated)));
     // As on a real server: a chat nobody said anything in is in no list.
     let list: Vec<Value> = ids.into_iter().filter(|id| !g.draft(id)).map(|id| g.chat_view(id)).collect();
-    Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
+    json!({"chats": list, "nextBefore": null, "unreadCount": 0})
 }
 
 /// Titles first, then messages, newest first; the match is marked in UTF-16 units.
@@ -1134,17 +1145,20 @@ async fn restore_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let mut g = st.lock().unwrap();
-    if !g.sessions.contains_key(&id) {
-        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
-    }
-    if !g.order.contains(&id) {
-        g.order.push(id.clone());
-    }
-    if let Some(s) = g.sessions.get_mut(&id) {
-        s.gone = None;
-    }
-    let view = g.told_of(&id, "restored");
+    let (view, late) = {
+        let mut g = st.lock().unwrap();
+        if !g.sessions.contains_key(&id) {
+            return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+        }
+        if !g.order.contains(&id) {
+            g.order.push(id.clone());
+        }
+        if let Some(s) = g.sessions.get_mut(&id) {
+            s.gone = None;
+        }
+        (g.told_of(&id, "restored"), std::mem::take(&mut g.late_restore))
+    };
+    tokio::time::sleep(Duration::from_millis(late)).await;
     Json(json!({"chat": view})).into_response()
 }
 
@@ -1783,6 +1797,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.asked.refuse = true;
         } else if text == "refuse a chat" {
             g.refuse_chat = true;
+        } else if text == "the next list is late" {
+            g.late_list = 2500;
+        } else if text == "the next restore is late" {
+            g.late_restore = 2500;
         } else if text == "keep the next chat" {
             g.refuse_delete = true;
         } else if text == "somebody is first" {

@@ -155,6 +155,7 @@ impl App {
                 // An Undo that still stands has nothing left to do, and the lists show it again.
                 if let Some(s) = app.session.borrow_mut().as_mut() {
                     s.deleted.take_if(|d| d.chat.id == id);
+                    s.left.back(&id);
                 }
                 app.chat_gone.root.set_visible(false);
                 app.request_refresh(generation);

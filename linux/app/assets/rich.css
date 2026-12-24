@@ -19,6 +19,7 @@ button.option.on, button.option.on:hover { background: alpha({{accent}}, .16); b
 button.option:disabled { opacity: 1; filter: none; }
 button.option.off { opacity: .4; }
 button.tab { background: {{raised}}; border: 1px solid transparent; box-shadow: none; border-radius: 999px; min-height: 30px; padding: 0 14px; font-size: 14px; font-weight: 500; color: {{text2}}; }
+button.tab:disabled { opacity: 1; filter: none; }
 button.tab:hover { color: {{text}}; }
 button.tab.on { background: alpha({{accent}}, .16); color: {{accent_text}}; }
 button.fold { background: transparent; box-shadow: none; border-radius: 14px; min-height: 30px; padding: 9px 16px; font-weight: 500; color: {{text}}; }

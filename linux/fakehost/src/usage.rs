@@ -96,6 +96,6 @@ pub(crate) async fn panel(State((st, _)): State<AppState>, headers: HeaderMap, Q
     if !known {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "not_found", "message": "No such panel"}))).into_response();
     }
-    let all: Value = serde_json::from_str(include_str!("../../../docs/fixtures/panel-usage.json")).unwrap();
+    let all: Value = serde_json::from_str(include_str!("panel-usage.json")).unwrap();
     Json(all).into_response()
 }

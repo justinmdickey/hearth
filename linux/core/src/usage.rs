@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn a_panel_is_a_layout_or_words() {
-        let fixture: Value = serde_json::from_str(include_str!("../../../docs/fixtures/panel-usage.json")).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!("../../fakehost/src/panel-usage.json")).unwrap();
         let p = Panel::from_json(&fixture);
         assert_eq!(p.title, "Usage");
         let ui = crate::rich_ui::parse("", p.ui.as_deref().unwrap()).unwrap();

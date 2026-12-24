@@ -539,6 +539,25 @@ mod tests {
     }
 
     #[test]
+    fn a_home_with_too_much_in_it_is_cut_to_what_fits() {
+        let text = |t: String| json!({"type": "text", "text": t});
+        let card = |id: usize, ui: Value| json!({"type": "card", "id": id.to_string(), "title": "T".repeat(60), "ui": ui});
+        let mut kids: Vec<Value> = (0..30).map(|n| text(format!("Line {n}"))).collect();
+        kids.insert(0, (0..9).fold(text("deep".into()), |kid, _| json!({"type": "stack", "children": [kid]})));
+        let mut home: Vec<Value> = (0..6).map(|n| card(n, json!({"type": "stack", "children": kids}))).collect();
+        home.extend([json!({"type": "inbox"}), json!({"type": "projects"}), json!({"type": "chats"})]);
+        let l = read(&json!({"v": 1, "home": home})).unwrap();
+        // Four cards of the first eight sections, and the two others among those.
+        assert_eq!(l.sections.len(), 6);
+        assert_eq!(l.sections[4..], [Section::Inbox(5), Section::Projects(5)]);
+        let Section::Card { title, ui, .. } = &l.sections[0] else { panic!() };
+        assert_eq!((title.chars().count(), ui.root.kids.len()), (40, 12));
+        // Longer than any card may be: that one is left out, the rest stays.
+        let l = read(&json!({"v": 1, "home": [card(1, json!({"type": "stack", "children": (0..9).map(|_| text("x".repeat(2000))).collect::<Vec<_>>()})), {"type": "chats"}]})).unwrap();
+        assert_eq!(l.sections, [Section::Chats(5)]);
+    }
+
+    #[test]
     fn the_menu_has_the_named_parts_first_and_no_page_under_the_chats() {
         use Part::*;
         let m = |order: &[Part], hidden: &[Part]| Menu { order: order.to_vec(), hidden: hidden.to_vec() }.parts();

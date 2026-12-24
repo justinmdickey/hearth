@@ -468,6 +468,26 @@ pub async fn walk(app: Rc<App>, dir: String) {
     close_panel(&app).await;
     selecting(&app, &dir).await;
 
+    // Many tabs: as many as a layout may have, and more, which are under the last one.
+    app.new_chat();
+    until("a new chat for the tabs", || idle(&app) && app.shell.pane.answers().is_empty()).await;
+    let eight = ask(&app, "eight tabs").await;
+    button(&eight, "Wednesday").emit_clicked();
+    let ten = ask(&app, "ten tabs").await;
+    let titles = |w: &gtk::Widget| all::<gtk::Button>(w).iter().filter(|b| b.has_css_class("tab")).count();
+    if (titles(&eight), titles(&ten)) != (8, 8) {
+        fail(&format!("a layout has at most eight tabs: {} and {}", titles(&eight), titles(&ten)));
+    }
+    button(&ten, "More").emit_clicked();
+    frames(&app, 3).await;
+    if !["Packing list", "Budget", "Getting there", "What to do for getting there"].iter().all(|t| has_text(&ten, t)) {
+        fail("the tabs over the limit are not under the last one");
+    }
+    wrong("many tabs");
+    card(&app, &dir, "tabs-eight", &eight).await;
+    card(&app, &dir, "tabs-more", &ten).await;
+    shot(&app, &dir, "window-tabs").await;
+
     // The Work profile has no house.
     app.open_chat("chat-rich", true);
     until("the ticked list comes back ticked", || idle(&app) && app.shell.pane.answers().first().is_some_and(|a| all::<gtk::ToggleButton>(a).get(1).is_some_and(|t| t.has_css_class("on")))).await;

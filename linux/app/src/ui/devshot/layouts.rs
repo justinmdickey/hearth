@@ -196,6 +196,18 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pause(500).await;
     shot(&app, &dir, "layout-broken").await;
 
+    // ---- too long, too full and too deep: what fits is shown ----
+    ask(&app, "too much").await;
+    new_chat(&app).await;
+    until("a home with too much in it is cut, not refused", || home(&app) && has_text(&root, "The first line of a long card.") && has_text(&root, "Bed 1") && has_text(&root, "Row 1")).await;
+    for no in ["At the bottom", "Bed 30", "Row 61", "The fifth card", BROKEN] {
+        if has_text(&root, no) {
+            fail(&format!("over the limit and still there: {no}"));
+        }
+    }
+    pause(500).await;
+    shot(&app, &dir, "layout-too-much").await;
+
     // ---- the chats first: no page is lost under them ----
     ask(&app, "the menu").await;
     until("Controls, then the chats, then Projects", || at(&app, "Controls") == Some(1) && at(&app, "Files").is_none() && at(&app, "Projects") > Some(3)).await;

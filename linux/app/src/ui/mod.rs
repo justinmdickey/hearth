@@ -25,6 +25,7 @@ mod controls;
 mod deleted_chats;
 pub(crate) mod devshot;
 mod dictate;
+mod diff_view;
 mod files;
 mod group;
 mod handoff;
@@ -160,6 +161,11 @@ pub struct Session {
     pub fresh: Option<hearth_core::new_chat::Fresh>,
     /// The chat that was deleted last, for its Undo.
     pub deleted: Option<hearth_core::delete_chat::Deleted>,
+    /// Which chats left the lists while those were on their way.
+    pub left: hearth_core::delete_chat::Left,
+    /// What was shown instead of the chat that was deleted while it was open: Undo opens that
+    /// chat again only from there.
+    pub left_to: Option<(View, Option<String>)>,
     /// The session the open chat is attached to. A chat can move to another one.
     pub open_session: Option<String>,
     /// The chat tasks of this connection: they outlive the pane's interest in them while
@@ -743,6 +749,8 @@ impl App {
             statuses: HashMap::new(),
             fresh: None,
             deleted: None,
+            left: Default::default(),
+            left_to: None,
             features: Features::default(),
             projects: Projects::default(),
             view: View::Chat,
@@ -816,7 +824,7 @@ impl App {
                         if let Some(s) = app.session.borrow_mut().as_mut() {
                             let profile = s.profile.clone();
                             // Before the profile is known nothing is listed, so nothing is added.
-                            if !profile.is_empty() {
+                            if s.left.heard(&frame) && !profile.is_empty() {
                                 apply_chat_change(&mut s.chats, &frame, &profile);
                             }
                         }
@@ -937,6 +945,7 @@ impl App {
         let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
         let (known, before) = self.session.borrow().as_ref().map(|s| (s.profile.clone(), s.features.projects)).unwrap_or_default();
         let asked = known.clone();
+        let nr = self.session.borrow_mut().as_mut().map_or(0, |s| s.left.ask());
         // The profile used last is remembered; a pretend server (dev) starts from the server's own.
         let last = if self.dev.is_some() { String::new() } else { Settings::load().profile };
         let result = rt::net(async move {
@@ -991,6 +1000,9 @@ impl App {
         let layout = features.as_ref().map(|f| f.layout);
         let on = profile.clone();
         let features = features.or_else(|| self.session.borrow().as_ref().map(|s| s.features.clone())).unwrap_or_default();
+        // What was deleted while the list was on its way is not in it, and is not opened.
+        let mut chats = chats;
+        self.session.borrow().iter().for_each(|s| s.left.sift(nr, &mut chats));
         // A project's chats are found under their project, not in the list.
         let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
         let mut shipping = Vec::new();
@@ -1007,7 +1019,6 @@ impl App {
             }
             s.chats = chats;
             s.keep_fresh();
-            s.deleted.iter().for_each(|d| d.hide(&mut s.chats));
             s.statuses.clear();
             s.listed.chats.came();
             // Projects that could not be read are not projects that are gone.
@@ -1268,6 +1279,7 @@ impl App {
         self.show_chats();
         self.shell.close_drawer();
         let (app, generation, id) = (self.clone(), self.generation.get(), id.to_owned());
+        let nr = self.session.borrow_mut().as_mut().map_or(0, |s| s.left.ask());
         glib::spawn_future_local(async move {
             let asked = id.clone();
             let got = rt::net(async move { api.project(&asked).await }).await;
@@ -1283,7 +1295,7 @@ impl App {
                 if let Ok(detail) = got {
                     s.listed.page.came();
                     s.page_chats = detail.chats;
-                    s.deleted.iter().for_each(|d| d.hide(&mut s.page_chats));
+                    s.left.sift(nr, &mut s.page_chats);
                     s.projects.apply(detail.project);
                 } else {
                     s.listed.page.lost();
