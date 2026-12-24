@@ -112,6 +112,8 @@ pub struct ChatPane {
     pub picks: Rc<super::rich_pick::Picks>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
+    /// To the page of the project the chat is in.
+    pub back_button: gtk::Button,
     /// "Make this a project", for a chat that can become one.
     pub make_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
@@ -225,6 +227,9 @@ impl ChatPane {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
+        let back_button = icons::button("back", "Back to the project");
+        back_button.set_visible(false);
+        header.pack_start(&back_button);
         let make_button = icons::button("folder", "Make this a project");
         make_button.set_visible(false);
         header.pack_end(&make_button);
@@ -348,6 +353,7 @@ impl ChatPane {
             rich: super::rich::Env::new(),
             root,
             menu_button,
+            back_button,
             make_button,
             project_bar,
             project_open,

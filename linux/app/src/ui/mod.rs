@@ -338,6 +338,10 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     app.wire_questions();
     app.wire_project_pick();
+    let back = Rc::downgrade(&app);
+    app.shell.pane.back_button.connect_clicked(move |_| {
+        back.upgrade().iter().for_each(|app| _ = app.back_to_project());
+    });
     connect::wire(&app);
     shell::wire(&app);
     panel::wire(&app);
@@ -474,6 +478,9 @@ fn shortcuts(app: &Rc<App>) {
         if text::key(&app2.window, &app2.shell.pane.picks, key, mods) {
             return glib::Propagation::Stop;
         }
+        if key == gdk::Key::Left && mods.contains(gdk::ModifierType::ALT_MASK) && !ctrl && !app2.settings_open() && !app2.in_popover() && app2.back_to_project() {
+            return glib::Propagation::Stop;
+        }
         if app2.settings_open() {
             return match key {
                 gdk::Key::Escape => {
@@ -553,6 +560,17 @@ impl App {
             Some(_) => Side::Beside,
         };
         escape_does(self.in_popover(), self.shell.searching(), panel, self.shell.pane.has_focus(), self.shell.pane.is_running())
+    }
+
+    /// From a chat of a project to the project's page. False when there is none to go to.
+    pub fn back_to_project(self: &Rc<Self>) -> bool {
+        let project = self.session.borrow().as_ref().filter(|s| s.view == View::Chat && s.features.projects).and_then(|s| {
+            let open = s.open_id.as_deref()?;
+            let id = s.chats.iter().find(|c| c.id == open)?.project_id.as_deref()?;
+            s.projects.by_id(id).map(|p| p.id.clone())
+        });
+        project.iter().for_each(|id| self.open_project(id));
+        project.is_some()
     }
 
     /// A conversation is on the screen, and not another page.
@@ -984,9 +1002,15 @@ impl App {
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
+            let back = &self.shell.pane.back_button;
+            back.set_visible(chat_project.is_some());
+            if let Some(p) = &chat_project {
+                back.set_tooltip_text(Some(&format!("Back to {}", p.name)));
+                back.update_property(&[gtk::accessible::Property::Label(&format!("Back to {}", p.name))]);
+            }
             self.shell.pane.make_button.set_visible(on && open.is_some_and(hearth_core::new_project::can_become_project));
             let page = match &s.view {
-                View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
+                View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id, &s.statuses))),
                 _ => None,
             };
             (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default())

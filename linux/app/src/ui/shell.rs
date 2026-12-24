@@ -143,6 +143,19 @@ fn project_width(split: &adw::OverlaySplitView, diff: bool) {
     split.set_sidebar_width_fraction(if diff { 0.5 } else { 0.32 });
 }
 
+/// The dot of a chat in a list: unread, working, or waiting for the person.
+pub fn dot(mark: Mark) -> Option<gtk::Box> {
+    let (class, tip) = match mark {
+        Mark::None => return None,
+        Mark::Unread => ("unread", "Unread"),
+        Mark::Working => ("live", "Working"),
+        Mark::NeedsYou => ("warn", "Needs you"),
+    };
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text(tip).build();
+    dot.set_css_classes(&["dot", class]);
+    Some(dot)
+}
+
 impl Shell {
     /// The one place that decides what is at the right of the chat, how wide it is, and whether
     /// it lies over the chat. Call it after a change of `panel_open` or `panel_width`.
@@ -426,16 +439,7 @@ impl Shell {
                     line.append(&i);
                 }
                 line.append(&title);
-                let (class, tip) = match mark {
-                    Mark::None => ("", ""),
-                    Mark::Unread => ("unread", "Unread"),
-                    Mark::Working => ("live", "Working"),
-                    Mark::NeedsYou => ("warn", "Needs you"),
-                };
-                if mark != Mark::None {
-                    let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text(tip).build();
-                    dot.add_css_class("dot");
-                    dot.add_css_class(class);
+                if let Some(dot) = dot(mark) {
                     line.append(&dot);
                     if mark != Mark::Working {
                         title.add_css_class("strong");
@@ -473,6 +477,17 @@ impl Shell {
     /// The side list itself (dev walk).
     pub fn list_widget(&self) -> gtk::Widget {
         self.list.clone().upcast()
+    }
+
+    /// The row that is marked as open (dev walk).
+    pub fn marked(&self) -> Option<Row> {
+        self.list.selected_row().and_then(|r| self.ids.borrow().get(r.index().max(0) as usize).cloned())
+    }
+
+    /// Presses a row, as a click does (dev walk).
+    pub fn press_row(&self, row: &Row) -> bool {
+        let at = self.ids.borrow().iter().position(|r| r == row);
+        at.and_then(|i| self.list.row_at_index(i as i32)).is_some_and(|r| r.activate())
     }
 
     /// What each row of the side list opens (dev walk).

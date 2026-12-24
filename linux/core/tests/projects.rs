@@ -57,7 +57,7 @@ async fn a_project_page_has_its_chats_and_a_new_chat_joins_them() {
     assert_eq!(new.project_id.as_deref(), Some("proj-recipes"));
     let list = api.chats("personal").await.unwrap();
     assert!(!list.iter().any(|c| c.id == new.id), "a chat without a message is only on its project's page");
-    let shown = projects::page_chats(&api.project("proj-recipes").await.unwrap().chats, &list, "proj-recipes");
+    let shown = projects::page_chats(&api.project("proj-recipes").await.unwrap().chats, &list, "proj-recipes", &Default::default());
     assert_eq!(shown.len(), 3);
     assert_eq!(api.project("proj-recipes").await.unwrap().project.chat_count, 3);
 

@@ -1,6 +1,10 @@
 //! The project page alone (`HEARTH_WALK=project`): its groups and its work, for a look at them
 //! in any window and theme.
 
+use gtk::gdk;
+
+use super::super::shell::Row;
+use super::super::View;
 use super::*;
 
 pub(super) async fn alone(app: Rc<App>, dir: String) {
@@ -15,8 +19,47 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     app.shell.profile_button.popup();
     shot(&app, &dir, "profiles").await;
     app.shell.profile_button.popdown();
-    app.open_project("proj-recipes");
+    // A click in the side list opens the page, which leads with New chat; the project is marked.
+    let recipes = Row::Project("proj-recipes".to_owned());
+    if !app.shell.press_row(&recipes) {
+        fail("the project is in the side list");
+    }
     until("the project is open", || text_of(&root, "changes-total").is_some() && has_text(&root, "Cups to grams")).await;
+    frames(&app, 2).await;
+    let top = |words: &str| {
+        let w = find(&root, &|w| w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == words)).unwrap_or_else(|| fail(&format!("{words} is not on the page")));
+        w.compute_point(&root, &gtk::graphene::Point::zero()).map(|p| p.y()).unwrap_or(-1.0)
+    };
+    if !(top("New chat") < top("Chats") && top("Chats") < top("Settings")) || app.shell.marked().as_ref() != Some(&recipes) {
+        fail(&format!("New chat, Chats, and the rest under them, with the project marked in the list: {:?} {} {} {}", app.shell.marked(), top("New chat"), top("Chats"), top("Settings")));
+    }
+    // Into one of its chats, and back by the button and by the keyboard.
+    let back = app.shell.pane.back_button.clone();
+    for by_key in [false, true] {
+        app.open_chat("chat-shopping", true);
+        until("its chat is open", || app.shows(&View::Chat) && idle(&app) && back.is_visible()).await;
+        if app.shell.marked().as_ref() != Some(&recipes) || back.tooltip_text().as_deref() != Some("Back to Recipe box") {
+            fail("in its chat the project stays marked, and the way back says where to");
+        }
+        if by_key {
+            sizes::press(&app, gdk::Key::Left, gdk::ModifierType::ALT_MASK);
+        } else {
+            shot(&app, &dir, "project-chat").await;
+            back.emit_clicked();
+        }
+        until("back on the page", || app.shows(&View::Project("proj-recipes".to_owned()))).await;
+    }
+    // From All projects, as from the list.
+    app.show_all_projects(false);
+    let all: gtk::Widget = app.shell.all_projects.root.clone().upcast();
+    let row = |words: &str| find(&all, &|w| w.is::<gtk::ListBoxRow>() && has_text(w, words));
+    until("all projects are listed", || row("Garden planner").is_some()).await;
+    row("Garden planner").iter().for_each(|r| _ = r.activate());
+    until("a row there opens the page too", || app.shows(&View::Project("proj-garden".to_owned())) && app.shell.marked() == Some(Row::Project("proj-garden".to_owned()))).await;
+    app.open_chat("chat-week", true);
+    until("a plain chat has no way back", || app.shows(&View::Chat) && idle(&app) && !back.is_visible()).await;
+    app.open_project("proj-recipes");
+    until("the project is open again", || text_of(&root, "changes-total").is_some() && has_text(&root, "Cups to grams")).await;
     shot(&app, &dir, "project").await;
     for tab in ["Checks", "Ship"] {
         page.work.show_tab(tab);

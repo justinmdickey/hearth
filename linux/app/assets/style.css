@@ -126,6 +126,8 @@ button.quiet:hover { background: {{raised}}; color: {{text}}; }
 button.pill { border-radius: 999px; min-height: 34px; padding: 0 18px; box-shadow: none; font-weight: 500; }
 button.pill.outline { background: transparent; border: 1px solid {{track}}; color: {{text}}; }
 button.pill.outline:hover { background: {{raised}}; }
+button.pill.lead { min-height: 40px; background: {{raised}}; }
+button.pill.lead:hover { background: {{track}}; }
 
 /* the project of a new chat */
 .project-chip > button { background: {{surface}}; border: 1px solid {{track}}; box-shadow: none; border-radius: 999px; min-height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; }
