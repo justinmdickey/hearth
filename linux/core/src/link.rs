@@ -18,6 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::backoff::Backoff;
@@ -232,6 +233,9 @@ enum End {
     Shutdown,
 }
 
+/// The most one message from the server may weigh.
+const MAX_MESSAGE: usize = 256 << 20;
+
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn stop_for_code(code: u16) -> Option<StopReason> {
@@ -299,7 +303,10 @@ impl Task {
         let mut request = self.server.ws_url().into_client_request().map_err(|_| End::Dropped)?;
         let bearer = HeaderValue::from_str(&format!("Bearer {}", self.token)).map_err(|_| End::Fatal(StopReason::Unauthorized))?;
         request.headers_mut().insert("Authorization", bearer);
-        match tokio_tungstenite::connect_async(request).await {
+        // A chat comes in one message, its pictures in it: the usual 16 MB would end the
+        // connection each time such a chat is opened.
+        let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+        match tokio_tungstenite::connect_async_with_config(request, Some(config), false).await {
             Ok((socket, _)) => Ok(socket),
             Err(WsError::Http(response)) => match response.status().as_u16() {
                 401 => Err(End::Fatal(StopReason::Unauthorized)),

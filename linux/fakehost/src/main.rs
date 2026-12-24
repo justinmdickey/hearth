@@ -22,6 +22,10 @@ async fn main() {
     if let Some(n) = std::env::var("HEARTH_FAKE_LONG").ok().and_then(|n| n.parse().ok()) {
         host.add_long_chat(n);
     }
+    // `HEARTH_FAKE_MIXED=500` adds one with cards, code and pictures among them.
+    if let Some(n) = std::env::var("HEARTH_FAKE_MIXED").ok().and_then(|n| n.parse().ok()) {
+        host.add_mixed_chat(n);
+    }
     // `HEARTH_FAKE_RICH=1` adds a chat with a reply of every kind of card.
     if std::env::var("HEARTH_FAKE_RICH").is_ok_and(|v| !v.is_empty()) {
         host.add_rich_chat();
