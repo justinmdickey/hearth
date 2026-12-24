@@ -99,7 +99,7 @@ impl AnswerRow {
         root.add_css_class("c-blocks");
         let arrived: Rc<RefCell<String>> = Rc::default();
         let all = arrived.clone();
-        let tools = gtk::Box::builder().spacing(4).halign(gtk::Align::Start).build();
+        let tools = gtk::Box::builder().spacing(4).halign(gtk::Align::Start).css_classes(["copy-line"]).build();
         let run = rich::words("", &["run-line", "small", "muted", "nums"]);
         run.set_visible(false);
         tools.append(&run);
