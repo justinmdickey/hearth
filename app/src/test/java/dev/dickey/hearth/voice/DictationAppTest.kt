@@ -210,6 +210,56 @@ class DictationAppTest {
         vm.retire()
     }
 
+    // ---- a recording goes where its chat goes
+
+    private fun waits(chat: String) = container.recordings.waiting.value[chat]?.count ?: 0
+    private fun created(id: String) {
+        val rest = host.rest!!
+        host.rest = { r -> if (r.url.encodedPath == "/api/chats" && r.method == "POST") MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(buildJsonObject { put("chat", buildJsonObject { put("id", id); put("title", "Shopping") }); put("draft", false) }.toString()).build() else rest(r) }
+        host.session(id, "Shopping")
+    }
+
+    @Test fun `what was said in the new chat goes along when the chat starts`() {
+        host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }; created("n1")
+        val first = recording(); first.retire(); until("c1 is left") { waits("c1") == 1 }
+        val vm = ChatViewModel(container, ""); speak(vm, "Make a list"); vm.stopDictation(); until("waiting") { waits("") == 1 && box(vm).dict == null }
+        vm.send(); until("the chat") { container.sessions.current.value == "n1" }
+        assertEquals("nothing stays where nobody looks", 0, waits("")); assertEquals(1, waits("n1")); assertEquals("another chat keeps its own", 1, waits("c1"))
+        val next = ChatViewModel(container, "n1"); until("shown there") { box(next).recordings?.why == "Gateway isn't answering." }
+        host.transcribe = { "Buy oat milk." }; next.retryRecordings(); until("the words") { box(next).text == "Buy oat milk." }
+        vm.retire(); next.retire()
+    }
+
+    @Test fun `words that come after the new chat started go into it`() {
+        host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }; created("n1")
+        val first = recording(); first.cancelDictation(); first.retire()
+        val vm = ChatViewModel(container, ""); speak(vm, "Make a list"); vm.stopDictation(); until("waiting") { waits("") == 1 && box(vm).dict == null }
+        val hold = java.util.concurrent.CountDownLatch(1); host.transcribe = { hold.await(20, java.util.concurrent.TimeUnit.SECONDS); "Buy oat milk." }
+        vm.retryRecordings(); until("asked again") { host.recordingsSent.size == 2 }
+        vm.send(); until("the chat") { container.sessions.current.value == "n1" }
+        hold.countDown()
+        val next = ChatViewModel(container, "n1"); until("the words") { box(next).text == "Buy oat milk." }
+        assertEquals("", box(vm).text); assertEquals(0, waits("n1") + waits(""))
+        vm.retire(); next.retire()
+    }
+
+    @Test fun `a chat that goes on in another session has its recordings`() {
+        host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }
+        val vm = recording(); vm.stopDictation(); until("waiting") { waits("c1") == 1 }; vm.retire()
+        host.session("c1-s2", "Trip notes")
+        val next = ChatViewModel(container, "c1", "c1-s2"); until("shown there") { box(next).recordings?.count == 1 }
+        next.retire()
+    }
+
+    @Test fun `disconnecting and another server take every recording along`() {
+        host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }
+        val vm = recording(); vm.stopDictation(); until("waiting") { waits("c1") == 1 }; vm.retire()
+        container.start()
+        runBlocking { container.settings.saveServer(ServerConfig(host.address, "another-token")) }; Thread.sleep(300); assertEquals("the same server", 1, waits("c1"))
+        runBlocking { container.settings.signOut() }; until("disconnected") { waits("c1") == 0 }
+        assertTrue(java.io.File(ApplicationProvider.getApplicationContext<Application>().noBackupFilesDir, "recordings").listFiles()!!.none { it.name.endsWith(".pcm") })
+    }
+
     @Test fun `a provider added for speech is on in the profile, and its models are there at once`() {
         fake.features["voiceTranscribe"] = 1; fake.features["profileAccess"] = 1
         fake.access["personal"] = fake.accessOf("personal", listOf(parseObject("""{"id":"box","name":"Box","enabled":false}""")!!))

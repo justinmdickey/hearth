@@ -116,8 +116,15 @@ class BatchSttConnector(
             override val waitMs = ServerStt.WAIT_S * 1000 + 5_000
             @Synchronized override fun audio(chunk: ByteArray, len: Int) {
                 if (stopped) return
-                rec.write(chunk, len)
+                // On the microphone's thread: the phone may have no room left.
+                try { rec.write(chunk, len) } catch (_: java.io.IOException) { full(); return }
                 if (rec.size >= maxBytes) { events.trySend(SttEvent.Ended(LIMIT)); stop() }
+            }
+            /** It ends here. What was recorded so far is written down like any other; with nothing recorded there is only the reason. */
+            private fun full() {
+                if (rec.size > 0) { events.trySend(SttEvent.Ended(FULL)); stop(); return }
+                stopped = true; rec.sent()
+                events.trySend(SttEvent.Error(NO_ROOM, false)); events.trySend(SttEvent.Closed); events.close()
             }
             @Synchronized override fun stop() {
                 if (stopped) return
@@ -141,7 +148,11 @@ class BatchSttConnector(
             @Synchronized override fun cancel() { if (!stopped) { stopped = true; rec.sent() }; events.close() }
         }
     }
-    companion object { const val LIMIT = "A recording can be 10 minutes long. It ended there." }
+    companion object {
+        const val LIMIT = "A recording can be 10 minutes long. It ended there."
+        const val FULL = "Your phone is out of storage. The recording ended there."
+        const val NO_ROOM = "Your phone is out of storage."
+    }
 }
 
 /** The words so far: settled segments plus the one hypothesis still changing (drawn grey). */

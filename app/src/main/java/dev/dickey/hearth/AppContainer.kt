@@ -151,6 +151,11 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val uploads = dev.dickey.hearth.data.Uploads(dev.dickey.hearth.net.AttachmentsApi(web) { settings.serverNow() }, java.io.File(app.filesDir, "outgoing"))
     val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    private val recordingKeeper = dev.dickey.hearth.voice.RecordingKeeper(
+        recordings, settings.serverAddress, client.frames, client.connected,
+        there = { id -> try { chatsApi.get(id).deletedAt == null } catch (e: dev.dickey.hearth.net.ChatsException) { if (e.status == 404 && !e.oldServer) false else null } },
+        scope,
+    )
     /** The Inbox of the active profile. On a server without it its state says "not available" and no Inbox shows anywhere. */
     val inbox = dev.dickey.hearth.data.InboxRepository(
         chatsApi,
@@ -423,6 +428,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         runWatcher.start()
         projectWatcher.start()
         questionWatcher.start()
+        recordingKeeper.start()
         // Messages waiting in chats nobody has open go out when the connection is back.
         sendHub.start()
         // 1.29.1 kept offline queues beside the typed text: all of them move to the kept messages now, then go like the rest.

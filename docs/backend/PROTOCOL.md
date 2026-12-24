@@ -908,6 +908,9 @@ one channel, PCM 16 bit), `model` (the whole `id`) and `response_format` `json`.
 app ends a recording just before that and says so. It waits 100 seconds. Errors are `{"error", "reason", "message"}` and `message` is shown;
 after `unknown_model`, `model_is_live` and `model_not_allowed` the app reads the list again. The server keeps no recording, so the app has it on
 disk (not in backups) until the text has come, and offers "Try again" and "Delete" in the chat, also after a restart.
+A recording is filed under its chat: what was said in the new chat goes along when that chat gets its id. It goes with a chat that is deleted
+(half a minute later, when Undo is over) or purged, also when that happened while the phone was away (`GET /api/chats/:id` after a connection),
+and with the server when the app is disconnected or gets another address. A phone without room ends the recording and says so.
 
 Without a `model` an error has no `code`, and `fallback: true` means what it always did.
 

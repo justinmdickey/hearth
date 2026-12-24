@@ -382,6 +382,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                     else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
                     else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
+                // What was said in the new chat and has no text yet belongs to it.
+                container.recordings.move(id, r.chat.id)
                 // The project became plain chats a moment ago (on another device, too): this chat is a plain one, and the list learns it.
                 if (inProject != null && r.chat.projectId == null && container.projects.state.value.features.projectToChats) container.scope.launch { container.projects.refresh() }
                 if (images.isNotEmpty()) {
@@ -646,7 +648,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 if (failed != null) { clip.failed(failed); continue }
                 try {
                     val words = stt.transcribe(clip)
-                    if (retired || gone) container.lateWords.deliver(id, "", words)
+                    // The new chat may have got its id meanwhile: the words follow the recording.
+                    val at = clip.chat ?: id
+                    if (retired || gone || at != id) container.lateWords.deliver(at, "", words)
                     else { _composer.update { it.copy(text = dev.dickey.hearth.voice.joinWords(it.text, words), cursor = -1, cursorSeq = it.cursorSeq + 1) }; saveBox() }
                     clip.sent()
                 } catch (e: Exception) {

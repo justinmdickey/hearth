@@ -63,6 +63,8 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val a = p[K.address]; val t = p[K.token]?.let(box::open)
         if (a.isNullOrBlank() || t.isNullOrBlank()) null else ServerConfig(a, t)
     }
+    /** The address alone: null only after a disconnect, not when the token can't be read. */
+    val serverAddress: Flow<String?> = store.data.map { it[K.address]?.ifBlank { null } }
     val appearance: Flow<Appearance> = store.data.map { Appearance(ThemeChoice.from(it[K.theme]), AccentChoice.from(it[K.accent]), it[K.reduceMotion] ?: false) }
     val stt: Flow<SttConfig> = store.data.map { p -> SttConfig(p[K.sttAddress].orEmpty(), p[K.sttModel] ?: "whisper-1", p[K.sttKey]?.let(box::open).orEmpty()) }
     val tts: Flow<TtsConfig> = store.data.map { p -> TtsConfig(p[K.ttsAddress].orEmpty(), p[K.ttsModel] ?: "tts-1", p[K.ttsVoice] ?: "alloy", p[K.ttsKey]?.let(box::open).orEmpty()) }

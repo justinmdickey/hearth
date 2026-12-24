@@ -93,6 +93,86 @@ class SpeechPageTest {
         assertEquals(2, r.waiting.value["a"]!!.count); r.drop("a"); assertEquals(setOf("b"), r.waiting.value.keys)
     }
 
+    private fun Recordings.keep(chat: String) = start(chat).also { it.write(ByteArray(20_000), 20_000); it.failed("No.") }
+
+    @Test fun `the new chat's recordings move to the chat it becomes, also one that is on its way`() {
+        val r = Recordings(tmp.root); r.keep(""); r.keep("other"); val going = r.start(""); going.write(ByteArray(20_000), 20_000); val silent = r.start("")
+        r.move("", "n/1")
+        assertEquals(mapOf("n/1" to WaitingRecordings(1, "No."), "other" to WaitingRecordings(1, "No.")), r.waiting.value); assertEquals("n/1", going.chat)
+        going.write(ByteArray(4), 4); assertEquals(20_004 + 44, going.wav().size); silent.write(ByteArray(20_000), 20_000)
+        going.failed("Still no."); silent.failed("Still no."); assertEquals(WaitingRecordings(3, "Still no."), r.waiting.value["n/1"])
+        assertEquals("after a restart, too", 3, Recordings(tmp.root).waiting.value["n/1"]!!.count)
+        r.drop("n/1"); assertEquals(1, tmp.root.list()!!.size)
+    }
+
+    @Test fun `a chat that is gone leaves no sound behind, not even one on its way`() {
+        val r = Recordings(tmp.root); r.keep("a"); r.keep("b"); val going = r.start("a"); going.write(ByteArray(20_000), 20_000); val silent = r.start("a"); assertEquals(setOf("a", "b"), r.chats())
+        r.forget("a"); for (c in listOf(going, silent)) { c.write(ByteArray(20_000), 20_000); c.failed("No.") }
+        assertEquals(setOf("b"), r.waiting.value.keys); assertEquals(1, tmp.root.list()!!.size)
+    }
+
+    @Test fun `recordings belong to a server`() {
+        Recordings(tmp.root).also { it.keep("a"); it.keep(""); it.serverIs("https://one.example.com") }
+        val r = Recordings(tmp.root); r.serverIs("https://one.example.com"); assertEquals(setOf("a", ""), r.waiting.value.keys)
+        r.serverIs("https://two.example.com"); assertTrue(r.waiting.value.isEmpty())
+        r.keep("b"); r.serverIs(null); assertTrue(r.waiting.value.isEmpty()); assertEquals("nothing is left", 0, tmp.root.list()!!.size)
+    }
+
+    @Test fun `a deleted chat takes its recordings along, Undo keeps them, and what can't be asked is kept`() = runBlocking {
+        val r = Recordings(tmp.root); listOf("", "deleted", "undone", "purged", "away", "unsure", "here").forEach { r.keep(it) }
+        val there = java.util.concurrent.ConcurrentHashMap<String, Boolean>(mapOf("here" to true, "deleted" to true, "undone" to true, "purged" to true, "away" to false))
+        val frames = kotlinx.coroutines.flow.MutableSharedFlow<dev.dickey.hearth.net.Frame>(extraBufferCapacity = 8); val connected = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 8)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        fun until(what: String, cond: () -> Boolean) { val end = System.currentTimeMillis() + 20_000; while (!cond()) { if (System.currentTimeMillis() > end) throw AssertionError("timed out: $what, ${r.waiting.value.keys}"); Thread.sleep(10) } }
+        fun hear(id: String, change: String) = frames.tryEmit(dev.dickey.hearth.net.Frame("chats.changed", null, null, parseObject("""{"type":"chats.changed","change":"$change","chatId":"$id"}""")!!))
+        try {
+            RecordingKeeper(r, kotlinx.coroutines.flow.flowOf("https://one.example.com"), frames, connected, { there[it] }, scope, undoMs = 400).start()
+            connected.tryEmit(1); until("deleted while away") { "away" !in r.waiting.value }; assertEquals(6, r.waiting.value.size)
+            hear("purged", "purged"); until("purged") { "purged" !in r.waiting.value }
+            there["deleted"] = false; there["undone"] = false; hear("deleted", "deleted"); hear("undone", "deleted"); assertTrue("not before Undo is over", "deleted" in r.waiting.value)
+            there["undone"] = true
+            until("deleted") { "deleted" !in r.waiting.value }; Thread.sleep(200)
+            assertEquals(setOf("", "undone", "unsure", "here"), r.waiting.value.keys)
+        } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+    }
+
+    /** A phone whose storage takes [room] bytes. */
+    private class Tight(val room: Int, val kept: MemoryClip = MemoryClip()) : Clip by kept {
+        var let = false; var why: String? = null
+        override fun write(pcm: ByteArray, len: Int) { if (kept.size + len > room) throw java.io.IOException("No space left on device"); kept.write(pcm, len) }
+        override fun sent() { let = true }
+        override fun failed(why: String) { this.why = why }
+    }
+    private class Talking : MicInput {
+        @Volatile var broke: Throwable? = null
+        override suspend fun record(onLevel: (Float) -> Unit, stopWhen: (Float, Long, Long) -> Boolean): ByteArray? = null
+        override suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit) { try { while (true) { onPcm(ByteArray(3_200), 3_200); kotlinx.coroutines.delay(5) } } catch (e: Throwable) { if (e !is kotlinx.coroutines.CancellationException) broke = e; throw e } }
+    }
+    private fun dictated(clip: Tight, answer: (ByteArray) -> String): Pair<DictState, Talking> = runBlocking {
+        val mic = Talking(); val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val d = Dictation(scope, mic, BatchSttConnector(scope, object : SpeechToText { override suspend fun transcribe(wav: ByteArray) = answer(wav) }) { clip })
+        try { d.start(); kotlinx.coroutines.withTimeout(10_000) { while (!d.ui.value.state.done) kotlinx.coroutines.delay(10) }; d.stop() to mic } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+    }
+
+    @Test fun `a full phone ends the dictation with a line, and what was recorded gets its text`() {
+        var heard = 0; val clip = Tight(10_000)
+        val (st, mic) = dictated(clip) { heard = it.size - 44; "All of it." }
+        assertNull("nothing breaks on the microphone's thread", mic.broke); assertEquals(9_600, heard)
+        assertEquals("All of it.", st.settled); assertEquals(BatchSttConnector.FULL, st.note); assertNull(st.error); assertTrue(clip.let)
+    }
+
+    @Test fun `on a full phone a recording that gets no text still waits, and none at all has only the reason`() {
+        val clip = Tight(10_000); val (st, _) = dictated(clip) { throw IllegalStateException("Not now.") }
+        assertEquals("Not now.", st.error); assertEquals("Not now.", clip.why); assertFalse(clip.let)
+        val none = Tight(100); val (no, mic) = dictated(none) { throw AssertionError("there is nothing to send") }
+        assertNull(mic.broke); assertEquals(BatchSttConnector.NO_ROOM, no.error); assertEquals("", no.settled); assertTrue(none.let)
+    }
+
+    @Test fun `half a sound at the end of a broken write is left out`() {
+        java.io.File(tmp.root, "a@1.pcm").writeBytes(ByteArray(20_001))
+        assertEquals(20_000 + 44, Recordings(tmp.root).take("a").single().wav().size)
+    }
+
     @Test fun `after the longest recording it ends by itself, says so and keeps what was said`() = runBlocking {
         var heard = 0
         val link = BatchSttConnector(this, object : SpeechToText { override suspend fun transcribe(wav: ByteArray): String { heard = wav.size - 44; return "All of it." } }, maxBytes = 6_400).open()
