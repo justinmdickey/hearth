@@ -101,6 +101,12 @@ async fn a_file_that_changed_is_not_sent_as_a_mix() {
     let f = last.unwrap();
     assert!(!f.ready && !f.again, "{f:?}");
     assert_eq!(f.problem.as_deref(), Some("log.txt changed. Attach it again."));
+    // As long as before, but written again since.
+    let (same, _) = write(&d, "same.txt", 900);
+    let g = attach::take(&same, 3_000_000, "personal").unwrap();
+    std::fs::File::open(&same).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(5)).unwrap();
+    let (g, _) = send_up(&api(&host), g).await;
+    assert_eq!((g.ready, g.problem.as_deref()), (false, Some("same.txt changed. Attach it again.")));
     std::fs::remove_file(&path).unwrap();
     let (f, _) = send_up(&api(&host), BoxFile { received: 0, ..f }).await;
     assert_eq!(f.problem.as_deref(), Some("Couldn\u{2019}t read log.txt"));
@@ -200,12 +206,31 @@ async fn files_wait_for_the_connection_and_outlive_the_app() {
         chat.close();
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    host.set_paused(false);
+    // Another start of the app, still offline: it is there, with its file.
     let link = link_to(&host, TOKEN);
     let chat = open(&link, &host, "chat-week", Some(cache));
     let mut view = chat.view();
+    let v = until(&mut view, "it was kept", |v| v.outbox.len() == 1).await;
+    assert_eq!(v.outbox[0].files, vec![file.clone()]);
+    host.set_paused(false);
     let v = until(&mut view, "it goes out in the next run of the app", |v| v.source == Source::Server && !v.running && v.outbox.is_empty() && v.items.len() == 4).await;
     assert!(matches!(&v.items[2].block, Block::User { files, .. } if *files == vec![file.clone()]));
     assert_eq!(host.prompts_run().len(), 1);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_taken_back_before_it_went_gives_its_files_back() {
+    let (host, d) = (FakeHost::start().await, dir("cancel"));
+    let file = uploaded(&host, &d, "Plan.pdf").await;
+    host.set_paused(true);
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-week", None);
+    let mut view = chat.view();
+    chat.send_all("Look", Vec::new(), vec![file.clone()]);
+    let v = until(&mut view, "it waits", |v| v.outbox.len() == 1).await;
+    chat.cancel(&v.outbox[0].id);
+    let v = until(&mut view, "it is back", |v| v.outbox.is_empty() && !v.returned.is_empty()).await;
+    assert_eq!((v.returned[0].text.as_str(), &v.returned[0].files), ("Look", &vec![file]));
     std::fs::remove_dir_all(d).unwrap();
 }
