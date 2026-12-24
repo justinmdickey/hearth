@@ -55,9 +55,13 @@ class ArtifactThumbs(private val context: Context, private val api: LibraryApi, 
             // Laid out like a phone page: 360 x 270 CSS px, so what the thumbnail shows is what the viewer shows at that width.
             val d = context.resources.displayMetrics.density
             val pw = (w * d).toInt(); val ph = (h * d).toInt()
+            var gone = false
             val loaded = withTimeoutOrNull(6000) {
                 suspendCancellableCoroutine { k ->
-                    web.webViewClient = object : WebViewClient() { override fun onPageFinished(v: WebView?, url: String?) { if (k.isActive) k.resume(true) } }
+                    web.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(v: WebView?, url: String?) { if (k.isActive) k.resume(true) }
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { gone = true; if (k.isActive) k.resume(false); return true }   // false would end the app
+                    }
                     web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     web.measure(View.MeasureSpec.makeMeasureSpec(pw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(ph, View.MeasureSpec.EXACTLY))
                     web.layout(0, 0, pw, ph)
@@ -66,6 +70,7 @@ class ArtifactThumbs(private val context: Context, private val api: LibraryApi, 
             }
             if (loaded != true) return@withContext null
             delay(350)                                                                    // let scripts and layout settle
+            if (gone) return@withContext null
             val full = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(full); canvas.drawColor(android.graphics.Color.rgb((colors.background.red * 255).toInt(), (colors.background.green * 255).toInt(), (colors.background.blue * 255).toInt()))
             web.draw(canvas)

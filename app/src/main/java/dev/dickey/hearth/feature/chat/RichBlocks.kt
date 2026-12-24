@@ -730,11 +730,14 @@ fun ArtifactWebView(html: String) {
     var ask by remember { mutableStateOf<String?>(null) }
     val links = remember { LinkGate() }
     val doc = remember(html, c) { ArtifactPage.build(html, c) }
-    run {
+    // Web views may share one process: when it ends, this page stops, not the app.
+    var stopped by remember { mutableStateOf(false) }
+    if (stopped) dev.dickey.hearth.ui.components.StateBlock("This page stopped", action = "Try again", onAction = { stopped = false })
+    else run {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
-                    ArtifactPage.lockDown(this, links) { ask = it }
+                    ArtifactPage.lockDown(this, links, { stopped = true }) { ask = it }
                     setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
                 }
@@ -774,7 +777,7 @@ object ArtifactPage {
 
     /** A link is handed to [onLink] only when [links] says a real tap asked for it; nothing ever loads in the page itself. */
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    fun lockDown(w: WebView, links: LinkGate = LinkGate(), onLink: (String) -> Unit) {
+    fun lockDown(w: WebView, links: LinkGate = LinkGate(), onGone: () -> Unit = {}, onLink: (String) -> Unit) {
         w.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) links.touched(); false }
         w.settings.apply {
             javaScriptEnabled = true
@@ -799,6 +802,8 @@ object ArtifactPage {
                 if (links.offer(u, request.hasGesture(), request.isForMainFrame)) onLink(u)
                 return !allowed(u)
             }
+            /** The page's process ended, by its own doing or another page's. false would end the app. */
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { onGone(); return true }
         }
     }
 }
