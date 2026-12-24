@@ -167,6 +167,36 @@ fn child_of(top: &gtk::Widget, w: &gtk::Widget) -> Option<gtk::Widget> {
     None
 }
 
+/// The class of a box in the page that holds earlier rows, and such a box before them.
+pub const EARLIER: &str = "earlier-rows";
+
+/// The rows of a page from the top.
+fn rows_of(page: &gtk::Widget) -> Vec<gtk::Widget> {
+    let (mut out, mut inside) = (Vec::new(), vec![page.first_child()]);
+    while let Some(at) = inside.last_mut() {
+        let Some(w) = at.take() else {
+            inside.pop();
+            continue;
+        };
+        *at = w.next_sibling();
+        if w.has_css_class(EARLIER) {
+            inside.push(w.first_child());
+        } else {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// The row of `page` that `w` is in.
+fn row_of(page: &gtk::Widget, w: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut row = child_of(page, w)?;
+    while row.has_css_class(EARLIER) {
+        row = child_of(&row, w)?;
+    }
+    Some(row)
+}
+
 /// What stands between two pieces: decided by the box that holds both.
 fn gap(a: &gtk::Widget, b: &gtk::Widget) -> Gap {
     let mut top = a.parent();
@@ -349,9 +379,8 @@ impl Picks {
 
     /// The row of the page at a height, or the nearest one.
     fn row(&self, y: f64) -> Option<gtk::Widget> {
-        let (mut best, mut at) = (None::<(f64, gtk::Widget)>, self.page.first_child());
-        while let Some(w) = at {
-            at = w.next_sibling();
+        let mut best = None::<(f64, gtk::Widget)>;
+        for w in rows_of(self.page.upcast_ref()) {
             let Some(b) = w.compute_bounds(&self.page).filter(|_| w.is_mapped()) else { continue };
             let away = outside(y, b.y(), b.height());
             if best.as_ref().is_none_or(|(d, _)| away < *d) {
@@ -531,11 +560,11 @@ impl Picks {
         let s = self.selection.borrow();
         let s = s.as_ref()?;
         // Only the rows from one end to the other are looked through.
-        let row = |e: &End| e.widget.upgrade().and_then(|w| child_of(self.page.upcast_ref(), &w));
+        let row = |e: &End| e.widget.upgrade().and_then(|w| row_of(self.page.upcast_ref(), &w));
         let ends = [&s.from.0, &s.from.1, &s.to.0, &s.to.1];
         let (a, b) = (row(ends[0])?, row(ends[2])?);
-        let (mut all, mut open, mut mark, mut at) = (Vec::new(), false, None, self.page.first_child());
-        while let Some(w) = at {
+        let (mut all, mut open, mut mark) = (Vec::new(), false, None);
+        for w in rows_of(self.page.upcast_ref()) {
             let edge = w == a || w == b;
             if edge || open {
                 parts_in(&w, &mut mark, &mut all);
@@ -544,7 +573,6 @@ impl Picks {
                 break;
             }
             open |= edge;
-            at = w.next_sibling();
         }
         let spots: Vec<Spot> = ends.iter().map(|e| e.spot(&all)).collect::<Option<_>>()?;
         let lens: Vec<usize> = all.iter().map(Part::len).collect();

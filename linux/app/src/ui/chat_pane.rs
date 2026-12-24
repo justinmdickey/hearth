@@ -95,17 +95,43 @@ pub struct Place {
     at: f32,
 }
 
+/// The row that keeps its place in the window while earlier ones come above it.
+struct Anchor {
+    row: glib::WeakRef<gtk::Box>,
+    /// How much was above it when last looked at.
+    above: f64,
+    frames: u32,
+}
+const ANCHOR_FRAMES: u32 = 30;
+
 /// How many of the newest rows a chat opens with, and how many more come each time the
 /// person reaches the top. A long chat is not built whole to show its end.
-const WINDOW: usize = 200;
-const MORE: usize = 200;
+const WINDOW: usize = 40;
+const MORE: usize = 12;
+/// Boxes of earlier rows inside each other, at most.
+const DEEP: usize = 64;
+/// This many new rows at once, and the page starts again at its end.
+const TOO_MANY: usize = 200;
 /// The frames a page has to lie still after a change of size.
 const PLACE_STILL: u32 = 8;
 /// How far from the top of the page a message lands that was gone to, and how long it is marked.
 const LANDS_AT: f32 = 24.0;
 const MARKED_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
-/// Earlier rows are added when the page is within this many pixels of its top.
-const NEAR_TOP: f64 = 600.0;
+/// Earlier rows are added when the page is within this many pixels of its top: early enough that
+/// a quick scroll does not reach it.
+const NEAR_TOP: f64 = 2000.0;
+
+/// Takes a row off the page, and the boxes around it that are empty then.
+fn take_out(row: &gtk::Box) {
+    let mut gone = row.clone();
+    while let Some(b) = gone.parent().and_downcast::<gtk::Box>() {
+        b.remove(&gone);
+        if b.first_child().is_some() || !b.has_css_class(super::rich_pick::EARLIER) {
+            return;
+        }
+        gone = b;
+    }
+}
 
 /// "Always allow", or its Undo, for whoever talks to the server; `then` hears whether it worked.
 pub struct Always {
@@ -228,9 +254,10 @@ pub struct ChatPane {
     hidden: Cell<usize>,
     /// How many rows a chat opens with: `WINDOW`, unless a measurement asks for another.
     window: Cell<usize>,
-    /// The page's height before earlier rows were added, until the view has been moved by
-    /// what was added (so the same lines stay under the person's eyes).
-    anchor: Cell<Option<f64>>,
+    /// The row that stays under the person's eyes while earlier ones are added above it.
+    anchor: RefCell<Option<Anchor>>,
+    /// The box with the earliest rows, and how deep it lies in others.
+    earliest: RefCell<Option<(gtk::Box, usize)>>,
     /// How often the page was drawn, the time that took in all, and the longest one.
     pub draw_stats: Cell<(u32, std::time::Duration, std::time::Duration)>,
     /// The buttons of the questions on the page, and whether each takes presses now.
@@ -258,6 +285,7 @@ pub struct ChatPane {
     seen_retracted: Cell<u64>,
     /// True while the page follows the newest line.
     follow: Cell<bool>,
+    earlier_queued: Cell<bool>,
     /// The way back to the end, there while the page does not follow it.
     latest_button: gtk::Button,
     follow_queued: Cell<bool>,
@@ -510,7 +538,8 @@ impl ChatPane {
             seen_returned: Cell::new(0),
             hidden: Cell::new(0),
             window: Cell::new(WINDOW),
-            anchor: Cell::new(None),
+            anchor: RefCell::default(),
+            earliest: RefCell::default(),
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
             questions: RefCell::default(),
@@ -527,6 +556,7 @@ impl ChatPane {
             draft_key: RefCell::new(String::new()),
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
+            earlier_queued: Cell::default(),
             latest_button: latest_button.clone(),
             follow_queued: Cell::new(false),
             gliding: Cell::new(false),
@@ -715,27 +745,16 @@ impl ChatPane {
             last.set(a.value());
             pane.look_at_rows_soon();
             if a.value() < NEAR_TOP && !at_end {
-                pane.show_earlier();
+                pane.show_earlier_soon();
             }
         });
         let weak = Rc::downgrade(&pane);
-        adj.connect_changed(move |_| {
+        adj.connect_changed(move |a| {
             let Some(pane) = weak.upgrade() else { return };
             pane.look_at_rows_soon();
-            // Earlier rows were added above: move down by their height, so nothing jumps.
-            if pane.anchor.get().is_some() {
-                let weak = Rc::downgrade(&pane);
-                glib::idle_add_local_once(move || {
-                    let Some(pane) = weak.upgrade() else { return };
-                    if let Some(before) = pane.anchor.take() {
-                        let a = pane.scroller.vadjustment();
-                        let grown = a.upper() - before;
-                        if grown > 0.0 {
-                            a.set_value(a.value() + grown);
-                        }
-                    }
-                });
-                return;
+            // The first rows are few: short ones in a tall window leave nothing to scroll.
+            if pane.hidden.get() > 0 && a.page_size() > 1.0 && a.upper() < a.page_size() * 2.0 {
+                pane.show_earlier_soon();
             }
             if pane.place.borrow().is_some() {
                 let weak = Rc::downgrade(&pane);
@@ -974,7 +993,7 @@ impl ChatPane {
         };
         self.aim.take();
         if at < self.hidden.get() {
-            self.build_from(at.saturating_sub(MORE / 4));
+            self.build_from(at.saturating_sub(MORE));
             // The message is what stays in its place, not what was on the page.
             self.anchor.take();
         }
@@ -1871,11 +1890,10 @@ impl ChatPane {
     }
 
     fn clear_rows(&self) {
-        for row in self.rows.borrow_mut().drain(..) {
-            self.page.remove(&row.holder);
-        }
+        self.rows.borrow_mut().drain(..).for_each(|row| take_out(&row.holder));
+        self.earliest.take();
         self.hidden.set(0);
-        self.anchor.set(None);
+        self.anchor.take();
     }
 
     /// `new`: it began while the chat was open, so it comes in softly.
@@ -2074,10 +2092,23 @@ impl ChatPane {
     /// it was on.
     pub fn show_earlier(self: &Rc<Self>) {
         let hidden = self.hidden.get();
-        if hidden == 0 || self.anchor.get().is_some() {
+        if hidden == 0 {
             return;
         }
         self.build_from(hidden.saturating_sub(MORE));
+    }
+
+    /// The same right after this pass: the page may be in the middle of its layout.
+    fn show_earlier_soon(self: &Rc<Self>) {
+        if self.hidden.get() > 0 && !self.earlier_queued.replace(true) {
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                weak.upgrade().iter().for_each(|pane| {
+                    pane.earlier_queued.set(false);
+                    pane.show_earlier();
+                });
+            });
+        }
     }
 
     /// Builds the rows from `from` to the first one that is there.
@@ -2089,15 +2120,65 @@ impl ChatPane {
         if hidden > all.len() {
             return;
         }
-        self.anchor.set(Some(self.scroller.vadjustment().upper()));
+        // The first row that is there keeps its place in the window.
+        let stays = self.rows.borrow().first().map(|r| r.holder.clone());
         let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r, false)).collect();
-        for row in earlier.iter().rev() {
-            self.page.insert_child_after(&row.holder, Some(&self.parts.root));
+        // Whatever comes before a widget makes GTK work out the looks of all that follow in the
+        // same box, with all that is in them. So these rows get a box of their own, in the box
+        // of the rows that came before them.
+        let batch = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(self.page.spacing()).build();
+        batch.add_css_class(super::rich_pick::EARLIER);
+        earlier.iter().for_each(|row| batch.append(&row.holder));
+        let outer = self.earliest.take().filter(|(b, deep)| *deep < DEEP && b.parent().is_some());
+        match &outer {
+            Some((b, _)) => b.prepend(&batch),
+            None => self.page.insert_child_after(&batch, Some(&self.parts.root)),
         }
+        self.earliest.replace(Some((batch, outer.map_or(0, |o| o.1 + 1))));
         let mut rows = self.rows.borrow_mut();
         earlier.append(&mut rows);
         *rows = earlier;
         self.hidden.set(from);
+        drop(rows);
+        let Some(stays) = stays else { return };
+        self.hold_anchor();
+        let running = self.anchor.replace(Some(Anchor { row: stays.downgrade(), above: 0.0, frames: ANCHOR_FRAMES })).is_some();
+        self.hold_anchor();
+        if !running {
+            // What is above may still change its height when it is first laid out.
+            let weak = Rc::downgrade(self);
+            self.root.add_tick_callback(move |_, _| match weak.upgrade() {
+                Some(pane) if pane.hold_anchor() => glib::ControlFlow::Continue,
+                _ => glib::ControlFlow::Break,
+            });
+        }
+    }
+
+    /// Moves the view by what came above its anchor since the last time. Before the layout, by
+    /// what the rows will measure: once it is done would be a frame too late, one with other
+    /// lines in it. False when there is nothing to hold any more.
+    fn hold_anchor(&self) -> bool {
+        let mut anchor = self.anchor.borrow_mut();
+        let Some(held) = anchor.as_mut() else { return false };
+        let rows = self.rows.borrow();
+        let Some(at) = held.row.upgrade().and_then(|row| rows.iter().position(|r| r.holder == row)) else {
+            anchor.take();
+            return false;
+        };
+        let (width, space) = (self.page.width(), self.page.spacing());
+        let above = f64::from(rows[..at].iter().map(|r| r.holder.measure(gtk::Orientation::Vertical, width).1 + space).sum::<i32>());
+        drop(rows);
+        let by = above - std::mem::replace(&mut held.above, above);
+        held.frames -= 1;
+        if held.frames == 0 {
+            anchor.take();
+        }
+        drop(anchor);
+        if by != 0.0 && self.place.borrow().is_none() {
+            let a = self.scroller.vadjustment();
+            a.configure(a.value() + by, a.lower(), a.upper() + by, a.step_increment(), a.page_increment(), a.page_size());
+        }
+        true
     }
 
     /// What was typed in the box of question `id` before its row was drawn again.
@@ -2253,7 +2334,7 @@ impl ChatPane {
         // opening, a long catch-up), the window starts again at the end.
         let built = self.rows.borrow().len();
         let window = self.window.get();
-        if self.hidden.get() > specs.len() || specs.len().saturating_sub(self.hidden.get() + built) > window {
+        if self.hidden.get() > specs.len() || specs.len().saturating_sub(self.hidden.get() + built) > if built == 0 { window } else { window.max(TOO_MANY) } {
             self.clear_rows();
             self.hidden.set(specs.len().saturating_sub(window));
         }
@@ -2263,7 +2344,7 @@ impl ChatPane {
         // Rows that are still the same row are updated in place; from the first that is another, the rest is rebuilt.
         let same = rows.iter().zip(&specs[hidden..]).take_while(|(row, spec)| row.spec.same_row(spec)).count();
         for row in rows.drain(same..) {
-            self.page.remove(&row.holder);
+            take_out(&row.holder);
         }
         for (i, spec) in specs.into_iter().skip(hidden).enumerate() {
             if let Some(row) = rows.get_mut(i) {
