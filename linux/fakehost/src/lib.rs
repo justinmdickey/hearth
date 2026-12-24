@@ -234,7 +234,7 @@ impl Inner {
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
-            "status": s.status, "projectId": s.project, "inbox": self.mark(id),
+            "status": s.status, "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
         })
     }
 }
@@ -715,7 +715,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox))
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"perChatModel":false}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"perChatModel":false}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1402,6 +1402,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.fail_answers = 1;
         } else if text == "questions come" {
             g.questions_come();
+        } else if text == "remind me" {
+            g.remind("Call the bank\nand ask about the card", 0);
+        } else if text == "remind me late" {
+            g.remind("Water the seedlings", 26 * 3_600_000);
         } else if text == "refuse an answer" {
             g.asked.refuse = true;
         } else if text == "somebody is first" {

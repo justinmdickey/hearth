@@ -22,7 +22,7 @@ use super::{App, View};
 use crate::rt;
 
 /// How far local time is ahead of UTC at a moment, in seconds.
-fn offset_at(ms: i64) -> i64 {
+pub(super) fn offset_at(ms: i64) -> i64 {
     glib::DateTime::from_unix_local(ms / 1000).map(|t| t.utc_offset().as_seconds()).unwrap_or(0)
 }
 
@@ -185,7 +185,7 @@ impl InboxPage {
         let mark = gtk::Box::builder().valign(gtk::Align::Start).margin_top(6).build();
         mark.add_css_class("dot");
         match row.kind {
-            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Unknown => mark.add_css_class("warn"),
+            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Reminder | Kind::Unknown => mark.add_css_class("warn"),
             Kind::Failed => mark.add_css_class("bad"),
             Kind::Working => mark.add_css_class("live"),
             Kind::Done => mark.add_css_class("unread"),
@@ -202,8 +202,8 @@ impl InboxPage {
         let time = gtk::Label::new(None);
         time.add_css_class("chat-time");
         let second = one_line(&["small", if row.kind == Kind::Failed { "error-text" } else { "dim" }]);
-        if row.kind == Kind::Question {
-            // The whole question: what the answers under it are to.
+        if matches!(row.kind, Kind::Question | Kind::Reminder) {
+            // The whole question or reminder: nothing else says it here.
             second.set_ellipsize(pango::EllipsizeMode::None);
             second.set_wrap(true);
             second.set_wrap_mode(pango::WrapMode::WordChar);
@@ -889,12 +889,12 @@ impl App {
     /// The open chat is being looked at: it is not unread any more, here and on the phone.
     pub(super) fn read_open(self: &Rc<Self>) {
         let open = self.session.borrow().as_ref().and_then(|s| {
-            let chat = s.chats.iter().find(|c| s.open_id.as_deref() == Some(c.id.as_str()) && c.unread)?;
+            let chat = s.chats.iter().find(|c| s.open_id.as_deref() == Some(c.id.as_str()) && (c.unread || c.reminder.is_some()))?;
             Some((s.api.clone(), chat.id.clone(), chat.session_id.clone()))
         });
         let Some((api, id, _)) = open.filter(|(_, _, session)| self.looking_at(session)) else { return };
         if let Some(chat) = self.session.borrow_mut().as_mut().and_then(|s| s.chats.iter_mut().find(|c| c.id == id)) {
-            chat.unread = false;
+            (chat.unread, chat.reminder) = (false, None);
         }
         self.show_chats();
         rt::handle().spawn(async move { api.mark_read(&id).await });

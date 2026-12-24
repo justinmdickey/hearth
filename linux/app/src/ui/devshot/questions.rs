@@ -22,9 +22,17 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     std::process::exit(0);
 }
 
+/// Says `words` to the pretend server, in a chat that nothing else happens in.
+pub(super) async fn tell(app: &Rc<App>, words: &'static str) {
+    app.open_chat("chat-lens", true);
+    until("the chat is open", || app.shows(&View::Chat) && idle(app)).await;
+    say(app, words);
+    until("the pretend server is told", || idle(app) && last_answer(app).is_some_and(|(t, _, _)| t.contains(words))).await;
+}
+
 /// The same page at the smallest and the largest size, when this walk runs alone.
-async fn at_sizes(app: &Rc<App>, dir: &str, name: &str) {
-    if std::env::var("HEARTH_WALK").as_deref() != Ok("questions") {
+pub(super) async fn at_sizes(app: &Rc<App>, dir: &str, name: &str) {
+    if !std::env::var("HEARTH_WALK").is_ok_and(|w| ["questions", "reminders"].contains(&w.as_str())) {
         return;
     }
     for z in [80, 200, 110] {
@@ -45,12 +53,7 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
         }
     };
     let row = |chat: &str| app.shell.inbox.line(chat).filter(|r| find(r, &|w| w.has_css_class("pill")).is_some());
-    let tell = |words: &'static str| async move {
-        app.open_chat("chat-lens", true);
-        until("the chat is open", || app.shows(&View::Chat) && idle(app)).await;
-        say(app, words);
-        until("the pretend server is told", || idle(app) && last_answer(app).is_some_and(|(t, _, _)| t.contains(words))).await;
-    };
+    let tell = |words: &'static str| tell(app, words);
     app.pretend_active.set(Some(true));
     tell("empty the inbox").await;
     tell("questions come").await;

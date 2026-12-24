@@ -93,4 +93,18 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     controls.open(app, Part::Automation("seed-stock".into()));
     until("its times are said", || has_text(&page, "Day 1 of the month at 7:00 AM")).await;
     controls.leave();
+
+    // A reminder comes once: its words can be changed, its time is only said.
+    until("one that had its time says so", || has_text(&page, "Done · Monday, March 2 at 6:00 PM")).await;
+    controls.open(app, Part::Automation("call-bank".into()));
+    let shown = |words: &str| find(&page, &|w| w.is_mapped() && (w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == words) || w.downcast_ref::<gtk::Button>().is_some_and(|b| super::says(b, words)))).is_some();
+    until("when it comes, and what it says", || shown("Friday, March 6 at 9:00 AM") && shown("Says") && !shown("Weekdays") && !shown("Tell me") && !shown("What")).await;
+    frames(app, 2).await;
+    shot(app, dir, "19g-controls-reminder").await;
+    controls.type_plan("Call the bank", "", "Call the bank before noon");
+    click(&page, "Save");
+    until("new words, the same time", || state().find("call-bank").is_some_and(|a| a.prompt.ends_with("before noon") && a.once.is_some() && a.schedule.is_empty())).await;
+    if controls.part() != Part::List {
+        controls.leave();
+    }
 }

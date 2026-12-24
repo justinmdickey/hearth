@@ -35,6 +35,11 @@ impl Inner {
         week["chatId"] = json!("chat-week");
         let mut seeds = auto("seed-stock", "Seed stock", "0 7 1 * *", "Day 1 of the month at 7:00 AM", "List the seeds that run out this month.", false);
         seeds["lastStatus"] = json!("error: no list");
+        let once = |id: &str, name: &str, action: &str, when: &str, prompt: &str, done: Value| {
+            let mut a = auto(id, name, "", when, prompt, true);
+            (a["once"], a["action"], a["done"]) = (json!("2026-03-06T09:00"), json!(action), done);
+            a
+        };
         let all = [
             memory("metric", "preference", "Metric units, except for bicycle tires, which are in psi."),
             memory("short", "preference", "Short answers first, details when asked."),
@@ -47,6 +52,8 @@ impl Inner {
             off,
             week,
             seeds,
+            once("call-bank", "Call the bank", "remind", "Friday, March 6 at 9:00 AM", "Call the bank and ask about the card", Value::Null),
+            once("frost", "Frost check", "task", "Done · Monday, March 2 at 6:00 PM", "Look whether it freezes tonight.", json!(1_772_492_400_000i64)),
         ];
         self.brain.items = all.into_iter().map(|v| (v["kind"].as_str().unwrap_or("").to_owned(), "personal".to_owned(), v)).collect();
         self.brain.items.push(("memory".into(), "work".into(), memory("minutes", "fact", "Minutes go out on the same day.")));
@@ -143,6 +150,9 @@ fn merged(kind: &str, mut item: Value, input: &Value) -> Result<Value, Response>
         "automations" => {
             if !has(&item, "prompt") {
                 return bad("prompt is required");
+            }
+            if input.get("schedule").is_some() && !item["once"].is_null() {
+                return bad("Give a schedule or one time, not both");
             }
             if input.get("schedule").is_some() {
                 item["whenText"] = json!(format!("At {}", item["schedule"].as_str().unwrap_or("")));

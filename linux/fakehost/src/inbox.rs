@@ -21,6 +21,8 @@ pub(crate) struct Kept {
     snoozed: Option<(i64, i64)>,
     /// A run that only the Inbox knows of, since.
     runs_since: Option<i64>,
+    /// The newest reminder that was not seen.
+    reminder: Option<Value>,
 }
 
 pub(crate) fn iso(ms: i64) -> String {
@@ -45,6 +47,8 @@ impl Inner {
             mark("needs_you", Some("approval"), first["askedAt"].as_i64().unwrap_or(s.updated), None)
         } else if let Some(q) = self.waits(chat).filter(|_| s.kept.snoozed.is_none()) {
             mark("needs_you", Some("question"), q["createdAt"].as_i64().unwrap_or(s.updated), None)
+        } else if let Some(r) = s.kept.reminder.as_ref().filter(|_| s.kept.snoozed.is_none()) {
+            mark("needs_you", Some("reminder"), r["at"].as_i64().unwrap_or(s.updated), None)
         } else if let Some(at) = s.kept.failed_at {
             mark("needs_you", Some("failed"), at, None)
         } else if let Some((at, until)) = s.kept.snoozed {
@@ -101,6 +105,25 @@ impl Inner {
         if let Some(s) = self.sessions.get_mut(chat) {
             s.kept.snoozed = None;
         }
+    }
+
+    pub(crate) fn reminder(&self, chat: &str) -> Value {
+        self.sessions[chat].kept.reminder.clone().unwrap_or(Value::Null)
+    }
+
+    /// A reminder comes into the chat "Reminders", which is made for the first one.
+    pub(crate) fn remind(&mut self, text: &str, late_by: i64) {
+        const CHAT: &str = "chat-reminders";
+        if !self.sessions.contains_key(CHAT) {
+            self.sessions.insert(CHAT.to_owned(), super::Sess { title: "Reminders".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Default::default() });
+            self.order.push(CHAT.to_owned());
+        }
+        self.add_entry(CHAT, "assistant", text, Some("stop"));
+        let at = self.tick();
+        let s = self.sessions.get_mut(CHAT).unwrap();
+        s.unread = true;
+        s.kept = Kept { reminder: Some(json!({"text": text, "at": at, "due": at - late_by, "late": late_by > 0})), ..Kept::default() };
+        self.moved(CHAT, "updated");
     }
 
     pub(crate) fn moved(&mut self, chat: &str, change: &str) {
@@ -173,6 +196,10 @@ impl Inner {
 
 impl FakeHost {
     /// A server from before the Inbox.
+    pub fn remind(&self, text: &str, late_by: i64) {
+        self.inner.lock().unwrap().remind(text, late_by);
+    }
+
     pub fn set_no_inbox(&self) {
         self.inner.lock().unwrap().no_inbox = true;
     }
@@ -256,7 +283,7 @@ fn put_away(State((st, _)): State<AppState>, headers: HeaderMap, Path(chat): Pat
             s.unread = false;
         }
         Some(0) => s.kept.snoozed = None,
-        Some(until) => s.kept = Kept { snoozed: Some((now, until)), ..Kept::default() },
+        Some(until) => s.kept = Kept { snoozed: Some((now, until)), reminder: s.kept.reminder.take(), ..Kept::default() },
     }
     g.put_away.push((chat.clone(), until));
     g.moved(&chat, if until.is_none() { "read" } else { "updated" });
@@ -322,6 +349,7 @@ pub(crate) async fn patch_chat(State((st, _)): State<AppState>, headers: HeaderM
     let Some(s) = g.sessions.get_mut(&chat) else { return no(StatusCode::NOT_FOUND, "not_found", "No such chat") };
     if body["lastRead"] == json!(true) {
         s.unread = false;
+        s.kept.reminder = None;
     }
     g.moved(&chat, "read");
     Json(json!({"chat": g.chat_view(&chat)})).into_response()

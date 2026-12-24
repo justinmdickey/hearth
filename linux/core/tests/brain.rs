@@ -59,7 +59,10 @@ async fn an_automation_is_made_changed_and_run() {
     let host = FakeHost::start().await;
     let api = api(&host);
     let all = api.automations("personal").await.unwrap();
-    assert_eq!(all.iter().map(Automation::when_line).collect::<Vec<_>>(), ["Sunday · 6:00 PM", "Failed · Day 1 of the month at 7:00 AM"]);
+    assert_eq!(all.iter().map(Automation::when_line).collect::<Vec<_>>(), ["Sunday · 6:00 PM", "Failed · Day 1 of the month at 7:00 AM", "Friday, March 6 at 9:00 AM", "Done · Monday, March 2 at 6:00 PM"]);
+    let bank = &all[2];
+    let changed = api.change_automation("personal", &Automation { prompt: "Call them".into(), on: false, ..bank.clone() }, bank).await.unwrap();
+    assert_eq!((changed.prompt.as_str(), changed.once.as_deref(), changed.remind, changed.on), ("Call them", Some("2026-03-06T09:00"), true, false), "one that runs once keeps its time");
     let seeds = &all[1];
     let on = api.change_automation("personal", &Automation { on: true, ..seeds.clone() }, seeds).await.unwrap();
     assert!(on.on);
@@ -69,5 +72,5 @@ async fn an_automation_is_made_changed_and_run() {
     assert_eq!((made.on, made.only_problems, made.when_line().as_str(), made.chat.clone()), (false, true, "Every day · 8:00 AM", None));
     assert_eq!(api.run_automation("personal", &made.id).await.unwrap().as_deref(), Some("chat-week"));
     api.delete_from_brain("personal", "automations", &made.id).await.unwrap();
-    assert_eq!(api.automations("personal").await.unwrap().len(), 2);
+    assert_eq!(api.automations("personal").await.unwrap().len(), 4);
 }

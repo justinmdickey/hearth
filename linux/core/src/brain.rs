@@ -351,6 +351,10 @@ pub struct Automation {
     pub schedule: String,
     /// The local time of one that runs once.
     pub once: Option<String>,
+    /// It only says its text, to the person; nothing runs.
+    pub remind: bool,
+    /// One that runs once has had its time.
+    pub done: bool,
     pub prompt: String,
     /// Tells only when something is wrong.
     pub only_problems: bool,
@@ -369,6 +373,8 @@ impl Automation {
             when: s("whenText"),
             schedule: s("schedule"),
             once: v.str_at("once").map(str::to_owned),
+            remind: v.str_at("action") == Some("remind"),
+            done: v.val_at("done").is_some_and(|d| !d.is_null() && *d != json!(false)),
             prompt: s("prompt"),
             only_problems: v.str_at("tell") == Some("problems"),
             on: v.bool_at("enabled") == Some(true),
@@ -379,7 +385,12 @@ impl Automation {
 
     /// When it runs, in few words.
     pub fn when_line(&self) -> String {
+        if self.done {
+            return self.when.clone();
+        }
         let when = Schedule::parse(&self.schedule).map_or_else(|| self.when.clone(), |s| s.words());
+        // "Not sent · Friday" after "Failed" says it twice.
+        let when = if self.failed && self.once.is_some() { when.split_once("· ").map_or(when.clone(), |(_, t)| t.to_owned()) } else { when };
         match (self.failed, when.is_empty()) {
             (true, true) => "Failed".to_owned(),
             (true, false) => format!("Failed · {when}"),
@@ -404,7 +415,8 @@ impl Automation {
         if self.only_problems != was.only_problems {
             out.insert("tell".into(), json!(if self.only_problems { "problems" } else { "always" }));
         }
-        if self.schedule != was.schedule {
+        // One that runs once keeps its time: both together are refused.
+        if self.schedule != was.schedule && self.once.is_none() {
             out.insert("schedule".into(), json!(self.schedule));
         }
         Value::Object(out)
@@ -414,7 +426,7 @@ impl Automation {
         if self.name.trim().is_empty() {
             Some("Give it a name")
         } else if self.prompt.trim().is_empty() {
-            Some("Say what it should do")
+            Some(if self.remind { "Write what it says" } else { "Say what it should do" })
         } else {
             None
         }
@@ -595,6 +607,26 @@ mod tests {
         assert_eq!(b.find(Kind::Memory, "a").unwrap().text, "One");
         b.saved(Kind::Memory, memory("a", "fact", "Two"));
         assert_eq!((b.count(Kind::Memory), b.find(Kind::Memory, "a").unwrap().text.as_str()), (1, "Two"));
+    }
+
+    #[test]
+    fn one_that_runs_once_is_said_in_the_servers_words_and_keeps_its_time() {
+        let once = |more: Value| {
+            let mut v = json!({ "id": "b", "name": "Bank", "once": "2026-03-06T09:00", "action": "remind", "done": null, "schedule": "", "whenText": "Friday, March 6 at 9:00 AM", "prompt": "Call the bank", "enabled": true });
+            more.as_object().unwrap().iter().for_each(|(k, x)| v[k] = x.clone());
+            Automation::from_json(&v).unwrap()
+        };
+        let was = once(json!({}));
+        assert_eq!((was.when_line().as_str(), was.remind, was.done), ("Friday, March 6 at 9:00 AM", true, false));
+        let done = once(json!({ "done": 1772805600123i64, "whenText": "Done · Friday, March 6 at 9:00 AM" }));
+        assert_eq!((done.when_line().as_str(), done.done), ("Done · Friday, March 6 at 9:00 AM", true));
+        assert_eq!(once(json!({ "lastStatus": "error: x", "whenText": "Not sent · Friday" })).when_line(), "Failed · Friday");
+        let mut now = was.clone();
+        now.prompt = "Call them".into();
+        now.schedule = "0 8 * * *".into();
+        assert_eq!(now.changes(&was), json!({ "prompt": "Call them" }));
+        now.prompt = " ".into();
+        assert_eq!(now.problem(), Some("Write what it says"));
     }
 
     #[test]

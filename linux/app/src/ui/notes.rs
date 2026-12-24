@@ -228,7 +228,7 @@ impl App {
         let live = self.notes.borrow().iter().find(|(n, _)| n.key == key).cloned();
         match action {
             OPEN => {
-                if key.starts_with("done:") || key.starts_with("question-settled:") {
+                if key.starts_with("done:") || key.starts_with("reminder:") || key.starts_with("question-settled:") {
                     self.take_down(&key);
                 }
                 self.window.present();

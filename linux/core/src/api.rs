@@ -72,6 +72,8 @@ pub struct ChatSummary {
     pub status: String,
     /// Where it stands in the Inbox; `None` when it is not in it.
     pub inbox: Option<crate::inbox::Mark>,
+    /// The newest reminder that came into it and was not seen yet.
+    pub reminder: Option<crate::reminders::Reminder>,
 }
 
 impl ChatSummary {
@@ -91,6 +93,7 @@ impl ChatSummary {
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
+            reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
         })
     }
 

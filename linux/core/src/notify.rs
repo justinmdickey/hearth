@@ -11,6 +11,7 @@ use crate::approval;
 use crate::markdown::{self, MdBlock};
 use crate::projects::{CheckStatus, Project};
 use crate::questions::{self, Asked};
+use crate::reminders::Waiting;
 use crate::transcript::Approval;
 
 /// A notification for one question of one chat.
@@ -88,6 +89,21 @@ pub fn question_note(asked: &Asked, session: &str, project: Option<&str>, why: O
         approval: asked.q.id.clone(),
         answers: answers.to_vec(),
         open,
+        ..Note::default()
+    }
+}
+
+/// The notification of a reminder: its own words, whole. The newest of a chat takes the place of
+/// the one before.
+pub fn reminder_note(w: &Waiting, now: i64, offset_at: &dyn Fn(i64) -> i64) -> Note {
+    Note {
+        key: format!("reminder:{}", w.chat.id),
+        title: "Reminder".to_owned(),
+        body: w.reminder.words(now, offset_at),
+        profile: w.chat.profile.clone(),
+        chat: w.chat.id.clone(),
+        session: w.chat.session_id.clone(),
+        approval: "reminder".to_owned(),
         ..Note::default()
     }
 }

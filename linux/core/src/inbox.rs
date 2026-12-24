@@ -223,6 +223,8 @@ pub enum Kind {
     NotSent,
     /// The agent asked something, with short answers.
     Question,
+    /// A reminder came, with its own words.
+    Reminder,
     Failed,
     /// The server says the chat needs the person, for a reason this app does not know: the
     /// title and Open, nothing else.
@@ -234,11 +236,11 @@ pub enum Kind {
 
 impl Kind {
     pub fn can_settle(self) -> bool {
-        matches!(self, Kind::Failed | Kind::Done | Kind::Snoozed)
+        matches!(self, Kind::Reminder | Kind::Failed | Kind::Done | Kind::Snoozed)
     }
 
     pub fn can_snooze(self) -> bool {
-        matches!(self, Kind::Question | Kind::Failed | Kind::Done | Kind::Working)
+        matches!(self, Kind::Question | Kind::Reminder | Kind::Failed | Kind::Done | Kind::Working)
     }
 
     pub fn can_wake(self) -> bool {
@@ -247,7 +249,7 @@ impl Kind {
 
     fn section(self) -> Section {
         match self {
-            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Failed | Kind::Unknown => Section::Needs,
+            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Reminder | Kind::Failed | Kind::Unknown => Section::Needs,
             Kind::Working => Section::Working,
             Kind::Done => Section::Done,
             Kind::Snoozed => Section::Snoozed,
@@ -262,6 +264,7 @@ fn kind(item: &Item) -> Option<Kind> {
     let mark = item.chat.inbox.as_ref()?;
     match mark.state.as_str() {
         "needs_you" if item.question.is_some() => Some(Kind::Question),
+        "needs_you" if mark.reason == "reminder" && item.chat.reminder.is_some() => Some(Kind::Reminder),
         "needs_you" if mark.failed() => Some(Kind::Failed),
         "needs_you" => Some(Kind::Unknown),
         "working" => Some(Kind::Working),
@@ -521,6 +524,7 @@ impl Inbox {
             Kind::Approval => item.asked.as_ref().map(Asked::line).unwrap_or_default(),
             Kind::NotSent => "Not sent".to_owned(),
             Kind::Question => item.question.as_ref().map(|q| visible(&q.question)).unwrap_or_default(),
+            Kind::Reminder => item.chat.reminder.as_ref().map(|r| r.words(now, offset_at)).unwrap_or_default(),
             Kind::Failed => "Failed".to_owned(),
             Kind::Unknown => String::new(),
             Kind::Working => working_for(mark.since, now),
@@ -599,6 +603,23 @@ fn clock(at: i64, offset: i64) -> String {
     format!("{}{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if m == 0 { String::new() } else { format!(":{m:02}") }, if h < 12 { "AM" } else { "PM" })
 }
 
+/// When something was due: "9 AM", "yesterday, 9 AM", "Jan 4, 9 AM".
+pub fn due_label(due: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> String {
+    let (offset, day) = (offset_at(due), local_day(due, offset_at(due)));
+    let clock = clock(due, offset);
+    match local_day(now, offset_at(now)) - day {
+        0 => clock,
+        1 => format!("yesterday, {clock}"),
+        _ => format!("{}, {clock}", month_day(day)),
+    }
+}
+
+/// "Jan 4".
+fn month_day(day: i64) -> String {
+    let (_, m, d) = civil(day);
+    format!("{} {d}", ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1])
+}
+
 /// When a snooze ends, after "until": "6 PM", "tomorrow, 9 AM", "Mon, 9 AM", "Jan 4, 9 AM".
 pub fn until_label(until: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> String {
     let (offset, day) = (offset_at(until), local_day(until, offset_at(until)));
@@ -607,10 +628,7 @@ pub fn until_label(until: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> Stri
         d if d <= 0 => clock,
         1 => format!("tomorrow, {clock}"),
         d if d < 7 => format!("{}, {clock}", ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize]),
-        _ => {
-            let (_, m, d) = civil(day);
-            format!("{} {d}, {clock}", ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1])
-        }
+        _ => format!("{}, {clock}", month_day(day)),
     }
 }
 
@@ -702,6 +720,17 @@ mod tests {
         b.questions(&known);
         assert_eq!(b.rows(&[], NOW, UTC).iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Failed]);
         assert_eq!(b.needs_you(&[]), 1);
+    }
+
+    #[test]
+    fn a_reminder_is_a_row_with_its_whole_words_that_can_be_settled_and_snoozed() {
+        let mut v = item("r", "needs_you", "reminder", NOW);
+        v["chat"]["reminder"] = json!({"text": "Call the bank\nand ask", "at": NOW, "due": NOW - 10 * MINUTE, "late": true});
+        let b = inbox(vec![v, item("old", "needs_you", "reminder", NOW)]);
+        let rows = b.rows(&[], NOW, UTC);
+        assert_eq!(rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Reminder, Kind::Unknown]);
+        assert_eq!((rows[0].second.as_str(), rows[0].time.as_str()), ("Was due 3 PM\nCall the bank\nand ask", "3:10 PM"));
+        assert!(rows[0].kind.can_snooze() && rows[0].kind.can_settle());
     }
 
     #[test]
