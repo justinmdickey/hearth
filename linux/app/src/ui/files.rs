@@ -183,7 +183,7 @@ impl FilesPage {
         bar_text.set_hexpand(true);
         let undo = gtk::Button::builder().label("Undo").tooltip_text("Ctrl+Z").build();
         undo.add_css_class("stop");
-        let bar = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).visible(false).build();
+        let bar = gtk::Box::builder().spacing(8).margin_start(16).margin_end(16).margin_top(8).margin_bottom(12).visible(false).build();
         bar.add_css_class("undo-bar");
         bar.append(&bar_text);
         bar.append(&undo);

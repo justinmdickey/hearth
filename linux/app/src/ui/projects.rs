@@ -15,7 +15,7 @@ use gtk::glib;
 use hearth_core::api::{Api, ApiError, ChatSummary, ModelInfo, ModelRef};
 use hearth_core::approval as rules;
 use hearth_core::chat_list::{self, Mark};
-use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
+use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Opens, Project, ShipPlan, ShipRun, Tone};
 
 use super::auto_ship::AutoShip;
 use super::group::{self, Group};
@@ -133,6 +133,8 @@ pub struct WorkPanel {
     diff_counts: gtk::Label,
     diff_view: gtk::TextView,
     diff_note: gtk::Label,
+    /// A deleted file or a very large change: what it is, and the button that opens it.
+    diff_fold: gtk::Box,
     beside: gtk::CenterBox,
     /// The panel names its project at the top (beside a chat); the project's own page does not.
     titled: bool,
@@ -187,9 +189,11 @@ impl WorkPanel {
         let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).vscrollbar_policy(gtk::PolicyType::Never).build();
         diff_scroll.add_css_class("approval-box");
         let diff_note = label("", &["small", "muted"]);
+        let diff_fold = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).visible(false).build();
         let diff_box = group::part();
         diff_box.append(&diff_head);
         diff_box.append(&diff_note);
+        diff_box.append(&diff_fold);
         diff_box.append(&diff_scroll);
         let beside = gtk::CenterBox::builder().visible(false).build();
         diff_box.append(&beside);
@@ -216,6 +220,7 @@ impl WorkPanel {
             diff_counts,
             diff_view,
             diff_note,
+            diff_fold,
             beside,
             titled,
             project: RefCell::new(None),
@@ -416,7 +421,7 @@ impl WorkPanel {
         match self.changes.borrow().as_ref() {
             None => said.append(&label(&projects::changes_line(p.changes.as_ref()), &["dim"])),
             Some(Err(why)) => {
-                said.append(&label(&format!("Couldn’t read the changes. {why}"), &["error-text"]));
+                said.append(&label(&format!("Couldn’t load the changes. {why}"), &["error-text"]));
                 let again = pill("Try again", false);
                 again.set_halign(gtk::Align::Start);
                 let me = Rc::downgrade(self);
@@ -489,6 +494,7 @@ impl WorkPanel {
         self.diff_counts.set_label(counts);
         self.diff_view.buffer().set_text("");
         self.draw_beside(path);
+        self.diff_fold.set_visible(false);
         self.diff_note.set_label("Reading the file");
         self.diff_note.set_visible(true);
         self.show_tab("diff");
@@ -500,8 +506,8 @@ impl WorkPanel {
                 return;
             }
             match got {
-                Ok(diff) => me.draw_diff(&diff),
-                Err(e) => me.diff_note.set_label(&format!("Couldn’t read the file. {}", e.plain())),
+                Ok(diff) => me.draw_diff(&Rc::new(diff), false),
+                Err(e) => me.diff_note.set_label(&format!("Couldn’t load the changes. {}", e.plain())),
             }
         });
     }
@@ -545,7 +551,48 @@ impl WorkPanel {
         self.beside.set_end_widget(Some(&step(Some(at + 1), "chevron", "Next file")));
     }
 
-    fn draw_diff(&self, diff: &FileDiff) {
+    /// The changes of the open file. `open`: a folded one was unfolded.
+    fn draw_diff(self: &Rc<Self>, diff: &Rc<FileDiff>, open: bool) {
+        let pieces = projects::diff_pieces(&diff.diff);
+        let (name, status) = {
+            let changes = self.changes.borrow();
+            let file = changes.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.files.iter().find(|f| f.path == diff.path));
+            let name = diff.path.rsplit('/').next().unwrap_or_default().to_owned();
+            (rules::visible(&name), file.map(|f| f.status.clone()).unwrap_or_default())
+        };
+        let opens = projects::opens(&name, &status, diff.binary, &pieces);
+        clear(&self.diff_fold);
+        self.diff_fold.set_visible(false);
+        match opens {
+            Opens::Nothing(why) => {
+                self.diff_note.set_label(&why);
+                self.diff_note.set_visible(true);
+            }
+            Opens::Folded { title, about, button } if !open => {
+                self.diff_note.set_visible(false);
+                self.diff_fold.append(&label(title, &["strong"]));
+                self.diff_fold.append(&label(&about, &["dim"]));
+                let b = pill(button, false);
+                b.set_halign(gtk::Align::Start);
+                let (me, diff) = (Rc::downgrade(self), diff.clone());
+                b.connect_clicked(move |_| {
+                    if let Some(me) = me.upgrade() {
+                        me.draw_diff(&diff, true);
+                        me.diff_view.grab_focus();
+                    }
+                });
+                self.diff_fold.append(&b);
+                self.diff_fold.set_visible(true);
+            }
+            _ => {
+                self.diff_note.set_label("The rest of this file is too long to show here. The numbers at the top count all of it.");
+                self.diff_note.set_visible(diff.truncated);
+                self.write_diff(pieces);
+            }
+        }
+    }
+
+    fn write_diff(&self, pieces: Vec<DiffPiece>) {
         let buffer = gtk::TextBuffer::new(None);
         let pal = style::palette(adw::StyleManager::default().is_dark());
         let wash = |hex: &str| {
@@ -558,15 +605,7 @@ impl WorkPanel {
         let del = buffer.create_tag(Some("del"), &[("paragraph-background-rgba", &wash(pal.error))]);
         let place = buffer.create_tag(Some("place"), &[("foreground-rgba", &muted), ("pixels-above-lines", &8i32)]);
         let mut end = buffer.end_iter();
-        self.diff_note.set_visible(true);
-        if diff.binary {
-            self.diff_note.set_label("Not text, so there is nothing to show.");
-        } else if diff.diff.trim().is_empty() {
-            self.diff_note.set_label("Nothing changed inside the file.");
-        } else {
-            self.diff_note.set_label("The rest is not shown: the file’s changes are too long.");
-            self.diff_note.set_visible(diff.truncated);
-            for piece in projects::diff_pieces(&diff.diff) {
+            for piece in pieces {
                 let (text, tag) = match piece {
                     DiffPiece::Place(p) => (p, place.as_ref()),
                     DiffPiece::Gap(n) => (if n == 1 { "1 line the same".to_owned() } else { format!("{} lines the same", projects::num(n)) }, place.as_ref()),
@@ -580,7 +619,6 @@ impl WorkPanel {
                     None => buffer.insert(&mut end, &line),
                 }
             }
-        }
         self.diff_view.set_buffer(Some(&buffer));
     }
 
@@ -590,7 +628,7 @@ impl WorkPanel {
         b.text(&b.start_iter(), &b.end_iter(), false).to_string()
     }
 
-    fn act(self: &Rc<Self>, what: impl std::future::Future<Output = Result<(), ApiError>> + Send + 'static) {
+    fn act(self: &Rc<Self>, lost: &'static str, what: impl std::future::Future<Output = Result<(), ApiError>> + Send + 'static) {
         if self.busy.replace(true) {
             return;
         }
@@ -604,7 +642,7 @@ impl WorkPanel {
             }
             me.busy.set(false);
             if let Err(e) = done {
-                *me.notice.borrow_mut() = Some(e.plain());
+                *me.notice.borrow_mut() = Some(if e == ApiError::Unreachable { lost.to_owned() } else { e.plain() });
             }
             me.load();
             me.draw();
@@ -641,7 +679,7 @@ impl WorkPanel {
         };
         b.append(&state_row(&line));
         if let Some(Err(why)) = checks.as_ref() {
-            b.append(&label(&format!("Couldn’t read the checks. {why}"), &["error-text"]));
+            b.append(&label(&format!("Couldn’t load the checks. {why}"), &["error-text"]));
         }
         let Some(Ok(c)) = checks.as_ref() else { return };
         if let Some(reason) = c.reason.as_deref().filter(|_| c.command.is_none()).and_then(projects::checks_reason) {
@@ -661,7 +699,7 @@ impl WorkPanel {
                     let Some(me) = me.upgrade() else { return };
                     let Some((_, api)) = me.api() else { return };
                     let id = id.clone();
-                    me.act(async move { api.run_checks(&id).await });
+                    me.act("Couldn’t start the checks: no connection.", async move { api.run_checks(&id).await });
                 });
                 buttons.append(&run);
             }
@@ -697,7 +735,7 @@ impl WorkPanel {
             let Some(me) = me.upgrade() else { return };
             let Some((_, api)) = me.api() else { return };
             let (id, command) = (id.clone(), command.clone());
-            me.act(async move { api.accept_checks(&id, kind, &command).await.map(|_| ()) });
+            me.act("Not saved: no connection.", async move { api.accept_checks(&id, kind, &command).await.map(|_| ()) });
         });
         accept
     }
@@ -759,6 +797,7 @@ impl WorkPanel {
                     ShipUi::Plan(plan)
                 }
                 Err(ApiError::Server { code, message, .. }) if code == "no_plan" => ShipUi::NoPlan(if message.is_empty() { "This project has no exact steps for shipping.".to_owned() } else { message }),
+                Err(ApiError::Unreachable) => ShipUi::Failed("No connection. Nothing was changed.".to_owned()),
                 Err(e) => ShipUi::Failed(e.plain()),
             });
         });
@@ -920,7 +959,7 @@ impl WorkPanel {
                             let Some(me) = me.upgrade() else { return };
                             let Some((_, api)) = me.api() else { return };
                             let id = id.clone();
-                            me.act(async move { api.ship_stop(&id).await });
+                            me.act("Couldn’t stop it: no connection. It is still shipping.", async move { api.ship_stop(&id).await });
                         });
                         buttons.append(&stop);
                     }

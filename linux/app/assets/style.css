@@ -238,7 +238,9 @@ menubutton.sort > button:hover, menubutton.sort > button:checked { background: a
 .work-head { padding: 4px 16px 12px 16px; }
 .work-tabs { padding: 10px 12px; border-bottom: 1px solid {{track}}; }
 .work-tabs button.chip, .tabs button.chip { min-height: 30px; border-color: transparent; }
-.work-tabs button.chip:hover, .tabs button.chip:hover { background: alpha({{track}}, .6); }
+/* `:not(.on)` twice as strong as the group's rule for chips: only the open one is filled. */
+.work-tabs button.chip:not(.on):not(.on), .tabs button.chip:not(.on):not(.on) { background: transparent; }
+.work-tabs button.chip:not(.on):not(.on):hover, .tabs button.chip:not(.on):not(.on):hover { background: alpha({{track}}, .6); }
 .work-tabs button.chip.on, .tabs button.chip.on { background: {{track}}; border-color: {{track}}; color: {{text}}; }
 .work list.rows { border-top: 1px solid {{track}}; border-bottom: 1px solid {{track}}; }
 .group > .work list.rows { border-bottom: none; }

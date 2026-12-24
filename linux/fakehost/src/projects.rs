@@ -199,7 +199,7 @@ pub(crate) fn seed(g: &mut Inner) {
             name: "Club site".into(),
             state: "working".into(),
             worked: Some(t - 60_000),
-            files: vec![file("pages/events.md", "modified", 6, 1)],
+            files: vec![file("pages/events.md", "modified", 6, 1), file("pages/old-news.md", "deleted", 0, 60), file("data/members.json", "modified", 1200, 300)],
             checks: checks("unknown", "command", None, Some("npm test"), Some(true)),
             ..Proj::default()
         },

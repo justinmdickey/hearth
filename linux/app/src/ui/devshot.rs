@@ -24,6 +24,7 @@ mod latest;
 mod layouts;
 mod links;
 mod listed;
+mod chosen;
 mod day;
 mod long;
 mod making;
@@ -165,7 +166,11 @@ async fn shot(app: &App, dir: &str, name: &str) {
             let snap = gtk::Snapshot::new();
             gtk::WidgetPaintable::new(Some(w)).snapshot(&snap, w.width() as f64, w.height() as f64);
             let saved = match (snap.to_node(), window.renderer()) {
-                (Some(node), Some(renderer)) => renderer.render_texture(&node, None).save_to_png(&path).is_ok(),
+                (Some(node), Some(renderer)) => {
+                    let picture = renderer.render_texture(&node, None);
+                    chosen::check(w, &picture);
+                    picture.save_to_png(&path).is_ok()
+                }
                 _ => false,
             };
             d.set(Some(saved));

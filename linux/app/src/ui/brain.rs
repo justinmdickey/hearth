@@ -205,7 +205,7 @@ impl BrainPage {
         stack.add_named(&one, Some("one"));
         let bar_text = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).build();
         let undo = gtk::Button::builder().label("Undo").tooltip_text("Ctrl+Z").css_classes(["stop"]).build();
-        let bar = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).visible(false).css_classes(["undo-bar"]).build();
+        let bar = gtk::Box::builder().spacing(8).margin_start(16).margin_end(16).margin_top(8).margin_bottom(12).visible(false).css_classes(["undo-bar"]).build();
         bar.append(&bar_text);
         bar.append(&undo);
         let all = column(0);

@@ -42,6 +42,15 @@ impl ApiError {
             ApiError::NotHearth => "That address is not a Hearth server".to_owned(),
         }
     }
+
+    /// The same for something that was asked for: without a connection it says what did not
+    /// happen ("Couldn’t rename: no connection.").
+    pub fn while_at(&self, what: &str) -> String {
+        match self {
+            ApiError::Unreachable => format!("{what}: no connection."),
+            _ => self.plain(),
+        }
+    }
 }
 
 /// One chat in the list.

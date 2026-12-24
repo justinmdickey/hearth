@@ -1347,7 +1347,7 @@ impl App {
                 return;
             }
             if let Err(e) = done {
-                app.shell.pane.show_notice(&e.plain());
+                app.shell.pane.show_notice(&if e == hearth_core::api::ApiError::Unreachable { "Couldn’t stop it: no connection. It is still shipping.".to_owned() } else { e.plain() });
                 app.shell.pane.project_stop.set_sensitive(true);
             }
         });
@@ -1412,7 +1412,7 @@ impl App {
                     app.shell.project_page.close_menu();
                     app.show_chats();
                 }
-                Err(e) => app.shell.project_page.say(Some(&e.plain())),
+                Err(e) => app.shell.project_page.say(Some(&e.while_at("Couldn’t rename"))),
             }
         });
     }
@@ -1445,8 +1445,8 @@ impl App {
                         app.show_chats();
                     }
                 }
-                Err(e) if archived => app.shell.project_page.say(Some(&e.plain())),
-                Err(e) => app.shell.all_projects.say(Some(&e.plain())),
+                Err(e) if archived => app.shell.project_page.say(Some(&e.while_at("Couldn’t archive it"))),
+                Err(e) => app.shell.all_projects.say(Some(&e.while_at("Couldn’t bring it back"))),
             }
         });
     }

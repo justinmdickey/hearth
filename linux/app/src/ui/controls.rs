@@ -104,7 +104,6 @@ pub struct ControlsPage {
     list: Columns,
     one: gtk::Box,
     note: gtk::Label,
-    offline: gtk::Label,
     part: RefCell<Part>,
     /// What is typed and not saved, by automation, for as long as the app runs.
     plans: RefCell<HashMap<String, Plan>>,
@@ -134,13 +133,8 @@ impl ControlsPage {
         let stack = gtk::Stack::builder().vexpand(true).hhomogeneous(false).vhomogeneous(false).build();
         stack.add_named(&scrolled(&list, WIDEST), Some("list"));
         stack.add_named(&one, Some("one"));
-        let note = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).css_classes(["undo-bar"]).build();
-        let offline = label("Can’t reach the server", &["small", "error-text"]);
-        offline.set_margin_start(16);
-        offline.set_margin_top(12);
-        offline.set_visible(false);
+        let note = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).margin_start(16).margin_end(16).margin_top(8).margin_bottom(12).css_classes(["undo-bar"]).build();
         let all = column(0);
-        all.append(&offline);
         all.append(&stack);
         all.append(&note);
         let root = adw::ToolbarView::new();
@@ -155,7 +149,6 @@ impl ControlsPage {
             list,
             one,
             note,
-            offline,
             part: RefCell::default(),
             plans: RefCell::default(),
             editor: RefCell::default(),
@@ -278,9 +271,13 @@ impl ControlsPage {
 
     /// The body of an open part, scrolling.
     fn body(&self) -> gtk::Box {
+        self.body_of(READS)
+    }
+
+    fn body_of(&self, widest: i32) -> gtk::Box {
         clear(&self.one);
         let body = column(16);
-        self.one.append(&scrolled(&body, READS));
+        self.one.append(&scrolled(&body, widest));
         body
     }
 
@@ -301,7 +298,6 @@ impl ControlsPage {
         // The keyboard stays on the row it is on.
         let at = super::group::focused(&self.list);
         self.list.clear();
-        self.offline.set_visible(state.offline && state.automations.is_some());
         let value = |name: &str, value: &str| {
             let line = gtk::Box::builder().spacing(12).build();
             let l = label(name, &[]);
@@ -336,6 +332,10 @@ impl ControlsPage {
             }
             (_, false) => self.rows(app, &own, rows),
             _ => own.body.append(&self.again(if state.offline { Listed::Failed } else { Listed::Loading }, "", "Couldn’t load the automations")),
+        }
+        // What is listed is from before.
+        if state.offline && state.automations.is_some() {
+            own.body.append(&self.again(Listed::Failed, "", "Can’t reach the server"));
         }
         self.list.append(&own.root);
         if let Some(at) = at {
@@ -416,7 +416,9 @@ impl ControlsPage {
     fn draw_home(self: &Rc<Self>, state: &Controls) {
         let body = self.body();
         let Some(home) = state.home.clone() else {
-            body.append(&self.again(if state.offline { Listed::Failed } else { Listed::Loading }, "", "Can’t reach the server"));
+            let g = Group::new("Home Assistant");
+            g.body.append(&self.again(if state.offline { Listed::Failed } else { Listed::Loading }, "", "Can’t reach the server"));
+            body.append(&g.root);
             return;
         };
         let g = Group::new(&home.line());
@@ -490,7 +492,8 @@ impl ControlsPage {
     }
 
     fn draw_approvals(self: &Rc<Self>, state: &Controls, waiting: &[(String, String)]) {
-        let body = self.body();
+        // A list, as wide as the other lists.
+        let body = self.body_of(WIDEST);
         let (now, offset) = super::shell::clock();
         // The chat, and its one or two lines.
         let waiting: Vec<_> = waiting.iter().map(|(id, title)| (id.clone(), title.clone(), String::new())).collect();
@@ -525,7 +528,9 @@ impl ControlsPage {
         };
         // Beside what waits it is only said when the past answers are missing.
         if body.first_child().is_none() || now == Listed::Failed {
-            body.append(&self.again(now, "Nothing yet", "Couldn’t load the past approvals"));
+            let g = Group::new("History");
+            g.body.append(&self.again(now, "Nothing yet", "Couldn’t load the past approvals"));
+            body.append(&g.root);
         }
     }
 

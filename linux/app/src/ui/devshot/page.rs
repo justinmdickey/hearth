@@ -84,6 +84,16 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     until("what it was compared with", || has_text(&root, "Compared with the main copy · ") && has_text(&root, "A second working copy · recipe-box-scale")).await;
     shot(&app, &dir, "project-compared").await;
     page.work.show_tab("Changes");
+    // ---- a deleted file and a very large change open folded ----
+    app.open_project("proj-site");
+    until("its files", || has_text(&root, "old-news.md") && has_text(&root, "members.json")).await;
+    for (path, title, button) in [("pages/old-news.md", "Deleted", "Show what was removed"), ("data/members.json", "A very large change", "Show the changes")] {
+        page.work.open_diff(path, "");
+        until("it is folded", || has_text(&root, title) && page.work.diff_text().is_empty()).await;
+        shot(&app, &dir, &format!("project-{}", title.to_lowercase().replace(' ', "-"))).await;
+        click(&root, button);
+        until("and opens", || !has_text(&root, title) && page.work.diff_text().contains("old line 60")).await;
+    }
     app.open_project("proj-kite");
     until("a small project is open", || has_text(&root, "Kite plans")).await;
     shot(&app, &dir, "project-small").await;

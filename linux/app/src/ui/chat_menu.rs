@@ -192,7 +192,7 @@ impl App {
         }
     }
 
-    fn change_chat(self: &Rc<Self>, id: &str, body: serde_json::Value, new: impl Fn(&mut ChatSummary), old: impl Fn(&mut ChatSummary) + 'static) {
+    fn change_chat(self: &Rc<Self>, id: &str, what: &'static str, body: serde_json::Value, new: impl Fn(&mut ChatSummary), old: impl Fn(&mut ChatSummary) + 'static) {
         let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
         self.with_known(id, new);
         self.show_chats();
@@ -203,19 +203,19 @@ impl App {
             if let (Err(e), true) = (done, app.generation() == generation) {
                 app.with_known(&id, old);
                 app.show_chats();
-                app.say_at_bottom(&e.plain(), false);
+                app.say_at_bottom(&e.while_at(what), false);
             }
         });
     }
 
     pub fn pin_chat(self: &Rc<Self>, id: &str, pinned: bool) {
-        self.change_chat(id, serde_json::json!({ "pinned": pinned }), move |c| c.pinned = pinned, move |c| c.pinned = !pinned);
+        self.change_chat(id, if pinned { "Couldn’t pin it" } else { "Couldn’t unpin it" }, serde_json::json!({ "pinned": pinned }), move |c| c.pinned = pinned, move |c| c.pinned = !pinned);
     }
 
     pub fn rename_chat(self: &Rc<Self>, id: &str, name: String) {
         let Some(was) = self.known_chat(id).map(|c| c.title) else { return };
         let new = name.clone();
-        self.change_chat(id, serde_json::json!({ "title": name }), move |c| c.title = new.clone(), move |c| c.title = was.clone());
+        self.change_chat(id, "Couldn’t rename", serde_json::json!({ "title": name }), move |c| c.title = new.clone(), move |c| c.title = was.clone());
     }
 
     /// Deletes a chat: only from the second step of its menu.
@@ -240,7 +240,7 @@ impl App {
             if app.generation() != generation {
                 return;
             }
-            app.after_delete(chat, |d| d.answer(done.is_ok()), done.as_ref().err().map(|e| e.plain()));
+            app.after_delete(chat, |d| d.answer(done.is_ok()), done.as_ref().err().map(|e| e.while_at("Couldn’t delete")));
         });
     }
 

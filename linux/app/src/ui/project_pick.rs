@@ -241,7 +241,7 @@ impl App {
                         app.open_new(&id);
                     }
                 }
-                Err(e) => app.shell.pane.show_notice(&e.plain()),
+                Err(e) => app.shell.pane.show_notice(&e.while_at("Couldn’t start the chat")),
             }
         });
     }

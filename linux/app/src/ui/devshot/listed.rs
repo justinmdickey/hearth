@@ -20,6 +20,42 @@ fn broken(app: &App, paths: &[&str]) {
     }
 }
 
+/// What a page says about a server that does not answer, in every place it says so.
+fn troubles(page: &gtk::Widget) -> Vec<String> {
+    let said = |l: &gtk::Label| ["Couldn’t", "Couldn't", "Can’t reach", "Offline"].iter().any(|w| l.text().contains(w));
+    rich::all::<gtk::Label>(page).iter().filter(|l| l.is_mapped() && said(l)).map(|l| l.text().to_string()).collect()
+}
+
+/// The server fails at everything: each page says it once.
+async fn once_each(app: &Rc<App>, dir: &str) {
+    use crate::ui::controls::Part;
+    let s = &app.shell;
+    let part = |p: Part| {
+        app.show_controls();
+        s.controls.open(app, p);
+    };
+    type Page<'a> = (&'a str, &'a gtk::Widget, &'a dyn Fn());
+    let pages: [Page; 7] = [
+        ("files", s.files.root.upcast_ref(), &|| app.show_files()),
+        ("inbox", s.inbox.root.upcast_ref(), &|| app.show_inbox()),
+        ("brain", s.brain.root.upcast_ref(), &|| app.show_brain()),
+        ("controls", s.controls.root.upcast_ref(), &|| part(Part::List)),
+        ("approvals", s.controls.root.upcast_ref(), &|| part(Part::Approvals)),
+        ("home", s.controls.root.upcast_ref(), &|| part(Part::Home)),
+        ("all-projects", s.all_projects.root.upcast_ref(), &|| app.show_all_projects(false)),
+    ];
+    for (name, page, open) in pages {
+        open();
+        pause(700).await;
+        shot(app, dir, &format!("out-{name}")).await;
+        let said = troubles(page);
+        println!("out {name}: {said:?}");
+        if said.len() > 1 {
+            fail(&format!("{name} says {} times that the server does not answer: {said:?}", said.len()));
+        }
+    }
+}
+
 pub async fn walk(app: Rc<App>, dir: String) {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
     let _ = std::fs::create_dir_all(&dir);
@@ -104,6 +140,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     broken(&app, &[]);
     click(app.shell.controls.root.upcast_ref(), "Try again");
     until("they are here", || !has_text(&root, "Couldn’t load the past approvals")).await;
+
+    // Everything fails, with the lists of some pages here from before.
+    broken(&app, &["/api"]);
+    once_each(&app, &dir).await;
+    broken(&app, &[]);
 
     // An empty chat says so; one made here a moment ago does not.
     app.new_chat();

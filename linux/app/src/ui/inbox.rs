@@ -115,11 +115,12 @@ impl InboxPage {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
-        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_bottom(24).build();
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(16).margin_end(16).margin_bottom(24).build();
+        let page = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&list).build();
+        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
         super::rubber::band(&scroller);
         let offline = label("Offline", &["small", "error-text"]);
-        offline.set_margin_start(20);
+        offline.set_margin_start(16);
         let quiet = gtk::Label::builder().wrap(true).build();
         quiet.add_css_class("dim");
         let retry = pill("Try again", false);
@@ -134,7 +135,7 @@ impl InboxPage {
         let bar_text = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).build();
         let undo = gtk::Button::builder().label("Undo").tooltip_text("Ctrl+Z").build();
         undo.add_css_class("stop");
-        let bar = gtk::Box::builder().spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).visible(false).build();
+        let bar = gtk::Box::builder().spacing(8).margin_start(16).margin_end(16).margin_top(8).margin_bottom(12).visible(false).build();
         bar.add_css_class("undo-bar");
         bar.append(&bar_text);
         bar.append(&undo);

@@ -803,6 +803,41 @@ pub enum DiffPiece {
     Line(char, String),
 }
 
+/// How a file's changes open.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opens {
+    /// Line by line.
+    Lines,
+    /// Nothing to read, and why.
+    Nothing(String),
+    /// Folded: a title, what is in it, and the button that opens it.
+    Folded { title: &'static str, about: String, button: &'static str },
+}
+
+/// From so many changed lines on, the changes of a file open folded.
+pub const BIG_FILE: usize = 400;
+
+/// How the changes of one file open: a deleted file and a very large change are folded.
+pub fn opens(name: &str, status: &str, binary: bool, pieces: &[DiffPiece]) -> Opens {
+    let lines = pieces.iter().filter(|p| matches!(p, DiffPiece::Line(..))).count();
+    let changed = pieces.iter().filter(|p| matches!(p, DiffPiece::Line('+' | '-', _))).count();
+    let is_new = matches!(status, "added" | "untracked");
+    match () {
+        _ if binary => Opens::Nothing(format!("Not text. {name} changed, but it is a picture or another file with nothing to read line by line.")),
+        _ if pieces.is_empty() && status == "renamed" => Opens::Nothing("Renamed only. Nothing inside changed.".to_owned()),
+        _ if pieces.is_empty() => Opens::Nothing("Nothing to show for this file.".to_owned()),
+        _ if status == "deleted" => Opens::Folded {
+            title: "Deleted",
+            about: if lines == 1 { "This file is gone. Its 1 line is folded.".to_owned() } else { format!("This file is gone. Its {} lines are folded.", num(lines as i64)) },
+            button: "Show what was removed",
+        },
+        _ if !is_new && changed > BIG_FILE => {
+            Opens::Folded { title: "A very large change", about: format!("{} lines changed in this file. It is folded so the others stay quick to read.", num(changed as i64)), button: "Show the changes" }
+        }
+        _ => Opens::Lines,
+    }
+}
+
 /// The server's diff text as places, gaps and lines. File headers are left out; anything
 /// unreadable is kept as plain lines.
 pub fn diff_pieces(diff: &str) -> Vec<DiffPiece> {
@@ -1140,6 +1175,21 @@ mod tests {
             base[k] = val.clone();
         }
         Project::from_json(&base).unwrap()
+    }
+
+    #[test]
+    fn a_deleted_file_and_a_very_large_change_open_folded() {
+        let lines = |n: usize, c: char| vec![DiffPiece::Line(c, "x".into()); n];
+        let title = |o: Opens| if let Opens::Folded { title, about, .. } = o { format!("{title}: {about}") } else { panic!("{o:?}") };
+        assert_eq!(title(opens("a.txt", "deleted", false, &lines(1, '-'))), "Deleted: This file is gone. Its 1 line is folded.");
+        assert!(title(opens("a.txt", "deleted", false, &lines(1200, '-'))).contains("1,200 lines are folded"));
+        assert_eq!(opens("a.txt", "modified", false, &lines(400, '+')), Opens::Lines);
+        assert!(title(opens("a.txt", "modified", false, &lines(401, '+'))).starts_with("A very large change: 401 lines"));
+        // Lines around the changes do not count, and a new file is all new: it stays open.
+        assert_eq!(opens("a.txt", "modified", false, &lines(900, ' ')), Opens::Lines);
+        assert_eq!(opens("a.txt", "added", false, &lines(900, '+')), Opens::Lines);
+        assert_eq!(opens("a.txt", "renamed", false, &[]), Opens::Nothing("Renamed only. Nothing inside changed.".into()));
+        assert!(matches!(opens("a.png", "deleted", true, &[]), Opens::Nothing(w) if w.starts_with("Not text. a.png")));
     }
 
     #[test]
