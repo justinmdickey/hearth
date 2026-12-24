@@ -5,6 +5,7 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.net.VoiceException
 import dev.dickey.hearth.net.parseObject
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -117,7 +118,7 @@ class SpeechPageTest {
         try {
             RecordingKeeper(r, address, kotlinx.coroutines.flow.emptyFlow(), kotlinx.coroutines.flow.emptyFlow(), { null }, scope).start()
             address.value = "https://two.example.com"; Thread.sleep(200); assertEquals(setOf("a", ""), r.waiting.value.keys)
-            address.value = null; until("cleared") { r.waiting.value.isEmpty() }; assertEquals("nothing is left", 0, tmp.root.list()!!.size)
+            address.value = null; runBlocking { kotlinx.coroutines.withTimeout(10_000) { r.waiting.first { it.isEmpty() } } }; assertEquals("nothing is left", 0, tmp.root.list()!!.size)
         } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
     }
 
