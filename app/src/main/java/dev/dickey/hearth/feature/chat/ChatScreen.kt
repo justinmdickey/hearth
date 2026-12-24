@@ -936,7 +936,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         me, listOfNotNull(ps.profiles.firstOrNull { it.activeTopic == id }?.name ?: ps.current?.name, modelLabel).joinToString(" · ").ifEmpty { null },
         onPin = { titleSheet = false; scope.launch { container.chatIndex.setPinned(id, !me.pinned); container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(if (me.pinned) "Unpinned" else "Pinned")) } },
         onRename = { titleSheet = false; renaming = true },
-        onDelete = { titleSheet = false; scope.launch { if (!container.chatIndex.delete(id)) { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.shell.notDeleted(me.title))); return@launch }; container.sessions.blank(); container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted ${me.title}", undo = { container.scope.launch { container.chatIndex.restore(id); container.sessions.openChat(id) } })) } },
+        onDelete = { titleSheet = false; container.deleteChat(id, me.title, reopen = true) },
         onDismiss = { titleSheet = false },
         onProject = projectNow?.let { pr -> { titleSheet = false; shell.go("project/${pr.id}") } },
         onMakeProject = if (projectsNow.available && me.projectId == null && me.kind == dev.dickey.hearth.data.ChatKind.Chat) ({ titleSheet = false; shell.makeProject(id) }) else null,

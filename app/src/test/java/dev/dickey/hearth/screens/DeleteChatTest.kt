@@ -126,4 +126,41 @@ class DeleteChatTest {
             assertEquals("c1", container.sessions.current.value); assertEquals(5, asked.size)
         } finally { container.client.disconnect(); container.scope.cancel(); host.stop() }
     }
+
+    /** A slow connection: the answer comes when the person is in another chat already. Undo is offered all the same, and that chat stays. */
+    @Test fun `the answer comes after the chat was left - Undo is still offered`() {
+        val host = FakePiHost(); val asked = CopyOnWriteArrayList<String>(); val answer = java.util.concurrent.CountDownLatch(1)
+        fun row(id: String, title: String) = buildJsonObject { put("id", id); put("title", title); put("profile", "personal"); put("updatedAt", 1_798_003_600_000) }
+        fun json(o: kotlinx.serialization.json.JsonObject) = MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
+        host.rest = { r ->
+            val p = r.url.encodedPath
+            if (r.method == "DELETE") { asked += "DELETE $p"; answer.await(20, java.util.concurrent.TimeUnit.SECONDS) } else if (p.endsWith("/restore")) asked += "${r.method} $p"
+            when {
+                r.headers["Upgrade"] != null || p.startsWith("/api/brain") -> null
+                p == "/api/chats" -> json(buildJsonObject { put("chats", JsonArray(listOf(row("c1", "Dinner ideas"), row("c2", "Roof")))) })
+                p.startsWith("/api/chats/c1") -> json(buildJsonObject { put("chat", row("c1", "Dinner ideas")) })
+                else -> MockResponse.Builder().code(404).build()
+            }
+        }
+        host.start(); host.acceptNext(6); host.session("c1", "Dinner ideas"); host.session("c2", "Roof")
+        val container = AppContainer(ApplicationProvider.getApplicationContext(), PlainSecretBox())
+        fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
+        try {
+            runBlocking { container.settings.saveServer(ServerConfig(host.address, host.token)) }
+            container.client.connect(ServerConfig(host.address, host.token)); until { container.client.isConnected }
+            runBlocking { container.chatIndex.refresh(); container.sessions.openChat("c1") }
+            rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { HearthNav(container, mutableStateOf(null)) } }
+            val title = androidx.compose.ui.test.SemanticsMatcher("the chat's title") { it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == "Chat actions" }
+            until { container.sessions.current.value == "c1" && rule.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(title).performClick(); until { onScreen("Delete…") }
+            rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }
+            rule.onNodeWithText("Delete").performClick(); until { asked.isNotEmpty() }
+            runBlocking { container.sessions.openChat("c2") }; until { container.sessions.open.value == "c2" }
+            assertEquals("nothing is claimed before the server has answered", false, onScreen("Undo"))
+            answer.countDown(); until { onScreen("Undo") }
+            assertEquals("c2", container.sessions.current.value)
+            rule.onNodeWithText("Undo").performClick(); until { asked.size == 2 }
+            assertEquals("DELETE /api/chats/c1", asked[0]); assertTrue(asked[1].endsWith("/api/chats/c1/restore")); assertEquals("c2", container.sessions.current.value)
+        } finally { answer.countDown(); container.client.disconnect(); container.scope.cancel(); host.stop() }
+    }
 }
