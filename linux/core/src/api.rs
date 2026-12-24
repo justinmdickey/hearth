@@ -119,6 +119,23 @@ impl ChatSummary {
         })
     }
 
+    /// A chat only moves forward through its sessions. News can leave out which one it runs in
+    /// now (older servers do), or be older than the last change of engine: then what is known
+    /// stays, and the open chat does not go back to a session it left.
+    fn settle(&mut self, old: &ChatSummary, json: &Value) {
+        if json.get("projectId").is_none() {
+            self.project_id = old.project_id.clone();
+        }
+        if json.get("sessionId").is_none() {
+            self.session_id = old.session_id.clone();
+            self.switches = old.switches;
+        } else if self.switches < old.switches {
+            self.session_id = old.session_id.clone();
+            self.switches = old.switches;
+            self.model = old.model.clone();
+        }
+    }
+
     /// The title to show: the title, else the start of the preview, else "New chat".
     pub fn display_title(&self) -> String {
         if !self.title.trim().is_empty() {
@@ -410,7 +427,10 @@ pub fn apply_chat_change(list: &mut Vec<ChatSummary>, push: &Value, profile: &st
         return;
     }
     let Some(chat) = push.get("chat") else { return };
-    let Some(summary) = ChatSummary::from_json(chat) else { return };
+    let Some(mut summary) = ChatSummary::from_json(chat) else { return };
+    if let Some(old) = list.iter().find(|c| c.id == summary.id) {
+        summary.settle(old, chat);
+    }
     list.retain(|c| c.id != summary.id);
     let gone = push.str_at("change") == Some("deleted") || chat.val_at("deletedAt").is_some();
     if !gone && (profile.is_empty() || summary.profile == profile) {
@@ -1249,6 +1269,26 @@ mod tests {
         assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
         apply_chat_change(&mut list, &json!({"change":"nothing"}), "personal");
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn news_never_moves_a_chat_back_to_a_session_it_left() {
+        let mut list: Vec<ChatSummary> = vec![ChatSummary::from_json(&json!({"id":"c","sessionId":"c-2","engineSwitches":1,"projectId":"p","profile":"work","updatedAt":1,
+            "model":{"provider":"claude-code","modelId":"opus"}}))
+        .unwrap()];
+        // An older server names neither the session nor the project.
+        apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","title":"New title","profile":"work","updatedAt":2,"model":{"provider":"claude-code","modelId":"opus"}}}), "work");
+        assert_eq!((list[0].title.as_str(), list[0].session_id.as_str(), list[0].switches, list[0].project_id.as_deref()), ("New title", "c-2", 1, Some("p")));
+        // A push from before the change of engine comes late.
+        apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","sessionId":"c","engineSwitches":0,"projectId":null,"profile":"work","updatedAt":3,"model":{"provider":"own","modelId":"m"}}}), "work");
+        assert_eq!((list[0].session_id.as_str(), list[0].switches, list[0].project_id.as_deref()), ("c-2", 1, None));
+        assert_eq!(list[0].model.as_ref().map(|m| m.id.as_str()), Some("opus"));
+        // The next change goes through, back to the first session too.
+        apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","sessionId":"c","engineSwitches":2,"profile":"work","updatedAt":4}}), "work");
+        assert_eq!((list[0].session_id.as_str(), list[0].switches), ("c", 2));
+        // A chat that is new here starts in the session of its own id.
+        apply_chat_change(&mut list, &json!({"change":"created","chat":{"id":"n","profile":"work","updatedAt":5}}), "work");
+        assert_eq!(list[0].session_id, "n");
     }
 
     #[test]
