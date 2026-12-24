@@ -193,7 +193,7 @@ pub const WORKING: &str = "Transcribing";
 /// How loud a piece is, 0 to 1.
 fn level(pcm: &[u8]) -> f32 {
     let n = pcm.len() / 2;
-    let sum: f64 = pcm.chunks_exact(2).map(|b| (f64::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).powi(2)).sum();
+    let sum: f64 = pcm.as_chunks::<2>().0.iter().map(|b| (f64::from(i16::from_le_bytes(*b)) / 32768.0).powi(2)).sum();
     (sum / n.max(1) as f64).sqrt() as f32
 }
 
