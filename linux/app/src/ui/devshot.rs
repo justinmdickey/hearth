@@ -295,6 +295,12 @@ fn exists(root: &gtk::Widget, label: &str) -> bool {
     find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| says(b, label))).is_some()
 }
 
+/// The long text of a question was scrolled.
+fn text_was_scrolled(root: &gtk::Widget) -> bool {
+    let area = find(root, &|w| w.has_css_class("approval-box")).and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok());
+    area.is_some_and(|a| a.vadjustment().value() > 0.0)
+}
+
 fn pressable(root: &gtk::Widget, label: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {
         if says(b, label) && b.is_sensitive() {
@@ -496,10 +502,12 @@ async fn walk(app: Rc<App>, dir: String) {
     }
     println!("check ok: a new question takes no presses at first");
     until("Deny wakes after a moment", || pressable(root, "Deny")).await;
-    pause(300).await;
     let below = || text_of(root, "approval-more").filter(|_| find(root, &|w| w.has_css_class("approval-fade")).is_some_and(|f| f.is_visible())).and_then(|t| t.strip_suffix(" more lines")?.parse::<u32>().ok());
-    if !pressable(root, "Allow") {
-        fail("Allow waits for more than its moment");
+    // Deny and Allow sleep together. If the page still moves after they woke, they sleep for one
+    // more moment, but never until the text was read.
+    until("Allow wakes with the text not read", || pressable(root, "Allow")).await;
+    if text_was_scrolled(root) {
+        fail("the long text was scrolled before Allow woke");
     }
     if !below().is_some_and(|n| (40..60).contains(&n)) {
         fail(&format!("a long text does not say how much is below: {:?}", text_of(root, "approval-more")));
@@ -1119,7 +1127,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     .await;
     app.shell.project_page.press_archive();
     until("an archived project leaves the lists and is listed under Archived with Restore", || {
-        app.session.borrow().as_ref().is_some_and(|s| s.view == View::AllProjects && s.projects.by_id(&bird).is_none()) && has_text(&all_root, "ARCHIVED") && pressable(&all_root, "Restore")
+        app.session.borrow().as_ref().is_some_and(|s| s.view == View::AllProjects && s.projects.by_id(&bird).is_none()) && has_text(&all_root, "Archived") && pressable(&all_root, "Restore")
     })
     .await;
     shot(app, dir, "16c-archived").await;
@@ -1146,7 +1154,7 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
     app.show_all_projects(false);
     until("the list of projects is back", || pressable(&all_root, "Restore")).await;
     click(&all_root, "Restore");
-    until("Restore brings it back", || name_of(&bird).as_deref() == Some("Bird journal") && !has_text(&all_root, "ARCHIVED")).await;
+    until("Restore brings it back", || name_of(&bird).as_deref() == Some("Bird journal") && !has_text(&all_root, "Archived")).await;
 
     // Back to a plain chat: no project beside or under it.
     app.open_chat("chat-lens", true);
