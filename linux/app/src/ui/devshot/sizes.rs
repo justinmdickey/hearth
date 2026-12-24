@@ -95,7 +95,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
     for name in ["connect", "shell", "settings"] {
         if let Some(p) = app.stack.child_by_name(name) {
             // The least a page is ever given is `LEAST`; a page may not need more.
-            let least = (p.measure(gtk::Orientation::Horizontal, -1).0, p.measure(gtk::Orientation::Vertical, LEAST.0).0);
+            // In a wide window the list stands beside the page: that is measured at the width it needs.
+            let wide = p.measure(gtk::Orientation::Horizontal, -1).0;
+            let least = (wide, p.measure(gtk::Orientation::Vertical, LEAST.0.max(wide)).0);
             println!("least size of {name}: {}x{}", least.0, least.1);
             if (least.0 > LEAST.0 && app.window.width() < 720) || least.1 > LEAST.1 {
                 fail("a page needs more than the smallest window has");
