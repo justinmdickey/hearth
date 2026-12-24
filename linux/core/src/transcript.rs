@@ -787,6 +787,12 @@ impl Transcript {
     }
 
     /// The blocks of one message.
+    /// True when the last answer is one that the server wrote by itself: no run stands behind it.
+    pub fn ends_with_the_server(&self) -> bool {
+        let stored = self.entries.iter().rev().filter_map(|e| e.get("message"));
+        self.settled.iter().rev().chain(stored).find(|m| m.str_at("role") == Some("assistant")).is_some_and(|m| m.str_at("provider") == Some("hearth"))
+    }
+
     fn emit(&self, out: &mut Vec<Item>, key_base: String, message: &Value, shown: &mut HashSet<String>, results: &HashMap<String, (StepState, String)>, running: bool) {
         let role = message.str_at("role").unwrap_or("");
         match (role, automation_of(message)) {
@@ -1298,6 +1304,25 @@ mod tests {
             Transcript::from_entries(vec![e]).items().remove(0).key
         };
         assert_eq!(key(json!({}), "[[automation:Backup]]\nCopy"), key(json!({"automation":"Backup"}), "Copy"));
+    }
+
+    #[test]
+    fn what_the_server_wrote_itself_ran_no_model() {
+        let by_server = |id: &str| {
+            let mut e = entry(id, "assistant", 3, "Your timer ended.");
+            e["message"]["provider"] = json!("hearth");
+            e
+        };
+        let run = [entry("e1", "user", 1, "Hi"), entry("e2", "assistant", 2, "Hello.")];
+        let ends = |more: Vec<Value>| Transcript::from_entries(run.iter().cloned().chain(more).collect()).ends_with_the_server();
+        assert!(!ends(vec![]));
+        assert!(ends(vec![by_server("e3")]));
+        assert!(!ends(vec![by_server("e3"), entry("e4", "assistant", 4, "Something else.")]));
+        // Written while the chat is open: it is not among the stored entries yet.
+        let mut live = Transcript::from_entries(run.to_vec());
+        live.apply_event(&json!({"type":"message_end","message":by_server("e3")["message"]}));
+        assert!(live.ends_with_the_server());
+        assert!(!Transcript::from_entries(vec![]).ends_with_the_server());
     }
 
     #[test]
