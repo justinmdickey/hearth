@@ -5,7 +5,7 @@
 # Without a name it does all of them, one after the other. No window appears anywhere: they draw
 # into a headless Weston. Fails if a check fails, or if a walk ends without having got to its end.
 set -euo pipefail
-WALKS="dark-wide dark-narrow dark-xwide light-wide light-narrow light-xwide sizes-wide sizes-narrow rich-dark rich-light chats pages long-chat"
+WALKS="dark-wide dark-narrow dark-xwide light-wide light-narrow light-xwide sizes-wide sizes-narrow first rich-dark rich-light chats pages long-chat"
 if [ "${1:-}" = --list ]; then
   tr ' ' '\n' <<<"$WALKS"
   exit
@@ -68,6 +68,19 @@ run() {
     dark-* | light-*)
       host 150
       app "$1" "${1%-*}" "$(size_of "${1#*-}")" 900 env HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$("$BIN/hearth-fakehost" key)" || true
+      ;;
+    # The app as it is installed: no pretend settings, a clean profile and a keyring of its own, which
+    # the second start reads the token from. Then a system without a keyring.
+    first)
+      host 5
+      mkdir -p "$OUT/.state/keyring"
+      for what in first first-again; do
+        app first-start dark 1024x720 120 dbus-run-session -- env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN XDG_DATA_HOME="$OUT/.state/keyring" \
+          HEARTH_WALK=$what HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests \
+          sh -c 'printf walk | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; exec "$@"' sh || break
+      done
+      app first-no-keyring light 420x760 120 env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN \
+        HEARTH_WALK=first-no-keyring HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests || true
       ;;
     # The sizes of the interface, 80 to 200%. The settings say 150%: it has to start with that.
     sizes-*)
