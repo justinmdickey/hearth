@@ -109,8 +109,9 @@ label > selection { background: alpha({{accent}}, .35); color: {{text}}; }
 button.work-head image { margin-left: -4px; color: {{muted}}; }
 button.work-head { background: none; border: none; box-shadow: none; padding: 4px 8px; margin-left: -8px; min-height: 24px; border-radius: 8px; font-weight: 400; }
 button.work-head:hover { background: {{surface}}; }
-/* an answer that goes on with steps: no room for the line that only its last part has */
-.goes-on { margin-bottom: -16px; }
+/* steps after an answer: no room for the line that only its last part has. On the steps, which
+   are always higher than this; an answer can still be empty. */
+.after-answer { margin-top: -16px; }
 .work-body { padding: 2px 0 6px; }
 button.quiet { background: transparent; box-shadow: none; padding: 2px 8px; min-height: 26px; border-radius: 8px; color: {{text2}}; font-size: 13px; font-weight: 500; }
 button.quiet:hover { background: {{raised}}; color: {{text}}; }
