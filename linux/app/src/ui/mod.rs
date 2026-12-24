@@ -11,6 +11,7 @@ mod attach;
 mod auto_ship;
 mod blocks;
 mod brain;
+mod chat_menu;
 mod chat_pane;
 mod columns;
 mod connect;
@@ -26,6 +27,7 @@ mod new_project;
 mod notes;
 mod panel;
 mod picture;
+mod project_pick;
 mod projects;
 mod questions;
 mod reminders;
@@ -137,6 +139,10 @@ pub struct Session {
     pub profiles: Vec<Profile>,
     pub chats: Vec<ChatSummary>,
     pub open_id: Option<String>,
+    /// The new chat made here last, while nothing was sent in it.
+    pub fresh: Option<hearth_core::new_chat::Fresh>,
+    /// The chat that was deleted last, for its Undo.
+    pub deleted: Option<hearth_core::delete_chat::Deleted>,
     /// The session the open chat is attached to. A chat can move to another one.
     pub open_session: Option<String>,
     /// The chat tasks of this connection: they outlive the pane's interest in them while
@@ -236,6 +242,11 @@ pub struct App {
     inbox_ticks: Cell<bool>,
     /// Which chats are to be asked for questions, and the questions told of already.
     questions_due: RefCell<questions::Due>,
+    /// A new chat is being made on the server.
+    making_chat: Cell<bool>,
+    /// "Chat deleted", with Undo, over every page.
+    pub chat_gone: chat_menu::UndoBar,
+    chat_gone_serial: Cell<u64>,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -283,6 +294,8 @@ pub fn activate(application: &adw::Application) {
     size_note.add_css_class("size-note");
     let over = gtk::Overlay::builder().child(&bin).build();
     over.add_overlay(&size_note);
+    let chat_gone = chat_menu::UndoBar::new();
+    over.add_overlay(&chat_gone.root);
     window.set_content(Some(&scale::scaled_window(&over)));
 
     let connect = connect::ConnectPage::new();
@@ -325,6 +338,9 @@ pub fn activate(application: &adw::Application) {
         inbox_drawn: Cell::new(0),
         inbox_ticks: Cell::new(false),
         questions_due: Default::default(),
+        making_chat: Cell::new(false),
+        chat_gone,
+        chat_gone_serial: Cell::new(0),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -334,6 +350,12 @@ pub fn activate(application: &adw::Application) {
     });
     notes::wire(&app, application);
     app.wire_questions();
+    app.wire_project_pick();
+    app.wire_chat_menu();
+    let back = Rc::downgrade(&app);
+    app.shell.pane.back_button.connect_clicked(move |_| {
+        back.upgrade().iter().for_each(|app| _ = app.back_to_project());
+    });
     connect::wire(&app);
     shell::wire(&app);
     panel::wire(&app);
@@ -471,6 +493,9 @@ fn shortcuts(app: &Rc<App>) {
         if text::key(&app2.window, &app2.shell.pane.picks, key, mods) {
             return glib::Propagation::Stop;
         }
+        if key == gdk::Key::Left && mods.contains(gdk::ModifierType::ALT_MASK) && !ctrl && !app2.settings_open() && !app2.in_popover() && app2.back_to_project() {
+            return glib::Propagation::Stop;
+        }
         if app2.settings_open() {
             return match key {
                 gdk::Key::Escape => {
@@ -492,7 +517,7 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::i if ctrl => app2.show_inbox(),
             gdk::Key::j if ctrl && app2.in_chat_view() => app2.shell.pane.toggle_newest_steps(),
             gdk::Key::w if ctrl && panel::get().is_some_and(|p| p.has_focus()) => panel::get().iter().for_each(|p| p.close_shown()),
-            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget()) => {}
+            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget() || app2.undo_chat_delete()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::d if ctrl && app2.shell.pane.input.is_mapped() => app2.shell.pane.dictate.toggle(&app2.shell.pane),
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.dictate.escape(&app2.shell.pane) => {}
@@ -552,6 +577,17 @@ impl App {
             Some(_) => Side::Beside,
         };
         escape_does(self.in_popover(), self.shell.searching(), panel, self.shell.pane.has_focus(), self.shell.pane.is_running())
+    }
+
+    /// From a chat of a project to the project's page. False when there is none to go to.
+    pub fn back_to_project(self: &Rc<Self>) -> bool {
+        let project = self.session.borrow().as_ref().filter(|s| s.view == View::Chat && s.features.projects).and_then(|s| {
+            let open = s.open_id.as_deref()?;
+            let id = s.chats.iter().find(|c| c.id == open)?.project_id.as_deref()?;
+            s.projects.by_id(id).map(|p| p.id.clone())
+        });
+        project.iter().for_each(|id| self.open_project(id));
+        project.is_some()
     }
 
     /// A conversation is on the screen, and not another page.
@@ -665,6 +701,8 @@ impl App {
             open_session: None,
             hub,
             statuses: HashMap::new(),
+            fresh: None,
+            deleted: None,
             features: Features::default(),
             projects: Projects::default(),
             view: View::Chat,
@@ -896,6 +934,8 @@ impl App {
                 s.profiles = profiles;
             }
             s.chats = chats;
+            s.keep_fresh();
+            s.deleted.iter().for_each(|d| d.hide(&mut s.chats));
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
@@ -984,9 +1024,16 @@ impl App {
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
+            self.shell.pane.set_title_menu(open.is_some_and(|c| s.fresh.as_ref().is_none_or(|f| f.chat.id != c.id)));
+            let back = &self.shell.pane.back_button;
+            back.set_visible(chat_project.is_some());
+            if let Some(p) = &chat_project {
+                back.set_tooltip_text(Some(&format!("Back to {}", p.name)));
+                back.update_property(&[gtk::accessible::Property::Label(&format!("Back to {}", p.name))]);
+            }
             self.shell.pane.make_button.set_visible(on && open.is_some_and(hearth_core::new_project::can_become_project));
             let page = match &s.view {
-                View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id))),
+                View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id, &s.statuses))),
                 _ => None,
             };
             (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default())
@@ -998,6 +1045,7 @@ impl App {
         let roomy = self.shell.roomy.get();
         self.shell.project_side.set(roomy && chat_project.is_some());
         self.shell.draw_side();
+        self.draw_pick();
         let (now, offset) = shell::clock();
         // Above the message box, in a narrow window: only a ship that is running, with Stop.
         // Where shipping is asked for in words, the work beside the chat has no Ship, so the line is
@@ -1096,6 +1144,7 @@ impl App {
                         return;
                     }
                     s.page_chats = detail.chats;
+                    s.deleted.iter().for_each(|d| d.hide(&mut s.page_chats));
                     s.projects.apply(detail.project);
                 }
                 app.show_chats();
@@ -1290,36 +1339,6 @@ impl App {
         });
     }
 
-    /// Starts a chat in a project and opens it.
-    pub fn new_project_chat(self: &Rc<Self>, project: &str) {
-        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
-        let (app, generation, project) = (self.clone(), self.generation.get(), project.to_owned());
-        glib::spawn_future_local(async move {
-            let asked = profile.clone();
-            let made = rt::net(async move { api.create_chat_in(&profile, &project).await }).await;
-            if app.generation.get() != generation {
-                return;
-            }
-            match made {
-                Ok(chat) => {
-                    let id = chat.id.clone();
-                    {
-                        let mut session = app.session.borrow_mut();
-                        let Some(s) = session.as_mut() else { return };
-                        if s.profile != asked {
-                            return;
-                        }
-                        if !s.chats.iter().any(|c| c.id == id) {
-                            s.chats.insert(s.chats.iter().take_while(|c| c.pinned).count(), chat);
-                        }
-                    }
-                    app.open_chat(&id, true);
-                }
-                Err(e) => app.shell.pane.show_notice(&e.plain()),
-            }
-        });
-    }
-
     /// A ship run as the server just answered it, ahead of the push.
     pub fn ship_news(self: &Rc<Self>, project: &str, run: ShipRun) {
         if let Some(s) = self.session.borrow_mut().as_mut() {
@@ -1474,6 +1493,9 @@ impl App {
                 Ok((summary, moved)) => {
                     let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
                     if let Some(s) = app.session.borrow_mut().as_mut() {
+                        if let Some(f) = s.fresh.as_mut().filter(|f| f.chat.id == id) {
+                            (f.model, f.chat) = (Some(known.clone()), summary.clone());
+                        }
                         if let Some(c) = s.chats.iter_mut().find(|c| c.id == id) {
                             *c = summary;
                         }
@@ -1702,6 +1724,7 @@ impl App {
             s.archived = None;
             s.open_id = None;
             s.open_session = None;
+            s.fresh = None;
             // This profile's own count is on its row from here on, and the one left is asked for.
             let mut others = std::mem::take(&mut s.inbox.others);
             others.remove(id);
@@ -1723,42 +1746,6 @@ impl App {
         }
         let (app, generation) = (self.clone(), self.generation.get());
         glib::spawn_future_local(async move { app.refresh_chats(generation).await });
-    }
-
-    /// Starts a new chat and opens it.
-    pub fn new_chat(self: &Rc<Self>) {
-        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
-        if profile.is_empty() {
-            return;
-        }
-        let generation = self.generation.get();
-        let app = self.clone();
-        glib::spawn_future_local(async move {
-            let asked = profile.clone();
-            let made = rt::net(async move { api.create_chat(&profile).await }).await;
-            if app.generation.get() != generation {
-                return;
-            }
-            match made {
-                Ok(chat) => {
-                    let id = chat.id.clone();
-                    {
-                        let mut session = app.session.borrow_mut();
-                        let Some(s) = session.as_mut() else { return };
-                        // The profile was switched while the chat was being made: it belongs to
-                        // the one it was asked under and is found there, not shown here.
-                        if s.profile != asked || (!chat.profile.is_empty() && chat.profile != asked) {
-                            return;
-                        }
-                        if !s.chats.iter().any(|c| c.id == id) {
-                            s.chats.insert(s.chats.iter().take_while(|c| c.pinned).count(), chat);
-                        }
-                    }
-                    app.open_chat(&id, true);
-                }
-                Err(e) => app.shell.pane.show_notice(&e.plain()),
-            }
-        });
     }
 }
 

@@ -140,12 +140,28 @@ pub async fn walk(app: Rc<App>, dir: String) {
     }
     app.open_chat("chat-week", true);
     until("it waits in its chat", || d.waits().is_some() && idle(&app)).await;
+
+    // ---- the box goes to another chat, as when a project is chosen: all of it goes along ----
+    pane.carry_box_to("chat-shopping");
+    app.open_chat("chat-shopping", true);
+    until("the recording went along with the box", || pane.chat_id() == "chat-shopping" && d.waits().is_some() && idle(&app)).await;
     pane.set_text("Also:");
     d.again.emit_clicked();
     until("its words come after what is written", || pane.text() == "Also: Remind Kim about the blue folder." && d.waits().is_none()).await;
 
-    // ---- a model that is gone ----
     let profile = app.session.borrow().as_ref().map(|s| s.profile.clone()).unwrap_or_default();
+    app.set_speech(&profile, &Choice::Default);
+    pane.set_text("");
+    d.toggle(&pane);
+    until("words come", || pane.text().to_lowercase().starts_with("move the")).await;
+    pane.carry_box_to("chat-week");
+    app.open_chat("chat-week", true);
+    until("the last words went along too", || pane.chat_id() == "chat-week" && idle(&app) && pane.text().starts_with("Move the") && pane.text().ends_with('.')).await;
+    if pane.draft_of("chat-shopping").is_some_and(|(t, _)| !t.is_empty()) {
+        fail("words stay behind in the chat the box left");
+    }
+
+    // ---- a model that is gone ----
     app.set_speech(&profile, &Choice::Model { id: "gone".into(), label: "Old Quill".into(), provider: "Example".into(), live: true });
     pane.set_text("");
     d.toggle(&pane);

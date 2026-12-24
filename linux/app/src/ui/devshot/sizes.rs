@@ -58,10 +58,15 @@ async fn page(app: &App, dir: &str, name: &str) {
 
 /// Presses a key with Ctrl held, through the window's own key handler.
 pub(super) fn ctrl(app: &App, key: gtk::gdk::Key) {
+    press(app, key, gtk::gdk::ModifierType::CONTROL_MASK);
+}
+
+/// The same with any key held.
+pub(super) fn press(app: &App, key: gtk::gdk::Key, held: gtk::gdk::ModifierType) {
     use gtk::glib::translate::IntoGlib;
     let list = app.window.observe_controllers();
     for c in (0..list.n_items()).filter_map(|i| list.item(i)).filter_map(|c| c.downcast::<gtk::EventControllerKey>().ok()) {
-        if c.propagation_phase() == gtk::PropagationPhase::Capture && c.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &gtk::gdk::ModifierType::CONTROL_MASK]) {
+        if c.propagation_phase() == gtk::PropagationPhase::Capture && c.emit_by_name::<bool>("key-pressed", &[&key.into_glib(), &0u32, &held]) {
             return;
         }
     }

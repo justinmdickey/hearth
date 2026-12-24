@@ -8,7 +8,7 @@ use hearth_core::controls::Tool;
 
 use super::super::controls::Part;
 use super::super::{App, View};
-use super::{click, fail, find, frames, has_text, idle, pause, shot, until};
+use super::{click, fail, find, frames, has_text, idle, pause, pressable, say, shot, until};
 
 pub(super) async fn alone(app: Rc<App>, dir: String) {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
@@ -107,4 +107,29 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     if controls.part() != Part::List {
         controls.leave();
     }
+
+    // An approval that waits is said on the row, and listed first on its page.
+    app.open_chat("chat-lens", true);
+    until("the chat is open", || app.shows(&View::Chat) && idle(app)).await;
+    say(app, "delete the old draft");
+    let asks = || app.shell.pane.current().is_some_and(|v| !v.approvals.is_empty());
+    until("it asks first", asks).await;
+    app.show_controls();
+    until("Approvals says how many need the person", || has_text(&page, "1 needs you") && !has_text(&page, "waiting")).await;
+    controls.open(app, Part::Approvals);
+    until("they come first on its page", || has_text(&page, "Needs you") && !has_text(&page, "Waiting")).await;
+    frames(app, 2).await;
+    shot(app, dir, "19h-controls-needs-you").await;
+    controls.leave();
+    app.open_chat("chat-lens", true);
+    let window: &gtk::Widget = app.window.upcast_ref();
+    // The pretend server may fail the first answer.
+    for _ in 0..2 {
+        if asks() {
+            until("Deny wakes", || !asks() || pressable(window, "Deny")).await;
+            click(window, "Deny");
+            until("it is answered, or can be again", || !asks() || pressable(window, "Deny")).await;
+        }
+    }
+    until("nothing asks any more", || !asks() && idle(app)).await;
 }

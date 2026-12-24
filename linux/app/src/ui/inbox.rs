@@ -317,9 +317,9 @@ impl InboxPage {
             b.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.answer_question(&id, &label, None)));
             buttons.append(&b);
         }
-        let other = gtk::Button::builder().label(hearth_core::questions::ELSE).halign(gtk::Align::Start).build();
-        other.add_css_class("stop");
-        other.add_css_class("flush");
+        let other = gtk::Button::builder().label(hearth_core::questions::ELSE).build();
+        other.add_css_class("pill");
+        other.add_css_class("outline");
         let (weak, chat, session) = (Rc::downgrade(app), row.chat.clone(), row.session.clone());
         other.connect_clicked(move |_| {
             if let Some(app) = weak.upgrade() {

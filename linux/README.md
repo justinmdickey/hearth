@@ -52,6 +52,11 @@ write every size in plain pixels: CSS `px`, `spacing`, `width_request`. No `pt`,
 `adw::Clamp` and `OverlaySplitView` the unit `Px`, and add breakpoints to the shell's bin, not the
 window. A popover is its own surface: `.child(&scaled(&content))`. Never read the window's width.
 
+## Groups
+
+A page's sections are `Group`s with rows (`app/src/ui/group.rs`): ground `raised`, lines `track`, radius
+14. The phone draws its groups on `surface`; here the side list and the panes are `surface` already.
+
 ## The chat's column
 
 Everything in the chat shares one left and right edge: `rich::in_column` (up to `COLUMN` wide), and

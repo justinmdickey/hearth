@@ -98,6 +98,9 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     let pane: &gtk::Widget = app.shell.pane.root.upcast_ref();
     let card = || find(pane, &|w| w.has_css_class("asks"));
     until("Something else opens the chat, ready to type in", || app.shows(&View::Chat) && card().is_some_and(|c| pressable(&c, "To 5 grams")) && app.shell.pane.has_focus()).await;
+    if !find(&card().unwrap(), &|w| w.has_css_class("outline")).is_some_and(|w| has_text(&w, "Something else")) {
+        fail("Something else is a button like the answers");
+    }
     frames(app, 3).await;
     shot(app, dir, "16j-question").await;
     click(&card().unwrap(), "To 5 grams");

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, gio, glib};
 
 use hearth_core::api::{ChatSummary, Profile, SearchHit};
 use hearth_core::chat_list::{self, Mark};
@@ -54,6 +54,7 @@ pub struct Shell {
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
     list: gtk::ListBox,
+    pub side_body: gtk::Box,
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Row>>,
     new_button: gtk::Button,
@@ -141,6 +142,19 @@ fn project_width(split: &adw::OverlaySplitView, diff: bool) {
     split.set_min_sidebar_width(320.0);
     split.set_max_sidebar_width(if diff { 720.0 } else { 400.0 });
     split.set_sidebar_width_fraction(if diff { 0.5 } else { 0.32 });
+}
+
+/// The dot of a chat in a list: unread, working, or waiting for the person.
+pub fn dot(mark: Mark) -> Option<gtk::Box> {
+    let (class, tip) = match mark {
+        Mark::None => return None,
+        Mark::Unread => ("unread", "Unread"),
+        Mark::Working => ("live", "Working"),
+        Mark::NeedsYou => ("warn", "Needs you"),
+    };
+    let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text(tip).build();
+    dot.set_css_classes(&["dot", class]);
+    Some(dot)
 }
 
 impl Shell {
@@ -284,6 +298,7 @@ impl Shell {
         bin.add_breakpoint(narrow);
 
         Shell {
+            side_body,
             root,
             pane,
             content,
@@ -413,7 +428,7 @@ impl Shell {
             self.list.append(&heading(&section.label));
             ids.push(Row::Nothing);
             for chat in &section.chats {
-                let mark = chat_list::mark(chat, statuses.get(&chat.id).map(String::as_str));
+                let mark = chat_list::mark_of(chat, statuses);
                 let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
                 let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
                 time.add_css_class("chat-time");
@@ -426,22 +441,25 @@ impl Shell {
                     line.append(&i);
                 }
                 line.append(&title);
-                let (class, tip) = match mark {
-                    Mark::None => ("", ""),
-                    Mark::Unread => ("unread", "Unread"),
-                    Mark::Working => ("live", "Working"),
-                    Mark::NeedsYou => ("warn", "Needs you"),
-                };
-                if mark != Mark::None {
-                    let dot = gtk::Box::builder().valign(gtk::Align::Center).tooltip_text(tip).build();
-                    dot.add_css_class("dot");
-                    dot.add_css_class(class);
+                if let Some(dot) = dot(mark) {
                     line.append(&dot);
                     if mark != Mark::Working {
                         title.add_css_class("strong");
                     }
                 }
-                line.append(&time);
+                // "More" stands where the time is while the row is pointed at.
+                let more = icons::button("more", "Pin, rename or delete");
+                more.add_css_class("row-more");
+                more.set_can_focus(false);
+                more.set_halign(gtk::Align::End);
+                more.set_valign(gtk::Align::Center);
+                more.set_action_name(Some("side.menu"));
+                more.set_action_target_value(Some(&chat.id.to_variant()));
+                let end = gtk::Overlay::builder().child(&time).build();
+                end.add_overlay(&more);
+                end.set_measure_overlay(&more, true);
+                time.set_halign(gtk::Align::End);
+                line.append(&end);
                 let row = gtk::ListBoxRow::builder().child(&line).build();
                 self.list.append(&row);
                 if Some(chat.id.as_str()) == open {
@@ -473,6 +491,17 @@ impl Shell {
     /// The side list itself (dev walk).
     pub fn list_widget(&self) -> gtk::Widget {
         self.list.clone().upcast()
+    }
+
+    /// The row that is marked as open (dev walk).
+    pub fn marked(&self) -> Option<Row> {
+        self.list.selected_row().and_then(|r| self.ids.borrow().get(r.index().max(0) as usize).cloned())
+    }
+
+    /// Presses a row, as a click does (dev walk).
+    pub fn press_row(&self, row: &Row) -> bool {
+        let at = self.ids.borrow().iter().position(|r| r == row);
+        at.and_then(|i| self.list.row_at_index(i as i32)).is_some_and(|r| r.activate())
     }
 
     /// What each row of the side list opens (dev walk).
@@ -690,7 +719,57 @@ impl Shell {
     }
 }
 
+/// The menu of a chat in the side list: by "More", the right button, and the Menu key or Shift+F10.
+fn wire_row_menus(app: &Rc<App>) {
+    let list = &app.shell.list;
+    let chat_at = |app: &App, index: i32| match app.shell.ids.borrow().get(index.max(0) as usize) {
+        Some(Row::Chat(id)) => Some(id.clone()),
+        _ => None,
+    };
+    let under = |app: &Rc<App>, row: &gtk::ListBoxRow, id: &str| {
+        if let Some(b) = row.compute_bounds(&app.shell.list) {
+            app.row_menu(id, f64::from(b.x() + 24.0), f64::from(b.y() + b.height()));
+        }
+    };
+    let action = gio::SimpleAction::new("menu", Some(glib::VariantTy::STRING));
+    let weak = Rc::downgrade(app);
+    action.connect_activate(move |_, id| {
+        let (Some(app), Some(id)) = (weak.upgrade(), id.and_then(|v| v.get::<String>())) else { return };
+        let at = app.shell.ids.borrow().iter().position(|r| *r == Row::Chat(id.clone()));
+        at.and_then(|i| app.shell.list.row_at_index(i as i32)).iter().for_each(|row| under(&app, row, &id));
+    });
+    let actions = gio::SimpleActionGroup::new();
+    actions.add_action(&action);
+    list.insert_action_group("side", Some(&actions));
+    let right = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+    let weak = Rc::downgrade(app);
+    right.connect_pressed(move |g, _, x, y| {
+        let Some(app) = weak.upgrade() else { return };
+        if let Some(id) = app.shell.list.row_at_y(y as i32).and_then(|r| chat_at(&app, r.index())) {
+            g.set_state(gtk::EventSequenceState::Claimed);
+            app.row_menu(&id, x, y);
+        }
+    });
+    list.add_controller(right);
+    let keys = gtk::EventControllerKey::new();
+    let weak = Rc::downgrade(app);
+    keys.connect_key_pressed(move |_, key, _, held| {
+        let asked = key == gdk::Key::Menu || (key == gdk::Key::F10 && held.contains(gdk::ModifierType::SHIFT_MASK));
+        let Some(app) = weak.upgrade().filter(|_| asked) else { return glib::Propagation::Proceed };
+        let row = app.shell.list.focus_child().and_downcast::<gtk::ListBoxRow>();
+        match row.and_then(|r| chat_at(&app, r.index()).map(|id| (r, id))) {
+            Some((row, id)) => {
+                under(&app, &row, &id);
+                glib::Propagation::Stop
+            }
+            None => glib::Propagation::Proceed,
+        }
+    });
+    list.add_controller(keys);
+}
+
 pub fn wire(app: &Rc<App>) {
+    wire_row_menus(app);
     let shell = &app.shell;
     let app2 = app.clone();
     shell.list.connect_row_activated(move |_, row| {

@@ -85,6 +85,11 @@ menubutton.icon > button:hover { background: {{raised}}; color: {{text}}; }
 
 /* conversation */
 .chat-title { font-weight: 700; }
+.title-button > button { background: transparent; box-shadow: none; border-radius: 8px; min-height: 30px; padding: 0 8px; }
+.title-button > button:hover { background: {{raised}}; }
+button.row-more { opacity: 0; min-width: 24px; min-height: 20px; padding: 0; -gtk-icon-size: 16px; }
+list.chats > row:hover button.row-more { opacity: 1; }
+list.chats > row:hover .chat-time { opacity: 0; }
 .bubble { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 10px 14px; }
 .outstate { font-size: 12px; color: {{muted}}; }
 .answer { line-height: 1.45; }
@@ -114,6 +119,10 @@ button.quiet:hover { background: {{raised}}; color: {{text}}; }
 /* approval */
 .approval { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; padding: 14px; }
 .approval.asks { border-color: alpha({{accent_text}}, .6); }
+/* One step off the card, or they vanish on it. */
+.approval.asks button.option { background: {{raised}}; border-color: {{track}}; }
+.approval.asks button.option:hover { background: {{track}}; }
+.approval.asks button.option.on, .approval.asks button.option.on:hover { background: alpha({{accent}}, .16); border-color: alpha({{accent}}, .5); }
 .approval-title { font-weight: 700; }
 .approval-box { background: {{bg}}; border: 1px solid {{hairline}}; border-radius: 10px; }
 .approval-text { padding: 10px 12px; }
@@ -122,6 +131,12 @@ button.quiet:hover { background: {{raised}}; color: {{text}}; }
 button.pill { border-radius: 999px; min-height: 34px; padding: 0 18px; box-shadow: none; font-weight: 500; }
 button.pill.outline { background: transparent; border: 1px solid {{track}}; color: {{text}}; }
 button.pill.outline:hover { background: {{raised}}; }
+button.pill.lead { min-height: 40px; background: {{raised}}; }
+button.pill.lead:hover { background: {{track}}; }
+
+/* the project of a new chat */
+.project-chip > button { background: {{surface}}; border: 1px solid {{track}}; box-shadow: none; border-radius: 999px; min-height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; }
+.project-chip > button:hover { background: {{raised}}; }
 
 /* status line and composer */
 .status { font-size: 13px; color: {{text2}}; }
@@ -129,8 +144,6 @@ button.pill.outline:hover { background: {{raised}}; }
 /* Their words, not their room, end at the edge. */
 .status-row > button { margin-right: -8px; }
 button.stop { background: transparent; box-shadow: none; color: {{accent_text}}; font-weight: 700; font-size: 14px; padding: 2px 8px; min-height: 26px; border-radius: 8px; }
-/* In line with the text above it. */
-button.stop.flush { margin-left: -8px; }
 button.stop:hover { background: {{raised}}; }
 .composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 6px 8px 8px 8px; }
 button.tool, menubutton.tool > button { background: transparent; box-shadow: none; min-height: 30px; padding: 0 10px; border-radius: 999px; color: {{text2}}; font-size: 13px; font-weight: 500; }

@@ -114,6 +114,8 @@ pub struct ChatPane {
     pub picks: Rc<super::rich_pick::Picks>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
+    /// To the page of the project the chat is in.
+    pub back_button: gtk::Button,
     /// "Make this a project", for a chat that can become one.
     pub make_button: gtk::Button,
     /// The open chat's project in one line; pressing it opens the project.
@@ -123,6 +125,8 @@ pub struct ChatPane {
     pub project_open: gtk::Button,
     pub project_stop: gtk::Button,
     title: gtk::Label,
+    pub title_button: gtk::MenuButton,
+    title_arrow: gtk::Image,
     scroller: gtk::ScrolledWindow,
     page: gtk::Box,
     rows: RefCell<Vec<Row>>,
@@ -162,6 +166,8 @@ pub struct ChatPane {
     pub redo: super::again::Redo,
     pub aside: super::aside::Aside,
     pub dictate: super::dictate::Dictate,
+    /// The project of a new chat, over its box.
+    pub pick: Rc<super::project_pick::ProjectPick>,
     /// The versions of the view that is being drawn: the rows ask for theirs.
     drawing: RefCell<Arc<hearth_core::again::Versions>>,
     /// The line that says which file the message waits for, while it is shown.
@@ -224,8 +230,19 @@ impl ChatPane {
         menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        // The name opens what can be done with the chat.
+        let title_line = gtk::Box::builder().spacing(4).build();
+        title_line.append(&title);
+        let title_arrow = icons::image("chevron-down");
+        title_arrow.add_css_class("pill-arrow");
+        title_line.append(&title_arrow);
+        let title_button = gtk::MenuButton::builder().child(&title_line).tooltip_text("Pin, rename or delete").valign(gtk::Align::Center).build();
+        title_button.add_css_class("title-button");
+        let header = adw::HeaderBar::builder().title_widget(&title_button).build();
         header.pack_start(&menu_button);
+        let back_button = icons::button("back", "Back to the project");
+        back_button.set_visible(false);
+        header.pack_start(&back_button);
         let make_button = icons::button("folder", "Make this a project");
         make_button.set_visible(false);
         header.pack_end(&make_button);
@@ -330,6 +347,8 @@ impl ChatPane {
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
         body.append(&bar_clamp);
+        let pick = super::project_pick::ProjectPick::new();
+        body.append(&pick.root);
         body.append(&bottom_clamp);
 
         let root = adw::ToolbarView::new();
@@ -352,11 +371,14 @@ impl ChatPane {
             rich: super::rich::Env::new(),
             root,
             menu_button,
+            back_button,
             make_button,
             project_bar,
             project_open,
             project_stop,
             title,
+            title_button,
+            title_arrow,
             scroller,
             page,
             rows: RefCell::new(Vec::new()),
@@ -388,6 +410,7 @@ impl ChatPane {
             redo: Default::default(),
             aside,
             dictate,
+            pick,
             drawing: RefCell::default(),
             held: RefCell::default(),
             on_connectors: RefCell::default(),
@@ -666,6 +689,14 @@ impl ChatPane {
         }
     }
 
+    /// Whether the open chat has a menu: an empty one has none, and its name is only a name.
+    pub fn set_title_menu(&self, on: bool) {
+        self.title_arrow.set_visible(on);
+        self.title_button.set_can_target(on);
+        self.title_button.set_can_focus(on);
+        self.title_button.set_has_tooltip(on);
+    }
+
     pub fn set_title(&self, title: &str) {
         self.title.set_label(title);
     }
@@ -846,6 +877,9 @@ impl ChatPane {
         if chat_id.is_empty() {
             return;
         }
+        // Its box may have gone to another chat since.
+        let went = self.pick.carried.borrow().clone();
+        let chat_id = if went.0 == chat_id { &went.1 } else { chat_id };
         if *self.draft_key.borrow() == chat_id {
             let (was, now) = (self.text(), change(&self.text()));
             if was != now {
@@ -856,6 +890,31 @@ impl ChatPane {
         let mut draft = self.take_draft(chat_id);
         draft.text = change(&draft.text);
         self.put_draft(chat_id.to_owned(), draft);
+    }
+
+    /// What is in the box goes to the chat `id`, which opens next in this one's place. Files belong
+    /// to the profile until they are sent, so they go along.
+    pub fn carry_box_to(self: &Rc<Self>, id: &str) {
+        // The words that were spoken so far go along, and so do the last ones and what waits.
+        self.dictate.leave(self);
+        let all = self.in_box();
+        let from = self.draft_key.borrow().clone();
+        if let Some(r) = self.dictate.recordings() {
+            r.move_to(&from, id);
+        }
+        self.pick.carried.replace((from, id.to_owned()));
+        self.pending.take();
+        self.tray.show(Vec::new());
+        self.set_text("");
+        self.put_draft(id.to_owned(), all);
+    }
+
+    /// Why the box cannot go to another chat now.
+    pub fn cannot_move(&self) -> Option<&'static str> {
+        if self.preparing.get() > 0 || self.tray.files().iter().any(|f| f.going()) {
+            return Some("A file is on its way. Choose the project in a moment.");
+        }
+        self.pending_model.borrow().is_some().then_some("The chat is changing its model. Choose the project in a moment.")
     }
 
     /// Shows `chat` (closing the one before), or nothing. `chat_id` names the chat whose draft
@@ -1183,6 +1242,9 @@ impl ChatPane {
         if (text.trim().is_empty() && self.pending.borrow().is_empty() && self.tray.is_empty()) || self.preparing.get() > 0 {
             return;
         }
+        if self.pick.moving.get() {
+            return self.show_notice("The chat is changing its project. Send again in a moment.");
+        }
         // A file that has not arrived cannot go: nothing is sent without it.
         if let Some(why) = self.tray.holds_up() {
             self.show_notice(&why);
@@ -1195,6 +1257,7 @@ impl ChatPane {
         if !chat.send_all(text.trim(), self.pending.borrow().clone(), files) {
             return self.show_notice("The chat is changing its model. Send again in a moment.");
         }
+        self.pick.used(&self.draft_key.borrow());
         self.pending.take();
         self.tray.show(Vec::new());
         self.came_back.borrow_mut().retain(|(words, _)| words != text.trim());
@@ -1223,6 +1286,7 @@ impl ChatPane {
     pub fn update_send(&self) {
         let something = self.dictate.is_going() || !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
+        self.pick.button.set_sensitive(self.cannot_move().is_none());
     }
 
     /// How many pictures are on the next message.
@@ -1264,6 +1328,9 @@ impl ChatPane {
         if key.is_empty() {
             return;
         }
+        // Picked just before the chat changed its project: after the rest of the box.
+        let went = self.pick.carried.borrow().clone();
+        let key = if went.0 == key { went.1.as_str() } else { key };
         if *self.draft_key.borrow() == key {
             return self.add_pictures(pictures);
         }
@@ -1792,6 +1859,9 @@ impl ChatPane {
     }
 
     fn draw_view(self: &Rc<Self>, view: Arc<ChatView>) {
+        if !view.items.is_empty() || !view.outbox.is_empty() || view.running {
+            self.pick.used(&self.draft_key.borrow());
+        }
         // An answer did not reach the server: the questions still open can be answered again.
         if view.answers_failed != self.seen_answers_failed.get() {
             self.seen_answers_failed.set(view.answers_failed);

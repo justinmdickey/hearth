@@ -4,7 +4,7 @@
 
 use crate::api::{ApiError, ChatSummary, ModelRef};
 use crate::auto_ship::{self, ReleaseFiles};
-use crate::chat_list::{clock_label, day_word};
+use crate::chat_list::{clock_label, day_word, mark_of, Mark};
 use crate::json::JsonExt;
 use serde_json::Value;
 
@@ -303,6 +303,11 @@ impl Project {
         !self.archived && self.has_files()
     }
 
+    /// When something last happened in it.
+    pub fn last_used(&self) -> i64 {
+        self.last_worked_at.unwrap_or(0).max(self.updated_at).max(self.created_at)
+    }
+
     fn shipping(&self) -> bool {
         self.ship.as_ref().is_some_and(ShipRun::running)
     }
@@ -433,8 +438,7 @@ pub fn order(projects: &mut [Project]) {
         State::Cloning => 3,
         State::Idle => 4,
     };
-    let latest = |p: &Project| p.last_worked_at.unwrap_or(0).max(p.updated_at).max(p.created_at);
-    projects.sort_by(|a, b| rank(a).cmp(&rank(b)).then(latest(b).cmp(&latest(a))).then(a.id.cmp(&b.id)));
+    projects.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.last_used().cmp(&a.last_used())).then(a.id.cmp(&b.id)));
 }
 
 /// The side list shows this many; the rest are behind "All projects".
@@ -897,12 +901,14 @@ pub struct Detail {
     pub chats: Vec<ChatSummary>,
 }
 
-/// The page's chats: what the page call returned, kept fresh by the chat list (which wins),
-/// newest first. A chat that moved to another project leaves.
-pub fn page_chats(from_page: &[ChatSummary], from_list: &[ChatSummary], project: &str) -> Vec<ChatSummary> {
+/// The page's chats: what the page call returned, kept fresh by the chat list (which wins). Those
+/// at work or waiting for the person come first, then the newest; `heard` are the newest statuses
+/// by session. A chat that moved to another project leaves.
+pub fn page_chats(from_page: &[ChatSummary], from_list: &[ChatSummary], project: &str, heard: &std::collections::HashMap<String, String>) -> Vec<ChatSummary> {
     let mut out: Vec<ChatSummary> = from_list.iter().filter(|c| c.project_id.as_deref() == Some(project)).cloned().collect();
     out.extend(from_page.iter().filter(|c| !from_list.iter().any(|l| l.id == c.id)).cloned());
-    out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
+    let rests = |c: &ChatSummary| !matches!(mark_of(c, heard), Mark::Working | Mark::NeedsYou);
+    out.sort_by(|a, b| rests(a).cmp(&rests(b)).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id)));
     out
 }
 
@@ -1307,11 +1313,21 @@ mod tests {
     }
 
     #[test]
-    fn a_project_page_lists_its_chats_newest_first() {
+    fn a_project_page_lists_what_is_at_work_or_waits_first_then_the_newest() {
         let chat = |id: &str, project: Option<&str>, at: i64| ChatSummary { id: id.into(), project_id: project.map(str::to_owned), updated_at: at, ..ChatSummary::default() };
         let page = vec![chat("a", Some("p1"), 1), chat("gone", Some("p1"), 2), chat("old", Some("p1"), 0)];
         let list = vec![chat("a", Some("p1"), 9), chat("b", Some("p1"), 5), chat("gone", Some("p2"), 7), chat("plain", None, 8)];
-        assert_eq!(page_chats(&page, &list, "p1").iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b", "old"]);
+        assert_eq!(page_chats(&page, &list, "p1", &Default::default()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b", "old"]);
+        // The newest status counts, not the one of the list; a question is as good as work.
+        let list = vec![
+            chat("a", Some("p1"), 9),
+            ChatSummary { status: "streaming".into(), ..chat("b", Some("p1"), 5) },
+            ChatSummary { status: "needs_input".into(), ..chat("c", Some("p1"), 3) },
+            ChatSummary { unread: true, ..chat("d", Some("p1"), 7) },
+        ];
+        let order = |heard: &[(&str, &str)]| page_chats(&[], &list, "p1", &heard.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!(order(&[]), ["b", "c", "a", "d"]);
+        assert_eq!(order(&[("b", "idle"), ("d", "streaming")]), ["d", "c", "a", "b"]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use gtk::glib;
 
 use hearth_core::api::{Api, ApiError, ChatSummary, ModelInfo, ModelRef};
 use hearth_core::approval as rules;
-use hearth_core::chat_list;
+use hearth_core::chat_list::{self, Mark};
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
 
 use super::auto_ship::AutoShip;
@@ -950,6 +950,9 @@ impl WorkPanel {
 /// The first choice of the model list: no model of the project's own.
 pub const OWN_MODEL: &str = "The profile’s own";
 
+/// A chat's row as it was drawn: its id, title, day and dot.
+type ChatDrawn = (String, String, String, Mark);
+
 /// One project: its state, its chats, and its work.
 pub struct ProjectPage {
     pub root: adw::ToolbarView,
@@ -962,7 +965,8 @@ pub struct ProjectPage {
     chats: Group,
     new_chat: gtk::Button,
     /// What the chats were drawn from: other news leaves them alone, and the keyboard in them.
-    chats_drawn: RefCell<Option<Vec<(String, String, String)>>>,
+    chats_drawn: RefCell<Option<Vec<ChatDrawn>>>,
+    has_files: Cell<bool>,
     /// The rows here stay, so the open list of models is not closed by a push.
     settings: Group,
     pub agents: gtk::Button,
@@ -1028,8 +1032,12 @@ impl ProjectPage {
         let news = group::part();
         news.add_css_class("group");
         let chats = Group::new("Chats");
-        let new_chat = pill("New chat", false);
-        chats.at_end(&new_chat);
+        let new_line = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+        new_line.append(&icons::image("plus"));
+        new_line.append(&gtk::Label::new(Some("New chat")));
+        // The first thing here, and not in the accent color: that is Ship's, when there is one.
+        let new_chat = gtk::Button::builder().child(&new_line).build();
+        new_chat.set_css_classes(&["pill", "outline", "lead"]);
 
         let model_name = gtk::Label::new(None);
         let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).width_request(280).build();
@@ -1050,14 +1058,15 @@ impl ProjectPage {
 
         let groups = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).build();
         groups.append(&news);
+        groups.append(&new_chat);
         groups.append(&chats.root);
-        groups.append(&settings.root);
         let work = WorkPanel::new(false);
         let under = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
         under.add_css_class("group");
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(16).margin_bottom(24).margin_start(16).margin_end(16).build();
         column.append(&groups);
         column.append(&under);
+        column.append(&settings.root);
         // The groups take the whole width up to the limit, whatever is in them: a clamp that
         // eases towards its limit makes them move when their content changes.
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(960).tightening_threshold(960).child(&column).build();
@@ -1087,6 +1096,7 @@ impl ProjectPage {
             chats,
             new_chat,
             chats_drawn: RefCell::new(None),
+            has_files: Cell::new(false),
             settings,
             agents,
             agents_value,
@@ -1313,6 +1323,7 @@ impl ProjectPage {
         self.under.set_visible(!roomy);
         self.left.set_visible(!(roomy && diff));
         self.groups.set_visible(!diff);
+        self.settings.root.set_visible(!diff && self.has_files.get());
     }
 
     pub fn show(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
@@ -1360,7 +1371,7 @@ impl ProjectPage {
         self.own_model.replace(p.model.clone());
         self.model_name.set_label(&p.model.as_ref().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_else(|| OWN_MODEL.to_owned()));
         self.model.set_sensitive(!p.archived);
-        self.settings.root.set_visible(p.has_files());
+        self.has_files.set(p.has_files());
         let lines = p.agents.as_ref().map(|(n, _)| if *n == 1 { "1 line".to_owned() } else { format!("{} lines", projects::num(*n)) });
         self.agents_value.set_label(lines.as_deref().unwrap_or("None yet"));
         self.work.set_project(Some(p.clone()));
@@ -1370,11 +1381,12 @@ impl ProjectPage {
 
 impl ProjectPage {
     fn draw_chats(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
+        let heard = app.session.borrow().as_ref().map(|s| s.statuses.clone()).unwrap_or_default();
         let (now, offset) = clock();
         let quiet = if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." };
-        let mut wanted: Vec<_> = chats.iter().map(|c| (c.id.clone(), c.display_title().to_owned(), chat_list::when_label(c.updated_at, now, offset))).collect();
+        let mut wanted: Vec<_> = chats.iter().map(|c| (c.id.clone(), c.display_title().to_owned(), chat_list::when_label(c.updated_at, now, offset), chat_list::mark_of(c, &heard))).collect();
         if wanted.is_empty() {
-            wanted.push((String::new(), quiet.to_owned(), String::new()));
+            wanted.push((String::new(), quiet.to_owned(), String::new(), Mark::None));
         }
         if self.chats_drawn.borrow().as_ref() == Some(&wanted) {
             return;
@@ -1386,9 +1398,10 @@ impl ProjectPage {
             self.chats.body.append(&part);
         } else {
             let list = group::rows();
-            for (_, title, when) in &wanted {
+            for (_, title, when, mark) in &wanted {
                 let line = gtk::Box::builder().spacing(8).build();
                 line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                super::shell::dot(*mark).iter().for_each(|d| line.append(d));
                 let time = gtk::Label::new(Some(when));
                 time.add_css_class("chat-time");
                 line.append(&time);

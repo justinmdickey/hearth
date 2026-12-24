@@ -53,17 +53,18 @@ async fn a_project_page_has_its_chats_and_a_new_chat_joins_them() {
     assert_eq!(page.chats.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Cups to grams", "Add a shopping list"]);
     assert!(page.chats.iter().all(|c| c.project_id.as_deref() == Some("proj-recipes")));
 
-    let new = api.create_chat_in("personal", "proj-recipes").await.unwrap();
+    let new = api.create_chat("personal", Some("proj-recipes"), None, None).await.unwrap();
     assert_eq!(new.project_id.as_deref(), Some("proj-recipes"));
     let list = api.chats("personal").await.unwrap();
-    let shown = projects::page_chats(&page.chats, &list, "proj-recipes");
+    assert!(!list.iter().any(|c| c.id == new.id), "a chat without a message is only on its project's page");
+    let shown = projects::page_chats(&api.project("proj-recipes").await.unwrap().chats, &list, "proj-recipes", &Default::default());
     assert_eq!(shown.len(), 3);
     assert_eq!(api.project("proj-recipes").await.unwrap().project.chat_count, 3);
 
     // No chat in a project whose files are still downloading, and the app does not offer one.
     let atlas = api.project("proj-atlas").await.unwrap().project;
     assert!(!atlas.can_new_chat());
-    assert!(matches!(api.create_chat_in("personal", "proj-atlas").await, Err(ApiError::Server { status: 409, .. })));
+    assert!(matches!(api.create_chat("personal", Some("proj-atlas"), None, None).await, Err(ApiError::Server { status: 409, .. })));
     assert!(matches!(api.project("proj-nowhere").await, Err(ApiError::Server { status: 404, .. })));
 }
 

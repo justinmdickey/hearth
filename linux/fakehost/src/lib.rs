@@ -74,6 +74,7 @@ struct Sess {
     /// The model id it runs on (empty = the first one) and its effort level (empty = medium).
     model: String,
     effort: String,
+    pinned: bool,
     /// The session the chat lives in now, as named on the socket. Never the chat's own id;
     /// empty = its first session.
     session: String,
@@ -84,6 +85,12 @@ struct Sess {
 
 #[derive(Default)]
 struct Inner {
+    /// How many chats were made: an id is never used twice.
+    chats_made: usize,
+    /// The next new chat in a project is refused.
+    refuse_chat: bool,
+    /// The next chat is not deleted.
+    refuse_delete: bool,
     conns: Vec<Conn>,
     sessions: HashMap<String, Sess>,
     order: Vec<String>,
@@ -232,18 +239,30 @@ impl Inner {
         s.updated = ts;
         entry
     }
+    /// Everybody hears of a chat that was deleted or restored.
+    fn told_of(&mut self, id: &str, change: &str) -> Value {
+        self.moved(id, change);
+        if let Some(p) = self.sessions[id].project.clone() {
+            self.project_changed(&p);
+        }
+        self.chat_view(id)
+    }
+    fn draft(&self, id: &str) -> bool {
+        let s = &self.sessions[id];
+        s.title.is_empty() && s.entries.is_empty()
+    }
     fn chat_view(&self, id: &str) -> Value {
         let s = &self.sessions[id];
         let last = s.entries.last();
         let preview = last.and_then(|e| e.pointer("/message/content/0/text")).and_then(Value::as_str).unwrap_or("");
         json!({
             "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": if id == "chat-week" { "auto" } else { "chat" },
-            "pinned": false, "unread": s.unread, "lastReadAt": null,
+            "pinned": s.pinned, "unread": s.unread, "lastReadAt": null,
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
-            "automationId": null, "messageCount": s.entries.len(), "deletedAt": null,
+            "automationId": null, "messageCount": s.entries.len(), "deletedAt": (!self.order.iter().any(|c| c == id)).then_some(s.updated),
             "status": s.status, "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
         })
     }
@@ -299,7 +318,8 @@ impl FakeHost {
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
-            .route("/api/chats/{id}", get(inbox::one).patch(inbox::patch_chat))
+            .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
+            .route("/api/chats/{id}/restore", post(restore_chat))
             .route("/api/voice/models", get(voice::list))
             .route("/api/voice/stt", get(voice::socket))
             .route("/api/voice/transcriptions", post(voice::write_down).layer(axum::extract::DefaultBodyLimit::max(20_000_000)))
@@ -816,7 +836,8 @@ async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Qu
     let g = st.lock().unwrap();
     let mut ids: Vec<&String> = g.order.iter().filter(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true)).collect();
     ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
-    let list: Vec<Value> = ids.into_iter().map(|id| g.chat_view(id)).collect();
+    // As on a real server: a chat nobody said anything in is in no list.
+    let list: Vec<Value> = ids.into_iter().filter(|id| !g.draft(id)).map(|id| g.chat_view(id)).collect();
     Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
 }
 
@@ -861,24 +882,80 @@ async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(b
         return r;
     }
     let mut g = st.lock().unwrap();
-    let id = format!("chat-new-{}", g.order.len() + 1);
+    g.chats_made += 1;
+    let id = format!("chat-new-{}", g.chats_made);
     let ts = g.tick();
     let profile = body.get("profile").and_then(Value::as_str).unwrap_or("personal").to_owned();
     let project = body.get("project").and_then(Value::as_str).map(str::to_owned);
     if let Some(p) = &project {
+        if std::mem::take(&mut g.refuse_chat) {
+            return (StatusCode::CONFLICT, Json(json!({"error":"archived","message":"This project is archived"}))).into_response();
+        }
         match g.projects.get(p) {
             None => return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such project"}))).into_response(),
             Some(p) if p.state == "cloning" => return (StatusCode::CONFLICT, Json(json!({"error":"not_ready","message":"The project is still downloading"}))).into_response(),
             _ => {}
         }
     }
-    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), ..Sess::default() });
+    let model = body.pointer("/model/modelId").and_then(Value::as_str).map(str::to_owned);
+    if let Some(m) = &model {
+        // A real server refuses a model of another engine without this.
+        if body["perChatModel"] != json!(true) || !MODELS.iter().any(|known| known.0 == m && known.4) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"This model cannot be used here"}))).into_response();
+        }
+    }
+    let model = model.or_else(|| g.projects.get(project.as_ref()?)?.model.clone()).unwrap_or_default();
+    let effort = body["thinking"].as_str().unwrap_or("").to_owned();
+    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), model, effort, ..Sess::default() });
     g.order.push(id.clone());
     let view = g.chat_view(&id);
     g.push_all(json!({"v":1,"type":"chats.changed","reason":"created","chat":view}));
     if let Some(p) = &project {
         g.project_changed(p);
     }
+    Json(json!({"chat": view})).into_response()
+}
+
+async fn chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    Json(json!({"chat": g.chat_view(&id), "draft": g.draft(&id)})).into_response()
+}
+
+async fn delete_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    if std::mem::take(&mut g.refuse_delete) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"internal","message":"The disk is full."}))).into_response();
+    }
+    // It is kept, and in no list.
+    g.order.retain(|c| *c != id);
+    let view = g.told_of(&id, "deleted");
+    Json(json!({"chat": view})).into_response()
+}
+
+async fn restore_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    if !g.order.contains(&id) {
+        g.order.push(id.clone());
+    }
+    let view = g.told_of(&id, "restored");
     Json(json!({"chat": view})).into_response()
 }
 
@@ -1462,6 +1539,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.remind("Water the seedlings", 26 * 3_600_000);
         } else if text == "refuse an answer" {
             g.asked.refuse = true;
+        } else if text == "refuse a chat" {
+            g.refuse_chat = true;
+        } else if text == "keep the next chat" {
+            g.refuse_delete = true;
         } else if text == "somebody is first" {
             g.first_with("Peas");
         } else if text == "the inbox runs out" {
