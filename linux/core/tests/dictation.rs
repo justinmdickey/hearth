@@ -133,7 +133,7 @@ async fn a_model_that_is_gone_is_replaced_and_gets_every_sound() {
 async fn a_model_that_stops_answering_keeps_the_words() {
     let t = Test::new().await;
     let h = end(&t.start(live("drops"), mic(40))).await;
-    assert_eq!((h.settled.as_str(), h.error.as_deref()), ("Move the.", Some("The speech model stopped answering. What it heard so far is kept.")));
+    assert_eq!((h.settled.as_str(), h.error.as_deref()), ("Move the.", Some("House live stopped answering. What it heard so far is kept.")));
     assert_eq!(t.host.dictated()[0].stopped_at, None, "nothing is stopped that has failed");
     // The server's last word does not come.
     let h = end(&t.start(live("drops-silent"), mic(40))).await;

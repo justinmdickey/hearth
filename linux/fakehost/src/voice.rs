@@ -129,12 +129,12 @@ async fn talk(mut ws: WebSocket, st: Shared) {
         "gone" => {
             // It answers after some sound has come, which must not be lost.
             let _ = ws.recv().await;
-            return say(&mut ws, json!({"type": "error", "code": "unknown_model", "fallback": false})).await;
+            return say(&mut ws, json!({"type": "error", "code": "unknown_model", "message": "This server has no live speech model with that name. Choose another one.", "fallback": false})).await;
         }
-        "refuses" => return say(&mut ws, json!({"type": "error", "code": "bad_request", "message": "Not today."})).await,
+        "refuses" => return say(&mut ws, json!({"type": "error", "code": "bad_request", "message": "Not today.", "fallback": false})).await,
         "cuts" => return,
         "down" => {
-            say(&mut ws, json!({"type": "error", "code": "model_unavailable", "fallback": false})).await;
+            say(&mut ws, json!({"type": "error", "code": "model_unavailable", "message": "House live isn't answering right now. Try again, or choose another model.", "fallback": false})).await;
             say(&mut ws, json!({"type": "done", "text": ""})).await;
             while let Some(Ok(_)) = ws.recv().await {}
             return;
@@ -165,11 +165,11 @@ async fn talk(mut ws: WebSocket, st: Shared) {
                 match (kind.as_str(), pieces) {
                     ("breaks", 2) => return,
                     ("drops", 2) => {
-                        say(&mut ws, json!({"type": "error", "code": "model_dropped", "fallback": false})).await;
+                        say(&mut ws, json!({"type": "error", "code": "model_dropped", "message": "House live stopped answering. What it heard so far is kept.", "fallback": false})).await;
                         say(&mut ws, json!({"type": "done", "text": "Move the."})).await;
                     }
-                    ("drops-silent", 2) => say(&mut ws, json!({"type": "error", "code": "model_dropped", "fallback": false})).await,
-                    ("falls-back", 2) => say(&mut ws, json!({"type": "error", "code": "model_dropped", "fallback": true})).await,
+                    ("drops-silent", 2) => say(&mut ws, json!({"type": "error", "code": "model_dropped", "message": "House live stopped answering. What it heard so far is kept.", "fallback": false})).await,
+                    ("falls-back", 2) => say(&mut ws, json!({"type": "error", "message": "Live words stopped. The rest comes at the end.", "fallback": true})).await,
                     _ => {}
                 }
             }
