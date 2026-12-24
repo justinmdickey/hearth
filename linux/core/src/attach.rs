@@ -171,7 +171,7 @@ pub fn too_big(name: &str, size: u64, max: u64) -> String {
 }
 
 pub fn too_many(max: usize) -> String {
-    format!("Up to {max} files on a message")
+    format!("Up to {max} {} on a message", if max == 1 { "file" } else { "files" })
 }
 
 pub fn unreadable(name: &str) -> String {
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_name_is_safe_to_show() {
-        assert_eq!(name("/home/me/Report.pdf"), "Report.pdf");
+        assert_eq!(name("/home/you/Report.pdf"), "Report.pdf");
         assert_eq!(name("a\nb\u{202e}gpj.exe"), "abgpj.exe");
         assert_eq!(name("  "), "File");
         let long = name(&format!("{}.pdf", "x".repeat(400)));
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(holds_up(std::slice::from_ref(&ready), l), None);
         assert_eq!(holds_up(&[ready.clone(), going], l).as_deref(), Some("Still uploading b"));
         assert_eq!(holds_up(&[failed], l).as_deref(), Some("b didn\u{2019}t upload. Try again or remove it."));
-        assert_eq!(holds_up(&[ready.clone(), ready], l).as_deref(), Some("Up to 1 files on a message"));
+        assert_eq!(holds_up(&[ready.clone(), ready], l).as_deref(), Some("Up to 1 file on a message"));
     }
 
     #[test]
