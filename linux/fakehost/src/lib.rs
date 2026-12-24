@@ -21,8 +21,10 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
 mod again;
+pub mod aloud;
 mod attach;
 mod brain;
+mod commands;
 mod connectors;
 mod controls;
 mod files;
@@ -34,6 +36,7 @@ mod projects;
 mod questions;
 mod releases;
 pub mod rich;
+mod usage;
 pub mod voice;
 pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
@@ -89,6 +92,11 @@ struct Sess {
 #[derive(Default)]
 struct Inner {
     layouts: layouts::Layouts,
+    compacted: Vec<Option<String>>,
+    no_commands: bool,
+    no_panels: bool,
+    limits: HashMap<String, Value>,
+    stats_asked: usize,
     /// How many chats were made: an id is never used twice.
     chats_made: usize,
     /// The next new chat in a project is refused.
@@ -155,6 +163,7 @@ struct Inner {
     again: again::Again,
     connectors: connectors::Connectors,
     voice: voice::Voice,
+    aloud: aloud::Aloud,
 }
 
 impl Inner {
@@ -321,9 +330,14 @@ impl FakeHost {
             .route("/api/chats", get(chats).post(create_chat))
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
+            .route("/api/commands", get(commands::list))
+            .route("/api/panels/usage", get(usage::panel))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
+            .route("/v1/models", get(aloud::models))
+            .route("/v1/audio/voices", get(aloud::voices))
+            .route("/v1/audio/speech", post(aloud::speech))
             .route("/api/voice/models", get(voice::list))
             .route("/api/voice/stt", get(voice::socket))
             .route("/api/voice/transcriptions", post(voice::write_down).layer(axum::extract::DefaultBodyLimit::max(20_000_000)))
@@ -791,7 +805,7 @@ async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Respon
         return r;
     }
     Json(json!({"profiles":[
-        {"id":"personal","name":"Personal","icon":"home","template":"personal","archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
+        {"id":"personal","name":"Personal","icon":"home","template":"personal","autocompactPercent":70,"archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
         {"id":"work","name":"Work","icon":"briefcase","template":"work","archived":false,"active":false,"engine":"durable"}
     ],"active":"personal"}))
     .into_response()
@@ -1208,6 +1222,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         }
                         g.conns.clear();
                     }
+                    usage::said(&mut g, &sid, &text);
                     if g.sessions[&sid].run.is_some() {
                         let s = g.sessions.get_mut(&sid).unwrap();
                         s.queue.push((cid.clone(), text));
@@ -1236,6 +1251,11 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     ok(tx, &id, answer(Some(json!({"queueKept": kept}))));
                     wake.notify_waiters();
                 }
+                "get_session_stats" => {
+                    let all = usage::stats(&mut g, &sid);
+                    ok(tx, &id, answer(Some(all)));
+                }
+                "compact" => commands::compact(&mut g, st, tx, &id, &sid, c),
                 "clear_queue" => {
                     let texts: Vec<String> = g.sessions.get_mut(&sid).map(|s| s.queue.drain(..).map(|(_, t)| t).collect()).unwrap_or_default();
                     ok(tx, &id, answer(Some(json!({"steering": texts, "followUp": []}))));

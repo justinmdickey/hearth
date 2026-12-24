@@ -25,7 +25,7 @@ pub struct SpeechPage {
 
 /// A list to pick one of under `button`. `more` stay behind a row named `all`; a long list can
 /// be searched.
-fn picker<T: Clone + PartialEq + 'static>(button: &gtk::Button, first: Vec<Pick<T>>, more: Vec<Pick<T>>, all: &'static str, now: T, act: impl Fn(T) + 'static) {
+pub(super) fn picker<T: Clone + PartialEq + 'static>(button: &gtk::Button, first: Vec<Pick<T>>, more: Vec<Pick<T>>, all: &'static str, now: T, act: impl Fn(T) + 'static) {
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(260).build();
     let search = gtk::SearchEntry::builder().placeholder_text("Search models").margin_bottom(6).build();
     search.set_visible(first.len() + more.len() > rules::SEARCH_FROM);
@@ -106,6 +106,14 @@ fn picker<T: Clone + PartialEq + 'static>(button: &gtk::Button, first: Vec<Pick<
     pop.popup();
 }
 
+/// A row that opens a list under itself. `id` is what a walk finds it by.
+pub(super) fn value_row(id: &str, name: &str, second: &str, value: &str, pick: impl Fn(&gtk::Button) + 'static) -> gtk::Button {
+    let value = gtk::Label::builder().label(value).ellipsize(pango::EllipsizeMode::End).build();
+    let b = gtk::Button::builder().child(&group::value_line(name, second, &value, true)).css_classes(["row"]).name(id).build();
+    b.connect_clicked(move |b| pick(b));
+    b
+}
+
 impl SpeechPage {
     pub fn new() -> SpeechPage {
         let g = Group::new("Speech to text");
@@ -145,10 +153,7 @@ impl SpeechPage {
     }
 
     fn row(&self, name: &str, second: &str, value: &str, pick: impl Fn(&gtk::Button) + 'static) {
-        let value = gtk::Label::builder().label(value).ellipsize(pango::EllipsizeMode::End).build();
-        let b = gtk::Button::builder().child(&group::value_line(name, second, &value, true)).css_classes(["row"]).name(format!("speech {name}")).build();
-        b.connect_clicked(move |b| pick(b));
-        self.rows.append(&b);
+        self.rows.append(&value_row(&format!("speech {name}"), name, second, value, pick));
     }
 
     pub fn draw(self: &Rc<Self>, app: &Rc<App>) {

@@ -177,6 +177,8 @@ impl Dictate {
         if !online {
             return pane.show_notice("Dictation needs the server");
         }
+        // It would hear itself.
+        super::aloud::get().stop();
         let b = pane.input.buffer();
         // What is selected makes place for the words, as it does for typed ones.
         b.delete_selection(true, true);

@@ -6,6 +6,8 @@
 
 mod again;
 mod agents_page;
+mod aloud;
+mod aloud_page;
 mod aside;
 mod attach;
 mod auto_ship;
@@ -14,6 +16,7 @@ mod brain;
 mod chat_menu;
 mod chat_pane;
 mod columns;
+mod commands;
 mod connect;
 mod connectors_page;
 mod controls;
@@ -54,6 +57,7 @@ mod speech_page;
 mod steps;
 mod text;
 mod update;
+mod usage;
 mod work;
 
 use std::cell::{Cell, RefCell};
@@ -390,6 +394,9 @@ pub fn activate(application: &adw::Application) {
         }
     });
     app.shell.pane.dictate.wire(&app);
+    aloud::get().wire(&app);
+    app.shell.pane.slash.wire(&app, &app.shell.pane, app.shell.pane.composer());
+    app.settings.aloud.wire(&app);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -536,6 +543,7 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget() || app2.undo_chat_delete()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::d if ctrl && app2.shell.pane.input.is_mapped() => app2.shell.pane.dictate.toggle(&app2.shell.pane),
+            gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.slash.key(&app2.shell.pane, key) => {}
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.dictate.escape(&app2.shell.pane) => {}
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.redo.escape(&app2.shell.pane) => {}
             gdk::Key::Escape => match app2.escape() {
@@ -1421,6 +1429,7 @@ impl App {
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
             self.shell.pane.aside.read(&self.shell.pane);
+            self.shell.pane.slash.read(&self.shell.pane);
             self.draw_cards();
             self.show_chats();
             self.load_models(id);
@@ -1561,6 +1570,7 @@ impl App {
         self.settings.show_page("settings");
         self.stack.set_visible_child_name("settings");
         self.settings.speech.open(self, false);
+        self.settings.aloud.open(self);
         // Opening Settings is an ask too, as on the phone.
         if self.update.auto {
             self.quiet_check();

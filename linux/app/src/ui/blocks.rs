@@ -196,6 +196,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
                 Block::Layout(change) => super::layouts::change_card(change, &None).0,
+                Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
             },
         };
         page.append(&w);
@@ -461,6 +462,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
         Block::Layout(change) => pane.layout_card(change),
+        Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
     }
 }
 

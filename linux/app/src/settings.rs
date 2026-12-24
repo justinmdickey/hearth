@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use hearth_core::aloud::Voice;
 use serde_json::{json, Value};
 
 /// What a notification is about, as Settings switches them.
@@ -49,6 +50,8 @@ pub struct Settings {
     pub speech: BTreeMap<String, Value>,
     /// The notifications that were switched off (`About`). All are on at first.
     pub notes_off: Vec<String>,
+    /// What reads aloud. Its key is in the keyring.
+    pub aloud: Voice,
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -76,6 +79,7 @@ impl Settings {
             files_sort: text("files_sort"),
             speech: v.get("speech").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default(),
             notes_off: v.get("notes_off").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
+            aloud: v.get("aloud").map(Voice::from_json).unwrap_or_default(),
         }
     }
 
@@ -93,7 +97,7 @@ impl Settings {
         }
         let _ = std::fs::write(
             path,
-            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off})
+            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "aloud": self.aloud.to_json()})
                 .to_string(),
         );
     }
@@ -148,6 +152,7 @@ mod tests {
             files_sort: "Size".into(),
             speech: [("work".to_owned(), json!({"id": "example:quill"}))].into(),
             notes_off: vec!["reply".into()],
+            aloud: Voice { address: "https://speech.example.com".into(), model: "kokoro".into(), voice: "Ada".into(), keyed: true },
         };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);

@@ -16,6 +16,7 @@
 //! Nothing in here logs the token or prints server replies.
 
 pub mod again;
+pub mod aloud;
 pub mod api;
 pub mod approval;
 pub mod attach;
@@ -25,6 +26,7 @@ pub mod brain;
 pub mod cache;
 pub mod chat;
 pub mod chat_list;
+pub mod commands;
 pub mod connector;
 pub mod connectors;
 pub mod controls;
@@ -70,6 +72,7 @@ pub mod spring;
 pub mod steps;
 pub mod transcript;
 pub mod update;
+pub mod usage;
 pub mod wire;
 pub mod work;
 

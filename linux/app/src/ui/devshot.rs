@@ -6,10 +6,12 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod again;
+mod aloud;
 mod attach;
 mod auto;
 mod brain;
 mod chat_menu;
+mod commands;
 mod connectors;
 mod controls;
 mod dictate;
@@ -31,6 +33,7 @@ mod side;
 mod sizes;
 mod stream;
 mod switches;
+mod usage;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1342,6 +1345,9 @@ pub fn start(app: &Rc<App>) -> bool {
             "again" => again::walk(app, dir).await,
             "attach" => attach::walk(app, dir).await,
             "connectors" => connectors::walk(app, dir).await,
+            "aloud" => aloud::walk(app, dir).await,
+            "commands" => commands::walk(app, dir).await,
+            "usage" => usage::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

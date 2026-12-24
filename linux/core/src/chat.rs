@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -32,6 +32,7 @@ use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
 use crate::pictures::Picture;
 use crate::transcript::{Approval, ItemRef, Status, Transcript};
+use crate::usage::{ContextUse, LastRun, Meter, RateLimit, Stats};
 use crate::wire::{Push, WireError};
 
 /// Where what is on screen came from.
@@ -128,6 +129,8 @@ pub struct ChatView {
     pub status: Status,
     /// True while a run is going (Stop makes sense).
     pub running: bool,
+    /// The chat is being shrunk.
+    pub compacting: bool,
     /// Questions the server waits on.
     pub approvals: Vec<Approval>,
     /// The person's messages that are not stored yet, in the order sent.
@@ -152,6 +155,12 @@ pub struct ChatView {
     pub model: Option<ModelRef>,
     /// The effort level, once the server said. Empty when unknown.
     pub effort: String,
+    /// How full the model's window is, once the server said.
+    pub context: Option<ContextUse>,
+    /// What the plan says about its limits, if anything.
+    pub limit: Option<RateLimit>,
+    /// What the run that ended last did, until the next begins.
+    pub last_run: Option<LastRun>,
 }
 
 impl ChatView {
@@ -161,6 +170,7 @@ impl ChatView {
             versions: Arc::default(),
             status: Status::Idle,
             running: false,
+            compacting: false,
             approvals: Vec::new(),
             outbox: Vec::new(),
             queued_elsewhere: Vec::new(),
@@ -172,6 +182,9 @@ impl ChatView {
             waiting_subagents: 0,
             model: None,
             effort: String::new(),
+            context: None,
+            limit: None,
+            last_run: None,
         }
     }
 }
@@ -213,6 +226,7 @@ enum Cmd {
     DismissNotice,
     Cancel(String),
     SetEffort(String),
+    Compact(String),
     KnowModel(ModelRef),
     TookBack(u64),
     CameBack(String, String),
@@ -229,6 +243,8 @@ enum Await {
     Abort { waiting: Vec<String> },
     Answer,
     Effort { before: String },
+    Compact,
+    Stats(u64),
 }
 
 enum Done {
@@ -237,6 +253,8 @@ enum Done {
     Abort { waiting: Vec<String>, result: Result<Value, WireError> },
     Answer(Result<Value, WireError>),
     Effort { before: String, result: Result<Value, WireError> },
+    Compact(Result<Value, WireError>),
+    Stats(u64, Result<Value, WireError>),
 }
 
 /// A handle on an open chat. Dropping every handle closes it.
@@ -278,6 +296,11 @@ impl Chat {
             serial: 0,
             model: None,
             effort: String::new(),
+            context: None,
+            limit: None,
+            meter: Meter::default(),
+            born: Instant::now(),
+            chosen: 0,
             tried: HashMap::new(),
             typed: HashMap::new(),
             asked_again: HashSet::new(),
@@ -324,6 +347,12 @@ impl Chat {
     /// Sets the effort level. The view shows it at once and goes back if the server refuses.
     pub fn set_effort(&self, level: &str) {
         let _ = self.cmd.send(Cmd::SetEffort(level.to_owned()));
+    }
+
+    /// Shrinks the chat: the earlier part becomes a summary. `keep` says what it must keep, if
+    /// anything. What goes wrong is said as a notice.
+    pub fn compact(&self, keep: &str) {
+        let _ = self.cmd.send(Cmd::Compact(keep.trim().to_owned()));
     }
 
     /// Tells the chat which model it runs on (after a switch, or from the chat list).
@@ -429,6 +458,12 @@ struct Task {
     serial: u64,
     model: Option<ModelRef>,
     effort: String,
+    context: Option<ContextUse>,
+    limit: Option<RateLimit>,
+    meter: Meter,
+    born: Instant,
+    /// Counts the picks of a model or level: numbers asked for before the last one are behind it.
+    chosen: u64,
     /// Ids that went out at least once (the server may have taken them even with no answer),
     /// each with the last stored entry at that moment.
     tried: HashMap<String, Tried>,
@@ -583,6 +618,7 @@ impl Task {
             versions: self.transcript.versions(),
             status: self.transcript.status(),
             running: self.transcript.running(),
+            compacting: self.transcript.compacting(),
             approvals: self.transcript.approvals().to_vec(),
             outbox: self.outbox.clone(),
             queued_elsewhere,
@@ -594,6 +630,9 @@ impl Task {
             waiting_subagents: self.transcript.waiting_subagents(),
             model: self.model.clone(),
             effort: self.effort.clone(),
+            context: self.context.clone(),
+            limit: self.limit.clone(),
+            last_run: self.meter.last,
         };
         self.view.send_if_modified(|current| {
             if **current == view {
@@ -647,6 +686,13 @@ impl Task {
         self.ask("pi.command", json!({ "command": command }), timeout, what);
     }
 
+    /// Asks for the chat's numbers. Nobody sees them for a chat that only finishes its messages.
+    fn ask_stats(&mut self) {
+        if self.watched {
+            self.command(json!({"id": ids::command_id("stats"), "type": "get_session_stats"}), Duration::from_secs(20), Await::Stats(self.chosen));
+        }
+    }
+
     fn on_answer(&mut self, token: u64, result: Result<Value, WireError>) {
         let Some(what) = self.awaiting.remove(&token) else { return };
         let command = |r: Result<Value, WireError>| r.and_then(|data| crate::wire::command_outcome(&data));
@@ -656,6 +702,8 @@ impl Task {
             Await::Abort { waiting } => Done::Abort { waiting, result: command(result) },
             Await::Answer => Done::Answer(result),
             Await::Effort { before } => Done::Effort { before, result: command(result) },
+            Await::Compact => Done::Compact(command(result)),
+            Await::Stats(chosen) => Done::Stats(chosen, command(result)),
         });
     }
 
@@ -771,7 +819,21 @@ impl Task {
             Push::Event { session, event } if session == self.chat => {
                 let effect = self.transcript.apply_event(&event);
                 self.arrived(effect.user_texts);
+                match event.str_at("type") {
+                    Some("agent_start") => self.meter.began(self.born.elapsed()),
+                    Some("compaction_end") => self.ask_stats(),
+                    Some("claude_rate_limit") => {
+                        if let Some(info) = event.get("info").filter(|i| i.is_object()) {
+                            let mut info = info.clone();
+                            info["at"] = event.get("at").cloned().unwrap_or(Value::Null);
+                            self.limit = RateLimit::from_json(&info);
+                        }
+                    }
+                    _ => {}
+                }
                 if effect.settled {
+                    self.meter.ended(self.born.elapsed());
+                    self.ask_stats();
                     // Whatever was sent and taken is in the conversation now or will be stored next.
                     self.save();
                 }
@@ -865,12 +927,30 @@ impl Task {
                     self.returned.push(Returned { serial: self.serial, id: o.id, same, text: o.text, images: o.images, files: o.files });
                 }
             }
-            Cmd::KnowModel(model) => self.model = Some(model),
+            Cmd::KnowModel(model) => {
+                // Another model has another window.
+                let other = self.model.as_ref().is_some_and(|m| !m.same(&model));
+                self.model = Some(model);
+                if other {
+                    self.chosen += 1;
+                    self.ask_stats();
+                }
+            }
             Cmd::SetEffort(level) => {
+                self.chosen += 1;
                 // Shown at once; put back if the server says no.
                 let before = std::mem::replace(&mut self.effort, level.clone());
                 let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
                 self.command(command, Duration::from_secs(20), Await::Effort { before });
+            }
+            Cmd::Compact(keep) => {
+                let mut command = json!({"id": ids::command_id("compact"), "type": "compact"});
+                if !keep.is_empty() {
+                    command["customInstructions"] = json!(keep);
+                }
+                // Claude Code reads the whole chat again to write its summary.
+                let wait = if self.on_claude() { 300 } else { 120 };
+                self.command(command, Duration::from_secs(wait), Await::Compact);
             }
             Cmd::TookBack(serial) => self.returned.retain(|r| r.serial != serial),
             Cmd::CameBack(text, id) => {
@@ -890,6 +970,10 @@ impl Task {
             }
             Cmd::Close | Cmd::Watch | Cmd::Abandon => {}
         }
+    }
+
+    fn on_claude(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.provider == "claude-code")
     }
 
     /// Sends the oldest waiting message, when there is a connection and nothing else is on its
@@ -963,6 +1047,10 @@ impl Task {
                 }
                 self.attached = true;
                 self.source = Source::Server;
+                if !self.transcript.running() {
+                    self.meter.missed();
+                }
+                self.ask_stats();
                 self.arrived(effect.user_texts);
                 self.check_tried();
                 if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
@@ -1045,6 +1133,30 @@ impl Task {
                 self.effort = before;
                 self.notice = Some(e.plain());
             }
+            // Claude Code says itself when there was nothing to do; its yes needs no summary.
+            Done::Compact(Ok(data)) => {
+                if data.str_at("summary").unwrap_or("").is_empty() && !self.on_claude() {
+                    self.notice = Some("Nothing to compact yet".to_owned());
+                }
+            }
+            Done::Compact(Err(e)) => self.notice = Some(e.plain()),
+            Done::Stats(chosen, Ok(data)) => {
+                let stats = Stats::from_json(&data);
+                if let Some(n) = stats.output {
+                    self.meter.read(n);
+                }
+                self.limit = stats.limit;
+                self.context = stats.context;
+                // Read before the person picked another: what they picked stands.
+                if chosen == self.chosen {
+                    self.model = self.model.take().or(stats.model);
+                    if let Some(level) = stats.effort {
+                        self.effort = level;
+                    }
+                }
+            }
+            // Nobody asked for them; the next run brings new ones.
+            Done::Stats(_, Err(_)) => {}
             Done::Answer(Ok(_)) => {}
             // Someone else answered first: the question goes with the next pending_ui.
             Done::Answer(Err(WireError::Refused { code, .. })) if code == "not_found" => {}
