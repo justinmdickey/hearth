@@ -100,11 +100,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             }
         }
         // Listening before this returns, so a connection that completes right now is not missed.
-        jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
+        jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.connected.collect { if (!draft) checks.load(); _composer.value.files.filter { it.again }.forEach(::upload); flushOutbox(); loadCommands(); loadCan() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
         _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
         // 1.29: the chat changed engine a moment ago; what was typed came along.
-        if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
+        if (!draft) container.composerCarry.remove(id)?.let { was -> _composer.update { it.copy(text = was.text, attachments = was.images, files = was.files) }; was.files.filter { it.going }.forEach(::upload) }
         // What the box held when the app was last alive: the typed text and the messages still waiting to go.
         // Offline queues an earlier build kept beside the typed text are in the store before this screen reads either place.
         container.moveQueues()
@@ -133,7 +133,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             // Its pictures come back from the disk, off this thread.
             if (f != null && inBox.any { it.id == f.id && it.pics > 0 }) jobs += container.scope.launch {
                 val imgs = ledger.images(f.id).orEmpty()
-                if (imgs.isNotEmpty() && _composer.value.attachments.isEmpty() && (f.text.isBlank() || _composer.value.text.trim() == f.text.trim())) { failed.update { it?.takeIf { x -> x.id == f.id }?.copy(images = imgs) ?: it }; _composer.update { if (it.attachments.isEmpty()) it.copy(attachments = imgs) else it } }
+                if (imgs.isNotEmpty() && _composer.value.goes.isEmpty() && (f.text.isBlank() || _composer.value.text.trim() == f.text.trim())) { failed.update { it?.takeIf { x -> x.id == f.id }?.copy(images = imgs) ?: it }; _composer.update { if (it.goes.isEmpty()) ComposerLogic.with(it, imgs) else it } }
             }
             boxed.filter { e -> inBox.none { it.id == e.id } }.forEach { ledger.remove(it.id) }
         }
@@ -150,7 +150,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
         }
-        if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it) } }
+        if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it); filesFor(it) } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
         // A send that got no answer in time put its text back in the field. If the message arrived after all, the field lets go of it,
         // so it is not sent a second time.
@@ -207,6 +207,74 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             it.copy(attachments = images, notice = notice)
         }
     }
+    // ---- files: copied, uploaded at once, named in the message when it is sent ----
+
+    /** What works in this chat; null until the server has said, or on one that cannot say. */
+    val can = MutableStateFlow<dev.dickey.hearth.model.ChatCan?>(null)
+    suspend fun loadCan() {
+        if (draft || !container.projects.state.value.features.attachments) return
+        val p = profile()?.id ?: return
+        runCatching { container.chatsApi.can(id, p) }.onSuccess { can.value = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
+    private val uploading = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private fun here(): String? = if (draft) container.profiles.state.value.active else profile()?.id
+
+    /** Any files, from the picker or shared by another app. One that cannot come says why; the others still do. */
+    fun addFiles(uris: List<android.net.Uri>, from: android.content.ContentResolver) {
+        if (uris.isEmpty()) return
+        container.scope.launch {
+            // Shared right after the app started: what the server can do may not be known yet.
+            if (!container.projects.state.value.features.attachments) kotlinx.coroutines.withTimeoutOrNull(10_000) { container.projects.state.first { it.loaded && !it.saved } }
+            val f = container.projects.state.value.features
+            if (!f.attachments) { notice(if (container.client.isConnected) dev.dickey.hearth.data.FileLogic.OLD_SERVER else "Can\u2019t send files while offline"); return@launch }
+            can.value?.files?.takeIf { !it.ok }?.let { notice(it.reason ?: "Files can\u2019t be attached in this chat"); return@launch }
+            var why: String? = null
+            for (u in uris) {
+                if (_composer.value.files.size >= f.filesPerMessage) { why = dev.dickey.hearth.data.FileLogic.tooMany(f.filesPerMessage); break }
+                when (val t = container.uploads.take(from, u, f.fileMax)) {
+                    is dev.dickey.hearth.data.Taken.No -> why = why ?: t.line
+                    is dev.dickey.hearth.data.Taken.Ok -> t.file.copy(profile = here()).let { n -> _composer.update { it.copy(files = it.files + n, notice = null) }; upload(n) }
+                }
+            }
+            why?.let { notice(it) }
+        }
+    }
+    /** What another app shared: words under what is typed, pictures as photos, everything else as files. Nothing is sent. */
+    fun addShared(s: dev.dickey.hearth.feature.share.Shared, ctx: android.content.Context) {
+        if (s.text.isNotEmpty()) _composer.update { it.copy(text = dev.dickey.hearth.feature.share.ShareLogic.under(it.text, s.text), notice = null, quiet = null) }
+        if (s.uris.isEmpty()) return
+        container.scope.launch {
+            val (photos, files) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val made = s.uris.map { u -> u to if (runCatching { ctx.contentResolver.getType(u) }.getOrNull()?.startsWith("image/") == true) ImagePrep.prepare(ctx, u) else null }
+                made.mapNotNull { it.second as? Prepared.Ok } to made.filter { it.second !is Prepared.Ok }.map { it.first }
+            }
+            addImages(photos); addFiles(files, ctx.contentResolver)
+        }
+    }
+    private fun upload(f: dev.dickey.hearth.model.BoxFile) {
+        uploading.remove(f.uploadId)?.cancel()
+        // Started after it is in the map, so a Remove that comes at once finds it.
+        val job = container.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { container.uploads.run(f) { st -> _composer.update { s -> s.copy(files = s.files.map { if (it.uploadId == st.uploadId && it.profile == st.profile) st else it }) } } }
+        uploading[f.uploadId] = job; job.start()
+    }
+    fun retryFile(uploadId: String) { _composer.value.files.firstOrNull { it.uploadId == uploadId && it.again }?.let(::upload) }
+    fun removeFile(uploadId: String) {
+        val f = _composer.value.files.firstOrNull { it.uploadId == uploadId } ?: return
+        val job = uploading.remove(uploadId); job?.cancel()
+        _composer.update { it.copy(files = it.files.filterNot { x -> x.uploadId == uploadId }, notice = null) }
+        container.scope.launch { job?.join(); container.uploads.takeBack(f) }
+    }
+    /** A new chat goes to the profile on screen: files picked under another one are uploaded again, for this one. */
+    private fun filesFor(p: String?) {
+        p ?: return
+        _composer.value.files.filter { it.profile != null && it.profile != p }.forEach { f ->
+            uploading.remove(f.uploadId)?.cancel()
+            val n = dev.dickey.hearth.model.BoxFile(f.uploadId, f.name, f.size, f.type, profile = p)
+            _composer.update { s -> s.copy(files = s.files.map { if (it.uploadId == f.uploadId) n else it }) }
+            upload(n)
+        }
+    }
+
     fun removeImage(i: Int) = _composer.update { it.copy(attachments = it.attachments.filterIndexed { n, _ -> n != i }) }
     fun setDictationAvailable(v: Boolean) = _composer.update { if (it.dictationAvailable == v) it else it.copy(dictationAvailable = v) }
     fun setMicDenied(v: Boolean) = _composer.update { if (it.micDenied == v) it else it.copy(micDenied = v, notice = if (!v && it.notice == ChatLogic.MIC_OFF) null else it.notice) }
@@ -234,8 +302,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     private fun sendNow() {
         val s = _composer.value
         val typed = s.text.trim()
-        if (typed.isEmpty() && s.attachments.isEmpty()) return
-        val slash = if (s.attachments.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
+        if (typed.isEmpty() && s.attachments.isEmpty() && s.files.isEmpty()) return
+        // A file that has not arrived cannot go: nothing is sent without it.
+        s.files.firstOrNull { !it.ready }?.let { f -> notice(if (f.problem == null) "Still uploading ${f.name}" else "${f.name} didn\u2019t upload. Try again or remove it."); return }
+        val goes = s.goes
+        val slash = if (goes.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
         // A prefix several commands share: nothing happens, the text and the popup stay so the person can pick.
         if (slash == SlashSend.Hold) return
         val inv = (slash as? SlashSend.Run)?.invocation
@@ -245,21 +316,21 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         // 1.29: the chat's own model was switched off: nothing goes out and nothing typed is lost; the line above the box says why.
         if (blocked() != null) { _composer.update { it.copy(notice = ChatSeats.NOT_SENT, quiet = null) }; return }
         // Offline: the message waits and goes when the connection is back (photos can't wait: they stay in the field).
-        if (draft && container.client.isConnected) { startChat(text, s.attachments); return }
+        if (draft && container.client.isConnected) { startChat(text, goes); return }
         if (!container.client.isConnected) {
-            if (s.attachments.isNotEmpty()) { _composer.update { it.copy(notice = "Can't send photos while offline") }; return }
+            if (goes.isNotEmpty()) { _composer.update { it.copy(notice = if (s.files.isEmpty()) "Can't send photos while offline" else "Can\u2019t send files while offline") }; return }
             _composer.update { SendIds.add(it, text, SendIds.forSend(failed.value, text, emptyList())).copy(text = "", notice = null) }
             return
         }
         // An id that was settled already is not reused: these words now are a new message.
-        val cid = SendIds.forSend(failed.value, text, s.attachments).let { if (container.sendLedger.get(it) == null && container.sendLedger.hasLeft(it)) SendIds.newId() else it }
+        val cid = SendIds.forSend(failed.value, text, goes).let { if (container.sendLedger.get(it) == null && container.sendLedger.hasLeft(it)) SendIds.newId() else it }
         // On disk before the box empties: from here until the server answers, Android closing the app cannot lose it.
-        keptThen(cid, text, s.attachments) {
+        keptThen(cid, text, goes) {
             // An older message that had come back into the box went with this text: its own copy is done.
             controller.sends?.dropBoxed(cid)
             emptyBox(s)
             container.scope.launch {
-                sendKeepingId(text, s.attachments, cid) { _composer.update { ComposerLogic.giveBack(it, text, s.attachments).copy(notice = controller.state.value.error ?: "Couldn't send") } }
+                sendKeepingId(text, goes, cid) { _composer.update { ComposerLogic.giveBack(it, text, goes).copy(notice = controller.state.value.error ?: "Couldn't send") } }
             }
         }
     }
@@ -281,7 +352,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
 
     /** The box lets go of what was just sent from it ([sent] is the box as it was then); anything typed since stays. */
-    private fun emptyBox(sent: ComposerState) = _composer.update { it.copy(text = if (it.text == sent.text) "" else it.text, attachments = if (it.attachments == sent.attachments) emptyList() else it.attachments, notice = null) }
+    private fun emptyBox(sent: ComposerState) = _composer.update { it.copy(text = if (it.text == sent.text) "" else it.text, attachments = if (it.attachments == sent.attachments) emptyList() else it.attachments,
+        files = it.files.filter { f -> sent.files.none { s -> s.ready && s.uploadId == f.uploadId } }, notice = null) }.also { sent.files.forEach { f -> container.uploads.drop(f.uploadId) } }
 
     /** The first message of a new chat. Text only: the server creates the chat and sends it in one call. With photos: a draft, and the message goes over the socket once the chat is open. */
     fun startChat(text: String, images: List<dev.dickey.hearth.model.ImageData> = emptyList(), live: Boolean = false) {
@@ -407,8 +479,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (retired) return; retired = true
         leaveDictation()
         container.chatTurns.merge(id, 1, Int::plus)
-        _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty()) container.composerCarry[id] = c.text to c.attachments }
-        controller.persist(); voice.end(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
+        _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty() || c.files.isNotEmpty()) container.composerCarry[id] = Carried(c.text, c.attachments, c.files) }
+        controller.persist(); voice.end(); jobs.forEach { it.cancel() }; jobs.clear(); uploading.values.forEach { it.cancel() }; controller.stop()
     }
     /** The model the chat runs (or, for the new chat, will run). */
     fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
@@ -645,6 +717,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLogic.MAX_PICKS)) { uris ->
         if (uris.isNotEmpty()) scope.launch { vm.addImages(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.map { uri -> ImagePrep.prepare(ctx, uri) } }) }
     }
+    // Any file, as many as fit on a message.
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.addFiles(uris, ctx.applicationContext.contentResolver) }
+    val can by vm.can.collectAsState()
+    LaunchedEffect(vm, link, served.features.attachments) { if (link == LinkState.Connected) vm.loadCan() }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { vm.setMicDenied(false); if (voiceOpen) vm.voice.start() else vm.toggleDictation(pendingCursor) }
@@ -691,7 +767,6 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         dev.dickey.hearth.feature.profiles.ModelSheet(
             allowed = allowedList != null, locked = if (allowedList != null && !vm.draft && chat.transcript.running) HandoffLogic.BUSY else null,
             onLogins = if (allowedList != null) ps.current?.id?.let { pid -> { vm.sheet.value = null; shell.go("profile/$pid") } } else null,
-            onConnectors = connectorsOf(container.projects.state.collectAsState().value.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id)?.let { pid -> { vm.sheet.value = null; shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
             models = allowedList ?: listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
             profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
@@ -776,6 +851,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
     })
 
+    // Shared by another app, for this chat and no other.
+    val handed by container.shareFor.collectAsState()
+    LaunchedEffect(handed, id) { handed?.let { h -> if (h.first == id && container.shareFor.compareAndSet(h, null)) vm.addShared(h.second, ctx.applicationContext) } }
     val asks by container.questions.state.collectAsState()
     // "Something else" in the Inbox: once the page has slid in (a page change puts the keyboard away).
     val writeIn by container.writeIn.collectAsState()
@@ -805,6 +883,9 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onStop = vm::stopRun,
         onSendText = vm::sendBlock,
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onFile = if (served.features.attachments && can?.files?.ok != false) ({ pickFiles.launch(arrayOf("*/*")) }) else null,
+        onConnectors = connectorsOf(served.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id)?.let { pid -> { shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
+        onRemoveFile = vm::removeFile, onRetryFile = vm::retryFile,
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = {
             if (vm.draft) { vm.startChat("", live = true) } else {
@@ -894,12 +975,20 @@ object ChatMeta {
     }
 }
 
+/** What was in the box when a chat went over to another session. */
+data class Carried(val text: String, val images: List<dev.dickey.hearth.model.ImageData> = emptyList(), val files: List<dev.dickey.hearth.model.BoxFile> = emptyList())
+
 object ComposerLogic {
     const val SENT_AFTER_ALL = "That message was sent after all"
 
+    /** The files of a message that came back: the server has them already. */
+    private fun back(images: List<dev.dickey.hearth.model.ImageData>) = images.mapNotNull { i -> i.file?.let { f -> dev.dickey.hearth.model.BoxFile(f.id, f.name, f.size, f.type, sent = f, received = f.size, ready = true) } }
+    /** The box with what [images] holds: pictures and files each in their own place. */
+    fun with(s: ComposerState, images: List<dev.dickey.hearth.model.ImageData>): ComposerState = s.copy(attachments = images.filter { it.file == null }, files = back(images))
+
     /** A message that did not go out returns to the box, above anything typed or added since. */
     fun giveBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
-        s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images + s.attachments)
+        s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images.filter { it.file == null } + s.attachments, files = back(images) + s.files)
 
     /** A kept message is being sent by the chat itself after a restart: the copy the box still showed (it had not been emptied on disk yet) goes. */
     fun afterKept(s: ComposerState, kept: String): ComposerState =
@@ -910,11 +999,11 @@ object ComposerLogic {
 
     /** The first message of a new chat that was on its way when the app died: back in the box, unless the box still holds it. */
     fun keptBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
-        if (text.isNotBlank() && (s.text.trim() == text.trim() || s.text.startsWith(text + "\n\n"))) (if (s.attachments.isEmpty()) s.copy(attachments = images) else s) else giveBack(s, text, images)
+        if (text.isNotBlank() && (s.text.trim() == text.trim() || s.text.startsWith(text + "\n\n"))) (if (s.goes.isEmpty()) with(s, images) else s) else giveBack(s, text, images)
 
     /** A message whose send timed out has arrived: it leaves the field, so it is not sent twice; what was typed under it stays. */
     fun afterLateSend(s: ComposerState, arrived: String): ComposerState =
-        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), notice = null, quiet = SENT_AFTER_ALL)
+        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), files = emptyList(), notice = null, quiet = SENT_AFTER_ALL)
         else if (arrived.isNotBlank() && s.text.startsWith(arrived + "\n\n")) s.copy(text = s.text.removePrefix(arrived + "\n\n"), notice = null, quiet = SENT_AFTER_ALL)
         else s
 }

@@ -53,6 +53,17 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val viewing = MutableStateFlow<dev.dickey.hearth.model.LibraryRef?>(null)
     /** Show in chat: the message to land on. Cleared once the chat has scrolled there. */
     val chatFocus = MutableStateFlow<String?>(null)
+    /** Handed over by another app and waiting for the person to choose a chat; then, with that chat ("" for the new one), waiting for its message box. */
+    val shared = MutableStateFlow<dev.dickey.hearth.feature.share.Shared?>(null)
+    val shareFor = MutableStateFlow<Pair<String, dev.dickey.hearth.feature.share.Shared>?>(null)
+    /** Open [chat] (null: a new one) of [profile] with [s] in its message box. False when the profile could not be switched; the share then still waits. */
+    suspend fun shareTo(profile: String?, chat: String?, s: dev.dickey.hearth.feature.share.Shared): Boolean {
+        if (profile != null && profile != profiles.state.value.active && !switchProfile(profile)) return false
+        shareFor.value = chat.orEmpty() to s
+        if (chat == null) sessions.blank() else sessions.openChat(chat)
+        shared.value = null
+        return true
+    }
     /** A message the project page wants a chat to send ("Fix the checks"). */
     val chatAsk = MutableStateFlow<dev.dickey.hearth.feature.projects.ChatAsk?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
@@ -108,7 +119,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     )
     /** The last words of a dictation whose chat was left before they came. */
     val lateWords = dev.dickey.hearth.feature.chat.LateWords { chat, change ->
-        composerCarry.computeIfPresent(chat) { _, (t, imgs) -> change(t) to imgs }
+        composerCarry.computeIfPresent(chat) { _, was -> was.copy(text = change(was.text)) }
         composerDisk.load(chat).let { k -> composerDisk.save(chat, change(k.text), k.outbox, k.ids, k.failed) }
     }
     val sessions = SessionsRepository(client, settings, scope)
@@ -118,6 +129,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val commands = dev.dickey.hearth.data.CommandsRepository(profilesApi)
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
+    /** Files on their way to the server for a message. */
+    val uploads = dev.dickey.hearth.data.Uploads(dev.dickey.hearth.net.AttachmentsApi(web) { settings.serverNow() }, java.io.File(app.filesDir, "outgoing"))
     val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
     /** The Inbox of the active profile. On a server without it its state says "not available" and no Inbox shows anywhere. */
@@ -352,7 +365,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
             controller = { s, c -> chat(s, c) })
     }
     /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
-    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
+    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.Carried>()
 
     /** Let the tool [ask] is about run without a question in the profile of [chatId], or ask again. Throws when the server did not take it. */
     suspend fun setAlways(chatId: String, ask: dev.dickey.hearth.model.ConnectorAsk, allow: Boolean) {

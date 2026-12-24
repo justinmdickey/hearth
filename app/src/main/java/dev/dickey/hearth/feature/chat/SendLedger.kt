@@ -59,9 +59,9 @@ object KeptCodec {
     }.toString()
 
     /** The pictures of one message, in their own file: written once, read only when the message is shown or sent. */
-    fun packPics(images: List<ImageData>): String = JsonArray(images.map { buildJsonObject { put("d", it.base64); put("m", it.mimeType) } }).toString()
+    fun packPics(images: List<ImageData>): String = JsonArray(images.map { buildJsonObject { put("d", it.base64); put("m", it.mimeType); it.file?.let { f -> put("f", buildJsonObject { put("id", f.id); put("name", f.name); put("size", f.size); put("type", f.type) }) } } }).toString()
     fun unpackPics(text: String): List<ImageData>? = try {
-        (HJson.parseToJsonElement(text) as? JsonArray)?.mapNotNull { i -> (i as? JsonObject)?.let { p -> val d = p.str("d"); val m = p.str("m"); if (d == null || m == null) null else ImageData(d, m) } }
+        (HJson.parseToJsonElement(text) as? JsonArray)?.mapNotNull { i -> (i as? JsonObject)?.let { p -> val d = p.str("d"); val m = p.str("m"); if (d == null || m == null) null else ImageData(d, m, dev.dickey.hearth.model.SentFile.of(p["f"] as? JsonObject)) } }
     } catch (_: Exception) { null }
 
     fun unpack(text: String): KeptSend? {

@@ -34,13 +34,18 @@ data class ServerFeatures(
     val questions: Boolean = false,
     /** A message can go into a chat over REST, with an id that makes it count once (PROTOCOL.md "Messages over REST"). */
     val chatMessages: Boolean = false,
+    /** Any file can go with a message (PROTOCOL.md "Files on a message"), up to [fileMax] bytes each and [filesPerMessage] on one message. */
+    val attachments: Boolean = false, val fileMax: Long = 50_000_000, val filesPerMessage: Int = 10,
 ) {
     companion object {
         val None = ServerFeatures()
-        fun of(o: JsonObject?): ServerFeatures {
+        /** [info]: the whole answer, for the limits that stand beside the features. */
+        fun of(o: JsonObject?, info: JsonObject? = null): ServerFeatures {
             o ?: return None
+            val files = info?.obj("attachments")
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"),
+                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10)
         }
     }
 }

@@ -1131,3 +1131,30 @@ For a reply typed in a notification, where the app may have no connection of its
   from the notification and the text, so a second run of the receiver is the same message.
 - When it did not go, the notification says why and shows the text, and the chat has it as "Not sent". Retry there repeats the
   same call with the same id. Nothing sends it without a tap.
+
+## Files on a message
+
+Any file, of any type, for the assistant to open with its tools. `features.attachments: 1`; `GET /api/server-info` also has
+`"attachments": {"maxBytes", "perMessage"}`. A file goes up first, and the message names it.
+
+| Call | What |
+|---|---|
+| `POST /api/attachments?profile=` | `{"uploadId", "name", "size"}` → `{"attachment"}`. The same `uploadId` is the same upload: it answers with `received`, and the app goes on from there. |
+| `PUT /api/attachments/:id?profile=&offset=` | The raw bytes from `offset`. 409 with `received` when the server has more or less than that. |
+| `DELETE /api/attachments/:id?profile=` | For a file that was taken out of the message box. |
+
+`Attachment`: `{"id", "name", "size", "type", "received", "status": "uploading" | "ready" | "sent", "chatId"}`. The prompt (WebSocket or
+REST) carries `"attachments": ["att_…"]`, and its text may be empty. A user message in the transcript has
+`"attachments": [{"id", "name", "size", "type"}]`. `GET /api/chats/:id/can?profile=` says with `files.ok` and `files.reason` whether this chat takes files.
+
+### In the app
+
+- `data/Uploads.kt` copies the file into the app's own folder first (the right to read another app's file ends with its screen),
+  counts the bytes itself, and sends 2 MB at a time. A broken connection goes on from what arrived. The copy goes with the
+  message, with the X, or after a day.
+- The upload starts when the file is added; nothing reaches the assistant before Send. A file belongs to one profile: a new chat whose
+  profile changes sends it up again there.
+- A message never goes without a file that is still in the box: it says which one is not there yet.
+- Pictures go as before, inside the message. Offline, a message with files stays in the box.
+- Share to Hearth (`feature/share/`): text, links, pictures and files from other apps. The person picks the profile and a chat; the box
+  is filled and nothing is sent. Only `content://` addresses of other apps are read, never the app's own.

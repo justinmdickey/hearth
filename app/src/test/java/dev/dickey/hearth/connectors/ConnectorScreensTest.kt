@@ -191,13 +191,6 @@ class ConnectorScreensTest {
         go = null; rule.waitForIdle(); gone("Connectors")
     }
 
-    @Test fun `the model sheet of a Claude chat leads there`() {
-        val models = listOf(ModelInfo("opus", "Claude Opus", "claude-code", 200_000), ModelInfo("sonnet", "Claude Sonnet", "claude-code", 200_000)); var opened = 0; var go by mutableStateOf<(() -> Unit)?>({ opened++ })
-        show(pad = 16) { ModelPickerContent(models, mapOf("claude-code" to "Claude Code"), models[0].ref, emptyList(), null, null, false, {}, {}, onConnectors = go) }
-        rule.onNodeWithText("Connectors").assertHeightIsAtLeast(48.dp).performClick(); assertEquals(1, opened); shoot("model-sheet")
-        go = null; rule.waitForIdle(); gone("Connectors")
-    }
-
     // ---- the question
 
     private val ask = ConnectorAsk("Example_Mail", "Example Mail", "send_message", canAlways = true)

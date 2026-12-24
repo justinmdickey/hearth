@@ -179,7 +179,7 @@ object TranscriptReducer {
         var t = t0
         when (role) {
             "user" -> {
-                val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } }
+                val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } + dev.dickey.hearth.model.SentFile.ofMessage(m).map { ImageData.of(it) } }
                 val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && it.text == text }
                 val (clean, marked) = stripMarker(text)
                 val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked)

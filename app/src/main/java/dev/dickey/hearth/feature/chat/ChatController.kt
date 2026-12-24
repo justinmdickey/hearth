@@ -649,8 +649,10 @@ class ChatController(
                     put("type", "prompt")
                     put("message", text)
                     if (busy) put("streamingBehavior", "steer")
-                    if (images.isNotEmpty()) put("images", buildJsonArray {
-                        images.forEach { add(buildJsonObject { put("type", "image"); put("data", it.base64); put("mimeType", it.mimeType) }) }
+                    val files = images.mapNotNull { it.file }
+                    if (files.isNotEmpty()) put("attachments", buildJsonArray { files.forEach { add(JsonPrimitive(it.id)) } })
+                    if (images.any { it.file == null }) put("images", buildJsonArray {
+                        images.filter { it.file == null }.forEach { add(buildJsonObject { put("type", "image"); put("data", it.base64); put("mimeType", it.mimeType) }) }
                     })
                 })
             }

@@ -111,7 +111,8 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> 
                     .combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item.images.forEach { ImageThumb(it, Modifier.size(width = 220.dp, height = 165.dp)) }
+                item.images.filter { it.file == null }.forEach { ImageThumb(it, Modifier.size(width = 220.dp, height = 165.dp)) }
+                item.images.forEach { img -> img.file?.let { SentFileRow(it) } }
                 val shown = Blocks18.splitFormAnswer(item.text)?.first ?: Ui18.splitChoiceAnswer(item.text)?.first ?: item.text
                 // The person's own words are not Markdown, but an address in them is still a link.
                 if (shown.isNotEmpty()) LinkText(remember(shown, c) { spansToAnnotated(Links.plain(shown), c) }, style = HearthType.rowTitle, color = c.text)

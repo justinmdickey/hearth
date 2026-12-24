@@ -62,6 +62,8 @@ class MainActivity : ComponentActivity() {
         pendingSession.value?.let { container.inboxReturn.value = it }
         pendingSession.value?.let { sid -> container.scope.launch { runCatching { container.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
+        // A share is taken once: not again when the phone turns, or when the app is opened from the recent apps.
+        if (savedInstanceState == null) shareIntent(intent)
         setContent {
             val look by container.settings.appearance.collectAsState(Appearance())
             val dark = when (look.theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
@@ -84,6 +86,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         Notifier.takeSession(intent)?.let { sid -> pendingSession.value = sid; val c = (application as App).container; c.inboxReturn.value = sid; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
         widgetIntent(intent)
+        shareIntent(intent)
+    }
+
+    /** Another app shares something: the sheet asks where to, whatever page is open. */
+    private fun shareIntent(i: Intent?) {
+        if (i == null || i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val c = (application as App).container
+        val s = dev.dickey.hearth.feature.share.ShareLogic.read(i, packageName)
+        if (s != null) c.shared.value = s
+        else if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) c.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Nothing to add"))
+        if (s != null) i.action = Intent.ACTION_MAIN
     }
 
     /** A tap on a home-screen widget or a notification: open that chat, or start New chat, Live or Transcribe. */
@@ -251,6 +264,10 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         }
     }
     if (showProfiles && profileUi != null) dev.dickey.hearth.feature.profiles.ProfileSheet(profileUi) { showProfiles = false }
+    val shared by container.shared.collectAsState()
+    if (route != null && route != "server/first") shared?.let { s ->
+        dev.dickey.hearth.feature.share.ShareSheet(container, s, profileUi?.items.orEmpty(), profileState.active) { scope.launch { nav.popBackStack("chat", false); drawer.close() } }
+    }
     // Long press on a drawer row: Pin / Rename / Delete (with Undo).
     longChat?.let { c ->
         dev.dickey.hearth.feature.shell.ChatActionsSheet(c, null,

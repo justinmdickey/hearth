@@ -83,6 +83,8 @@ enum class MicLook { Ready, Grey }
 data class ComposerState(
     val text: String = "",
     val attachments: List<ImageData> = emptyList(),
+    /** Files on their way to the server, or there already, for the next message. */
+    val files: List<dev.dickey.hearth.model.BoxFile> = emptyList(),
     val dictating: Boolean = false,
     /** Speech to text is set up (the mic works). Not set up: the mic stays, grey, and a tap opens that setting. */
     val dictationAvailable: Boolean = false,
@@ -106,10 +108,15 @@ data class ComposerState(
     val commands: List<dev.dickey.hearth.model.CommandEntry> = SlashCommands.BUILTIN,
     /** 1.15: one quiet line after a command did what was asked ("Effort: high"). */
     val quiet: String? = null,
-)
+) {
+    /** What goes with the message: the pictures and the files that have arrived. */
+    val goes: List<ImageData> get() = attachments + files.filter { it.ready }.mapNotNull { f -> f.sent?.let { ImageData.of(it) } }
+}
 
 class ChatActions(
-    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, val onAttach: () -> Unit = {},
+    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Pick photos. */ val onAttach: () -> Unit = {},
+    /** Pick any files, and the connectors of this chat's profile: each is null where it does not work, and then not in the + menu. */
+    val onFile: (() -> Unit)? = null, val onConnectors: (() -> Unit)? = null, val onRemoveFile: (String) -> Unit = {}, val onRetryFile: (String) -> Unit = {},
     val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {},
     /** The mic was tapped; the argument is the cursor position in the field. */
     val onDictate: (cursor: Int) -> Unit = {},
@@ -335,7 +342,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
     }
     var written by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     LaunchedEffect(s.writeSeq) { if (s.writeSeq != written) { written = s.writeSeq; runCatching { focus.requestFocus() }; keyboard?.show() } }
-    val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || (dict?.hasWords == true)
+    val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || s.files.isNotEmpty() || (dict?.hasWords == true)
     val micGrey = !s.dictationAvailable || offline || s.micDenied
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // 1.15: Claude's plan limit, only while it warns or refuses.
@@ -355,6 +362,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
         }
+        s.files.forEach { f -> BoxFileRow(f, a) }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
         if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ChatLogic.queueLine(queued), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
@@ -375,7 +383,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
+                AddButton(a)
                 ContextRing(usage, compacting) { sheet = true }
                 if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel, a.modelFamily) } else Spacer(Modifier.weight(1f))
                 val listening = dict != null && dict.status != dev.dickey.hearth.voice.SttModelLogic.WORKING

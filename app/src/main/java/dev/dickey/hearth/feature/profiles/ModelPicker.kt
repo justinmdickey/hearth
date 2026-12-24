@@ -146,10 +146,10 @@ object ModelFormat {
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
-    allowed: Boolean = false, locked: String? = null, onLogins: (() -> Unit)? = null, onBlocked: ((String) -> Unit)? = null, onConnectors: (() -> Unit)? = null,
+    allowed: Boolean = false, locked: String? = null, onLogins: (() -> Unit)? = null, onBlocked: ((String) -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
-        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear, allowed, locked, onLogins, onBlocked, onConnectors)
+        ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear, allowed, locked, onLogins, onBlocked)
     }
 }
 
@@ -162,8 +162,6 @@ fun ModelPickerContent(
     /** Why nothing can be picked now (a run is working); the rows are shown muted. */
     locked: String? = null,
     onLogins: (() -> Unit)? = null, onBlocked: ((provider: String) -> Unit)? = null,
-    /** The connectors of the Claude account: only for a chat that Claude answers. */
-    onConnectors: (() -> Unit)? = null,
 ) {
     val c = Hearth.colors
     var q by remember { mutableStateOf("") }
@@ -189,7 +187,6 @@ fun ModelPickerContent(
                 }
             },
         )
-        if (onConnectors != null) TextAction("Connectors", onConnectors)
         if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Use the server default", onClear) }
         if (locked != null) Text(locked, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 8.dp))
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))

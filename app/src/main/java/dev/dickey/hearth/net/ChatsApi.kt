@@ -66,9 +66,12 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
 
     private fun line(code: Int) = when (code) { 400 -> "That wasn't accepted"; 401 -> "The token was refused"; 404 -> "Not found"; 409 -> "That can't be done now"; 413 -> "That's too big"; else -> "The server had a problem" }
 
-    open suspend fun list(limit: Int = 100, before: String? = null, deleted: Boolean = false): ChatPage = call("GET", "api", "chats", query = mapOf("profile" to profile(), "limit" to limit.toString(), "before" to before, "deleted" to if (deleted) "1" else null)).let { o ->
+    /** [of]: another profile than the active one. */
+    open suspend fun list(limit: Int = 100, before: String? = null, deleted: Boolean = false, of: String? = null): ChatPage = call("GET", "api", "chats", query = mapOf("profile" to (of ?: profile()), "limit" to limit.toString(), "before" to before, "deleted" to if (deleted) "1" else null)).let { o ->
         ChatPage(o.arr("chats")?.mapNotNull { (it as? JsonObject)?.let(ChatParse::chat) }.orEmpty(), o.str("nextBefore"), o.long("unreadCount")?.toInt() ?: 0)
     }
+    /** What works in this chat. On a server that cannot say: nothing is known. */
+    open suspend fun can(id: String, profile: String): dev.dickey.hearth.model.ChatCan = dev.dickey.hearth.model.ChatCan.of(call("GET", "api", "chats", id, "can", query = mapOf("profile" to profile)))
     open suspend fun get(id: String): ChatSummary = ChatParse.chat(call("GET", "api", "chats", id).obj("chat")) ?: throw ChatsException("Unexpected answer from the server")
 
     /** Create. With [text] the first message goes with it (plain text only); without, a draft: attach and send the first prompt over the socket (photos). */
