@@ -77,6 +77,15 @@ class SessionsRepository(
     val startedAt: StateFlow<Map<String, Long>> = _startedAt.asStateFlow()
     /** The conversation on screen; it never needs a finish notification. */
     val open = MutableStateFlow<String?>(null)
+    /**
+     * How many chats that follow the server hold each session. A chat stays alive behind the one on screen, and a chat opened again
+     * may start before the old one has ended, so what is on screen does not say who still needs the server's events: only this does.
+     */
+    private val holds = HashMap<String, Int>()
+    fun hold(id: String) = synchronized(holds) { holds[id] = (holds[id] ?: 0) + 1 }
+    fun release(id: String) = synchronized(holds) { val n = (holds[id] ?: 0) - 1; if (n > 0) holds[id] = n else holds.remove(id) }
+    /** Nobody may detach a session that is held. Ask it under the session's attach lock ([PiHostClient.detachUnless]). */
+    fun isHeld(id: String): Boolean = synchronized(holds) { id in holds }
     val current: StateFlow<String?> = settings.currentSession.stateIn(scope, SharingStarted.Eagerly, null)
     /** False until the saved current chat has been read, so the screen does not flash the empty new chat. */
     val currentLoaded: StateFlow<Boolean> = settings.currentSession.map { true }.stateIn(scope, SharingStarted.Eagerly, false)

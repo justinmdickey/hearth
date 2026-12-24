@@ -169,6 +169,7 @@ class ChatController(
     fun start() {
         prime()
         sends?.let { s -> s.ledger.opened(s.chat); opened = true; jobs += s.ledger.changes.onEach { showKept() }.launchIn(scope) }
+        if (!holding) { holding = true; sessions.hold(sessionId) }
         sessions.open.value = sessionId
         sessions.info(sessionId)?.created?.let { c -> runCatching { java.time.Instant.parse(c).toEpochMilli() }.getOrNull() }?.let { t -> _state.update { it.copy(freshAt = t) } }
         scope.launch {
@@ -187,6 +188,9 @@ class ChatController(
         jobs += client.state.onEach { _ -> _state.update { if (client.isConnected || !it.attached) it else it.copy(attached = false) } }.launchIn(scope)
         if (client.isConnected) scope.launch { attach(); sendKept() }
     }
+
+    /** This chat holds its session: from [start] to [stop]. */
+    private var holding = false
 
     /** The saved copy, without listening to anything: [start] begins with it, and a chat nobody has open is settled from it unseen. */
     fun prime() {
@@ -353,10 +357,12 @@ class ChatController(
     fun stop() {
         jobs.forEach { it.cancel() }; jobs.clear()
         if (opened) { opened = false; sends?.let { it.ledger.closed(it.chat) } }
-        if (sessions.open.value == sessionId) sessions.open.value = null
+        if (holding) { holding = false; sessions.release(sessionId) }
+        // Opened again already (the new one started before this one ended): it is on screen, and it keeps the session.
+        if (sessions.open.value == sessionId && !sessions.isHeld(sessionId)) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.isHeld(sessionId) } } }
     }
 
     suspend fun attach(): Boolean = attachLock.withLock {

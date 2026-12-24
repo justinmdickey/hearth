@@ -372,7 +372,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         sessions = { projectsApi.sessions(it) },
         read = { sid ->
             val data = client.request("sessions.attach", sid)
-            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.open.value == sid } }
+            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.isHeld(sid) } }
             data["entries"].let { it as? kotlinx.serialization.json.JsonArray }?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
         },
         cache = transcripts,

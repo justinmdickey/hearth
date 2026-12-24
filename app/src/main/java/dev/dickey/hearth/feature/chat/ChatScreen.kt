@@ -730,6 +730,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val before = remember(id) { arrayOfNulls<ChatViewModel>(1) }
     before[0]?.takeIf { it.id == id && it.session != sid }?.retire()
     val vm: ChatViewModel = viewModel(key = ChatSeats.key(id, seat, if (id.isEmpty()) 0 else container.chatTurns[id] ?: 0), factory = ChatViewModel.Factory(container, id, sid))
+    // A chat that was open before is still alive and does not start again: coming back to it makes it the one on screen.
+    LaunchedEffect(vm) { if (id.isNotEmpty()) container.sessions.open.value = sid }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val chat by vm.controller.state.collectAsState()
