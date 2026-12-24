@@ -74,8 +74,14 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the other engine", || idle(&app) && pane.picker_labels().0 == "Kindle Code").await;
 
     // ---- the commands of the other engine ----
+    // The list is asked for before the engine has changed, and the pretend server gives that old
+    // answer after the new one. It must not come back.
     pane.set_text("/");
     until("its commands", || open() && names().contains("garden-plan") && names().contains("effort")).await;
+    pause(1200).await;
+    if !open() || !names().contains("garden-plan") {
+        fail(&format!("the commands of the engine it left came back: {}", names()));
+    }
     (0..9).for_each(|_| {
         key(gdk::Key::Down);
     });
