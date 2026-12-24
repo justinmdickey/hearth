@@ -19,6 +19,8 @@ pub struct Features {
     pub reason: Option<String>,
     /// Shipping is asked for in words in a chat, and a project can ship by itself (auto ship).
     pub ship_chat: bool,
+    /// A project can be turned back into plain chats.
+    pub to_chats: bool,
     /// There is an Inbox.
     pub inbox: bool,
     /// Files can go on a message, up to these limits.
@@ -44,6 +46,7 @@ impl Features {
             ready: v.bool_at("projectsReady") != Some(false),
             reason: v.str_at("projectsReason").map(str::to_owned),
             ship_chat: on("shipChat"),
+            to_chats: on("projectToChats"),
             inbox: on("inbox"),
             files: crate::attach::Limits::from_json(v),
             questions: on("questions"),
@@ -507,6 +510,34 @@ pub fn can_ask_to_ship(p: &Project) -> bool {
 /// Archive is offered for a project that is not working, downloading or shipping.
 pub fn can_archive(p: &Project) -> bool {
     !p.archived && p.state != State::Working && !(p.state == State::Cloning && !matches!(p.download, Some((true, _)))) && !p.shipping()
+}
+
+/// What turning a project back into chats does, before it is done.
+pub fn to_chats_ask(p: &Project) -> String {
+    let chats = match p.chat_count {
+        0 => "There are no chats in it.".to_owned(),
+        1 => "Its chat moves to Chats with everything in it.".to_owned(),
+        n => format!("Its {n} chats move to Chats with everything in them."),
+    };
+    format!("{chats} The files stay on the server.{}", if p.archived { "" } else { " The project goes to the archive." })
+}
+
+pub fn to_chats_done(name: &str, moved: usize) -> String {
+    match moved {
+        0 => format!("{name} archived"),
+        1 => "1 chat moved to Chats".to_owned(),
+        n => format!("{n} chats moved to Chats"),
+    }
+}
+
+/// What "Fix the checks" sends, as an ordinary message.
+pub fn fix_message(checks: &Checks, summary: Option<&str>) -> String {
+    let said = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let what = if checks.failures.is_empty() { said(checks.summary.as_deref()).or(said(summary)) } else { Some(checks.failures.join("; ")) };
+    match what {
+        None => "The checks failed. Find the cause and fix it.".to_owned(),
+        Some(what) => format!("The checks failed: {}. Find the cause and fix it.", what.trim_end_matches('.')),
+    }
 }
 
 /// A search of the side list: the projects whose name holds `query`, then the archived ones

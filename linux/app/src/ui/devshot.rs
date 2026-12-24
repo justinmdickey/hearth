@@ -24,6 +24,7 @@ mod latest;
 mod layouts;
 mod links;
 mod making;
+mod mend;
 mod new_chat;
 mod page;
 mod pages;
@@ -1355,6 +1356,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "handoff" => handoff::walk(app, dir).await,
+            "mend" => mend::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,
             "links" => links::walk(app, dir).await,
             "switches" => switches::alone(app, dir).await,

@@ -526,6 +526,25 @@ impl WorkPanel {
         });
     }
 
+    /// "Fix the checks": sends what failed to a chat of the project. None when it has no chat.
+    fn fix_row(&self, p: &Project, c: &Checks) -> Option<gtk::Box> {
+        let (app, _) = self.api()?;
+        let (_, title) = app.fix_chat(&p.id).filter(|_| !p.archived)?;
+        let button = pill("Fix the checks", false);
+        button.set_halign(gtk::Align::Start);
+        let (app, id, message) = (Rc::downgrade(&app), p.id.clone(), projects::fix_message(c, p.checks.summary.as_deref()));
+        button.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            if let Some(app) = app.upgrade() {
+                app.fix_checks(&id, &message);
+            }
+        });
+        let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+        row.append(&button);
+        row.append(&label(&format!("Sends what failed to “{title}”"), &["small", "dim"]));
+        Some(row)
+    }
+
     fn draw_checks(self: &Rc<Self>) {
         let b = &self.checks_box;
         clear(b);
@@ -567,6 +586,9 @@ impl WorkPanel {
             b.append(&label(notice, &["small", "error-text"]));
         }
         if c.status == projects::CheckStatus::Failed && !c.stale {
+            if let Some(fix) = self.fix_row(&p, c) {
+                b.append(&fix);
+            }
             for failure in &c.failures {
                 b.append(&label(&rules::visible(failure), &["small"]));
             }
@@ -993,8 +1015,82 @@ pub struct ProjectPage {
     pub rename: gtk::Entry,
     rename_button: gtk::Button,
     archive: gtk::Button,
+    to_chats: ToChats,
     problem: gtk::Label,
     shown: RefCell<Option<(String, String)>>,
+}
+
+/// "Turn back into chats" in the project's menu: a press asks in place, a second one does it.
+struct ToChats {
+    root: gtk::Box,
+    first: gtk::Button,
+    ask: gtk::Box,
+    words: gtk::Label,
+    yes: gtk::Button,
+    no: gtk::Button,
+}
+
+impl ToChats {
+    fn new() -> ToChats {
+        let root = gtk::Box::builder().spacing(8).build();
+        let mark = icons::image("chat");
+        mark.set_valign(gtk::Align::Start);
+        mark.set_margin_top(8);
+        let first = pill("Turn back into chats", false);
+        first.set_halign(gtk::Align::Start);
+        let words = label("", &["small", "dim"]);
+        words.set_max_width_chars(34);
+        let (yes, no) = (pill("Turn back", false), pill("Cancel", false));
+        let buttons = gtk::Box::builder().spacing(8).build();
+        buttons.append(&yes);
+        buttons.append(&no);
+        let ask = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).visible(false).build();
+        ask.append(&words);
+        ask.append(&buttons);
+        root.append(&mark);
+        root.append(&first);
+        root.append(&ask);
+        ToChats { root, first, ask, words, yes, no }
+    }
+
+    fn asks(&self, on: bool) {
+        self.first.set_visible(!on);
+        self.ask.set_visible(on);
+        if on {
+            asleep_at_first(&self.yes);
+        }
+    }
+
+    fn wire(&self, app: &Rc<App>) {
+        let me = |app: &Weak<App>| app.upgrade().filter(|a| a.shell.project_page.shown.borrow().is_some());
+        for (button, on) in [(&self.first, true), (&self.no, false)] {
+            let app = Rc::downgrade(app);
+            button.connect_clicked(move |_| {
+                if let Some(app) = me(&app) {
+                    app.shell.project_page.to_chats.asks(on);
+                }
+            });
+        }
+        let app = Rc::downgrade(app);
+        self.yes.connect_clicked(move |b| {
+            let Some(app) = me(&app) else { return };
+            b.set_sensitive(false);
+            let shown = app.shell.project_page.shown.borrow().clone();
+            if let Some((id, name)) = shown {
+                app.project_to_chats(&id, &name);
+            }
+        });
+    }
+
+    /// There only when it can be done: not while the project works, downloads or ships.
+    fn show(&self, app: &App, p: &Project) {
+        let on = app.session.borrow().as_ref().is_some_and(|s| s.features.to_chats) && projects::can_archive(p) && p.state != projects::State::Cloning;
+        self.root.set_visible(on);
+        self.words.set_label(&projects::to_chats_ask(p));
+        if !on {
+            self.asks(false);
+        }
+    }
 }
 
 impl ProjectPage {
@@ -1023,6 +1119,8 @@ impl ProjectPage {
         archive_line.append(&icons::image("download"));
         archive_line.append(&archive);
         menu.append(&archive_line);
+        let to_chats = ToChats::new();
+        menu.append(&to_chats.root);
         let popover = gtk::Popover::builder().child(&scaled(&menu)).build();
         let more = icons::menu_button("more", "Rename or archive");
         more.set_popover(Some(&popover));
@@ -1117,6 +1215,7 @@ impl ProjectPage {
             rename,
             rename_button,
             archive,
+            to_chats,
             problem,
             shown: RefCell::new(None),
         }
@@ -1156,6 +1255,7 @@ impl ProjectPage {
                 app.archive_project(&id, true);
             }
         });
+        self.to_chats.wire(app);
         let weak = Rc::downgrade(app);
         if let Some(popover) = self.model.popover() {
             popover.connect_show(move |_| {
@@ -1265,7 +1365,19 @@ impl ProjectPage {
 
     pub fn close_menu(&self) {
         self.more.popdown();
+        self.to_chats.asks(false);
         self.say(None);
+    }
+
+    /// Takes the question of "Turn back into chats" away again; the menu stays open.
+    pub fn close_menu_ask(&self) {
+        self.to_chats.asks(false);
+    }
+
+    /// The menu, open, and what is in it (dev walk).
+    pub fn open_menu(&self) -> gtk::Widget {
+        self.more.popup();
+        self.more.popover().map(|p| p.upcast()).unwrap_or_else(|| self.to_chats.root.clone().upcast())
     }
 
     /// The refusal shown in the menu (dev walk).
@@ -1335,6 +1447,7 @@ impl ProjectPage {
         }
         // Archive is there only when it can be done: not while the project works, downloads or ships.
         self.archive.set_visible(projects::can_archive(p));
+        self.to_chats.show(app, p);
         clear(&self.state);
         let (now, offset) = clock();
         let state = state_row(&projects::state_line(p, now, offset));

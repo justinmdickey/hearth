@@ -43,6 +43,7 @@ pub mod layout;
 pub mod link;
 pub mod links;
 pub mod markdown;
+pub mod models;
 pub mod new_chat;
 pub mod new_project;
 pub mod notify;

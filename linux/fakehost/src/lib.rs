@@ -132,6 +132,11 @@ struct Inner {
     /// said in the sessions they left. Off, the entries go along (tests from before).
     splits: bool,
     left_entries: HashMap<String, Vec<Value>>,
+    /// The default model of each profile, and how often the models were read again.
+    defaults: HashMap<String, Value>,
+    refreshed: usize,
+    /// Models that are switched off for every profile.
+    pub(crate) models_off: Vec<String>,
     /// Each chat's sessions in order, and its handoffs.
     stretches: HashMap<String, Vec<String>>,
     handoffs: HashMap<String, Vec<Value>>,
@@ -358,6 +363,9 @@ impl FakeHost {
             .route("/ws", get(ws_upgrade))
             .route("/api/server-info", get(server_info))
             .route("/api/profiles", get(profiles))
+            .route("/api/profiles/{id}", axum::routing::patch(set_profile))
+            .route("/api/providers", get(providers))
+            .route("/api/models/refresh", post(refresh_models))
             .route("/api/chats", get(chats).post(create_chat))
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
@@ -400,6 +408,7 @@ impl FakeHost {
             .route("/api/projects/{id}/changes", get(projects::changes))
             .route("/api/projects/{id}/diff", get(projects::diff))
             .route("/api/projects/{id}/checks", get(projects::checks))
+            .route("/api/projects/{id}/to-chats", post(projects::to_chats))
             .route("/api/projects/{id}/checks/run", post(projects::checks_run))
             .route("/api/projects/{id}/checks/accept", post(projects::checks_accept))
             .route("/api/projects/{id}/ship", get(projects::ship_get))
@@ -543,6 +552,17 @@ impl FakeHost {
     pub fn is_attached(&self, session: &str) -> bool {
         let g = self.inner.lock().unwrap();
         g.chat_of(session).is_some_and(|chat| g.conns.iter().any(|c| c.attached.contains(&chat)))
+    }
+
+    /// The default model of a profile, and how often the models were read again.
+    pub fn default_model(&self, profile: &str) -> (Value, usize) {
+        let g = self.inner.lock().unwrap();
+        (g.defaults.get(profile).cloned().unwrap_or(Value::Null), g.refreshed)
+    }
+
+    /// Switches a model off, as a profile does with a provider.
+    pub fn switch_off(&self, model: &str) {
+        self.inner.lock().unwrap().models_off.push(model.to_owned());
     }
 
     /// A chat that changes engine begins empty there, with a handoff, as on a real server.
@@ -834,30 +854,63 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
+    let defaults = st.lock().unwrap().defaults.clone();
+    let default = |id: &str| defaults.get(id).cloned().unwrap_or(Value::Null);
     Json(json!({"profiles":[
-        {"id":"personal","name":"Personal","icon":"home","template":"personal","autocompactPercent":70,"archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
-        {"id":"work","name":"Work","icon":"briefcase","template":"work","archived":false,"active":false,"engine":"durable"}
+        {"id":"personal","name":"Personal","icon":"home","template":"personal","autocompactPercent":70,"model":default("personal"),"archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
+        {"id":"work","name":"Work","icon":"briefcase","template":"work","model":default("work"),"archived":false,"active":false,"engine":"durable"}
     ],"active":"personal"}))
     .into_response()
+}
+
+async fn providers(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    Json(json!({"providers":[{"id":"example","name":"Example AI","configured":true,"enabled":true},{"id":"claude-code","name":"Claude Code","configured":true,"enabled":true}]})).into_response()
+}
+
+async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    st.lock().unwrap().refreshed += 1;
+    Json(json!({"models": []})).into_response()
+}
+
+/// Only the default model of a profile can be changed here.
+async fn set_profile(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    g.defaults.insert(id.clone(), body["model"].clone());
+    Json(json!({"profile": {"id": id, "model": body["model"]}})).into_response()
 }
 
 async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
+    let off = st.lock().unwrap().models_off.clone();
     let list: Vec<Value> = MODELS
         .iter()
         .map(|(id, name, description, levels, usable)| {
-            let mut m = json!({"provider":provider_of(id),"id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
+            let mut m = json!({"provider":provider_of(id),"id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"images": id.starts_with("ember"), "thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
             if !usable {
                 m["reason"] = json!("Sign in to Spark on the server first");
+            }
+            if off.iter().any(|o| o == id) {
+                m["usable"] = json!(false);
+                m["reasonCode"] = json!("off_for_profile");
+                m["reason"] = json!("Switched off for this profile");
             }
             m
         })

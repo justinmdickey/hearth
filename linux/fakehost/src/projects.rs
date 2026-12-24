@@ -322,6 +322,26 @@ pub(crate) async fn create(State((st, _)): State<AppState>, headers: HeaderMap, 
 }
 
 /// Rename, archive or restore.
+/// The project's chats are plain ones again; it goes to the archive.
+pub(crate) async fn to_chats(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let Some(p) = g.projects.get_mut(&id) else { return not_found() };
+    if p.state == "working" || p.state == "cloning" {
+        return conflict("busy", "A chat in this project is working. Try again when it is done.");
+    }
+    p.archived = true;
+    let mine: Vec<String> = g.order.iter().filter(|c| g.sessions[*c].project.as_deref() == Some(id.as_str())).cloned().collect();
+    for c in &mine {
+        g.sessions.get_mut(c).unwrap().project = None;
+    }
+    let chats: Vec<Value> = mine.iter().map(|c| g.chat_view(c)).collect();
+    g.touch_project(&id);
+    Json(json!({"project": g.project_view(&id), "chats": chats})).into_response()
+}
+
 pub(crate) async fn patch(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     if let Some(r) = refuse(&st, &headers) {
         return r;

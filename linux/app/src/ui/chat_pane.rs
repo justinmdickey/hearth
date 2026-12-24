@@ -18,6 +18,7 @@ use hearth_core::chat::{Answer, Chat, ChatView, Outgoing, Source};
 use hearth_core::connector::{self, Ask};
 use hearth_core::draft::{self, Draft, Drafts};
 use hearth_core::links;
+use hearth_core::models::PickRow;
 use hearth_core::rich_flow::timing::GLIDE_MS;
 use hearth_core::transcript::{Approval, Block, ItemRef};
 use hearth_core::work::{self, Now, Work};
@@ -115,6 +116,18 @@ pub struct Always {
 
 type Connectors = (Box<dyn Fn() -> bool>, Rc<dyn Fn()>);
 
+/// What the model picker knows besides the models.
+#[derive(Clone, Debug, Default)]
+pub struct Around {
+    /// The providers' names, by id.
+    pub names: HashMap<String, String>,
+    /// The models used last in this profile.
+    pub recent: Vec<String>,
+    /// The profile's name, and what its new chats start with.
+    pub profile: String,
+    pub default: Option<ModelRef>,
+}
+
 pub struct ChatPane {
     /// What the cards in the answers work with.
     pub rich: Rc<super::rich::Env>,
@@ -149,6 +162,7 @@ pub struct ChatPane {
     layout_cards: RefCell<Vec<(glib::WeakRef<gtk::Button>, hearth_core::layout::Change)>>,
     rows: RefCell<Vec<Row>>,
     status_row: gtk::Box,
+    pub blocked: super::blocked::Blocked,
     status: gtk::Label,
     stop_button: gtk::Button,
     dismiss_button: gtk::Button,
@@ -167,7 +181,14 @@ pub struct ChatPane {
     /// The models this chat's profile may use, once fetched.
     models: RefCell<Vec<ModelInfo>>,
     /// The models behind the rows of the list, as filtered.
-    listed: RefCell<Vec<ModelInfo>>,
+    /// The rows of the picker, as they stand there.
+    listed: RefCell<Vec<PickRow>>,
+    /// What else the picker needs to know: `Around`.
+    around: RefCell<Around>,
+    model_default: gtk::Button,
+    /// Says why nothing can be picked while an answer is written.
+    model_locked: gtk::Label,
+    pub model_refresh: gtk::Button,
     /// Where a switch is going while the request is out.
     pending_model: RefCell<Option<ModelRef>>,
     /// What the picker last drew, so a stream of words does not rebuild it.
@@ -316,12 +337,21 @@ impl ChatPane {
         let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         model_list.add_css_class("models");
         let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
-        let effort_title = gtk::Label::builder().label("EFFORT").xalign(0.0).margin_top(6).build();
+        let effort_title = gtk::Label::builder().label("Effort").xalign(0.0).margin_top(6).build();
         effort_title.add_css_class("section");
         let effort_row = gtk::Box::builder().spacing(6).build();
         let picker = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(300).build();
-        picker.append(&model_search);
+        model_search.set_hexpand(true);
+        let model_refresh = icons::button("retry", "Read the models again");
+        let model_top = gtk::Box::builder().spacing(4).build();
+        model_top.append(&model_search);
+        model_top.append(&model_refresh);
+        let model_default = gtk::Button::builder().halign(gtk::Align::Start).visible(false).css_classes(["chip"]).build();
+        picker.append(&model_top);
+        let model_locked = gtk::Label::builder().label(hearth_core::parts::BUSY).xalign(0.0).wrap(true).visible(false).css_classes(["small", "dim"]).build();
+        picker.append(&model_locked);
         picker.append(&model_scroll);
+        picker.append(&model_default);
         picker.append(&effort_title);
         picker.append(&effort_row);
         let popover = gtk::Popover::builder().child(&scaled(&picker)).has_arrow(false).position(gtk::PositionType::Top).build();
@@ -360,6 +390,8 @@ impl ChatPane {
         let aside = super::aside::Aside::new();
         bottom.append(&aside.line);
         bottom.append(&meters.limit);
+        let blocked = super::blocked::Blocked::new();
+        bottom.append(&blocked.root);
         bottom.append(&dictate.row);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
@@ -428,6 +460,7 @@ impl ChatPane {
             page,
             rows: RefCell::new(Vec::new()),
             status_row,
+            blocked,
             status,
             stop_button,
             dismiss_button,
@@ -444,6 +477,10 @@ impl ChatPane {
             effort_row,
             models: RefCell::new(Vec::new()),
             listed: RefCell::new(Vec::new()),
+            around: RefCell::default(),
+            model_default,
+            model_locked,
+            model_refresh,
             pending_model: RefCell::new(None),
             picker_key: RefCell::new(String::new()),
             on_model: RefCell::new(None),
@@ -568,6 +605,12 @@ impl ChatPane {
             }
         });
         let weak = Rc::downgrade(&pane);
+        pane.blocked.pick.connect_clicked(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.open_picker();
+            }
+        });
+        let weak = Rc::downgrade(&pane);
         pane.dismiss_button.connect_clicked(move |_| {
             if let Some(pane) = weak.upgrade() {
                 let undo = if pane.notice().is_none() { pane.allowed.take() } else { None };
@@ -630,7 +673,7 @@ impl ChatPane {
         let weak = Rc::downgrade(&pane);
         pane.model_list.connect_row_activated(move |_, row| {
             let Some(pane) = weak.upgrade() else { return };
-            let picked = pane.listed.borrow().get(row.index().max(0) as usize).cloned();
+            let picked = pane.listed.borrow().get(row.index().max(0) as usize).and_then(PickRow::model).cloned();
             if let Some(model) = picked {
                 pane.model_button.popdown();
                 if let Some(f) = pane.on_model.borrow().as_ref() {
@@ -1331,13 +1374,16 @@ impl ChatPane {
 
     /// How many models the picker lists right now.
     pub fn listed_models(&self) -> usize {
-        self.listed.borrow().len()
+        self.listed.borrow().iter().filter(|r| matches!(r, PickRow::Model(_))).count()
     }
 
     /// Picks the listed model with this id, as a click on its row does. False when it is not listed
     /// or cannot be used.
     pub fn pick_listed(&self, id: &str) -> bool {
-        let found = self.listed.borrow().iter().find(|m| m.id == id && m.usable).cloned();
+        if self.is_running() {
+            return false;
+        }
+        let found = self.listed.borrow().iter().filter_map(PickRow::model).find(|m| m.id == id).cloned();
         let Some(model) = found else { return false };
         self.model_button.popdown();
         if let Some(f) = self.on_model.borrow().as_ref() {
@@ -1352,6 +1398,26 @@ impl ChatPane {
         self.draw_picker();
     }
 
+    /// What the picker shows around the models.
+    pub fn set_around(&self, around: Around) {
+        self.around.replace(around);
+        self.draw_picker();
+    }
+
+    /// The button under the models: makes the chat's model the one new chats start with, or says it is.
+    fn draw_default(&self, info: Option<&ModelInfo>, around: &Around) {
+        let Some(m) = info.filter(|m| m.usable && !around.profile.is_empty()) else { return self.model_default.set_visible(false) };
+        let is = around.default.as_ref().is_some_and(|d| d.same(&m.model_ref()));
+        let words = if is { format!("Default for {} ✓", around.profile) } else { format!("Make default for {}", around.profile) };
+        self.model_default.set_label(&words);
+        self.model_default.set_sensitive(!is);
+        self.model_default.set_visible(true);
+    }
+
+    pub fn default_button(&self) -> &gtk::Button {
+        &self.model_default
+    }
+
     /// The model and effort pills and the popover behind them.
     fn draw_picker(&self) {
         let view = self.view.borrow();
@@ -1359,7 +1425,9 @@ impl ChatPane {
         let current: Option<ModelRef> = self.pending_model.borrow().clone().or_else(|| view.as_ref().and_then(|v| v.model.clone()));
         let effort = view.as_ref().map(|v| v.effort.clone()).unwrap_or_default();
         let query = self.model_search.text().to_string();
-        let key = format!("{current:?}|{effort}|{query}|{}|{:?}", models.len(), models.iter().map(|m| (&m.id, m.usable)).collect::<Vec<_>>());
+        let around = self.around.borrow();
+        let locked = view.as_ref().is_some_and(|v| v.running);
+        let key = format!("{locked}|{current:?}|{effort}|{query}|{around:?}|{}|{:?}", models.len(), models.iter().map(|m| (&m.id, m.usable)).collect::<Vec<_>>());
         if *self.picker_key.borrow() == key {
             return;
         }
@@ -1372,6 +1440,10 @@ impl ChatPane {
             (None, Some(c)) => c.id.clone(),
             (None, None) => String::new(),
         };
+        self.blocked.show(info, info.and_then(|m| around.names.get(&m.provider)).map(String::as_str));
+        self.draw_default(info, &around);
+        self.model_locked.set_visible(locked);
+        self.model_list.set_sensitive(!locked);
         self.model_label.set_label(&name);
         self.model_button.set_visible(!name.is_empty());
         // Levels come from the server, per model; a model that does not think shows no effort.
@@ -1383,8 +1455,24 @@ impl ChatPane {
         while let Some(row) = self.model_list.first_child() {
             self.model_list.remove(&row);
         }
-        let listed: Vec<ModelInfo> = api::filter_models(&models, &query).into_iter().cloned().collect();
-        for m in &listed {
+        let listed = hearth_core::models::rows(&models, &around.names, &around.recent, &query);
+        for r in &listed {
+            let m = match r {
+                PickRow::Recent(m) | PickRow::Model(m) => m,
+                PickRow::Head(title) => {
+                    let head = gtk::Label::builder().label(title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                    head.add_css_class("section");
+                    self.model_list.append(&gtk::ListBoxRow::builder().child(&head).activatable(false).focusable(false).css_classes(["head"]).build());
+                    continue;
+                }
+                PickRow::Blocked(name, why) => {
+                    let both = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
+                    both.append(&gtk::Label::builder().label(name).xalign(0.0).build());
+                    both.append(&gtk::Label::builder().label(why).xalign(0.0).wrap(true).css_classes(["small", "dim"]).build());
+                    self.model_list.append(&gtk::ListBoxRow::builder().child(&both).activatable(false).sensitive(false).build());
+                    continue;
+                }
+            };
             let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).hexpand(true).build();
             let title = gtk::Label::builder().label(m.label()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
             text.append(&title);
@@ -1403,6 +1491,13 @@ impl ChatPane {
             }
             let line = gtk::Box::builder().spacing(8).build();
             line.append(&text);
+            if m.images {
+                let mark = icons::image("image");
+                mark.set_tooltip_text(Some("Takes images"));
+                mark.update_property(&[gtk::accessible::Property::Label("Takes images")]);
+                mark.add_css_class("dim");
+                line.append(&mark);
+            }
             if current.as_ref().is_some_and(|c| m.model_ref().same(c)) {
                 let check = icons::image("check");
                 check.add_css_class("accent-text");
@@ -1455,6 +1550,10 @@ impl ChatPane {
         }
         if self.pick.moving.get() {
             return self.show_notice("The chat is changing its project. Send again in a moment.");
+        }
+        // Its model cannot answer: the words stay in the box.
+        if self.blocked.on() {
+            return self.show_notice(super::blocked::NOT_SENT);
         }
         // A file that has not arrived cannot go: nothing is sent without it.
         if let Some(why) = self.tray.holds_up() {
@@ -2217,7 +2316,7 @@ impl ChatPane {
             self.pending_model.replace(None);
         }
         // The picker is drawn again only when what it shows changed, not for every word.
-        let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
+        let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort || old.running != view.running).unwrap_or(true);
         self.view.replace(Some(view));
         self.note_blank();
         self.redo.drawn(self);

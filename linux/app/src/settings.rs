@@ -50,6 +50,8 @@ pub struct Settings {
     pub speech: BTreeMap<String, Value>,
     /// The notifications that were switched off (`About`). All are on at first.
     pub notes_off: Vec<String>,
+    /// The models each profile used last (`hearth_core::models::key`).
+    pub recent: BTreeMap<String, Vec<String>>,
     /// What reads aloud. Its key is in the keyring.
     pub aloud: Voice,
 }
@@ -79,6 +81,7 @@ impl Settings {
             files_sort: text("files_sort"),
             speech: v.get("speech").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default(),
             notes_off: v.get("notes_off").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
+            recent: v.get("recent").and_then(Value::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())).collect()).unwrap_or_default(),
             aloud: v.get("aloud").map(Voice::from_json).unwrap_or_default(),
         }
     }
@@ -97,7 +100,7 @@ impl Settings {
         }
         let _ = std::fs::write(
             path,
-            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "aloud": self.aloud.to_json()})
+            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "recent": self.recent, "aloud": self.aloud.to_json()})
                 .to_string(),
         );
     }
@@ -143,6 +146,7 @@ mod tests {
         let path = dir.path().join("deep").join("config.json");
         assert_eq!(Settings::load_from(&path), Settings::default());
         let s = Settings {
+            recent: BTreeMap::from([("work".into(), vec!["p|m".into()])]),
             server: "https://hearth.example.com".into(),
             theme: "light".into(),
             profile: "work".into(),

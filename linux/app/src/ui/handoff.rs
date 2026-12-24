@@ -11,6 +11,7 @@ use hearth_core::api::ApiError;
 use hearth_core::parts::{Handoff, Parts, BUSY, WAITS};
 use hearth_core::transcript::{Block, ItemRef, Transcript};
 
+use super::icons;
 use super::projects::{clear, label};
 use super::{blocks, group, shell, App};
 use crate::rt;
@@ -40,16 +41,24 @@ fn column(spacing: i32) -> gtk::Box {
     gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(spacing).build()
 }
 
-/// A quiet line that opens what it names. The label says "Show" or "Hide".
-fn fold(name: &str) -> (gtk::Button, gtk::Label) {
+/// A quiet line that opens what it names. The arrow says whether it is open.
+fn fold(name: &str) -> (gtk::Button, gtk::Image) {
     let line = gtk::Box::builder().spacing(12).build();
     let words = label(name, &["small", "muted"]);
     words.set_hexpand(true);
-    let does = label("Show", &["small", "accent-text"]);
-    does.set_wrap(false);
+    let does = icons::image("chevron");
+    does.add_css_class("chevron");
     line.append(&words);
     line.append(&does);
     (gtk::Button::builder().child(&line).css_classes(["row", "fold"]).build(), does)
+}
+
+fn arrow(open: bool) -> &'static str {
+    if open {
+        "chevron-down"
+    } else {
+        "chevron"
+    }
 }
 
 impl PartsView {
@@ -115,14 +124,14 @@ impl PartsView {
             let (button, does) = fold(&words.folded);
             let open = *self.open.borrow() == h.id;
             card.set_visible(open);
-            does.set_label(if open { "Hide" } else { "Show" });
+            icons::set(&does, arrow(open));
             let (card, id) = (card.downgrade(), h.id.clone());
             button.connect_clicked(move |b| {
                 let Some(card) = card.upgrade() else { return };
                 let open = !card.is_visible();
                 let _ = b.activate_action("win.handoff-open", Some(&(if open { id.as_str() } else { "" }).to_variant()));
                 card.set_visible(open);
-                does.set_label(if open { "Hide" } else { "Show" });
+                icons::set(&does, arrow(open));
             });
             self.card.append(&button);
         }
@@ -231,10 +240,10 @@ impl App {
             app.shell.pane.hold_place();
             if inside.is_visible() {
                 inside.set_visible(false);
-                return does.set_label("Show");
+                return icons::set(&does, arrow(false));
             }
             inside.set_visible(true);
-            does.set_label("Hide");
+            icons::set(&does, arrow(true));
             if inside.first_child().is_some_and(|c| !c.has_css_class("waiting")) || reading.replace(true) {
                 return;
             }
