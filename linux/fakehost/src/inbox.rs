@@ -323,6 +323,18 @@ pub(crate) async fn answer(State((st, wake)): State<AppState>, headers: HeaderMa
 }
 
 /// `PATCH /api/chats/:id`: only "read now".
+pub(crate) async fn one(State((st, _)): State<AppState>, headers: HeaderMap, Path(chat): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    if g.sessions.contains_key(&chat) {
+        Json(json!({"chat": g.chat_view(&chat)})).into_response()
+    } else {
+        no(StatusCode::NOT_FOUND, "not_found", "No such chat")
+    }
+}
+
 pub(crate) async fn patch_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(chat): Path<String>, Json(body): Json<Value>) -> Response {
     if let Some(r) = refuse(&st, &headers) {
         return r;
