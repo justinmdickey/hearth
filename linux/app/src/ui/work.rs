@@ -56,7 +56,7 @@ impl WorkRow {
         all.append(&earlier);
         all.append(&body);
         let row = Rc::new(WorkRow {
-            root: super::rich::narrow(&all),
+            root: super::rich::in_column(&all),
             pane: Rc::downgrade(pane),
             work: RefCell::new(work.clone()),
             open: Cell::new(pane.work_open(&work.key)),

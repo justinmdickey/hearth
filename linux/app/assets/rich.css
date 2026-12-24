@@ -66,7 +66,7 @@ button.sort.on { color: {{accent_text}}; }
 .math.half { font-size: 15px; }
 .math-bar { background: {{text}}; min-height: 1px; }
 .picture { background: {{surface}}; border-radius: 14px; }
-button.picture-open { padding: 0; background: transparent; box-shadow: none; border-radius: 14px; }
+button.picture-open { padding: 0; background: {{surface}}; box-shadow: none; border-radius: 14px; }
 
 .plate scale trough { background: {{track}}; min-height: 4px; }
 .plate scale highlight { background: {{accent}}; }
@@ -90,3 +90,6 @@ menubutton.pick-date > button:hover { background: {{raised}}; }
 .answer-row:hover button.copy-answer:not(:disabled), .answer-row button.copy-answer:focus-visible { opacity: 1; }
 .answer-row button.copy-answer:hover { background: {{raised}}; color: {{text}}; }
 popover.copy-menu > contents { padding: calc(4px * {{scale}}); border-radius: 12px; border: 1px solid {{hairline}}; }
+/* GTK adds the marks of a selection to a label's own markup for good when no style of the label
+   makes attributes. Kerning is on anyway; asking for it makes one. */
+label { font-kerning: normal; }

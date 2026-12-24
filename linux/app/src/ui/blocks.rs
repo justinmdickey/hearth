@@ -167,6 +167,8 @@ fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::
     calm(&l);
     l.add_css_class("bubble");
     l.set_halign(gtk::Align::End);
+    // No longer lines than an answer has.
+    l.set_max_width_chars(90);
     let out = column(4);
     out.set_halign(gtk::Align::End);
     out.set_margin_start(48);
@@ -403,5 +405,5 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec, new: bool) -> (gtk::Widget, Op
         RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     };
-    (rich::narrow(&widget), None)
+    (rich::in_column(&widget), None)
 }

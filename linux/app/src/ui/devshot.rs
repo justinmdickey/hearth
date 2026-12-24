@@ -6,6 +6,7 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod auto;
+mod edges;
 mod inbox;
 mod making;
 mod pick;

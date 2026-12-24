@@ -11,16 +11,17 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 
 use hearth_core::api::Api;
-use hearth_core::markdown;
+use hearth_core::markdown::{self, MdBlock};
 use hearth_core::rich::{Block, Callout, Table};
 use hearth_core::rich_blocks::{self as read, Board, BoardRow, BoardStatus, Compare, Diff, DiffKind, Gauge, Source, Timeline, Weather};
 use hearth_core::rich_net::{self, Tick, Ticks};
 use hearth_core::rich_store::RichStore;
 use hearth_core::rich_sub::{SubState, Subagent};
 use hearth_core::rich_tex::{self, Tex};
+use hearth_core::rich_ui;
 
 use super::chat_pane::ChatPane;
-use super::rich_draw::{Columns, Outgrow, Sideways};
+use super::rich_draw::{Columns, Lane, Sideways};
 use super::rich_pick::Whole;
 use super::{blocks, rich_act, rich_chart, rich_layout, rich_media};
 use crate::rt;
@@ -435,27 +436,33 @@ pub fn capital(s: &str) -> String {
 
 // ---- the blocks ----
 
-/// The widest a line of text gets; what has use for more room gets up to `PAGE_WIDTH`.
-pub const TEXT_WIDTH: i32 = 720;
-pub const PAGE_WIDTH: i32 = 1040;
+/// The one column of the chat: everything in it shares its left and right edge.
+pub const COLUMN: i32 = 1100;
+/// The widest a line of running text gets in it.
+const LINE: i32 = 760;
 
-/// `w` in the column of the text.
-pub fn narrow(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
-    adw::Clamp::builder().maximum_size(TEXT_WIDTH).tightening_threshold(TEXT_WIDTH).unit(adw::LengthUnit::Px).child(w).build().upcast()
+/// `w` as wide as the column.
+pub fn in_column(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
+    Lane::new(w, COLUMN, COLUMN).upcast()
 }
 
-/// Wide content: the same left edge as the text, more room to the right.
-pub fn outgrow(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
-    Outgrow::new(w).upcast()
+/// Running text: at the column's left edge, in lines that are easy to read.
+pub fn in_lines(w: &impl IsA<gtk::Widget>) -> gtk::Widget {
+    Lane::new(w, COLUMN, LINE).upcast()
 }
 
-/// True for a block that gains from more room than a line of text.
-pub fn wide(b: &Block) -> bool {
-    match b {
-        Block::Table(t) => t.head.len() > 4,
-        Block::Board(_) => true,
-        Block::Ui { block, .. } => rich_layout::wide(&block.root),
-        _ => false,
+/// True for a block that is running text and nothing else.
+pub fn is_text(b: &Block) -> bool {
+    matches!(b, Block::Md(MdBlock::Para(_) | MdBlock::Heading(..) | MdBlock::List { .. } | MdBlock::Quote(_)))
+}
+
+/// A block inside of another one.
+pub fn inner_block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
+    let w = block(ctx, b, at);
+    if is_text(b) {
+        in_lines(&w)
+    } else {
+        w
     }
 }
 
@@ -490,7 +497,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
             fold(ctx, &format!("{at}#open"), if summary.is_empty() { "Details" } else { summary }, false, move || {
                 let col = column(10);
                 col.add_css_class("c-blocks");
-                body.iter().enumerate().for_each(|(i, b)| col.append(&block(&weak, b, &format!("{inner}{i}"))));
+                body.iter().enumerate().for_each(|(i, b)| col.append(&inner_block(&weak, b, &format!("{inner}{i}"))));
                 col.upcast()
             })
         }
@@ -510,6 +517,10 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
 pub fn failed(source: &str) -> gtk::Widget {
     let p = plate(6);
     p.append(&words("This layout could not be drawn", &["dim"]));
+    let why = rich_ui::problem(source);
+    if !why.is_empty() {
+        p.append(&words(&why, &["small", "muted"]));
+    }
     let show = action("Show source");
     show.set_halign(gtk::Align::Start);
     show.add_css_class("lead");
@@ -713,7 +724,7 @@ fn callout(env: &Rc<Env>, kind: Callout, markup: &str) -> gtk::Widget {
     };
     let out = edge(class);
     out.append(&words(kind.label(), &["name"]));
-    out.append(&marked(env, markup, &["answer", "dim"]));
+    out.append(&in_lines(&marked(env, markup, &["answer", "dim"])));
     out.upcast()
 }
 
@@ -1051,7 +1062,6 @@ pub fn board(ctx: &Rc<Ctx>, b: &Board) -> gtk::Widget {
         let rows: Vec<&BoardRow> = b.rows.iter().filter(|r| r.status == status).collect();
         let lane = column(12);
         lane.set_margin_bottom(6);
-        lane.set_margin_end(10);
         let head = row(8);
         head.append(&dot(class));
         head.append(&words(name, &["small", "dim"]));

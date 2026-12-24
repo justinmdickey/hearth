@@ -647,8 +647,8 @@ fn paint(w: &gtk::Widget, on: Option<()>, r: &Range<usize>) {
         whole.queue_draw();
     }
     let Some(l) = w.downcast_ref::<gtk::Label>() else { return };
-    let list = on.map(|()| {
-        let list = pango::AttrList::new();
+    let list = pango::AttrList::new();
+    if on.is_some() {
         let c = colors().accent;
         let part = |v: f32| (v * 65535.0) as u16;
         let mut color = pango::AttrColor::new_background(part(c.red()), part(c.green()), part(c.blue()));
@@ -659,9 +659,8 @@ fn paint(w: &gtk::Widget, on: Option<()>, r: &Range<usize>) {
         }
         list.insert(color);
         list.insert(alpha);
-        list
-    });
-    l.set_attributes(list.as_ref());
+    }
+    l.set_attributes(Some(&list));
 }
 
 /// The quiet button at the end of an answer that copies all of it.

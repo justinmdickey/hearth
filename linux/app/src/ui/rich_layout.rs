@@ -54,17 +54,6 @@ fn least(n: &Node) -> i32 {
     }
 }
 
-/// True when a layout has use for more than the width of a text.
-pub fn wide(root: &Node) -> bool {
-    let mut yes = false;
-    root.walk(&mut |n| {
-        let columns = n.kids.len().min(4) as i32;
-        let grid = n.kind == "grid" && n.kids.iter().map(least).max().unwrap_or(0) * columns > draw::TEXT_WIDTH;
-        yes |= n.kind == "board" || grid || n.table().is_some_and(|t| t.columns.len() > 4);
-    });
-    yes
-}
-
 pub fn layout(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> gtk::Widget {
     let key = rich_store::key(ui);
     let store = ctx.env.store.borrow().clone();
@@ -79,9 +68,7 @@ pub fn layout(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> gtk::Widget {
         out.append(&words(t, &["plate-title"]));
     }
     out.append(&node(&l, &l.ui.root));
-    if ui.partial {
-        out.append(&words("Part of this layout could not be drawn", &["small", "muted"]));
-    }
+    ui.missing.iter().for_each(|why| out.append(&words(why, &["small", "muted"])));
     // It has been drawn once it had a frame on the screen; one never shown did no harm either.
     let done = Rc::new(Cell::new(false));
     let once = {
@@ -126,6 +113,12 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
     // What cannot be read was left out by the parser; this is only a last resort.
     let nothing = || gtk::Box::new(gtk::Orientation::Vertical, 0).upcast::<gtk::Widget>();
     match n.kind.as_str() {
+        // Cards and numbers fill their row; signs and buttons are as wide as they are.
+        "stack" if n.b("row") && !n.kids.iter().all(|k| ["tags", "button", "text"].contains(&k.kind.as_str())) => {
+            let all = Columns::new(n.kids.iter().map(least).max().unwrap_or(160), 6);
+            n.kids.iter().for_each(|k| all.append(&node(l, k)));
+            all.upcast()
+        }
         "stack" if n.b("row") => {
             let wrap = adw::WrapBox::builder().child_spacing(8).line_spacing(8).build();
             n.kids.iter().for_each(|k| wrap.append(&node(l, k)));
@@ -172,7 +165,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
             let col = column(8);
             col.add_css_class("c-blocks");
             for (i, b) in rich::parse(&s("text")).iter().enumerate() {
-                col.append(&draw::block(ctx, b, &format!("{}-{i}", place("text"))));
+                col.append(&draw::inner_block(ctx, b, &format!("{}-{i}", place("text"))));
             }
             col.upcast()
         }

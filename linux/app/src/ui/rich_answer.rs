@@ -17,6 +17,7 @@ use hearth_core::transcript::{Block, Ending, Item};
 use super::blocks;
 use super::chat_pane::ChatPane;
 use super::rich::{self, column, Ctx};
+use super::rich_draw::Lane;
 use super::rich_pick::copy_button;
 use super::rich_soft::{self, Soft};
 use super::text::calm;
@@ -76,7 +77,7 @@ impl AnswerRow {
         let arrived: Rc<RefCell<String>> = Rc::default();
         let all = arrived.clone();
         let copy = copy_button(move || rich_copy::answer(&all.borrow()));
-        root.append(&rich::narrow(&copy));
+        root.append(&rich::in_column(&copy));
         let inner = Inner { root: root.clone(), ctx: ctx.clone(), flow, arrived, live: false, ending: Ending::Open, blocks: Vec::new(), widgets: Vec::new(), moving: Vec::new(), note: None, copy, ticking: false, last: Instant::now() };
         let row = AnswerRow { root, ctx, inner: Rc::new(RefCell::new(inner)) };
         row.update(item);
@@ -203,7 +204,7 @@ impl Inner {
             Ending::Failed => "Did not finish",
             Ending::Open | Ending::End => return,
         };
-        let note = rich::narrow(&blocks::plain_label(words, "note"));
+        let note = rich::in_lines(&blocks::plain_label(words, "note"));
         self.root.insert_child_after(&note, self.widgets.last());
         self.note = Some(note);
     }
@@ -232,7 +233,7 @@ impl Inner {
             if let Some(born) = born {
                 self.bring_in(block, &w, if new { None } else { old.first() }, born);
             }
-            let w = if rich::wide(block) { rich::outgrow(&w) } else { rich::narrow(&w) };
+            let w = if rich::is_text(block) { rich::in_lines(&w) } else { rich::in_column(&w) };
             // Above a note that is still there.
             self.root.insert_child_after(&w, self.widgets.last());
             self.widgets.push(w);
@@ -295,7 +296,7 @@ impl Inner {
     /// Puts the new words into the widgets that are there. False when they have to be built.
     fn grow(&mut self, old: &read::Block, new: &read::Block, w: &gtk::Widget, born: Option<f64>) -> bool {
         use read::Block::Md;
-        let Some(inner) = w.downcast_ref::<adw::Clamp>().and_then(|c| c.child()) else { return false };
+        let Some(inner) = w.downcast_ref::<Lane>().and_then(|c| c.child()) else { return false };
         match (old, new) {
             (Md(MdBlock::Para(_)), Md(MdBlock::Para(m))) | (Md(MdBlock::Quote(_)), Md(MdBlock::Quote(m))) => self.put(&inner, m, born),
             (Md(MdBlock::Heading(a, _)), Md(MdBlock::Heading(b, m))) if a == b => self.put(&inner, m, born),

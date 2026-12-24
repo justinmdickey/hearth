@@ -24,6 +24,7 @@ use hearth_core::pictures::Picture;
 
 use super::blocks;
 use super::picture;
+use super::rich::COLUMN;
 use super::rich_soft;
 use super::scale::{self, scaled};
 use super::work::WorkRow;
@@ -272,7 +273,7 @@ impl ChatPane {
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
         bottom.append(&composer);
-        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).tightening_threshold(760).child(&bottom).build();
+        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
 
         // In a window too narrow for the project's work beside the chat: one line that opens it.
         let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(20).margin_end(20).margin_top(4).build();
@@ -282,7 +283,7 @@ impl ChatPane {
         project_stop.add_css_class("pill");
         project_bar.append(&project_open);
         project_bar.append(&project_stop);
-        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).tightening_threshold(760).child(&project_bar).build();
+        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);

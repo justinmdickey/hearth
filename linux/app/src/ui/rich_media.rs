@@ -93,7 +93,9 @@ fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk:
             pen.snapshot.append_scaled_texture(&picture, gtk::gsk::ScalingFilter::Trilinear, &gtk::graphene::Rect::new(0.0, 0.0, pen.w, pen.h));
         },
     );
-    let b = gtk::Button::builder().child(&p).halign(gtk::Align::Start).overflow(gtk::Overflow::Hidden).tooltip_text(name).build();
+    // One that is narrower than the column stands in the middle of a frame that is not.
+    p.set_halign(gtk::Align::Center);
+    let b = gtk::Button::builder().child(&p).overflow(gtk::Overflow::Hidden).tooltip_text(name).build();
     b.add_css_class("picture-open");
     b.update_property(&[gtk::accessible::Property::Label(&format!("Open {name}"))]);
     let (env, name, path, t) = (env.clone(), name.to_owned(), path.to_owned(), t.clone());

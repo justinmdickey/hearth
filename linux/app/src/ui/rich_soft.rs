@@ -8,6 +8,7 @@ use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{glib, graphene, pango};
 
+use super::rich_draw::Lane;
 use super::text;
 use hearth_core::rich_flow::timing::{BLUR_PX, FADE_MS};
 
@@ -208,6 +209,12 @@ pub fn soften(w: gtk::Widget) -> gtk::Widget {
                 v.set_child(gtk::Widget::NONE);
             }
             s.set_child(Some(&Soft::new(&l)));
+        }
+        return w;
+    }
+    if let Some(l) = w.downcast_ref::<Lane>() {
+        if let Some(c) = l.take_child() {
+            l.set_child(&soften(c));
         }
         return w;
     }

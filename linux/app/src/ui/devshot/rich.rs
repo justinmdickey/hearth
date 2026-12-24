@@ -6,7 +6,7 @@ use super::sizes::out_of_reach;
 use super::*;
 use crate::style;
 
-const NAMES: [&str; 21] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken", "guide"];
+const NAMES: [&str; 22] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken", "guide", "week"];
 
 /// A picture of one answer, however tall, on the page's own background.
 pub async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {
@@ -210,6 +210,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
         println!("check ok: {at}: everything is inside the window");
     };
     wrong("100%");
+    super::edges::one_column(&app, "100%", &NAMES).await;
     pick::walk(&app, &dir, &NAMES, &answers).await;
     let root: &gtk::Widget = app.window.upcast_ref();
 
@@ -279,6 +280,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
         card(&app, &dir, &format!("{name}-150"), &of(name)).await;
     }
     wrong("150%");
+    super::edges::one_column(&app, "150%", &NAMES).await;
     app.set_size(crate::ui::scale::DEFAULT);
     frames(&app, 3).await;
     until("the size is no longer shown", || !app.size_note.is_mapped() || app.size_note.opacity() == 0.0).await;

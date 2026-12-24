@@ -11,6 +11,8 @@ const MAX_CHARS: usize = 12_000;
 const MAX_NODES: usize = 80;
 const MAX_DEPTH: usize = 6;
 const MAX_KIDS: usize = 12;
+/// The phone and the server stop at 5, which a week of days is more than.
+const MAX_TABS: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -44,6 +46,8 @@ pub struct Ui {
     pub root: Node,
     /// Some of it could not be read and was left out.
     pub partial: bool,
+    /// What was left out and why, in words for the person.
+    pub missing: Vec<String>,
 }
 
 /// The words of a plain value, `null` included, as the phone reads them.
@@ -240,28 +244,52 @@ impl Node {
 
 /// The tree, or `None` when nothing at all of it can be drawn.
 pub fn parse(info: &str, src: &str) -> Option<Ui> {
-    let body = src.trim();
-    if body.is_empty() || blocks::len(body) > MAX_CHARS {
-        return None;
-    }
-    if body.starts_with('<') {
-        let tree = Tags { s: body, i: 0, depth: 0 }.root()?;
-        return build(info, &tree, false).or_else(|| build(info, &tree, true));
-    }
-    let strict: Option<Value> = serde_json::from_str(body).ok();
-    if let Some(ui) = strict.and_then(|t| build(info, &t, false)) {
-        return Some(ui);
-    }
-    let tree = rich_json::parse(body)?;
-    build(info, &tree, false).or_else(|| build(info, &tree, true).filter(|u| !u.root.kids.is_empty() || !u.root.tabs.is_empty()))
+    read(info, src).ok()
 }
 
-fn build(info: &str, tree: &Value, partial: bool) -> Option<Ui> {
-    let root = Builder { partial, count: 0 }.node(tree, 1, false)??;
+/// Why nothing of a layout can be drawn, as a sentence for the person.
+pub fn problem(src: &str) -> String {
+    let why = read("", src).err().unwrap_or_default();
+    let mut c = why.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+fn read(info: &str, src: &str) -> Result<Ui, String> {
+    let body = src.trim();
+    if body.is_empty() {
+        return Err("there is nothing in it".into());
+    }
+    if blocks::len(body) > MAX_CHARS {
+        return Err("it is longer than 12,000 characters".into());
+    }
+    if body.starts_with('<') {
+        let tree = Tags { s: body, i: 0, depth: 0 }.root().ok_or("its tags do not close as they open")?;
+        return build(info, &tree, false).or_else(|_| build(info, &tree, true));
+    }
+    let strict: Option<Value> = serde_json::from_str(body).ok();
+    if let Some(ui) = strict.and_then(|t| build(info, &t, false).ok()) {
+        return Ok(ui);
+    }
+    let tree = rich_json::parse(body).ok_or("it is neither JSON nor tags")?;
+    build(info, &tree, false).or_else(|_| {
+        let ui = build(info, &tree, true)?;
+        if ui.root.kids.is_empty() && ui.root.tabs.is_empty() {
+            return Err(ui.missing.first().cloned().unwrap_or_else(|| "nothing in it can be drawn".into()));
+        }
+        Ok(ui)
+    })
+}
+
+fn build(info: &str, tree: &Value, partial: bool) -> Result<Ui, String> {
+    let mut b = Builder { partial, count: 0, missing: Vec::new() };
+    let root = b.node(tree, 1, false)?.ok_or("this app does not know it")?;
     let mut forms = 0;
     root.walk(&mut |n| forms += usize::from(n.kind == "form"));
+    if forms > 3 {
+        return Err("it has more than 3 forms".into());
+    }
     let title = info.trim();
-    (forms <= 3).then(|| Ui { title: (!title.is_empty()).then(|| title.to_owned()), root, partial })
+    Ok(Ui { title: (!title.is_empty()).then(|| title.to_owned()), root, partial, missing: b.missing })
 }
 
 const CONTAINERS: &[&str] = &["stack", "grid", "card", "section", "tabs"];
@@ -271,48 +299,142 @@ struct Builder {
     /// Leave out a child that is wrong rather than refuse the whole tree.
     partial: bool,
     count: usize,
+    missing: Vec<String>,
 }
 
+/// "3 cells", "1 cell".
+fn some(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What a piece of this kind has to have.
+fn needs(n: &Node) -> String {
+    let arr = |k: &str| n.arr(k).map(Vec::as_slice).unwrap_or_default();
+    match n.kind.as_str() {
+        "text" => "it has no text",
+        "stat" => "it needs a label and a value",
+        "meter" => "its value is not a number",
+        "notice" => "it needs a text, and a level: info, success, warning or error",
+        "tags" | "list" => "it needs 1 to 40 items",
+        "pairs" => "each of its items needs a label and a value",
+        "sources" => "each source needs a title and one https address or file",
+        "image" => "it needs a description and a picture among the chat's files",
+        "chart" => {
+            let labels = arr("labels").len();
+            let kind = n.s("kind").unwrap_or_default();
+            if !["bar", "line"].contains(&kind.as_str()) {
+                return format!("only bar and line charts can be drawn, not “{kind}”");
+            }
+            for s in arr("series") {
+                let values = s.get("values").and_then(Value::as_array).map_or(0, Vec::len);
+                if values != labels {
+                    return format!("“{}” has {}, and there are {}", s.get("name").and_then(content).unwrap_or_default(), some(values, "value"), some(labels, "label"));
+                }
+            }
+            "it needs labels (up to 40) and series (up to 6)"
+        }
+        "table" => {
+            let columns = arr("columns").len();
+            for (i, r) in arr("rows").iter().enumerate() {
+                let cells = r.as_array().map_or(0, Vec::len);
+                if columns > 0 && cells != columns {
+                    return format!("row {} has {}, and there are {}", i + 1, some(cells, "cell"), some(columns, "column"));
+                }
+            }
+            "it needs 1 to 8 columns and up to 60 rows of plain cells"
+        }
+        "timeline" => "it needs 2 to 20 events, each with a time and a title",
+        "board" => "it needs 1 to 12 rows, each with a title and a status: deployed, ready or next",
+        "map" => "it needs a place, or from and to",
+        "weather" => "its text could not be read as weather",
+        "audio" => "it needs a title and a sound among the chat's files",
+        "device" => "it needs the name of a device",
+        "choices" => "it needs 2 to 4 different options (8 when several may be picked), and cannot be in a form",
+        "button" => "it has no label",
+        "form" => "it needs fields, and only fields, texts and buttons",
+        "field" => "it needs a name, a label and a kind, and has to be in a form",
+        _ => "something in it could not be read",
+    }
+    .to_owned()
+}
+
+type Read<T> = Result<T, String>;
+
 impl Builder {
-    fn kids(&mut self, list: Option<&Value>, depth: usize, in_form: bool) -> Option<Vec<Node>> {
-        let list = match list {
-            None => return Some(Vec::new()),
-            Some(v) => v.as_array()?,
+    /// The children in `v`: a list, or one thing alone.
+    fn kids(&mut self, v: Option<&Value>, depth: usize, in_form: bool) -> Read<Vec<Node>> {
+        let list = match v {
+            None => return Ok(Vec::new()),
+            Some(v) => v.as_array().ok_or("its children are not a list")?,
         };
         if list.len() > MAX_KIDS {
-            return None;
+            return Err(format!("it holds {} pieces, and {MAX_KIDS} is the most", list.len()));
         }
         let mut out = Vec::new();
         for v in list {
             match self.node(v, depth + 1, in_form) {
-                Some(n) => out.extend(n),
-                None if self.partial => {}
-                None => return None,
+                Ok(n) => out.extend(n),
+                Err(why) if self.partial => {
+                    let kind = v.get("type").and_then(Value::as_str).filter(|k| !k.is_empty() && k.len() <= 30).unwrap_or("a piece");
+                    let mut c = kind.chars();
+                    let name = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                    self.missing.push(format!("{name} left out: {why}"));
+                }
+                Err(why) => return Err(why),
             }
         }
-        Some(out)
+        Ok(out)
     }
 
-    /// The outer `None` is a node that breaks a rule, the inner one a node that draws nothing.
-    fn node(&mut self, v: &Value, depth: usize, in_form: bool) -> Option<Option<Node>> {
+    fn tabs(&mut self, o: &Map<String, Value>, depth: usize, in_form: bool) -> Read<Vec<(String, Vec<Node>)>> {
+        let list = o.get("tabs").and_then(Value::as_array).filter(|t| !t.is_empty()).ok_or("there are no tabs in it")?;
+        if list.len() > MAX_TABS {
+            return Err(format!("there are {} of them, and {MAX_TABS} is the most", list.len()));
+        }
+        if list.len() < 2 {
+            return Err("there is only one tab".into());
+        }
+        let mut out = Vec::new();
+        for (i, tab) in list.iter().enumerate() {
+            let t = tab.as_object().ok_or_else(|| format!("tab {} could not be read", i + 1))?;
+            plain_colours(t)?;
+            let title = ["title", "label", "name"].iter().find_map(|k| t.get(*k).and_then(content).filter(|t| !t.is_empty())).ok_or_else(|| format!("tab {} has no title", i + 1))?;
+            let inner = t.get("children").or_else(|| t.get("content")).ok_or_else(|| format!("the tab “{title}” has nothing in it"))?;
+            // One thing alone needs no list.
+            let one = (inner.is_string() || inner.is_object()).then(|| Value::Array(vec![inner.clone()]));
+            out.push((title, self.kids(Some(one.as_ref().unwrap_or(inner)), depth, in_form)?));
+        }
+        Ok(out)
+    }
+
+    /// `Err` is a node that breaks a rule, `Ok(None)` one that draws nothing.
+    fn node(&mut self, v: &Value, depth: usize, in_form: bool) -> Read<Option<Node>> {
         self.count += 1;
-        if self.count > MAX_NODES || depth > MAX_DEPTH {
-            return None;
+        if self.count > MAX_NODES {
+            return Err(format!("the layout has more than {MAX_NODES} pieces"));
+        }
+        if depth > MAX_DEPTH {
+            return Err(format!("it lies deeper than {MAX_DEPTH} levels"));
         }
         let text = |t: &Value| Node::leaf("text", Map::from_iter([("text".to_owned(), t.clone())]));
         if v.is_string() {
-            return Some(Some(text(v)));
+            return Ok(Some(text(v)));
         }
-        let o = v.as_object()?;
+        let o = v.as_object().ok_or("it is neither text nor an object")?;
         plain_colours(o)?;
-        let kind = content(o.get("type")?)?;
+        let kind = o.get("type").and_then(content).ok_or("it does not say what it is")?;
         let kind = match kind.as_str() {
             "metric" => "stat",
             "gauge" | "progress" => "meter",
             k => k,
         };
         if !CONTAINERS.contains(&kind) && !LEAVES.contains(&kind) {
-            return Some(o.get("text").map(text));
+            if o.get("text").is_none() {
+                let mut c = kind.chars();
+                let name = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                self.missing.push(format!("{} left out: this app does not know it", blocks::take(&name, 30)));
+            }
+            return Ok(o.get("text").map(text));
         }
         let mut n = Node::leaf(kind, o.clone());
         let has = |k: &str| o.get(k).and_then(content).is_some_and(|t| !t.is_empty());
@@ -320,19 +442,13 @@ impl Builder {
         let ok = match kind {
             "stack" | "grid" | "card" | "section" => {
                 if kind == "section" && !has("title") {
-                    return None;
+                    return Err("it has no title".into());
                 }
                 n.kids = self.kids(o.get("children"), depth, in_form)?;
                 true
             }
             "tabs" => {
-                for tab in items("tabs", 2, 5)? {
-                    let t = tab.as_object()?;
-                    plain_colours(t)?;
-                    let title = t.get("title").and_then(content).filter(|t| !t.is_empty())?;
-                    let kids = self.kids(Some(t.get("children")?), depth, in_form)?;
-                    n.tabs.push((title, kids));
-                }
+                n.tabs = self.tabs(o, depth, in_form)?;
                 true
             }
             "text" => has("text"),
@@ -340,7 +456,7 @@ impl Builder {
             "meter" => n.n("value").is_some(),
             "notice" => has("text") && n.level().is_some(),
             "tags" | "list" => items("items", 1, 40).is_some(),
-            "pairs" => items("items", 1, 40)?.iter().all(|p| p.get("label").is_some() && p.get("value").is_some()),
+            "pairs" => items("items", 1, 40).is_some_and(|a| a.iter().all(|p| p.get("label").is_some() && p.get("value").is_some())),
             "sources" => items("items", 1, 8).is_some() && n.sources().is_some(),
             "image" => has("alt") && n.s("src").is_some_and(|s| s.starts_with("files/") && blocks::safe_path(&s).is_some() && blocks::is_picture(&s)),
             "chart" => n.chart().is_some(),
@@ -355,7 +471,7 @@ impl Builder {
             "button" => has("label"),
             "form" => {
                 if in_form {
-                    return None;
+                    return Err("a form cannot be in a form".into());
                 }
                 n.kids = self.kids(o.get("children"), depth, true)?;
                 !n.kids.is_empty() && n.kids.iter().all(|k| CONTAINERS.contains(&k.kind.as_str()) || ["field", "button", "text", "notice"].contains(&k.kind.as_str()))
@@ -363,14 +479,21 @@ impl Builder {
             "field" => in_form && n.field().is_some(),
             _ => false,
         };
-        ok.then_some(Some(n))
+        if ok {
+            Ok(Some(n))
+        } else {
+            Err(needs(&n))
+        }
     }
 }
 
 /// The app has its own colours: a layout may not bring any.
-fn plain_colours(o: &Map<String, Value>) -> Option<()> {
+fn plain_colours(o: &Map<String, Value>) -> Result<(), String> {
     let colour = |v: &Value| v.as_str().and_then(|s| s.strip_prefix('#')).is_some_and(|h| (3..=8).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    (!o.iter().any(|(k, v)| k == "color" || k == "colour" || colour(v))).then_some(())
+    if o.iter().any(|(k, v)| k == "color" || k == "colour" || colour(v)) {
+        return Err("it asks for a color of its own".into());
+    }
+    Ok(())
 }
 
 // ---- tags: the same tree, written `<card title="…">…</card>` ----
@@ -382,14 +505,35 @@ struct Tags<'a> {
 }
 
 fn entities(t: &str) -> String {
-    t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+fn split(t: &str) -> Vec<Value> {
+    t.split('|').map(|t| t.trim().into()).collect()
+}
+
+/// What an element holds, in order.
+enum Held {
+    Words(String),
+    Element(Map<String, Value>),
 }
 
 impl Tags<'_> {
+    /// One element, or several side by side as a stack.
     fn root(mut self) -> Option<Value> {
-        let v = self.element()?;
-        self.ws();
-        self.rest().is_empty().then_some(v)
+        let mut all = Vec::new();
+        loop {
+            self.space();
+            if self.rest().is_empty() {
+                break;
+            }
+            all.push(Value::Object(self.element()?));
+        }
+        match all.len() {
+            0 => None,
+            1 => all.pop(),
+            _ => Some(Value::Object(Map::from_iter([("type".to_owned(), "stack".into()), ("children".to_owned(), all.into())]))),
+        }
     }
     fn rest(&self) -> &str {
         &self.s[self.i..]
@@ -397,59 +541,70 @@ impl Tags<'_> {
     fn ws(&mut self) {
         self.i += self.rest().len() - self.rest().trim_start().len();
     }
+    /// Blanks and comments.
+    fn space(&mut self) {
+        self.ws();
+        while self.rest().starts_with("<!--") {
+            self.i += self.rest().find("-->").map_or(self.rest().len(), |e| e + 3);
+            self.ws();
+        }
+    }
     fn eat(&mut self, t: &str) -> bool {
         let yes = self.rest().starts_with(t);
         self.i += if yes { t.len() } else { 0 };
         yes
     }
-    fn name(&mut self, ok: impl Fn(u8) -> bool) -> Option<String> {
-        let n = self.rest().bytes().take_while(|b| ok(*b)).count();
+    fn name(&mut self) -> Option<String> {
+        let n = self.rest().bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-').count();
         let name = self.rest()[..n].to_owned();
         self.i += n;
         (n > 0).then_some(name)
     }
-    fn element(&mut self) -> Option<Value> {
+    fn element(&mut self) -> Option<Map<String, Value>> {
         self.depth += 1;
-        if self.depth > 40 {
+        if self.depth > 40 || !self.eat("<") {
             return None;
         }
-        self.ws();
-        if !self.eat("<") {
-            return None;
-        }
-        let name = self.name(|b| b.is_ascii_lowercase())?;
+        let name = self.name()?;
         let mut o = Map::from_iter([("type".to_owned(), Value::from(name.as_str()))]);
         loop {
             self.ws();
             if self.eat("/>") {
                 self.depth -= 1;
-                return Some(Value::Object(o));
+                return Some(shape(&name, o, Vec::new()));
             }
             if self.eat(">") {
                 break;
             }
-            let k = self.name(|b| b.is_ascii_alphabetic() || b == b'_')?;
+            let k = self.name()?;
             self.ws();
             if !self.eat("=") {
                 o.insert(k, true.into());
                 continue;
             }
             self.ws();
-            if !self.eat("\"") {
-                return None;
-            }
-            let end = self.rest().find('"')?;
+            let quote = self.rest().chars().next().filter(|c| ['"', '\''].contains(c))?;
+            self.i += 1;
+            let end = self.rest().find(quote)?;
             let raw = entities(&self.rest()[..end]);
             self.i += end + 1;
             let v = match k.as_str() {
-                "items" | "options" | "labels" | "columns" => Value::from(raw.split('|').map(|t| t.trim().to_owned()).collect::<Vec<_>>()),
-                "row" | "multi" | "collapsed" | "collapsible" | "ordered" | "stacked" | "required" | "sortable" => (raw == "true").into(),
+                "items" | "options" | "labels" | "columns" | "cols" => split(&raw).into(),
+                "row" | "multi" | "collapsed" | "collapsible" | "ordered" | "stacked" | "required" | "sortable" | "submit" if ["", "true", "false"].contains(&raw.as_str()) => (raw != "false").into(),
                 _ => raw.into(),
             };
-            o.insert(k, v);
+            o.insert(if k == "cols" { "columns".to_owned() } else { k }, v);
         }
-        let (mut kids, mut text) = (Vec::new(), String::new());
+        let mut held = Vec::new();
+        let mut words = String::new();
         loop {
+            if self.rest().starts_with("<!--") {
+                self.space();
+                continue;
+            }
+            if self.rest().starts_with('<') && !words.trim().is_empty() {
+                held.push(Held::Words(entities(&words).trim().to_owned()));
+            }
             if self.eat("</") {
                 let end = self.rest().find('>')?;
                 if self.rest()[..end].trim() != name {
@@ -460,20 +615,68 @@ impl Tags<'_> {
             }
             let c = self.rest().chars().next()?;
             if c == '<' {
-                kids.push(self.element()?);
+                words.clear();
+                held.push(Held::Element(self.element()?));
             } else {
-                text.push(c);
+                words.push(c);
                 self.i += c.len_utf8();
             }
         }
-        let text = entities(&text).trim().to_owned();
-        if !text.is_empty() && !o.contains_key("text") {
-            o.insert("text".to_owned(), text.into());
-        }
-        if !kids.is_empty() {
-            o.insert("children".to_owned(), kids.into());
-        }
         self.depth -= 1;
-        Some(Value::Object(o))
+        Some(shape(&name, o, held))
     }
+}
+
+/// An element as the node that JSON would have: its elements become the lists that kind has.
+fn shape(name: &str, mut o: Map<String, Value>, held: Vec<Held>) -> Map<String, Value> {
+    let words = held.iter().filter_map(|h| if let Held::Words(w) = h { Some(w.as_str()) } else { None }).collect::<Vec<_>>().join(" ");
+    let named = |n: &str| -> Vec<&Map<String, Value>> { held.iter().filter_map(|h| if let Held::Element(e) = h { (e["type"] == n).then_some(e) } else { None }).collect() };
+    // An attribute, or the words between the tags.
+    let either = |e: &Map<String, Value>, k: &str| e.get(k).or_else(|| e.get("text")).cloned().unwrap_or_default();
+    let of = |e: &Map<String, Value>, with: &[(&str, Value)]| {
+        let mut e = e.clone();
+        ["type", "text"].iter().for_each(|k| drop(e.remove(*k)));
+        with.iter().filter(|w| !w.1.is_null()).for_each(|(k, v)| drop(e.insert((*k).to_owned(), v.clone())));
+        Value::Object(e)
+    };
+    let list = |n: &str, one: &dyn Fn(&Map<String, Value>) -> Value| Value::Array(named(n).into_iter().map(one).collect());
+    let inside = match name {
+        "list" if !o.contains_key("items") => Some(("items", list("item", &|e| if e.contains_key("detail") { of(e, &[("text", either(e, "text"))]) } else { either(e, "text") }))),
+        "sources" => Some(("items", list("source", &|e| of(e, &[("title", either(e, "title"))])))),
+        "pairs" => {
+            if let Some(t) = named("total").first() {
+                o.insert("total".to_owned(), of(t, &[("value", either(t, "value"))]));
+            }
+            Some(("items", list("pair", &|e| of(e, &[("value", either(e, "value"))]))))
+        }
+        "timeline" => Some(("events", list("event", &|e| of(e, &[("title", either(e, "title"))])))),
+        "table" => Some(("rows", list("row", &|e| split(e.get("text").and_then(Value::as_str).unwrap_or_default()).into()))),
+        "chart" => {
+            let number = |t: &str| t.replace(',', "").parse::<f64>().map_or(Value::Null, Value::from);
+            Some(("series", list("series", &|e| of(e, &[("values", e.get("values").and_then(Value::as_str).unwrap_or_default().split('|').map(|t| number(t.trim())).collect::<Vec<_>>().into())]))))
+        }
+        "board" => Some(("rows", list("row", &|e| of(e, &[("title", either(e, "title"))])))),
+        "tabs" => Some(("tabs", list("tab", &|e| of(e, &[])))),
+        "tags" if !o.contains_key("items") && !words.is_empty() => Some(("items", split(&words).into())),
+        "weather" if !o.contains_key("body") => Some(("body", words.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n").into())),
+        "stack" | "grid" | "card" | "section" | "form" | "tab" => {
+            let all: Vec<Value> = held
+                .iter()
+                .map(|h| match h {
+                    Held::Words(w) => w.as_str().into(),
+                    Held::Element(e) => Value::Object(e.clone()),
+                })
+                .collect();
+            (!all.is_empty()).then(|| ("children", all.into()))
+        }
+        _ => None,
+    };
+    match inside {
+        // Written as an attribute it stays, unless there are elements for it.
+        Some((k, v)) if !(o.contains_key(k) && v.as_array().is_some_and(Vec::is_empty)) => drop(o.insert(k.to_owned(), v)),
+        Some(_) => {}
+        None if !words.is_empty() && !o.contains_key("text") => drop(o.insert("text".to_owned(), words.into())),
+        None => {}
+    }
+    o
 }

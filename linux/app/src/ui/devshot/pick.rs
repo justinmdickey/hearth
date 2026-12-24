@@ -98,6 +98,13 @@ pub async fn everything(app: &App, name: &str, w: &gtk::Widget) {
         }
     }
     picks.clear();
+    frames(app, 2).await;
+    for l in &labels {
+        let marked = l.layout().attributes().is_some_and(|a| a.attributes().iter().any(|a| a.type_() == gtk::pango::AttrType::Background));
+        if marked && !l.label().contains("background") {
+            fail(&format!("{name}: {:?} still looks picked", l.text()));
+        }
+    }
 }
 
 /// A button on the page by its words.

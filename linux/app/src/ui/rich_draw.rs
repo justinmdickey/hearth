@@ -223,15 +223,19 @@ mod imp {
             all
         }
 
-        /// The width of a column, and each child with the height of its row.
-        fn rows(&self, kids: &[gtk::Widget], width: i32) -> (i32, Vec<(usize, i32)>) {
-            let n = columns(width, self.least.get(), self.most.get(), kids.len());
+        /// How many stand in each row, and how high the row is.
+        fn rows(&self, kids: &[gtk::Widget], width: i32) -> Vec<(usize, i32)> {
             // A child that needs more than its column gets fewer columns, never a cut edge.
             let need = kids.iter().map(|k| k.measure(gtk::Orientation::Horizontal, -1).0).max().unwrap_or(0);
-            let n = (1..=n).rev().find(|&n| each(width, n) >= need).unwrap_or(1);
-            let w = each(width, n).max(need);
-            let rows = kids.chunks(n).map(|row| (row.len(), row.iter().map(|k| k.measure(gtk::Orientation::Vertical, w).0).max().unwrap_or(0))).collect();
-            (w, rows)
+            let mut left = kids;
+            let rows = spread(width, self.least.get().max(need), self.most.get(), kids.len());
+            rows.into_iter()
+                .map(|n| {
+                    let (row, rest) = left.split_at(n);
+                    left = rest;
+                    (n, row.iter().enumerate().map(|(i, k)| k.measure(gtk::Orientation::Vertical, place(width, n, i).1.max(need)).0).max().unwrap_or(0))
+                })
+                .collect()
         }
     }
 
@@ -250,19 +254,21 @@ mod imp {
                 return (least, natural.max(least), -1, -1);
             }
             let width = if for_size < 0 { self.measure(gtk::Orientation::Horizontal, -1).1 } else { for_size };
-            let (_, rows) = self.rows(&kids, width);
+            let rows = self.rows(&kids, width);
             let h = rows.iter().map(|r| r.1).sum::<i32>() + GAP * (rows.len() as i32 - 1).max(0);
             (h, h, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
             let kids = self.kids();
-            let (w, rows) = self.rows(&kids, width);
+            let rows = self.rows(&kids, width);
             let (mut next, mut y) = (kids.iter(), 0);
             let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
             for (count, h) in rows {
                 for (i, k) in next.by_ref().take(count).enumerate() {
-                    let x = i as i32 * (w + GAP);
+                    let (x, w) = place(width, count, i);
+                    // Only on a page narrower than the child itself.
+                    let w = w.max(k.measure(gtk::Orientation::Horizontal, -1).0);
                     let x = if rtl { width - x - w } else { x };
                     k.allocate(w, h, -1, Some(gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32))));
                 }
@@ -271,21 +277,23 @@ mod imp {
         }
     }
 
-    /// Starts where the text column in the middle of the page starts, and may go on to the right
-    /// of it: a reply has one left edge.
+    /// The column of the chat in the middle of the page, or a line of text at its left edge.
     #[derive(Default)]
-    pub struct Outgrow {
+    pub struct Lane {
         pub child: RefCell<Option<gtk::Widget>>,
+        /// The widest the column gets, and the widest what stands in it gets.
+        pub column: Cell<i32>,
+        pub most: Cell<i32>,
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for Outgrow {
-        const NAME: &'static str = "HearthOutgrow";
-        type Type = super::Outgrow;
+    impl ObjectSubclass for Lane {
+        const NAME: &'static str = "HearthLane";
+        type Type = super::Lane;
         type ParentType = gtk::Widget;
     }
 
-    impl ObjectImpl for Outgrow {
+    impl ObjectImpl for Lane {
         fn dispose(&self) {
             if let Some(c) = self.child.take() {
                 c.unparent();
@@ -293,22 +301,33 @@ mod imp {
         }
     }
 
-    impl WidgetImpl for Outgrow {
+    impl Lane {
+        /// Where the child starts on a page this wide, and how wide it is.
+        fn at(&self, child: &gtk::Widget, page: i32) -> (i32, i32) {
+            let (start, w) = super::lane(page, self.column.get(), self.most.get());
+            (start, w.max(child.measure(gtk::Orientation::Horizontal, -1).0))
+        }
+    }
+
+    impl WidgetImpl for Lane {
         fn request_mode(&self) -> gtk::SizeRequestMode {
             gtk::SizeRequestMode::HeightForWidth
         }
 
         fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let Some(child) = self.child.borrow().clone() else { return (0, 0, -1, -1) };
-            let for_size = if orientation == gtk::Orientation::Vertical && for_size >= 0 { super::outgrown(for_size).1.max(child.measure(gtk::Orientation::Horizontal, -1).0) } else { for_size };
+            if orientation == gtk::Orientation::Horizontal {
+                let (least, natural, _, _) = child.measure(orientation, -1);
+                return (least, natural.min(self.most.get()).max(least), -1, -1);
+            }
+            let for_size = if for_size >= 0 { self.at(&child, for_size).1 } else { for_size };
             let (least, natural, _, _) = child.measure(orientation, for_size);
             (least, natural, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             if let Some(c) = &*self.child.borrow() {
-                let (start, w) = super::outgrown(width);
-                let w = w.max(c.measure(gtk::Orientation::Horizontal, -1).0);
+                let (start, w) = self.at(c, width);
                 let x = if self.obj().direction() == gtk::TextDirection::Rtl { width - start - w } else { start };
                 c.allocate(w, height, -1, Some(gsk::Transform::new().translate(&graphene::Point::new(x as f32, 0.0))));
             }
@@ -365,26 +384,25 @@ mod imp {
 
 const GAP: i32 = 8;
 
-/// Where wide content starts on a page this wide, and how wide it is.
-fn outgrown(page: i32) -> (i32, i32) {
-    let start = (page - super::rich::TEXT_WIDTH).max(0) / 2;
-    (start, (page - start).min(super::rich::PAGE_WIDTH))
+/// Where something no wider than `most` starts and how wide it is, in a column no wider than
+/// `column` in the middle of a page.
+fn lane(page: i32, column: i32, most: i32) -> (i32, i32) {
+    let room = page.min(column);
+    ((page - room) / 2, room.min(most))
 }
 
-fn each(width: i32, columns: usize) -> i32 {
-    (width - GAP * (columns as i32 - 1)) / columns as i32
+/// The nth of `n` things that fill a row this wide: where it starts, and its width.
+fn place(width: i32, n: usize, i: usize) -> (i32, i32) {
+    let edge = |i: usize| (i64::from(width + GAP) * i as i64 / n.max(1) as i64) as i32;
+    (edge(i), edge(i + 1) - edge(i) - GAP)
 }
 
-/// How many columns `count` things get: as many as fit, but never one left alone in a last row
-/// when a column less spreads them better.
-fn columns(width: i32, least: i32, most: i32, count: usize) -> usize {
+/// How many of `count` things stand in each row: as few rows as there is room for, and as even
+/// as they get.
+fn spread(width: i32, least: i32, most: i32, count: usize) -> Vec<usize> {
     let fit = ((width + GAP) / (least.max(1) + GAP)).clamp(1, most.max(1)) as usize;
-    let n = fit.min(count.max(1));
-    if n > 2 && count > n && count % n == 1 {
-        n - 1
-    } else {
-        n
-    }
+    let rows = count.div_ceil(fit);
+    (0..rows).map(|r| count / rows + usize::from(r < count % rows)).collect()
 }
 
 glib::wrapper! {
@@ -460,15 +478,36 @@ impl Sideways {
 }
 
 glib::wrapper! {
-    pub struct Outgrow(ObjectSubclass<imp::Outgrow>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+    pub struct Lane(ObjectSubclass<imp::Lane>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-impl Outgrow {
-    pub fn new(child: &impl IsA<gtk::Widget>) -> Outgrow {
-        let w: Outgrow = glib::Object::new();
-        child.set_parent(&w);
-        w.imp().child.replace(Some(child.clone().upcast()));
+impl Lane {
+    /// `child`, up to `most` wide, at the left edge of a column up to `column` wide.
+    pub fn new(child: &impl IsA<gtk::Widget>, column: i32, most: i32) -> Lane {
+        let w: Lane = glib::Object::new();
+        w.imp().column.set(column);
+        w.imp().most.set(most);
+        w.set_child(child);
         w
+    }
+
+    pub fn child(&self) -> Option<gtk::Widget> {
+        self.imp().child.borrow().clone()
+    }
+
+    pub fn set_child(&self, child: &impl IsA<gtk::Widget>) {
+        if let Some(old) = self.imp().child.take() {
+            old.unparent();
+        }
+        child.set_parent(self);
+        self.imp().child.replace(Some(child.clone().upcast()));
+    }
+
+    /// Takes the child out, to put it into something else.
+    pub fn take_child(&self) -> Option<gtk::Widget> {
+        let child = self.imp().child.take();
+        child.iter().for_each(|c| c.unparent());
+        child
     }
 }
 
@@ -477,23 +516,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wide_content_starts_where_the_text_starts_and_grows_to_the_right() {
-        assert_eq!(outgrown(380), (0, 380));
-        assert_eq!(outgrown(720), (0, 720));
-        assert_eq!(outgrown(954), (117, 837));
-        assert_eq!(outgrown(1274), (277, 997));
-        assert_eq!(outgrown(2400), (840, 1040));
+    fn everything_starts_at_the_left_edge_of_the_one_column() {
+        assert_eq!((lane(380, 1100, 1100), lane(380, 1100, 760)), ((0, 380), (0, 380)));
+        assert_eq!((lane(1000, 1100, 1100), lane(1000, 1100, 760)), ((0, 1000), (0, 760)));
+        assert_eq!((lane(1500, 1100, 1100), lane(1500, 1100, 760)), ((200, 1100), (200, 760)));
     }
 
     #[test]
-    fn columns_fill_the_room_and_leave_nobody_alone() {
-        assert_eq!(columns(320, 160, 4, 4), 1);
-        assert_eq!(columns(328, 160, 4, 4), 2);
-        assert_eq!(columns(700, 160, 4, 4), 4);
-        assert_eq!(columns(700, 160, 4, 5), 3, "3 and 2, not 4 and 1");
-        assert_eq!(columns(500, 160, 4, 4), 2, "2 and 2, not 3 and 1");
-        assert_eq!(columns(2000, 160, 4, 2), 2, "no empty columns");
-        assert_eq!(columns(10, 160, 4, 0), 1);
-        assert_eq!((each(328, 2), each(320, 1)), (160, 320));
+    fn rows_fill_the_room_and_are_even() {
+        assert_eq!(spread(320, 160, 4, 4), [1, 1, 1, 1]);
+        assert_eq!(spread(328, 160, 4, 4), [2, 2]);
+        assert_eq!(spread(700, 160, 4, 4), [4]);
+        assert_eq!(spread(700, 160, 4, 5), [3, 2], "not 4 and 1");
+        assert_eq!(spread(1100, 220, 4, 6), [3, 3], "not 4 and 2");
+        assert_eq!(spread(1100, 220, 4, 7), [4, 3]);
+        assert_eq!(spread(1100, 220, 4, 9), [3, 3, 3], "not 4, 4 and 1");
+        assert_eq!(spread(1100, 220, 4, 10), [4, 3, 3]);
+        assert_eq!(spread(500, 160, 4, 4), [2, 2], "not 3 and 1");
+        assert_eq!(spread(2000, 160, 4, 2), [2], "no empty columns");
+        assert_eq!(spread(10, 160, 4, 0), [0; 0]);
+    }
+
+    #[test]
+    fn the_last_in_a_row_ends_with_the_row() {
+        for (width, n) in [(328, 2), (701, 3), (1100, 7), (999, 12)] {
+            let (x, w) = place(width, n, n - 1);
+            assert_eq!(x + w, width);
+            assert!((1..n).all(|i| place(width, n, i - 1).0 + place(width, n, i - 1).1 + GAP == place(width, n, i).0));
+        }
     }
 }
