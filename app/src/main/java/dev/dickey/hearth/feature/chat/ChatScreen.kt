@@ -214,10 +214,15 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     suspend fun loadCan() {
         if (draft || container.projects.state.value.features.let { !it.attachments && !it.again && !it.sideQuestions }) return
         val p = profile()?.id ?: return
-        runCatching { container.chatsApi.can(id, p) }.onSuccess { can.value = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        runCatching { container.chatsApi.can(id, p) }.onSuccess { can.value = it; if (it.sideQuestions?.ok == true) side.load() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
     /** Changing one's own message, or trying it again. */
     val again = Again(container.scope, { profile()?.id }, container.chatsApi, id) { notice(it) }
+    /** Questions about this chat that do not go into it. */
+    val side = Side(container.scope, { profile()?.id }, container.chatsApi, id) { container.sessions.openChat(it) }
+    init { if (!draft) jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.frames.collect(side::onFrame) } }
+    /** Asked on the side: the words leave the box, if they still stand there. */
+    fun askedAside(words: String) { if (_composer.value.text.trim() == words) text("") }
     private val uploading = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private fun here(): String? = if (draft) container.profiles.state.value.active else profile()?.id
 
@@ -761,6 +766,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // Any file, as many as fit on a message.
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.addFiles(uris, ctx.applicationContext.contentResolver) }
     val can by vm.can.collectAsState()
+    val sideUi by vm.side.ui.collectAsState()
     LaunchedEffect(vm, link, served.features) { if (link == LinkState.Connected) vm.loadCan() }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -906,6 +912,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
         }),
+        onSide = if (served.features.sideQuestions && can?.sideQuestions?.ok == true) ({ vm.side.open(vm.composer.value.text) }) else null, side = sideUi.waiting, onShowSide = vm.side::show,
         can = can, onAgain = if (served.features.again) ({ m, change -> if (vm.blocked() != null) vm.notice(ChatSeats.NOT_SENT) else vm.again.open(m.entryId!!, change) }) else null,
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent, onRemoveUnsent = vm::removeUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
@@ -965,6 +972,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // The new version is in the chat: whatever became of the answer to the request, it was sent.
     LaunchedEffect(chat.transcript.rewinds) { vm.again.arrived(chat.transcript.rewinds.values) }
     againUi?.let { AgainHost(it, vm.again::text, vm.again::send, vm.again::close, vm.again::cancel) }
+    SideHost(sideUi, env, vm.side, vm::askedAside)
     // From a home-screen widget: Live or Transcribe, once the chat is attached.
     val widgetCmd by container.chatCommand.collectAsState()
     LaunchedEffect(widgetCmd, chat.attached) {

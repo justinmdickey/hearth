@@ -47,8 +47,8 @@ import dev.dickey.hearth.ui.theme.HearthType
 internal fun AddButton(a: ChatActions) {
     val c = Hearth.colors
     var open by remember { mutableStateOf(false) }
-    var closedAt by remember { mutableLongStateOf(0L) }
-    val more = a.onFile != null || a.onConnectors != null
+    var closedAt by remember { mutableLongStateOf(-1_000L) }
+    val more = a.onFile != null || a.onConnectors != null || a.onSide != null
     fun close() { open = false; closedAt = android.os.SystemClock.uptimeMillis() }
     // A tap on the + while the menu is open closes it from outside first; that same tap must not open it again.
     fun tap() { if (!more) a.onAttach() else if (open) close() else if (android.os.SystemClock.uptimeMillis() - closedAt > 250) open = true }
@@ -58,6 +58,7 @@ internal fun AddButton(a: ChatActions) {
         DropdownMenu(open && more, ::close, containerColor = c.raised, shape = RoundedCornerShape(12.dp), properties = PopupProperties(focusable = false)) {
             AddRow(HIcons.Image, "Photo") { close(); a.onAttach() }
             a.onFile?.let { AddRow(HIcons.File, "File") { close(); it() } }
+            a.onSide?.let { AddRow(HIcons.Chat, SideLogic.ASK) { close(); it() } }
             a.onConnectors?.let { AddRow(HIcons.Cloud, "Connectors") { close(); it() } }
         }
     }

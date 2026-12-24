@@ -136,7 +136,9 @@ fun ChangeContent(u: AgainUi, onText: (String) -> Unit, onSend: () -> Unit, onCa
 @Composable
 fun VersionsSheet(m: UserItem, rewinds: Map<String, Rewind>, start: Int? = null, onClose: () -> Unit) {
     val older = remember(m, rewinds) { AgainLogic.older(m, rewinds) }
-    if (older.isNotEmpty()) HSheet(onClose) { VersionsContent(older, m.version, start) }
+    val open = LocalOpenChat.current
+    // A link to an older chat opens behind the sheet: it goes first.
+    if (older.isNotEmpty()) HSheet(onClose) { CompositionLocalProvider(LocalOpenChat provides { onClose(); open(it) }) { VersionsContent(older, m.version, start) } }
 }
 
 @Composable

@@ -1200,6 +1200,23 @@ Automations have `once` (local time, or `null`), `action` (`remind` or `task`) a
 - In the Inbox a reminder can be settled and snoozed. One that is late says when it was due.
 - An automation with `once` shows `whenText`; its time is not edited here and not sent back.
 
+## Ask on the side
+
+Something asked about a chat that does not go into it. Present when `features.sideQuestions: 1`; `GET /api/chats/:id/can` says with
+`sideQuestions.ok` whether a chat can. Every call has `?profile=`.
+
+- `POST /api/chats/:id/side-questions` `{text, requestId}` → 202 `{sideQuestion}`. A `requestId` counts once.
+- `GET /api/chats/:id/side-questions` → `{sideQuestions}`, newest first. `GET /api/side-questions/:id` → `{sideQuestion}`.
+- `DELETE /api/side-questions/:id` discards it, and stops it while it is being answered.
+- `POST /api/side-questions/:id/chat` → `{chat}`: a chat of its own. Asked again it is the same chat.
+
+`{id, chatId, question, status: running|done|failed, answer, cut, error, at, becameChat}`. Refusals are 409 with a `message` to show.
+The socket says `side.changed` `{profile, chatId, id, status}`, `status` also `discarded`, without any text; the app reads the question then, and
+the list after every connection.
+
+In the app: "Ask on the side" in the + menu, with what stands in the message box. While the sheet is closed a line above the box says that an
+answer is coming or there. Choices and forms in an answer are only to read.
+
 ## Links to older chats
 
 The agent links a chat it looked up as `[title](hearth://chat/<chatId>/<messageId>)`, both URL-encoded; the message may be missing. The app opens

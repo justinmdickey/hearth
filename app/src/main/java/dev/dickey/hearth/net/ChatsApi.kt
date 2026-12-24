@@ -81,6 +81,20 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
         call("POST", "api", "chats", id, "again", query = mapOf("profile" to profile), body = buildJsonObject { put("messageId", message); put("requestId", requestId); text?.let { put("text", it) } })
     }
 
+    /** Ask about chat [id] without adding to it. The same [requestId] counts once. The answer comes later (`side.changed`). */
+    open suspend fun askSide(id: String, profile: String, text: String, requestId: String): dev.dickey.hearth.model.SideQuestion =
+        side(call("POST", "api", "chats", id, "side-questions", query = mapOf("profile" to profile), body = buildJsonObject { put("text", text); put("requestId", requestId) }))
+    /** Newest first. */
+    open suspend fun sides(id: String, profile: String): List<dev.dickey.hearth.model.SideQuestion> =
+        call("GET", "api", "chats", id, "side-questions", query = mapOf("profile" to profile)).arr("sideQuestions")?.mapNotNull { dev.dickey.hearth.model.SideQuestion.of(it as? JsonObject) }.orEmpty()
+    open suspend fun side(question: String, profile: String): dev.dickey.hearth.model.SideQuestion = side(call("GET", "api", "side-questions", question, query = mapOf("profile" to profile)))
+    /** Also stops it while it is being answered. */
+    open suspend fun discardSide(question: String, profile: String) { call("DELETE", "api", "side-questions", question, query = mapOf("profile" to profile)) }
+    /** Makes it a chat of its own, once: asked again it is the same chat. Its id. */
+    open suspend fun sideToChat(question: String, profile: String): String =
+        call("POST", "api", "side-questions", question, "chat", query = mapOf("profile" to profile)).obj("chat")?.str("id") ?: throw ChatsException("Unexpected answer from the server")
+    private fun side(o: JsonObject) = dev.dickey.hearth.model.SideQuestion.of(o.obj("sideQuestion")) ?: throw ChatsException("Unexpected answer from the server")
+
     open suspend fun get(id: String): ChatSummary = ChatParse.chat(call("GET", "api", "chats", id).obj("chat")) ?: throw ChatsException("Unexpected answer from the server")
 
     /** Create. With [text] the first message goes with it (plain text only); without, a draft: attach and send the first prompt over the socket (photos). */

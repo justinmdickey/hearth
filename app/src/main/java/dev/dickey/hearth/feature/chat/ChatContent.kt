@@ -2,6 +2,7 @@ package dev.dickey.hearth.feature.chat
 
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
@@ -164,6 +165,8 @@ class ChatActions(
     /** What the agent asked in this chat and waits for, an answer to it, and "Something else" (the message box). */
     /** Change one's own message, or send it again ([change] false). Null where this chat cannot. */
     val onAgain: ((item: UserItem, change: Boolean) -> Unit)? = null,
+    /** Ask about this chat without adding to it. Null where it cannot be done. [side]: one whose answer was not looked at yet. */
+    val onSide: (() -> Unit)? = null, val side: dev.dickey.hearth.model.SideQuestion? = null, val onShowSide: (String) -> Unit = {},
     val questions: List<QuestionCard> = emptyList(), val onAnswer: (QuestionCard, String) -> Unit = { _, _ -> }, val onWrite: () -> Unit = {},
     /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
     val effort: String? = null, val onEffort: () -> Unit = {},
@@ -171,11 +174,18 @@ class ChatActions(
 
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
-    var overlay by remember { mutableStateOf<Overlay?>(null) }
     val items = chat.transcript.items
-    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }, openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
-    CompositionLocalProvider(LocalReplyEnv provides scoped) {
-        ChatColumn(connection, chat, now, composer, a, runElapsedSec)
+    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }) }
+    WithOverlays(scoped) { ChatColumn(connection, chat, now, composer, a, runElapsedSec) }
+}
+
+/** What an answer can open over everything: its code, a page, a picture. */
+@Composable
+internal fun WithOverlays(env: ReplyEnv, content: @Composable () -> Unit) {
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    val opening = remember(env) { env.copy(openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
+    CompositionLocalProvider(LocalReplyEnv provides opening) {
+        content()
         when (val o = overlay) {
             is Overlay.CodeFull -> CodeFullScreen(o.lang, o.text) { overlay = null }
             is Overlay.Page -> ArtifactFullScreen(o.title, o.html) { overlay = null }
@@ -382,6 +392,10 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
             }
         }
         s.files.forEach { f -> BoxFileRow(f, a) }
+        a.side?.let { q ->
+            Text(SideLogic.line(q), style = HearthType.label, color = if (q.running) c.textSecondary else c.accentText, modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { a.onShowSide(q.id) }
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp).wrapContentHeight().semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
         if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(ChatLogic.queueLine(queued), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
