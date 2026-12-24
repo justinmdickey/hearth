@@ -132,7 +132,7 @@ class SendReviewAppTest {
         assertEquals("the message and its pictures, each in a file", 1, files.count { it.endsWith(".pics") })
         assertEquals(1, files.count { it.endsWith(".send") })
         until("answered") { host.ran("c1") == listOf("what is this") && onDisk().isEmpty() }
-        assertTrue("the pictures go with the message", File(app.filesDir, "outbox").list().orEmpty().none { it.endsWith(".pics") })
+        until("the pictures went with the message") { File(app.filesDir, "outbox").list().orEmpty().none { it.endsWith(".pics") } }   // removed right after the text
         vm.retire()
     }
 
