@@ -74,8 +74,8 @@ class Screens17Test {
         ArtifactItem("a_$n", title, "2026-12-${day}T10:00:00Z", pinned, "s1", msg, auto?.let { Origin("x", it) })
     private val artifacts = listOf(
         a(1, "Cabin cost splitter", "18", pinned = true), a(2, "Seed starting calendar", "17"), a(3, "Weekly power report", "13", auto = "Sunday report"),
-        a(4, "Paint colour picker", "11"), a(5, "Bike gear ratio chart", "09"), a(6, "Sourdough timer", "06"), a(7, "Packing list, cabin weekend", "02"),
-        a(8, "Overpayment calculator", "01"), a(9, "Reading tracker 2026", "01"), a(10, "Tyre pressure table", "01"),
+        a(4, "Paint color picker", "11"), a(5, "Bike gear ratio chart", "09"), a(6, "Sourdough timer", "06"), a(7, "Packing list, cabin weekend", "02"),
+        a(8, "Overpayment calculator", "01"), a(9, "Reading tracker 2026", "01"), a(10, "Tire pressure table", "01"),
     )
     private fun f(path: String, mime: String, size: Long, day: String, auto: String? = null, pinned: Boolean = false) =
         FileItem(path, path.substringAfterLast('/'), path.substringAfterLast('.', ""), mime, size, "2026-12-${day}T10:00:00Z", pinned, null, null, auto?.let { Origin("x", it) })

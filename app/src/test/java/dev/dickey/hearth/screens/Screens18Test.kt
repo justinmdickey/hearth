@@ -57,12 +57,12 @@ class Screens18Test {
         "audio" to f("audio", "Title: Morning briefing\nSrc: files/briefing.mp3\nDuration: 0:42"),
         "device" to f("device", "Entity: light.kitchen\nName: Kitchen light"),
         "chart" to f("chart bar stacked", "unit: \$ thousand\n| Month | Food | Rent | Fun |\n|---|---|---|---|\n| Oct | 1.2 | 2.0 | 0.4 |\n| Nov | 1.4 | 2.0 | 0.9 |\n| Dec | 1.1 | 2.0 | 0.6 |"),
-        "details" to "````details More about the warranty\nCovers parts and labour for **2 years**.\n````",
+        "details" to "````details More about the warranty\nCovers parts and labor for **2 years**.\n````",
         "diff" to f("diff src/app.py", "@@ -1,3 +1,3 @@\n def total(xs):\n-    return sum(xs)\n+    return sum(x for x in xs if x is not None and x > 0 and x < 1000000 and x != 13)"),
         "timeline" to f("timeline Project plan", "Dec 20 | Kickoff | Everyone in the room\nJan 8 | Design review\nFeb 1 | Beta | Invite 20 testers"),
         "compare" to f("compare Two laptops", "Aria | Brisa\nPrice | \$199 | \$299\nBattery | 40 min | 70 min\nWeight | 1.2 kg | 1.5 kg\nPick: Brisa"),
         "steps" to f("steps Change a tire", "1. Loosen the lug nuts | Turn counter-clockwise.\n2. Jack up the car | Under the frame.\n3. Swap the tire"),
-        "sources" to f("sources", "Tyre safety guide | https://example.org/tyres/guide | Updated 2026\nYour trip notes | files/notes/trip.md"),
+        "sources" to f("sources", "Tire safety guide | https://example.org/tires/guide | Updated 2026\nYour trip notes | files/notes/trip.md"),
         "table" to "| Item | Qty | Price | Where | Notes |\n|---|---:|---:|---|---|\n| Tent | 1 | 120 | Shop A | Light |\n| Stove | 2 | 45 | Shop B | Gas |\n| Lamp | 3 | 12 | Shop A | LED |",
     )
 

@@ -15,8 +15,8 @@ class BoardTest {
         ```board Work board
         Widget states | chips, plain steps | deployed | 1.15.0
         Cancel queued messages | CI green | ready | Ship: cancel queued messages
-        Colour exploration | issue #5 | next
-        footer: Ship the vision fix to unblock colour work
+        Color exploration | issue #5 | next
+        footer: Ship the vision fix to unblock color work
         ```
     """.trimIndent()
 
@@ -26,8 +26,8 @@ class BoardTest {
         assertEquals(3, b.rows.size)
         assertEquals(BoardRow("Widget states", "chips, plain steps", BoardStatus.Deployed, "1.15.0", null), b.rows[0])
         assertEquals(BoardRow("Cancel queued messages", "CI green", BoardStatus.Ready, null, "Ship: cancel queued messages"), b.rows[1])
-        assertEquals(BoardRow("Colour exploration", "issue #5", BoardStatus.Next, null, null), b.rows[2])
-        assertEquals("Ship the vision fix to unblock colour work", b.footer)
+        assertEquals(BoardRow("Color exploration", "issue #5", BoardStatus.Next, null, null), b.rows[2])
+        assertEquals("Ship the vision fix to unblock color work", b.footer)
     }
 
     @Test fun `fenced board without a footer or a title still parses`() {

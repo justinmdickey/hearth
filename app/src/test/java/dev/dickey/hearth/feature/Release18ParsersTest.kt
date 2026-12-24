@@ -153,7 +153,7 @@ class Release18ParsersTest {
     }
 
     @Test fun `details hold ordinary markdown but not another details`() {
-        val d = one("````details More about the warranty\nCovers parts and labour for **2 years**.\n\n- Excludes water damage\n````") as DetailsBlock
+        val d = one("````details More about the warranty\nCovers parts and labor for **2 years**.\n\n- Excludes water damage\n````") as DetailsBlock
         assertEquals("More about the warranty", d.summary)
         assertEquals("Details", (one("```details\nbody\n```") as DetailsBlock).summary)
         assertTrue(isCode("```details x\n\n```"))
