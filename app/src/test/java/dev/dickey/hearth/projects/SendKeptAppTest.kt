@@ -123,8 +123,9 @@ class SendKeptAppTest {
         shed.text("first, typed offline"); shed.send(); shed.text("second, typed offline"); shed.send()
         val trip = ChatViewModel(container, "c1")
         trip.text("and one for the trip"); trip.send()
-        until("they are on disk") { onDisk().map { it.text to it.state } == listOf("first, typed offline" to KeptSend.QUEUE, "second, typed offline" to KeptSend.QUEUE, "and one for the trip" to KeptSend.QUEUE) }
-        assertEquals("each names its chat", listOf("c7", "c7", "c1"), onDisk().map { it.chat })
+        until("they are on disk") { onDisk().let { l -> l.size == 3 && l.all { it.state == KeptSend.QUEUE } } }
+        // Each chat saves by itself: the order holds within one chat, not between two.
+        assertEquals("each names its chat, in order", mapOf("c7" to listOf("first, typed offline", "second, typed offline"), "c1" to listOf("and one for the trip")), onDisk().groupBy({ it.chat }, { it.text }))
         // Both screens are gone (another chat was opened, or the app was restarted).
         shed.retire(); trip.retire()
         container.sendHub.start()
