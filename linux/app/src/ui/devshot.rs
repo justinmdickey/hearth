@@ -29,6 +29,7 @@ mod rich;
 mod side;
 mod sizes;
 mod stream;
+mod switches;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -684,6 +685,7 @@ async fn walk(app: Rc<App>, dir: String) {
     new_chat::walk(&app, &dir).await;
     chat_menu::walk(&app, &dir).await;
     notes_walk(&app).await;
+    switches::walk(&app, &dir).await;
     update_walk(&app, &dir).await;
 
     // The list: in a narrow window it is a drawer.
@@ -1343,6 +1345,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "links" => links::walk(app, dir).await,
+            "switches" => switches::alone(app, dir).await,
             "chatmenu" => chat_menu::alone(app, dir).await,
             "newchat" => new_chat::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

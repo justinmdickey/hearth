@@ -15,7 +15,7 @@ use super::group::{value_line, Group};
 use super::icons;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
-use crate::settings::Settings;
+use crate::settings::{About, Settings};
 use crate::style;
 
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("dark", "Dark"), ("light", "Light")];
@@ -33,6 +33,7 @@ pub struct SettingsPage {
     size: gtk::Label,
     server: gtk::Label,
     disconnect: gtk::Button,
+    notes: Vec<gtk::Switch>,
     update_button: gtk::Button,
     changed_button: gtk::Button,
     update_line: gtk::Label,
@@ -111,6 +112,16 @@ impl SettingsPage {
         line.append(&disconnect);
         srv_card.append(&line);
 
+        let (told, told_card) = group("Notifications");
+        let notes: Vec<gtk::Switch> = About::ALL
+            .iter()
+            .map(|(_, name)| {
+                let s = super::controls::named_switch(name, true);
+                told_card.append(&row(name, &s));
+                s
+            })
+            .collect();
+
         let (data, data_card) = group("Data");
         let deleted_row = gtk::Button::builder().child(&value_line("Deleted chats", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
         data_card.append(&deleted_row);
@@ -137,8 +148,8 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        // Server, Speech and Data beside Appearance, and Update always last, under both.
-        let column = Columns::new(3).below(4);
+        // Server, Speech and Data beside Appearance and Notifications, and Update always last, under both.
+        let column = Columns::new(3).below(5);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
         column.set_margin_start(16);
@@ -148,6 +159,7 @@ impl SettingsPage {
         column.append(&speech.root);
         column.append(&data);
         column.append(&look);
+        column.append(&told);
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
@@ -159,7 +171,7 @@ impl SettingsPage {
         let root = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
         root.add_named(&page, Some("settings"));
         root.add_named(&deleted.root, Some("deleted"));
-        SettingsPage { root, deleted, deleted_row, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, speech, shown: RefCell::new((String::new(), String::new())) }
+        SettingsPage { root, deleted, deleted_row, back, themes, swatches, smaller, larger, size, server, disconnect, notes, update_button, changed_button, update_line, speech, shown: RefCell::new((String::new(), String::new())) }
     }
 
     /// Goes to "Deleted chats", or back from there.
@@ -190,6 +202,9 @@ impl SettingsPage {
         self.smaller.set_sensitive(size > *scale::SIZES.start());
         self.larger.set_sensitive(size < *scale::SIZES.end());
         self.server.set_label(server);
+        for (switch, (about, _)) in self.notes.iter().zip(About::ALL) {
+            switch.set_active(settings.wants(about));
+        }
         self.shown.replace((settings.theme_name().to_owned(), accent.to_owned()));
     }
 
@@ -268,6 +283,14 @@ pub fn wire(app: &Rc<App>) {
     for (button, to) in [(&page.smaller, SizeKey::Smaller), (&page.larger, SizeKey::Larger)] {
         let app2 = app.clone();
         button.connect_clicked(move |_| app2.change_size(to));
+    }
+    for (switch, (about, _)) in page.notes.iter().zip(About::ALL) {
+        let app2 = app.clone();
+        switch.connect_active_notify(move |s| {
+            if super::current_settings().wants(about) != s.is_active() {
+                app2.change_settings(|all| all.want(about, s.is_active()));
+            }
+        });
     }
     let app2 = app.clone();
     page.disconnect.connect_clicked(move |_| app2.disconnect());
