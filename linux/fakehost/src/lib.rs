@@ -27,6 +27,7 @@ mod inbox;
 mod line;
 mod make;
 mod projects;
+mod questions;
 mod releases;
 pub mod rich;
 pub use controls::HOME_TOKEN;
@@ -128,6 +129,7 @@ struct Inner {
     always: Vec<(String, String, String)>,
     fail_always: bool,
     releases: releases::Releases,
+    asked: questions::Asked,
     library: files::Library,
     brain: brain::Brain,
     controls: controls::Controls,
@@ -291,6 +293,9 @@ impl FakeHost {
             .route("/api/chats/{id}/settle", post(inbox::settle))
             .route("/api/chats/{id}/snooze", post(inbox::snooze))
             .route("/api/inbox", get(inbox::list))
+            .route("/api/questions", get(questions::list))
+            .route("/api/questions/{id}/answer", post(questions::answer))
+            .route("/api/questions/{id}/dismiss", post(questions::dismiss))
             .route("/api/profiles/{id}/connectors/{connector}/always", put(inbox::always))
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
@@ -710,7 +715,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox))
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"perChatModel":false}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"perChatModel":false}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1052,6 +1057,8 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     let text = c["message"].as_str().unwrap_or("").to_owned();
                     let images = c["images"].as_array().cloned().unwrap_or_default();
                     g.prompts_run.push((sid.clone(), cid.clone(), text.clone()));
+                    // A message is the answer to what waits.
+                    g.settle_question(&sid, "replied", None);
                     let lost = g.mute_answers;
                     if !lost {
                         ok(tx, &id, answer(None));
@@ -1393,6 +1400,12 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.connector_asks();
             // The next answer in a chat is refused once, whatever was refused before.
             g.fail_answers = 1;
+        } else if text == "questions come" {
+            g.questions_come();
+        } else if text == "refuse an answer" {
+            g.asked.refuse = true;
+        } else if text == "somebody is first" {
+            g.first_with("Peas");
         } else if text == "the inbox runs out" {
             g.run_out();
         } else if text == "empty the inbox" {

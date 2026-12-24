@@ -15,10 +15,11 @@ use crate::rt;
 const OPEN: &str = "note-open";
 const DENY: &str = "note-deny";
 const ALLOW: &str = "note-allow";
+pub(super) const ANSWER: &str = "note-answer";
 
 /// Registers what the buttons of a notification do. Once, when the window is made.
 pub fn wire(app: &Rc<App>, application: &adw::Application) {
-    for name in [OPEN, DENY, ALLOW] {
+    for name in [OPEN, DENY, ALLOW, ANSWER] {
         let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(app);
         action.connect_activate(move |_, target| {
@@ -135,14 +136,23 @@ impl App {
 
     fn show_done(&self, note: Note) {
         let n = gio::Notification::new(&note.title);
+        self.show_plain(note, n);
+    }
+
+    /// Hands `n` to the desktop with the words of `note`; a press on it opens the chat.
+    pub(super) fn show_plain(&self, note: Note, n: gio::Notification) {
         n.set_body(Some(&note.for_desktop()));
         let target = notify::target(&note).to_variant();
         n.set_default_action_and_target_value(&format!("app.{OPEN}"), Some(&target));
+        if note.open {
+            n.add_button_with_target_value("Open", &format!("app.{OPEN}"), Some(&target));
+        }
         if !self.quiet_notes {
             if let Some(application) = self.window.application() {
                 application.send_notification(Some(&note.key), &n);
             }
         }
+        self.notes.borrow_mut().retain(|(old, _)| old.key != note.key);
         self.notes.borrow_mut().push((note, false));
     }
 
@@ -201,7 +211,7 @@ impl App {
         }
     }
 
-    fn take_down(&self, key: &str) {
+    pub(super) fn take_down(&self, key: &str) {
         let before = self.notes.borrow().len();
         self.notes.borrow_mut().retain(|(n, _)| n.key != key);
         if self.notes.borrow().len() != before && !self.quiet_notes {
@@ -218,7 +228,7 @@ impl App {
         let live = self.notes.borrow().iter().find(|(n, _)| n.key == key).cloned();
         match action {
             OPEN => {
-                if key.starts_with("done:") {
+                if key.starts_with("done:") || key.starts_with("question-settled:") {
                     self.take_down(&key);
                 }
                 self.window.present();
@@ -243,6 +253,13 @@ impl App {
                         app.go_to_chat(&profile, &chat, &session);
                     }
                 });
+            }
+            ANSWER => {
+                let (Some((note, _)), Some(label)) = (live, notify::read_answer(target)) else { return };
+                if note.answers.contains(&label) {
+                    self.take_down(&key);
+                    self.answer_question(&approval, &label, Some(note));
+                }
             }
             _ => {}
         }

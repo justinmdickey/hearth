@@ -56,6 +56,12 @@ impl Lost for ApiError {
     }
 }
 
+impl Lost for hearth_core::questions::Outcome {
+    fn lost() -> Self {
+        hearth_core::questions::Outcome::Failed("That wasn’t taken".to_owned())
+    }
+}
+
 impl Lost for WireError {
     fn lost() -> Self {
         WireError::Timeout

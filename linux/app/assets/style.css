@@ -113,6 +113,7 @@ button.quiet:hover { background: {{raised}}; color: {{text}}; }
 
 /* approval */
 .approval { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; padding: 14px; }
+.approval.asks { border-color: alpha({{accent_text}}, .6); }
 .approval-title { font-weight: 700; }
 .approval-box { background: {{bg}}; border: 1px solid {{hairline}}; border-radius: 10px; }
 .approval-text { padding: 10px 12px; }
@@ -128,6 +129,8 @@ button.pill.outline:hover { background: {{raised}}; }
 /* Their words, not their room, end at the edge. */
 .status-row > button { margin-right: -8px; }
 button.stop { background: transparent; box-shadow: none; color: {{accent_text}}; font-weight: 700; font-size: 14px; padding: 2px 8px; min-height: 26px; border-radius: 8px; }
+/* In line with the text above it. */
+button.stop.flush { margin-left: -8px; }
 button.stop:hover { background: {{raised}}; }
 .composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 6px 8px 8px 8px; }
 button.tool, menubutton.tool > button { background: transparent; box-shadow: none; min-height: 30px; padding: 0 10px; border-radius: 999px; color: {{text2}}; font-size: 13px; font-weight: 500; }

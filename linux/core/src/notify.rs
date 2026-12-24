@@ -10,10 +10,11 @@ use crate::api::ChatSummary;
 use crate::approval;
 use crate::markdown::{self, MdBlock};
 use crate::projects::{CheckStatus, Project};
+use crate::questions::{self, Asked};
 use crate::transcript::Approval;
 
 /// A notification for one question of one chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {
     /// One per question: a second notification with the same key replaces the first.
     pub key: String,
@@ -26,6 +27,9 @@ pub struct Note {
     pub chat: String,
     pub session: String,
     pub approval: String,
+    /// The answers of a question, as its buttons, and whether Open is a button beside them.
+    pub answers: Vec<String>,
+    pub open: bool,
 }
 
 impl Note {
@@ -61,7 +65,36 @@ pub fn approval_note(profile: &str, chat: &ChatSummary, session: &str, project: 
         chat: chat.id.clone(),
         session: session.to_owned(),
         approval: a.id.clone(),
+        ..Note::default()
     }
+}
+
+/// "Recipe box has a question", or the app's name for a chat outside a project.
+fn question_title(project: Option<&str>) -> String {
+    let name = project.map(str::trim).filter(|p| !p.is_empty()).map(|p| approval::visible(p).replace('\n', " "));
+    format!("{} has a question", name.as_deref().unwrap_or("Hearth"))
+}
+
+/// The notification of a question an agent waits with. `why`: the last answer did not go.
+pub fn question_note(asked: &Asked, session: &str, project: Option<&str>, why: Option<&str>) -> Note {
+    let (answers, open) = questions::note_buttons(&asked.q.answers);
+    Note {
+        key: format!("question:{}", asked.q.id),
+        title: question_title(project),
+        body: questions::note_text(&asked.q, why),
+        profile: asked.profile.clone(),
+        chat: asked.q.chat.clone(),
+        session: session.to_owned(),
+        approval: asked.q.id.clone(),
+        answers: answers.to_vec(),
+        open,
+        ..Note::default()
+    }
+}
+
+/// What takes its place when an answer from it came too late.
+pub fn question_over(note: &Note, line: &str) -> Note {
+    Note { key: format!("question-settled:{}", note.approval), body: line.to_owned(), answers: Vec::new(), open: false, ..note.clone() }
 }
 
 /// Whether a question may be denied from its notification: only a yes-or-no one has a "no".
@@ -108,7 +141,8 @@ pub fn is_test(name: &str) -> bool {
 pub fn may_say_done(chat: Option<&ChatSummary>, current: Option<&str>) -> bool {
     let Some(chat) = chat else { return false };
     // A snoozed chat was put away on purpose: it says nothing before its time.
-    if is_test(&chat.title) || chat.inbox.as_ref().is_some_and(|m| m.state == "snoozed") {
+    // The run ended because the agent asked something: the question is what is said, not "finished".
+    if is_test(&chat.title) || chat.inbox.as_ref().is_some_and(|m| m.state == "snoozed" || m.reason == "question") {
         return false;
     }
     current == Some(chat.id.as_str()) || chat.kind == "auto"
@@ -285,12 +319,24 @@ pub fn done_note(chat: &ChatSummary, session: &str, project: Option<&Project>, a
         chat: chat.id.clone(),
         session: session.to_owned(),
         approval: "done".to_owned(),
+        ..Note::default()
     }
 }
 
 /// What a press on a notification carries, as one text (the desktop hands back a string).
 pub fn target(n: &Note) -> String {
-    serde_json::json!({"profile": n.profile, "chat": n.chat, "session": n.session, "approval": n.approval, "key": n.key}).to_string()
+    target_with(n, "")
+}
+
+/// The same for the button of an answer.
+pub fn target_with(n: &Note, answer: &str) -> String {
+    serde_json::json!({"profile": n.profile, "chat": n.chat, "session": n.session, "approval": n.approval, "key": n.key, "answer": answer}).to_string()
+}
+
+/// The answer in [`target_with`].
+pub fn read_answer(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    v.get("answer").and_then(|a| a.as_str()).filter(|a| !a.is_empty()).map(str::to_owned)
 }
 
 /// Reads [`target`] back: (profile, chat, session, approval, key). `None` for anything else.
@@ -298,6 +344,35 @@ pub fn read_target(text: &str) -> Option<(String, String, String, String, String
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_owned);
     Some((s("profile")?, s("chat")?, s("session")?, s("approval")?, s("key")?))
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::*;
+    use crate::questions::Question;
+
+    #[test]
+    fn a_question_is_answered_from_its_notification_and_a_late_answer_says_what_was_chosen() {
+        let q = Question { id: "q".into(), chat: "c".into(), question: "Which?".into(), answers: vec!["A\"".into(), "B".into()], status: "pending".into(), ..Question::default() };
+        let asked = Asked { profile: "work".into(), q };
+        let note = question_note(&asked, "s", Some("Recipe box"), None);
+        assert_eq!((note.title.as_str(), note.body.as_str(), note.open), ("Recipe box has a question", "Which?", false));
+        assert_eq!(question_note(&asked, "s", None, None).title, "Hearth has a question");
+        let target = target_with(&note, &note.answers[0]);
+        assert_eq!(read_answer(&target).as_deref(), Some("A\""));
+        assert_eq!(read_target(&target).unwrap().4, note.key);
+        assert_eq!(read_answer(&super::target(&note)), None);
+        let over = question_over(&note, "Answer: B");
+        assert!(over.answers.is_empty() && over.key != note.key && over.body == "Answer: B");
+    }
+
+    #[test]
+    fn a_run_that_ended_with_a_question_is_not_said_as_finished() {
+        let mark = |reason: &str| crate::inbox::Mark { state: "needs_you".into(), reason: reason.into(), ..Default::default() };
+        let chat = |reason: &str| ChatSummary { id: "a".into(), inbox: Some(mark(reason)), ..ChatSummary::default() };
+        assert!(!may_say_done(Some(&chat("question")), Some("a")));
+        assert!(may_say_done(Some(&chat("failed")), Some("a")));
+    }
 }
 
 #[cfg(test)]

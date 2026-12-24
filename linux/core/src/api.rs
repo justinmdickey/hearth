@@ -423,6 +423,11 @@ impl Api {
         self.send(self.http.post(self.server.rest(path)).json(&body)).await
     }
 
+    /// The same with the whole answer of a refusal: what it says beside its message counts.
+    pub(crate) async fn post_whole(&self, path: &str, body: &Value) -> Result<(u16, Option<Value>), ApiError> {
+        self.exchange(self.http.post(self.server.rest(path)).json(body)).await
+    }
+
     pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, ApiError> {
         self.send(self.http.put(self.server.rest(path)).json(&body)).await
     }

@@ -43,6 +43,8 @@ impl Inner {
         let mark = |state: &str, reason: Option<&str>, since: i64, until: Option<i64>| json!({"state": state, "reason": reason, "since": since, "snoozedUntil": until});
         if let Some(first) = s.pending_ui.first() {
             mark("needs_you", Some("approval"), first["askedAt"].as_i64().unwrap_or(s.updated), None)
+        } else if let Some(q) = self.waits(chat).filter(|_| s.kept.snoozed.is_none()) {
+            mark("needs_you", Some("question"), q["createdAt"].as_i64().unwrap_or(s.updated), None)
         } else if let Some(at) = s.kept.failed_at {
             mark("needs_you", Some("failed"), at, None)
         } else if let Some((at, until)) = s.kept.snoozed {
@@ -69,7 +71,7 @@ impl Inner {
                 _ => (3, mark["snoozedUntil"].as_i64().unwrap_or(0)),
             };
             let project = s.project.as_ref().and_then(|p| Some(json!({"id": p, "name": self.projects.get(p)?.name})));
-            let item = |key: String, approval: Value, n: usize| json!({"id": key, "chat": self.chat_view(id), "project": project, "approval": approval, "approvalIndex": n, "approvalCount": s.pending_ui.len()});
+            let item = |key: String, approval: Value, n: usize| json!({"id": key, "chat": self.chat_view(id), "project": project, "approval": approval, "question": if s.pending_ui.is_empty() { self.waits(id).cloned() } else { None }, "approvalIndex": n, "approvalCount": s.pending_ui.len()});
             let items: Vec<Value> = if s.pending_ui.is_empty() {
                 vec![item(id.clone(), Value::Null, 0)]
             } else {
@@ -94,7 +96,14 @@ impl Inner {
         }
     }
 
-    fn moved(&mut self, chat: &str, change: &str) {
+    /// Something new in a snoozed chat ends its snooze.
+    pub(crate) fn wake_up(&mut self, chat: &str) {
+        if let Some(s) = self.sessions.get_mut(chat) {
+            s.kept.snoozed = None;
+        }
+    }
+
+    pub(crate) fn moved(&mut self, chat: &str, change: &str) {
         let view = self.chat_view(chat);
         self.push_all(json!({"v": 1, "type": "chats.changed", "change": change, "chat": view}));
         let profile = self.sessions[chat].profile.clone();
@@ -236,7 +245,7 @@ fn put_away(State((st, _)): State<AppState>, headers: HeaderMap, Path(chat): Pat
         return no(StatusCode::NOT_FOUND, "not_found", "No such chat");
     }
     let mark = g.mark(&chat);
-    if mark["reason"] == "approval" || (until.is_none() && mark["state"] == "working") {
+    if mark["reason"] == "approval" || (until.is_none() && mark["reason"] == "question") || (until.is_none() && mark["state"] == "working") {
         return no(StatusCode::CONFLICT, "busy", "The chat is busy");
     }
     let now = g.clock;

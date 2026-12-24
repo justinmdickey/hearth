@@ -39,6 +39,7 @@ pub mod notify;
 pub mod panel;
 pub mod pictures;
 pub mod projects;
+pub mod questions;
 pub mod rich;
 pub mod rich_blocks;
 pub mod rich_calc;

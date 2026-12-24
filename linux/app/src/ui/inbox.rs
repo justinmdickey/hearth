@@ -8,7 +8,7 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::{glib, pango};
 use hearth_core::api::{Api, ChatSummary};
-use hearth_core::approval::{more, Hold, GUARD};
+use hearth_core::approval::{more, visible, Hold, GUARD};
 use hearth_core::connector;
 use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
@@ -41,6 +41,12 @@ struct Question {
     hold: RefCell<Hold>,
 }
 
+/// The answers of a question an agent waits with.
+struct Answers {
+    buttons: gtk::Box,
+    hold: RefCell<Hold>,
+}
+
 struct Line {
     /// What the widgets were made for; the words in them can change.
     row: RefCell<Row>,
@@ -51,12 +57,13 @@ struct Line {
     time: gtk::Label,
     tools: gtk::Box,
     question: Option<Question>,
+    answers: Option<Answers>,
 }
 
 impl Line {
     fn same_make(&self, row: &Row) -> bool {
         let old = self.row.borrow();
-        old.kind == row.kind && old.asked == row.asked && old.expired == row.expired && old.chat == row.chat
+        old.kind == row.kind && old.asked == row.asked && old.question == row.question && old.expired == row.expired && old.chat == row.chat
     }
 
     fn say(&self, row: Row) {
@@ -166,6 +173,10 @@ impl InboxPage {
                 q.hold.replace(Hold::new(Instant::now()));
                 q.buttons.set_sensitive(false);
             }
+            for a in me.lines.borrow().iter().filter_map(|l| l.answers.as_ref()) {
+                a.hold.replace(Hold::new(Instant::now()));
+                a.buttons.set_sensitive(false);
+            }
             me.look_soon();
         });
     }
@@ -174,7 +185,7 @@ impl InboxPage {
         let mark = gtk::Box::builder().valign(gtk::Align::Start).margin_top(6).build();
         mark.add_css_class("dot");
         match row.kind {
-            Kind::Approval | Kind::NotSent | Kind::Unknown => mark.add_css_class("warn"),
+            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Unknown => mark.add_css_class("warn"),
             Kind::Failed => mark.add_css_class("bad"),
             Kind::Working => mark.add_css_class("live"),
             Kind::Done => mark.add_css_class("unread"),
@@ -191,6 +202,13 @@ impl InboxPage {
         let time = gtk::Label::new(None);
         time.add_css_class("chat-time");
         let second = one_line(&["small", if row.kind == Kind::Failed { "error-text" } else { "dim" }]);
+        if row.kind == Kind::Question {
+            // The whole question: what the answers under it are to.
+            second.set_ellipsize(pango::EllipsizeMode::None);
+            second.set_wrap(true);
+            second.set_wrap_mode(pango::WrapMode::WordChar);
+            second.remove_css_class("dim");
+        }
         let top = gtk::Box::builder().spacing(8).build();
         top.append(&title);
         top.append(&time);
@@ -236,6 +254,7 @@ impl InboxPage {
         root.append(&head);
         let below = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(36).margin_end(16).margin_bottom(14).build();
         let question = row.asked.as_ref().map(|asked| self.question(row, asked, &below, &go));
+        let answers = row.question.as_ref().map(|q| self.answers(app, row, q, &below));
         if row.kind == Kind::Unknown {
             let b = pill("Open", false);
             b.set_halign(gtk::Align::Start);
@@ -245,7 +264,7 @@ impl InboxPage {
         if below.first_child().is_some() {
             root.append(&below);
         }
-        let line = Rc::new(Line { row: RefCell::new(row.clone()), root, open, title, second, time, tools, question });
+        let line = Rc::new(Line { row: RefCell::new(row.clone()), root, open, title, second, time, tools, question, answers });
         line.say(row.clone());
         line
     }
@@ -283,6 +302,38 @@ impl InboxPage {
         let q = Question { asked: asked.clone(), text, fade, hint, buttons, allow, always, read, below: Cell::new(-2), hold: RefCell::new(Hold::new(Instant::now())) };
         q.set_below(-1);
         q
+    }
+
+    /// The answers, one under the other, and "Something else": the chat with its message box.
+    fn answers(self: &Rc<Self>, app: &Rc<App>, row: &Row, q: &hearth_core::questions::Question, below: &gtk::Box) -> Answers {
+        let buttons = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(4).sensitive(false).build();
+        for label in &q.answers {
+            let words = gtk::Label::builder().label(visible(label)).wrap(true).wrap_mode(pango::WrapMode::WordChar).justify(gtk::Justification::Center).margin_top(6).margin_bottom(6).build();
+            let b = gtk::Button::builder().child(&words).build();
+            b.add_css_class("pill");
+            b.add_css_class("outline");
+            b.update_property(&[gtk::accessible::Property::Label(&visible(label))]);
+            let (weak, id, label) = (Rc::downgrade(app), q.id.clone(), label.clone());
+            b.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.answer_question(&id, &label, None)));
+            buttons.append(&b);
+        }
+        let other = gtk::Button::builder().label(hearth_core::questions::ELSE).halign(gtk::Align::Start).build();
+        other.add_css_class("stop");
+        other.add_css_class("flush");
+        let (weak, chat, session) = (Rc::downgrade(app), row.chat.clone(), row.session.clone());
+        other.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.open_chat_in(&chat, Some(session.as_str()).filter(|s| !s.is_empty()), true);
+            }
+        });
+        buttons.append(&other);
+        buttons.set_size_request(220, -1);
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(420).tightening_threshold(420).child(&buttons).build();
+        // At the start of the line, not in its middle, and as wide as the longest answer.
+        let line = gtk::Box::builder().build();
+        line.append(&clamp);
+        below.append(&line);
+        Answers { buttons, hold: RefCell::new(Hold::new(Instant::now())) }
     }
 
     fn snooze_button(self: &Rc<Self>, app: &Rc<App>, chat: &str) -> gtk::MenuButton {
@@ -434,6 +485,14 @@ impl InboxPage {
         let now = Instant::now();
         let mut asleep = false;
         for line in self.lines.borrow().clone() {
+            if let Some(a) = &line.answers {
+                if let Some(at) = a.buttons.compute_point(&self.root, &gtk::graphene::Point::new(0.0, 0.0)) {
+                    a.hold.borrow_mut().lies_at(at.y() * scale::drawn() as f32, now);
+                }
+                let awake = a.hold.borrow().takes_presses(now);
+                asleep |= !awake;
+                a.buttons.set_sensitive(awake && self.online.get() && !line.row.borrow().answering);
+            }
             let Some(q) = &line.question else { continue };
             let Some(below) = self.below(q) else {
                 asleep = true;
@@ -630,7 +689,10 @@ impl App {
         let now = super::shell::clock().0;
         if let Some(s) = self.session.borrow_mut().as_mut() {
             match got {
-                Ok(list) => s.inbox.read(list, now),
+                Ok(list) => {
+                    s.inbox.read(list, now);
+                    s.inbox.questions(&s.questions);
+                }
                 Err(_) => s.inbox.read_failed(),
             }
             let waiting = s.hub.not_sent();
@@ -771,7 +833,7 @@ impl App {
     }
 
     /// One short line about something that did not work, for a moment.
-    fn inbox_says(self: &Rc<Self>, what: Option<String>) {
+    pub(super) fn inbox_says(self: &Rc<Self>, what: Option<String>) {
         if let Some(what) = what {
             if !self.shows(&View::Inbox) {
                 self.shell.pane.show_notice(&what);
