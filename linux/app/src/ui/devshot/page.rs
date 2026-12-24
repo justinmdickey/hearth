@@ -29,6 +29,16 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     app.open_project("proj-kite");
     until("a small project is open", || has_text(&root, "Kite plans")).await;
     shot(&app, &dir, "project-small").await;
+    app.show_all_projects(false);
+    shot(&app, &dir, "all-projects").await;
+    app.open_add_repo();
+    pause(600).await;
+    shot(&app, &dir, "add-repo").await;
+    app.show_inbox();
+    pause(600).await;
+    shot(&app, &dir, "inbox").await;
+    app.open_settings();
+    shot(&app, &dir, "settings").await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);

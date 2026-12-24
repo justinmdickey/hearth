@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
+use super::group::Group;
 use super::icons;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
@@ -35,14 +36,8 @@ pub struct SettingsPage {
 }
 
 fn group(title: &str) -> (gtk::Box, gtk::Box) {
-    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let label = gtk::Label::builder().label(title.to_uppercase()).xalign(0.0).build();
-    label.add_css_class("section");
-    let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    card.add_css_class("card");
-    outer.append(&label);
-    outer.append(&card);
-    (outer, card)
+    let g = Group::new(title);
+    (g.root, g.body)
 }
 
 fn row(title: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {

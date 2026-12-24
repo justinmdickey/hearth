@@ -1407,8 +1407,8 @@ pub struct AllProjects {
     create: gtk::Button,
     add_repo: gtk::Button,
     problem: gtk::Label,
-    empty: gtk::Label,
-    old_head: gtk::Label,
+    empty: gtk::Box,
+    old_group: gtk::Box,
     old: gtk::Box,
 }
 
@@ -1420,7 +1420,7 @@ impl AllProjects {
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
-        let name = gtk::Entry::builder().placeholder_text("New project").max_length(60).hexpand(true).build();
+        let name = gtk::Entry::builder().placeholder_text("Name").max_length(60).hexpand(true).build();
         name.add_css_class("field");
         let create = pill("Create", false);
         create.set_sensitive(false);
@@ -1430,35 +1430,35 @@ impl AllProjects {
         make.append(&create);
         let problem = label("", &["small", "error-text"]);
         problem.set_visible(false);
-        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-        list.add_css_class("files");
-        let empty = label("No projects yet", &["dim"]);
-        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
-        body.append(&make);
-        body.append(&problem);
+        let list = group::rows();
+        let empty = group::part();
+        empty.append(&label("No projects yet", &["dim"]));
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
+        let new = Group::new("New project");
+        let named = group::part();
+        named.append(&make);
+        named.append(&problem);
+        new.body.append(&named);
         let repo = gtk::Box::builder().spacing(12).build();
-        let repo_words = label("One you already have on GitHub or Forgejo", &["small", "dim"]);
-        repo_words.set_hexpand(true);
-        let add_repo = pill("Add a repo", false);
         repo.append(&icons::image("download"));
-        repo.append(&repo_words);
-        repo.append(&add_repo);
-        body.append(&repo);
-        body.append(&empty);
-        body.append(&list);
-        let old_head = section("Archived");
-        old_head.set_margin_top(14);
-        old_head.set_visible(false);
-        let old = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
-        old.add_css_class("card");
-        body.append(&old_head);
-        body.append(&old);
+        repo.append(&group::value_line("Add a repo", "One you already have on GitHub or Forgejo", &gtk::Label::new(None), false));
+        let add_repo = gtk::Button::builder().child(&repo).build();
+        add_repo.add_css_class("row");
+        new.body.append(&add_repo);
+        body.append(&new.root);
+        let yours = Group::new("Your projects");
+        yours.body.append(&empty);
+        yours.body.append(&list);
+        body.append(&yours.root);
+        let archived = Group::new("Archived");
+        archived.root.set_visible(false);
+        body.append(&archived.root);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_head, old }
+        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_group: archived.root, old: archived.body }
     }
 
     pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
@@ -1482,11 +1482,10 @@ impl AllProjects {
             line.append(&restore);
             self.old.append(&line);
         }
-        self.old_head.set_visible(!archived.is_empty());
-        self.old.set_visible(!archived.is_empty());
+        self.old_group.set_visible(!archived.is_empty());
         let (now, offset) = clock();
         for p in all {
-            self.list.append(&gtk::ListBoxRow::builder().child(&project_row(p, now, offset)).build());
+            self.list.append(&group::row(&project_row(p, now, offset)));
         }
         *self.ids.borrow_mut() = all.iter().map(|p| p.id.clone()).collect();
         self.empty.set_visible(all.is_empty());

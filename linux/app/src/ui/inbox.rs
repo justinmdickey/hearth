@@ -14,8 +14,9 @@ use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
 use hearth_core::link::LinkState;
 
+use super::group;
 use super::icons;
-use super::projects::{label, pill, section};
+use super::projects::{label, pill};
 use super::scale::{self, scaled};
 use super::{App, View};
 use crate::rt;
@@ -226,11 +227,13 @@ impl InboxPage {
             tools.append(&settle);
         }
         let head = gtk::Box::builder().spacing(4).build();
+        tools.set_margin_end(8);
         head.append(&open);
         head.append(&tools);
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(2).build();
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
+        root.add_css_class("inbox-part");
         root.append(&head);
-        let below = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(28).margin_end(8).margin_bottom(10).build();
+        let below = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(36).margin_end(16).margin_bottom(14).build();
         let question = row.asked.as_ref().map(|asked| self.question(row, asked, &below, &go));
         if row.kind == Kind::Unknown {
             let b = pill("Open", false);
@@ -332,10 +335,8 @@ impl InboxPage {
         for entry in entries {
             match entry {
                 Entry::Head(text) => {
-                    let head = section(&text);
+                    let head = label(&text, &["group-title", "inbox-head"]);
                     head.set_margin_top(16);
-                    head.set_margin_bottom(4);
-                    head.set_margin_start(8);
                     widgets.push(head.upcast());
                 }
                 Entry::Line(row) => {
@@ -351,8 +352,9 @@ impl InboxPage {
                     lines.push(line);
                 }
                 Entry::More => {
-                    let more = gtk::Button::builder().child(&label("More", &["dim"])).build();
+                    let more = gtk::Button::builder().child(&group::value_line("More", "", &gtk::Label::new(None), false)).build();
                     more.add_css_class("inbox-row");
+                    more.add_css_class("inbox-part");
                     let app2 = Rc::downgrade(app);
                     more.connect_clicked(move |_| {
                         let Some(app) = app2.upgrade() else { return };
@@ -361,6 +363,16 @@ impl InboxPage {
                     });
                     widgets.push(more.upcast());
                 }
+            }
+        }
+        // Each section is a group. Its rows stay in one flat list, so that a row can move from one
+        // section to the next and keep its widgets.
+        for (i, w) in widgets.iter().enumerate() {
+            let ends = widgets.get(i + 1).is_none_or(|next| next.has_css_class("inbox-head"));
+            if ends {
+                w.add_css_class("ends");
+            } else {
+                w.remove_css_class("ends");
             }
         }
         let mut child = self.list.first_child();

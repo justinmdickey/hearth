@@ -13,6 +13,7 @@ use hearth_core::api::{ApiError, ChatSummary};
 use hearth_core::new_project::{self as rules, MakeWish, ProjectDraft, Repo, RepoList};
 use hearth_core::projects::{self, Project};
 
+use super::group;
 use super::icons;
 use super::projects::{clear, label, pill, section};
 use super::shell::clock;
@@ -260,7 +261,7 @@ impl AddRepo {
                 }
                 let (now, offset) = clock();
                 let view = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-                view.add_css_class("files");
+                view.add_css_class("rows");
                 for r in &rows {
                     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
                     row.append(&gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
@@ -268,7 +269,7 @@ impl AddRepo {
                     line.add_css_class("small");
                     line.add_css_class("muted");
                     row.append(&line);
-                    view.append(&gtk::ListBoxRow::builder().child(&row).build());
+                    view.append(&group::row(&row));
                 }
                 let weak = Rc::downgrade(app);
                 view.connect_row_activated(move |_, row| {
@@ -278,7 +279,9 @@ impl AddRepo {
                         None => app.shell.add_repo.pick(&app, Some(repo.clone())),
                     }
                 });
-                self.found.append(&view);
+                let around = group::plain();
+                around.append(&view);
+                self.found.append(&around);
             }
         }
     }
@@ -444,7 +447,7 @@ impl MakeProject {
         let (repo_note, files_note, files_title) = (label("", &["small", "dim"]), label("", &["small", "dim"]), label("", &[]));
         let files_row = choice(&files_title, &files_note, &files);
         let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        choices.add_css_class("card");
+        choices.add_css_class("group");
         choices.append(&choice(&label("Also create a GitHub repo", &[]), &repo_note, &repo));
         choices.append(&files_row);
         let problem = label("", &["error-text"]);

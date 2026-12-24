@@ -58,6 +58,14 @@ pub fn rows() -> gtk::ListBox {
     list
 }
 
+/// A group without a heading, for rows that need none.
+pub fn plain() -> gtk::Box {
+    let b = column();
+    b.add_css_class("group");
+    b.set_overflow(gtk::Overflow::Hidden);
+    b
+}
+
 /// The mark at the end of a row that opens something.
 fn chevron(icon: &str) -> gtk::Image {
     let i = icons::image(icon);
