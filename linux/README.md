@@ -14,7 +14,7 @@ packaging/  the Arch package: PKGBUILD, desktop file, icon
 
 ## Build and test
 
-Needs Rust 1.95 or newer, gtk4 and libadwaita (Arch: `pacman -S rust gtk4 libadwaita libsecret`).
+Needs Rust 1.95 or newer, gtk4, libadwaita and WebKitGTK 6 (Arch: `pacman -S rust gtk4 libadwaita webkitgtk-6.0 libsecret`).
 
 ```sh
 cargo test --workspace          # no server, no display needed
@@ -43,6 +43,8 @@ opening a window (GTK's Broadway backend), in dark and light, wide and narrow, c
 and saves a picture of it. CI runs it on every push and keeps the pictures as the artifact
 `linux-screens`.
 
+`scripts/shots-rich.sh` (run by it, or alone) draws and presses everything a reply can hold:
+cards, charts, forms, devices, layouts. `HEARTH_FAKE_RICH=1` gives the pretend server that chat.
 The walk also runs at 1600 wide inside a headless Weston when `weston` is installed.
 
 ## Sizes
@@ -51,6 +53,37 @@ The window's content is laid out at 100% and drawn at the person's size (`app/sr
 write every size in plain pixels: CSS `px`, `spacing`, `width_request`. No `pt`, `rem` or `sp`; give
 `adw::Clamp` and `OverlaySplitView` the unit `Px`, and add breakpoints to the shell's bin, not the
 window. A popover is its own surface: `.child(&scaled(&content))`. Never read the window's width.
+
+## The chat's column
+
+Everything in the chat shares one left and right edge: `rich::in_column` (up to `COLUMN` wide), and
+`rich::in_lines` for running text, which starts at the same edge. Things side by side go into
+`rich_draw::Columns`, which fills its rows evenly. `devshot/edges.rs` measures all of it.
+
+`rubber::band(&scroller)` gives a page the spring at its ends. It moves only what is drawn.
+
+## Pages and diagrams
+
+A page the assistant wrote is drawn in WebKitGTK (`rich_page.rs`, rules in `core/src/rich_page.rs`) and
+treated as hostile. It loads nothing but itself and `data:`: its policy says so, the engine's filter
+says so again, and behind both is a proxy that leads nowhere. No storage, files, devices, windows,
+downloads, dialogs or clipboard, and no message channel into the app. A link opens only after a press
+and a question, https only. The engine's sandbox (bubblewrap) is tried first; without it no page is
+drawn and the card says so. At most three run at once, near what is seen, and one that stops says so.
+
+Mermaid is the phone's own copy (`app/src/main/assets/mermaid`), built into the program. A hidden view
+of the same kind makes a picture of a diagram; one that cannot be drawn shows its source.
+
+`HEARTH_WALK=pages` lets a page try all of it against a server that counts who calls.
+
+## Selecting and copying
+
+One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text
+looks like is decided in `core/src/rich_copy.rs`. Every label is part of it by itself. In a new card:
+give what only decorates the class `sign`, wrap what is drawn in `Whole` with its words, and say
+with a class how the pieces of a box belong together (`c-pair`, `c-row`, `c-words`, `c-comma`,
+`c-blocks`). The rich walk fails for any text that can be read but not picked, so add the card to
+the pretend server's chat.
 
 ## Package
 

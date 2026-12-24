@@ -980,6 +980,8 @@ pub struct ProjectPage {
     groups: gtk::Box,
     under: gtk::Box,
     pane: gtk::ScrolledWindow,
+    /// What the pane scrolls.
+    beside: gtk::Box,
     pub work: Rc<WorkPanel>,
     roomy: Cell<bool>,
     /// Rename and Archive.
@@ -1022,7 +1024,7 @@ impl ProjectPage {
         more.set_popover(Some(&popover));
         header.pack_end(&more);
         let state = gtk::Box::builder().spacing(16).build();
-        state.add_css_class("page-head");
+        state.add_css_class("project-head");
         let news = group::part();
         news.add_css_class("group");
         let chats = Group::new("Chats");
@@ -1062,6 +1064,10 @@ impl ProjectPage {
         let scroller = || gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).hexpand(true).build();
         let (left, pane) = (scroller(), scroller());
         left.set_child(Some(&clamp));
+        super::rubber::band(&left);
+        let beside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        pane.set_child(Some(&beside));
+        super::rubber::band(&pane);
         pane.add_css_class("work-pane");
         let cols = gtk::Box::builder().homogeneous(true).vexpand(true).build();
         cols.append(&left);
@@ -1094,6 +1100,7 @@ impl ProjectPage {
             groups,
             under,
             pane,
+            beside,
             work,
             roomy: Cell::new(false),
             more,
@@ -1295,9 +1302,11 @@ impl ProjectPage {
             if work.parent().is_some() {
                 self.under.remove(work);
             }
-            self.pane.set_child(Some(work));
+            self.beside.append(work);
         } else if !roomy && work.parent().as_ref() != Some(self.under.upcast_ref()) {
-            self.pane.set_child(gtk::Widget::NONE);
+            if work.parent().is_some() {
+                self.beside.remove(work);
+            }
             self.under.append(work);
         }
         self.pane.set_visible(roomy);
@@ -1455,6 +1464,7 @@ impl AllProjects {
         body.append(&archived.root);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));

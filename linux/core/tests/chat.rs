@@ -664,7 +664,7 @@ async fn an_approval_says_whether_its_text_is_whole() {
     let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
     assert!(v.approvals[0].truncated);
     assert_eq!(v.approvals[0].detail_length, Some(12000));
-    assert!(!approval::may_allow(&v.approvals[0], true));
+    assert!(!approval::may_allow(&v.approvals[0]));
     chat.answer(&v.approvals[0].id, Answer::Confirm(false));
     until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty()).await;
 
@@ -672,7 +672,7 @@ async fn an_approval_says_whether_its_text_is_whole() {
     let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
     assert_eq!(approval::length(&v.approvals[0].message), 2000);
     assert!(v.approvals[0].truncated, "a server that says nothing may have cut it");
-    assert!(!approval::may_allow(&v.approvals[0], true));
+    assert!(!approval::may_allow(&v.approvals[0]));
     chat.answer(&v.approvals[0].id, Answer::Confirm(false));
     until(&mut view, "the run to finish", |v| !v.running && v.approvals.is_empty()).await;
 
@@ -680,5 +680,5 @@ async fn an_approval_says_whether_its_text_is_whole() {
     let v = until(&mut view, "the question", |v| !v.approvals.is_empty()).await;
     assert!(!v.approvals[0].truncated);
     assert!(approval::length(&v.approvals[0].message) < 2000 && v.approvals[0].message.lines().count() == 60);
-    assert!(!approval::may_allow(&v.approvals[0], false) && approval::may_allow(&v.approvals[0], true));
+    assert!(approval::may_allow(&v.approvals[0]) && approval::hold(&v.approvals[0]).is_none());
 }

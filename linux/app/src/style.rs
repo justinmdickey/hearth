@@ -15,6 +15,8 @@ pub struct Palette {
     pub error: &'static str,
     pub success: &'static str,
     pub warning: &'static str,
+    /// Neutral news, and the second colour of a chart.
+    pub info: &'static str,
     /// The accent as a fill (Send, Connect, the live caret).
     pub accent: &'static str,
     /// The accent as text on the ground.
@@ -37,6 +39,7 @@ pub const DARK: Palette = Palette {
     error: "#CF6679",
     success: "#22C55E",
     warning: "#F59E0B",
+    info: "#3B82F6",
     accent: "#E9B949",
     accent_text: "#E9B949",
     on_accent: "#161616",
@@ -55,6 +58,7 @@ pub const LIGHT: Palette = Palette {
     error: "#B3261E",
     success: "#157A3C",
     warning: "#A3530A",
+    info: "#1F5FCC",
     accent: "#E9B949",
     accent_text: "#8A6100",
     on_accent: "#161616",
@@ -88,6 +92,21 @@ pub fn palette(dark: bool) -> &'static Palette {
     }
 }
 
+/// The accent's form for text and links in a theme.
+pub fn accent_text(dark: bool, accent: &str) -> &'static str {
+    // Gold is the palette's own.
+    match ACCENTS.iter().skip(1).find(|a| a.0 == accent) {
+        Some(&(_, fill, light_text)) => {
+            if dark {
+                fill
+            } else {
+                light_text
+            }
+        }
+        None => palette(dark).accent_text,
+    }
+}
+
 /// The stylesheet for a theme and an accent. `scale` sizes the few things GTK draws outside
 /// the scaled window: tooltips and the menus of text fields.
 pub fn css(dark: bool, accent: &str, scale: f64) -> String {
@@ -97,7 +116,7 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
         Some(&(_, fill, light_text)) => (fill, if dark { fill } else { light_text }),
         None => (p.accent, p.accent_text),
     };
-    let mut css = include_str!("../assets/style.css").to_owned();
+    let mut css = concat!(include_str!("../assets/style.css"), include_str!("../assets/rich.css")).to_owned();
     css.push_str(&format!(".avatar.own {{ background: alpha({fill}, .22); color: {}; }}\n", if dark { fill } else { p.text }));
     // One class per accent, for the swatches in Settings and the pictures of the profiles.
     for (name, fill, _) in ACCENTS {
@@ -120,6 +139,7 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
         ("error", p.error),
         ("success", p.success),
         ("warning", p.warning),
+        ("info", p.info),
         ("accent_text", accent_text),
         ("on_accent", p.on_accent),
         ("accent", fill),

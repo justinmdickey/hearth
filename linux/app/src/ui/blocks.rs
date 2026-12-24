@@ -9,14 +9,17 @@ use gtk::pango;
 
 use hearth_core::approval as rules;
 use hearth_core::chat::{Answer, OutState, Outgoing};
-use hearth_core::markdown::{self, MdBlock};
-use hearth_core::steps;
-use hearth_core::transcript::{Approval, Block, Ending, Item, StepState};
+use hearth_core::markdown::MdBlock;
+use hearth_core::transcript::{Approval, Block, Item};
 
 use hearth_core::pictures::Picture;
 
 use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
+use super::rich::{self, Env};
+use super::rich_answer::AnswerRow;
+use super::rich_pick::INDENT;
+use super::text::calm;
 
 /// The Send arrow: a stem with a head, drawn in the button's own text colour.
 pub fn send_arrow() -> gtk::DrawingArea {
@@ -39,13 +42,11 @@ pub fn send_arrow() -> gtk::DrawingArea {
     area
 }
 
-fn text_label(markup: &str) -> gtk::Label {
-    let l = gtk::Label::builder().use_markup(true).label(markup).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
-    l.add_css_class("answer");
-    l
+fn text_label(env: &Rc<Env>, markup: &str) -> gtk::Label {
+    rich::marked(env, markup, &["answer"])
 }
 
-fn plain_label(text: &str, class: &str) -> gtk::Label {
+pub fn plain_label(text: &str, class: &str) -> gtk::Label {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
     l.add_css_class(class);
     l
@@ -55,20 +56,26 @@ fn column(spacing: i32) -> gtk::Box {
     gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(spacing).build()
 }
 
-fn code_block(lang: &str, text: &str) -> gtk::Widget {
+pub fn code_block(lang: &str, text: &str) -> gtk::Widget {
+    let owned = text.to_owned();
+    code_block_of(lang, text, move || owned.clone())
+}
+
+/// A code block whose Copy asks for the text when it is pressed: more may have come.
+pub fn code_block_of(lang: &str, text: &str, whole: impl Fn() -> String + 'static) -> gtk::Widget {
     let name = gtk::Label::builder().label(lang).xalign(0.0).hexpand(true).build();
-    name.add_css_class("code-lang");
+    name.set_css_classes(&["code-lang", "sign"]);
     let copy = gtk::Button::with_label("Copy");
     copy.add_css_class("quiet");
-    let owned = text.to_owned();
     copy.connect_clicked(move |button| {
-        button.clipboard().set_text(&owned);
+        button.clipboard().set_text(&whole());
         button.set_label("Copied");
     });
     let head = gtk::Box::builder().spacing(8).build();
     head.append(&name);
     head.append(&copy);
-    let body = gtk::Label::builder().label(text).xalign(0.0).selectable(true).build();
+    let body = gtk::Label::builder().label(text).xalign(0.0).build();
+    calm(&body);
     body.add_css_class("mono");
     // Long lines scroll sideways inside the block; the page itself never does.
     let scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&body).build();
@@ -79,7 +86,7 @@ fn code_block(lang: &str, text: &str) -> gtk::Widget {
     block.upcast()
 }
 
-fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
+fn table(env: &Rc<Env>, head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     let grid = gtk::Grid::builder().column_spacing(24).build();
     for (c, cell) in head.iter().enumerate() {
         let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).build();
@@ -88,8 +95,8 @@ fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     }
     for (r, row) in rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
-            let l = gtk::Label::builder().use_markup(true).label(cell).xalign(0.0).selectable(true).build();
-            l.add_css_class("td");
+            let l = rich::marked(env, cell, &["td"]);
+            l.set_wrap(false);
             grid.attach(&l, c as i32, r as i32 + 1, 1, 1);
         }
     }
@@ -100,7 +107,7 @@ fn table(head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     frame.upcast()
 }
 
-fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
+fn list(env: &Rc<Env>, start: Option<u64>, items: &[String]) -> gtk::Widget {
     let out = column(6);
     for (i, item) in items.iter().enumerate() {
         let mark = match start {
@@ -109,10 +116,12 @@ fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
         };
         let mark = gtk::Label::builder().label(mark).xalign(1.0).valign(gtk::Align::Start).width_chars(2).build();
         mark.add_css_class("dim");
+        mark.add_css_class("list-mark");
         mark.add_css_class("answer");
-        let line = gtk::Box::builder().spacing(8).build();
+        let words = item.trim_start_matches('\t');
+        let line = gtk::Box::builder().spacing(8).margin_start((item.len() - words.len()).min(6) as i32 * INDENT).build();
         line.append(&mark);
-        let text = text_label(item);
+        let text = text_label(env, words);
         text.set_hexpand(true);
         line.append(&text);
         out.append(&line);
@@ -120,11 +129,11 @@ fn list(start: Option<u64>, items: &[String]) -> gtk::Widget {
     out.upcast()
 }
 
-fn md_block(block: &MdBlock) -> gtk::Widget {
+pub fn md_block(env: &Rc<Env>, block: &MdBlock) -> gtk::Widget {
     match block {
-        MdBlock::Para(m) => text_label(m).upcast(),
+        MdBlock::Para(m) => text_label(env, m).upcast(),
         MdBlock::Heading(level, m) => {
-            let l = text_label(m);
+            let l = text_label(env, m);
             l.add_css_class(match level {
                 1 => "h1",
                 2 => "h2",
@@ -133,69 +142,14 @@ fn md_block(block: &MdBlock) -> gtk::Widget {
             l.upcast()
         }
         MdBlock::Code { lang, text } => code_block(lang, text),
-        MdBlock::List { start, items } => list(*start, items),
-        MdBlock::Table { head, rows } => table(head, rows),
+        MdBlock::List { start, items } => list(env, *start, items),
+        MdBlock::Table { head, rows } => table(env, head, rows),
         MdBlock::Quote(m) => {
-            let l = text_label(m);
+            let l = text_label(env, m);
             l.add_css_class("quote");
             l.upcast()
         }
         MdBlock::Rule => gtk::Separator::new(gtk::Orientation::Horizontal).upcast(),
-    }
-}
-
-/// An answer: markdown as native widgets, one per block. While it streams, only the blocks
-/// that changed are touched: the ones above the newest words stay as they are, and a
-/// paragraph that grew keeps its label and gets the new words.
-pub struct AnswerRow {
-    root: gtk::Box,
-    blocks: Vec<MdBlock>,
-    widgets: Vec<gtk::Widget>,
-    note: Option<gtk::Widget>,
-}
-
-impl AnswerRow {
-    pub fn new(text: &str, ending: Ending) -> AnswerRow {
-        let mut row = AnswerRow { root: column(10), blocks: Vec::new(), widgets: Vec::new(), note: None };
-        row.update(text, ending);
-        row
-    }
-
-    pub fn widget(&self) -> gtk::Widget {
-        self.root.clone().upcast()
-    }
-
-    pub fn update(&mut self, text: &str, ending: Ending) {
-        let blocks = markdown::parse(text);
-        let same = self.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
-        if let Some(note) = self.note.take() {
-            self.root.remove(&note);
-        }
-        let mut from = same;
-        if let (Some(MdBlock::Para(_)), Some(MdBlock::Para(markup))) = (self.blocks.get(same), blocks.get(same)) {
-            if let Some(label) = self.widgets[same].downcast_ref::<gtk::Label>() {
-                label.set_markup(markup);
-                from = same + 1;
-            }
-        }
-        for old in self.widgets.drain(from..) {
-            self.root.remove(&old);
-        }
-        for block in &blocks[from..] {
-            let w = md_block(block);
-            self.root.append(&w);
-            self.widgets.push(w);
-        }
-        self.blocks = blocks;
-        let note = match ending {
-            Ending::Stopped => Some(plain_label("Stopped", "note")),
-            Ending::Failed => Some(plain_label("Did not finish", "note")),
-            Ending::Open | Ending::End => None,
-        };
-        if let Some(note) = note {
-            self.root.append(&note);
-            self.note = Some(note.upcast());
-        }
     }
 }
 
@@ -209,9 +163,12 @@ fn thumbs(images: &[Picture]) -> gtk::Widget {
 }
 
 fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::Widget {
-    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).selectable(true).build();
+    let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
+    calm(&l);
     l.add_css_class("bubble");
     l.set_halign(gtk::Align::End);
+    // No longer lines than an answer has.
+    l.set_max_width_chars(90);
     let out = column(4);
     out.set_halign(gtk::Align::End);
     out.set_margin_start(48);
@@ -267,11 +224,20 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
             Some(line.upcast())
         }
     };
-    bubble(&o.text, &o.images, caption)
+    bubble(&hearth_core::rich_blocks::shown_text(&o.text), &o.images, caption)
 }
 
 /// The tallest an approval's text is drawn before it scrolls in its own area.
 const APPROVAL_TEXT_HEIGHT: i32 = 260;
+
+/// `text` with a fade over its last lines, shown while it goes on below.
+pub fn going_on(text: &impl IsA<gtk::Widget>) -> (gtk::Overlay, gtk::Box) {
+    let fade = gtk::Box::builder().valign(gtk::Align::End).height_request(40).can_target(false).visible(false).build();
+    fade.add_css_class("approval-fade");
+    let over = gtk::Overlay::builder().child(text).build();
+    over.add_overlay(&fade);
+    (over, fade)
+}
 
 fn pill(label: &str, primary: bool) -> gtk::Button {
     let b = gtk::Button::with_label(label);
@@ -285,8 +251,6 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     let card = column(8);
     card.add_css_class("approval");
     let confirm = a.method == "confirm";
-    // What Allow waits for: the end of the text on screen. `None` when there is no Allow.
-    let mut allow: Option<gtk::Button> = None;
     if confirm {
         // The title is a headline and looks like one. The thing that runs is the text below
         // it: exact, monospace, line breaks kept, nothing hidden in it.
@@ -297,7 +261,8 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let mut letters = head.chars();
         let head = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default();
         card.append(&plain_label(&head, "approval-title"));
-        let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).selectable(true).build();
+        let text = gtk::Label::builder().label(rules::visible(&a.message)).xalign(0.0).yalign(0.0).wrap(true).wrap_mode(pango::WrapMode::Char).build();
+        calm(&text);
         text.add_css_class("mono");
         text.add_css_class("approval-text");
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(APPROVAL_TEXT_HEIGHT).child(&text).build();
@@ -305,45 +270,43 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let lines = a.message.lines().count().max(1) as i32;
         scroll.set_min_content_height((lines * 18 + 20).min(APPROVAL_TEXT_HEIGHT));
         scroll.add_css_class("approval-box");
-        card.append(&scroll);
-        let seen = pane.approval_end_seen(&a.id, &a.message);
-        let hold = plain_label(&rules::hold(a, seen).unwrap_or_default(), "small");
-        hold.add_css_class(if a.truncated { "warning-text" } else { "dim" });
-        hold.add_css_class("approval-hold");
-        // "Scroll to the end" only once the text is known not to fit; "only part" always.
-        hold.set_visible(a.truncated);
-        card.append(&hold);
-        if !a.truncated {
-            let yes = pill("Allow", true);
-            yes.set_sensitive(rules::may_allow(a, seen));
-            allow = Some(yes.clone());
-            let adj = scroll.vadjustment();
-            let (weak, id, a2, hold2) = (Rc::downgrade(pane), a.id.clone(), a.clone(), hold.clone());
-            let look = move |adj: &gtk::Adjustment| {
-                let Some(pane) = weak.upgrade() else { return };
-                // Not laid out yet: nothing has been on screen.
-                if adj.page_size() <= 0.0 {
-                    return;
-                }
-                if adj.value() + adj.page_size() >= adj.upper() - 1.0 {
-                    pane.approval_saw_end(&id, &a2.message);
-                }
-                let seen = pane.approval_end_seen(&id, &a2.message);
-                yes.set_sensitive(rules::may_allow(&a2, seen));
-                hold2.set_label(&rules::hold(&a2, seen).unwrap_or_default());
-                hold2.set_visible(!seen);
-            };
-            let l = look.clone();
-            adj.connect_changed(move |adj| l(adj));
-            adj.connect_value_changed(move |adj| look(adj));
+        let (over, fade) = going_on(&scroll);
+        card.append(&over);
+        if let Some(why) = rules::hold(a) {
+            let hold = plain_label(&why, "small");
+            hold.add_css_class("warning-text");
+            hold.add_css_class("approval-hold");
+            card.append(&hold);
         }
+        let more = plain_label("", "small");
+        more.add_css_class("dim");
+        more.add_css_class("approval-more");
+        more.set_visible(false);
+        card.append(&more);
+        let look = move |adj: &gtk::Adjustment| {
+            // Not laid out yet, or in the middle of it.
+            if adj.page_size() <= 0.0 {
+                return;
+            }
+            let layout = text.layout();
+            let line = f64::from(layout.pixel_size().1) / f64::from(layout.line_count().max(1));
+            // The room under the last line is no line.
+            let below = adj.upper() - adj.value() - adj.page_size() - 10.0;
+            let says = rules::more((below / line.max(1.0)).ceil() as i32);
+            fade.set_visible(says.is_some());
+            more.set_visible(says.is_some());
+            more.set_label(&says.unwrap_or_default());
+        };
+        let l = look.clone();
+        scroll.vadjustment().connect_changed(move |adj| l(adj));
+        scroll.vadjustment().connect_value_changed(look);
     } else {
         if !a.title.is_empty() {
             card.append(&plain_label(&rules::visible(&a.title), "approval-title"));
         }
         if !a.message.is_empty() {
             let m = plain_label(&rules::visible(&a.message), "mono");
-            m.set_selectable(true);
+            calm(&m);
             card.append(&m);
         }
     }
@@ -366,9 +329,10 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
             let no = pill("Deny", false);
             answer_with(&no, Answer::Confirm(false));
             buttons.append(&no);
-            if let Some(yes) = &allow {
-                answer_with(yes, Answer::Confirm(true));
-                buttons.append(yes);
+            if rules::may_allow(a) {
+                let yes = pill("Allow", true);
+                answer_with(&yes, Answer::Confirm(true));
+                buttons.append(&yes);
             }
         }
         "select" => {
@@ -417,41 +381,35 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     card.upcast()
 }
 
-fn item(i: &Item) -> gtk::Widget {
+fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
     match &i.block {
-        Block::User { text, images } => bubble(text, images, None),
-        Block::Text { text, ending } => AnswerRow::new(text, *ending).widget(),
-        Block::Step(step) => {
-            let out = column(2);
-            let line = plain_label(&steps::step_line(step), "step");
-            if step.state == StepState::Failed {
-                line.add_css_class("error-text");
-            }
-            out.append(&line);
-            if let Some(detail) = steps::step_detail(step) {
-                let d = plain_label(&rules::visible(&detail), "mono");
-                d.add_css_class("muted");
-                out.append(&d);
-            }
-            out.upcast()
+        Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
+        // An answer is made in `build`.
+        Block::Text { text, .. } => plain_label(text, "answer").upcast(),
+        Block::Step(step) => super::work::step(step),
+        Block::Subagent(s) => {
+            let (pane, words) = (Rc::downgrade(pane), s.description.clone());
+            rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
     }
 }
 
 /// The widget for one row, and for an answer the handle that updates it in place.
-pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec) -> (gtk::Widget, Option<AnswerRow>) {
+/// `new`: it began while the chat was open.
+pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec, new: bool) -> (gtk::Widget, Option<AnswerRow>) {
     let widget = match spec {
         RowSpec::Item(i) => {
-            if let Block::Text { text, ending } = &i.block {
-                let answer = AnswerRow::new(text, *ending);
-                return (answer.widget(), Some(answer));
+            if let Block::Text { .. } = &i.block {
+                let answer = AnswerRow::new(pane, i, new);
+                return (answer.root.clone().upcast(), Some(answer));
             }
-            item(i)
+            item(pane, i)
         }
         RowSpec::Out(o) => outgoing(pane, o),
-        RowSpec::Queued(text) => bubble(text, &[], Some(plain_label("Waiting", "outstate").upcast())),
+        RowSpec::Work(w) => super::work::WorkRow::new(pane, w).root.clone(),
+        RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     };
-    (widget, None)
+    (rich::in_column(&widget), None)
 }

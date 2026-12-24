@@ -24,6 +24,7 @@ mod inbox;
 mod make;
 mod projects;
 mod releases;
+pub mod rich;
 pub use releases::{release_key, Sha as ReleaseSha};
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
@@ -122,6 +123,7 @@ struct Inner {
     always: Vec<(String, String, String)>,
     fail_always: bool,
     releases: releases::Releases,
+    rich: rich::Rich,
 }
 
 impl Inner {
@@ -295,6 +297,10 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
+            .route("/api/files/{*path}", get(rich::file))
+            .route("/api/devices/{entity}", get(rich::device))
+            .route("/api/devices/{entity}/action", post(rich::device_act))
+            .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
             .route("/repos/{owner}/{repo}/releases", get(releases::list))
             .route("/releases/download/{name}", get(releases::download))
             .with_state((inner.clone(), wake.clone()));
@@ -589,7 +595,7 @@ fn seed(g: &mut Inner) {
         ]),
         ("chat-bike", "Bike service checklist", "personal", &[
             ("user", "Make me a short checklist for a spring bike service."),
-            ("assistant", "1. Clean and oil the chain\n2. Check brake pads\n3. Pump the tyres\n4. Test every gear\n\n```sh\n# tyre pressure, road bike\necho \"90 psi\"\n```"),
+            ("assistant", "1. Clean and oil the chain\n2. Check brake pads\n3. Pump the tires\n4. Test every gear\n\n```sh\n# tire pressure, road bike\necho \"90 psi\"\n```"),
         ]),
         ("chat-week", "Week plan", "personal", &[("user", "Plan my week."), ("assistant", "Monday is for errands, and the rest is yours.")]),
         ("chat-work", "Quarterly plan", "work", &[("user", "Outline the quarter."), ("assistant", "Three goals, one per month.")]),
@@ -1067,6 +1073,9 @@ fn queue_update(g: &Inner, sid: &str) {
 
 /// What the pretend assistant says. Keywords pick a shape so every kind of reply can be seen.
 fn reply_for(text: &str) -> String {
+    if let Some(reply) = rich::reply(text) {
+        return reply.to_owned();
+    }
     let low = text.to_lowercase();
     if low.contains("table") {
         "Here it is as a table.\n\n| Ingredient | 2 servings | 6 servings |\n|---|---|---|\n| Flour | 1 ½ cups | 4 ½ cups |\n| Butter | 2 tbsp | 6 tbsp |\n| Salt | a pinch | a pinch |\n\nA pinch stays a pinch.".to_owned()
@@ -1229,6 +1238,62 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
     }
 
+    // Commands one after the other, one of them failing, with a note between.
+    if text == "Look after the garden" {
+        let all = [
+            ("Let me look.", "cd garden\nfor bed in beds/*; do\n  test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone"),
+            ("", "cat beds/herbs.txt"),
+            ("Now the shed.", "ls shed != tools"),
+            ("", "date +%A"),
+            ("", "water beds/roses --minutes 5"),
+        ];
+        for (i, (said, command)) in all.into_iter().enumerate() {
+            let call = format!("garden-{ts}-{i}");
+            {
+                let mut g = st.lock().unwrap();
+                let mut content = Vec::new();
+                if !said.is_empty() {
+                    content.push(json!({"type":"text","text":said}));
+                }
+                content.push(json!({"type":"toolCall","id":call,"name":"bash","arguments":{"command":command}}));
+                let message = json!({"role":"assistant","timestamp":ts,"stopReason":"toolUse","content":content});
+                g.event(&sid, json!({"type":"message_start","message":{"role":"assistant","timestamp":ts,"content":[]}}));
+                g.event(&sid, json!({"type":"message_end","message":message}));
+                let entry = g.store(&sid, ts, message);
+                g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+                g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"bash","args":{"command":command}}));
+            }
+            tokio::time::sleep(Duration::from_millis(if i == 4 { 2500 } else { 50 })).await;
+            let mut g = st.lock().unwrap();
+            let result = json!([{"type":"text","text":"ok"}]);
+            g.event(&sid, json!({"type":"tool_execution_end","toolCallId":call,"toolName":"bash","isError":i == 2,"result":{"content":result}}));
+            let rts = g.tick();
+            let entry = g.store(&sid, rts, json!({"role":"toolResult","toolCallId":call,"toolName":"bash","timestamp":rts,"isError":i == 2,"content":result}));
+            g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
+            ts = g.tick();
+            if let Some(r) = g.sessions.get_mut(&sid).and_then(|s| s.run.as_mut()) {
+                r.ts = ts;
+            }
+        }
+    }
+
+    // Three subagents, as the server tells about them while they work.
+    if text == "Ask three helpers" {
+        let all = [
+            ("Read the garden notes", json!({"state":"done","elapsedMs":392000,"result":"Four beds, two of them empty."})),
+            ("Check the links", json!({"state":"failed","elapsedMs":41000,"error":"The site did not answer."})),
+            ("Draw a plan of the beds", json!({"state":"running","elapsedMs":134000,"step":"Measuring the second bed"})),
+        ];
+        let g = st.lock().unwrap();
+        for (i, (what, status)) in all.into_iter().enumerate() {
+            let call = format!("sub-{ts}-{i}");
+            g.event(&sid, json!({"type":"tool_execution_start","toolCallId":call,"toolName":"task","args":{}}));
+            let mut event = json!({"type":"subagent_status","callId":call,"description":what});
+            event.as_object_mut().unwrap().extend(status.as_object().unwrap().clone());
+            g.event(&sid, event);
+        }
+    }
+
     let full = match verdict {
         Some(true) => "Done. The old draft is gone.".to_owned(),
         Some(false) => "I left it alone.".to_owned(),
@@ -1275,7 +1340,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             e
         };
         g.event(&sid, json!({"type":"agent_end"}));
-        g.event(&sid, json!({"type":"agent_settled"}));
+        g.event(&sid, json!({"type":"agent_settled","subagentsRunning":if text == "Ask three helpers" { 1 } else { 0 }}));
         g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
         g.status(&sid, "idle");
         g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));

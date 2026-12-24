@@ -1,5 +1,6 @@
 //! What you approve is what runs. The rules every place that draws or answers an approval
-//! follows: the exact text, nothing hidden in it, and no Allow for text that is not whole.
+//! follows: the exact text, nothing hidden in it, and no Allow for text that is not whole. A text
+//! longer than its place says how many lines are below; Allow does not wait for them.
 //! The same rules as the phone's `ApprovalText`.
 
 use crate::transcript::Approval;
@@ -91,23 +92,25 @@ pub fn headline(title: &str) -> String {
     }
 }
 
-/// Allow may be offered once the whole text has been on screen, and never for text that is
-/// not whole.
-pub fn may_allow(a: &Approval, end_seen: bool) -> bool {
-    !a.truncated && end_seen
+/// Allow is offered at once, and never for text that is not whole.
+pub fn may_allow(a: &Approval) -> bool {
+    !a.truncated
 }
 
-/// One short line under the text when Allow is held back, or `None`.
-pub fn hold(a: &Approval, end_seen: bool) -> Option<String> {
-    if a.truncated {
-        Some(match a.detail_length.filter(|n| *n > length(&a.message)) {
-            Some(n) => format!("Only part of {} characters is shown, so it can\u{2019}t be allowed", grouped(n)),
-            None => "Only part is shown, so it can\u{2019}t be allowed".to_owned(),
-        })
-    } else if !end_seen {
-        Some("Scroll to the end to allow".to_owned())
-    } else {
-        None
+/// Why there is no Allow, in one short line under the text, or `None`.
+pub fn hold(a: &Approval) -> Option<String> {
+    a.truncated.then(|| match a.detail_length.filter(|n| *n > length(&a.message)) {
+        Some(n) => format!("Only part of {} characters is shown, so it can\u{2019}t be allowed", grouped(n)),
+        None => "Only part is shown, so it can\u{2019}t be allowed".to_owned(),
+    })
+}
+
+/// What a text says that goes on below its place: "12 more lines".
+pub fn more(lines: i32) -> Option<String> {
+    match lines {
+        ..=0 => None,
+        1 => Some("1 more line".to_owned()),
+        n => Some(format!("{} more lines", grouped(n as usize))),
     }
 }
 
@@ -210,8 +213,8 @@ mod tests {
     fn no_allow_for_text_the_server_marked_as_cut() {
         let a = asked(json!({"message": "rm -r build", "truncated": true, "detailLength": 12000}));
         assert!(a.truncated);
-        assert!(!may_allow(&a, true));
-        assert_eq!(hold(&a, true).as_deref(), Some("Only part of 12,000 characters is shown, so it can\u{2019}t be allowed"));
+        assert!(!may_allow(&a));
+        assert_eq!(hold(&a).as_deref(), Some("Only part of 12,000 characters is shown, so it can\u{2019}t be allowed"));
     }
 
     #[test]
@@ -219,22 +222,21 @@ mod tests {
         let long = "x".repeat(OLD_SERVER_CUT);
         let a = asked(json!({"message": long}));
         assert!(a.truncated, "an older server cut here without a word");
-        assert!(!may_allow(&a, true));
-        assert_eq!(hold(&a, true).as_deref(), Some("Only part is shown, so it can\u{2019}t be allowed"));
+        assert!(!may_allow(&a));
+        assert_eq!(hold(&a).as_deref(), Some("Only part is shown, so it can\u{2019}t be allowed"));
         let short = asked(json!({"message": "x".repeat(OLD_SERVER_CUT - 1)}));
-        assert!(may_allow(&short, true));
+        assert!(may_allow(&short));
         // A server that says the text is whole is believed, however long it is.
         let whole = asked(json!({"message": "x".repeat(9000), "truncated": false, "detailLength": 9000}));
-        assert!(may_allow(&whole, true));
+        assert!(may_allow(&whole));
     }
 
     #[test]
-    fn allow_waits_until_the_end_of_the_text_was_on_screen() {
-        let a = asked(json!({"message": "one\ntwo", "truncated": false}));
-        assert!(!may_allow(&a, false));
-        assert_eq!(hold(&a, false).as_deref(), Some("Scroll to the end to allow"));
-        assert!(may_allow(&a, true));
-        assert_eq!(hold(&a, true), None);
+    fn a_long_text_can_be_allowed_at_once_and_says_that_it_goes_on() {
+        let a = asked(json!({"message": "line\n".repeat(300), "truncated": false}));
+        assert!(may_allow(&a));
+        assert_eq!(hold(&a), None);
+        assert_eq!([-1, 0, 1, 2, 1200].map(more), [None, None, Some("1 more line".into()), Some("2 more lines".into()), Some("1,200 more lines".into())]);
     }
 
     #[test]

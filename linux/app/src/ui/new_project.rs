@@ -33,6 +33,7 @@ pub(super) fn page(title: &gtk::Label) -> (adw::ToolbarView, gtk::Button, gtk::B
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
     let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
     let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+    super::rubber::band(&scroller);
     let root = adw::ToolbarView::new();
     root.add_top_bar(&header);
     root.set_content(Some(&scroller));

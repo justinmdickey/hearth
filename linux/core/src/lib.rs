@@ -10,6 +10,7 @@
 //! - [`chat_list`]: the list's sections, little times and marks
 //! - [`draft`]: what happens to the message box when a message comes back
 //! - [`markdown`]: assistant text cut into blocks the screen draws natively
+//! - [`rich`] and the other `rich_*`: cards, charts, forms and layouts inside a reply
 //! - [`steps`]: work steps in plain words
 //!
 //! Nothing in here logs the token or prints server replies.
@@ -34,11 +35,25 @@ pub mod new_project;
 pub mod notify;
 pub mod pictures;
 pub mod projects;
+pub mod rich;
+pub mod rich_blocks;
+pub mod rich_calc;
+pub mod rich_copy;
+pub mod rich_flow;
+pub mod rich_json;
+pub mod rich_net;
+pub mod rich_page;
+pub mod rich_store;
+pub mod rich_sub;
+pub mod rich_tex;
+pub mod rich_ui;
 pub mod secrets;
 pub mod server_url;
+pub mod spring;
 pub mod steps;
 pub mod transcript;
 pub mod update;
 pub mod wire;
+pub mod work;
 
 pub use server_url::ServerUrl;

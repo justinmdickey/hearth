@@ -194,6 +194,9 @@ impl Shell {
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("chats");
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        super::rubber::band(&scroller);
+        // The list pages through its own scroller, which it no longer finds by itself.
+        list.set_adjustment(Some(&scroller.vadjustment()));
 
         let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
         dot.add_css_class("dot");
@@ -226,6 +229,7 @@ impl Shell {
 
         let chat_work = WorkPanel::new(true);
         let work_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&chat_work.root).build();
+        super::rubber::band(&work_scroll);
         let work_side = adw::ToolbarView::new();
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         work_side.set_content(Some(&work_scroll));

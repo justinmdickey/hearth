@@ -133,6 +133,7 @@ impl SettingsPage {
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(560).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
+        super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));

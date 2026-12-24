@@ -8,7 +8,7 @@ use crate::ui::{scale, LEAST};
 const AT: [u32; 4] = [80, 100, 150, 200];
 
 /// What sticks out of the window on `page`, or is out of reach under it.
-fn out_of_reach(app: &App) -> Vec<String> {
+pub(super) fn out_of_reach(app: &App) -> Vec<String> {
     fn look(w: &gtk::Widget, window: &gtk::Widget, scrolls: (bool, bool), found: &mut Vec<String>) {
         if !w.is_mapped() {
             return;
@@ -170,22 +170,22 @@ pub async fn walk(app: Rc<App>, dir: String) {
         until("a page at its end stays at its end", || at_end(&app)).await;
     }
 
-    // A long command: no size brings Allow before its end was on screen.
+    // A long command: at every size Allow works and the text says that it goes on.
     say(&app, "delete everything old");
     until("the long question is on the page", || app.shell.pane.current().is_some_and(|v| v.approvals.len() == 1)).await;
     for z in AT {
         sized(&app, z).await;
         until("Deny is awake", || pressable(root, "Deny")).await;
-        if !exists(root, "Allow") || pressable(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Scroll to the end to allow") {
-            fail(&format!("at {z}% Allow is offered before the end of the text was on screen"));
+        if !pressable(root, "Allow") || !text_of(root, "approval-more").is_some_and(|t| t.ends_with(" more lines")) {
+            fail(&format!("at {z}% Allow waits, or the text does not say that it goes on"));
         }
         page(&app, &dir, &format!("approval-{z}")).await;
     }
-    println!("check ok: at every size Allow waits for the end of the text");
+    println!("check ok: at every size Allow works at once");
     let Some(area) = find(root, &|w| w.has_css_class("approval-box")).and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok()) else { fail("no scroll area for the text") };
     let adj = area.vadjustment();
     adj.set_value(adj.upper() - adj.page_size());
-    until("Allow wakes at the end of the text", || pressable(root, "Allow")).await;
+    until("Allow still works at the end", || pressable(root, "Allow")).await;
     until("the page shows the buttons", || at_end(&app)).await;
     page(&app, &dir, "approval-end-200").await;
     until("the buttons are awake where they now lie", || pressable(root, "Allow") && pressable(root, "Deny")).await;

@@ -6,10 +6,15 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod auto;
+mod edges;
 mod inbox;
 mod making;
 mod page;
+mod pages;
+mod pick;
+mod rich;
 mod sizes;
+mod stream;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -199,7 +204,7 @@ fn at_end(app: &App) -> bool {
 }
 
 fn idle(app: &App) -> bool {
-    app.shell.pane.current().map(|v| !v.running && v.source == Source::Server && v.outbox.is_empty() && v.approvals.is_empty()).unwrap_or(false)
+    app.shell.pane.current().map(|v| !v.running && v.source == Source::Server && v.outbox.is_empty() && v.approvals.is_empty()).unwrap_or(false) && !app.shell.pane.is_flowing()
 }
 
 /// Finds the first button with this label under `root` and clicks it.
@@ -482,7 +487,7 @@ async fn walk(app: Rc<App>, dir: String) {
     }
     until("Allow lets the run finish", || idle(&app)).await;
 
-    // A long command: its own scroll area, and no Allow until its end has been on screen.
+    // A long command: its own scroll area, which says how much is below. Allow works at once.
     say(&app, "delete everything old");
     until("the long question is on the page", || app.shell.pane.current().map(|v| v.approvals.len() == 1).unwrap_or(false)).await;
     let root: &gtk::Widget = app.window.upcast_ref();
@@ -492,15 +497,19 @@ async fn walk(app: Rc<App>, dir: String) {
     println!("check ok: a new question takes no presses at first");
     until("Deny wakes after a moment", || pressable(root, "Deny")).await;
     pause(300).await;
-    if !exists(root, "Allow") || pressable(root, "Allow") || text_of(root, "approval-hold").as_deref() != Some("Scroll to the end to allow") {
-        fail("Allow is offered before the end of the text was on screen");
+    let below = || text_of(root, "approval-more").filter(|_| find(root, &|w| w.has_css_class("approval-fade")).is_some_and(|f| f.is_visible())).and_then(|t| t.strip_suffix(" more lines")?.parse::<u32>().ok());
+    if !pressable(root, "Allow") {
+        fail("Allow waits for more than its moment");
     }
-    println!("check ok: Allow waits for the end of a long text");
+    if !below().is_some_and(|n| (40..60).contains(&n)) {
+        fail(&format!("a long text does not say how much is below: {:?}", text_of(root, "approval-more")));
+    }
+    println!("check ok: Allow works at once beside a long text, which says that it goes on");
     shot(&app, &dir, "07b-approval-long").await;
     let Some(area) = find(root, &|w| w.has_css_class("approval-box")).and_then(|w| w.downcast::<gtk::ScrolledWindow>().ok()) else { fail("no scroll area for the text") };
     let adj = area.vadjustment();
     adj.set_value(adj.upper() - adj.page_size());
-    until("Allow wakes at the end of the text", || pressable(root, "Allow")).await;
+    until("at its end nothing is below", || below().is_none() && !find(root, &|w| w.has_css_class("approval-more")).is_some_and(|w| w.is_visible())).await;
     click(root, "Deny");
     until("Deny lets the run finish", || idle(&app)).await;
 
@@ -1249,10 +1258,14 @@ async fn bench(app: Rc<App>) {
 }
 
 pub fn start(app: &Rc<App>) -> bool {
-    if std::env::var("HEARTH_BENCH").is_ok_and(|v| !v.is_empty()) {
+    if let Some(which) = std::env::var("HEARTH_BENCH").ok().filter(|v| !v.is_empty()) {
         let app = app.clone();
         glib::spawn_future_local(async move {
             pause(600).await;
+            if which == "stream" {
+                stream::bench(app).await;
+                return;
+            }
             bench(app).await;
         });
         return true;
@@ -1272,6 +1285,12 @@ pub fn start(app: &Rc<App>) -> bool {
         pause(600).await;
         match std::env::var("HEARTH_WALK").unwrap_or_default().as_str() {
             "sizes" => sizes::walk(app, dir).await,
+            "rich" => rich::walk(app, dir).await,
+            "rich-again" => rich::again(app, dir).await,
+            "stream" => stream::walk(app, dir).await,
+            "pages" => pages::walk(app, dir).await,
+            "pages-unsafe" => pages::unsafe_walk(app, dir).await,
+            "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "project" => page::alone(app, dir).await,

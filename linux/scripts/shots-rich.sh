@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Walks everything a reply can draw against the pretend server, headless, with a picture of each:
+#   scripts/shots-rich.sh <folder with the built binaries> <output folder>
+# Dark and light, at 1024, 420 and 1600 wide, in a headless Weston (without it: Broadway, not 1600).
+set -euo pipefail
+BIN=${1:?folder with hearth and hearth-fakehost}
+OUT=${2:?output folder}
+DISPLAY_NO=${HEARTH_SHOTS_DISPLAY:-47}
+PORT=${HEARTH_SHOTS_PORT:-18791}
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+export XDG_CONFIG_HOME="$OUT/.config-rich" XDG_CACHE_HOME="$OUT/.cache" XDG_RUNTIME_DIR="$OUT/.run-rich"
+# On no session bus: there this app would hand over to one that already runs.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$OUT/.run-rich/none"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+PIDS=()
+trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
+sizes="wide:1024x720 narrow:420x760"
+if command -v weston >/dev/null 2>&1; then
+  # A real compositor draws many times faster than Broadway without a browser.
+  weston --backend=headless --width=1600 --height=900 --socket=hearth-rich --idle-time=0 >/dev/null 2>&1 &
+  screen=(GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-rich)
+  sizes="$sizes xwide:1600x900"
+else
+  gtk4-broadwayd --address 127.0.0.1 ":$DISPLAY_NO" >/dev/null 2>&1 &
+  screen=(GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO")
+fi
+PIDS+=($!)
+sleep 2
+status=0
+for size in ${HEARTH_RICH_SIZES:-$sizes}; do
+  for theme in ${HEARTH_RICH_THEMES:-dark light}; do
+    name="rich-$theme-${size%%:*}"
+    HEARTH_FAKE_RICH=1 "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
+    HOST=$!
+    PIDS+=("$HOST")
+    sleep 0.5
+    mkdir -p "$OUT/$name"
+    # Then a second start, to see that what was answered still is.
+    walks="rich rich-again"
+    # How an answer arrives needs frames, which only a real compositor gives.
+    [ "$name" = rich-dark-wide ] && [ "${screen[0]}" = GDK_BACKEND=wayland ] && walks="$walks stream"
+    for walk in $walks; do
+      if ! env "${screen[@]}" GSK_RENDERER=cairo HEARTH_WALK=$walk HEARTH_SHOTS="$OUT/$name" HEARTH_THEME="$theme" HEARTH_WINDOW="${size##*:}" \
+        HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 420 "$BIN/hearth"; then
+        echo "walk failed: $name $walk"
+        status=1
+        break
+      fi
+    done
+    kill "$HOST" 2>/dev/null || true
+    wait "$HOST" 2>/dev/null || true
+  done
+done
+# Pages the assistant wrote, with the web engine and its sandbox, which want a session bus: one of
+# their own. The second is the same app with the sandbox switched off: it must not draw a page.
+if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then
+  "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
+  PIDS+=("$!")
+  sleep 0.5
+  for walk in "pages dark" "pages light" "pages-unsafe dark"; do
+    theme=${walk#* }
+    [ "${walk% *}" = pages-unsafe ] && unsafe=1 || unsafe=0
+    mkdir -p "$OUT/rich-$theme-pages"
+    if ! dbus-run-session -- env "${screen[@]}" GSK_RENDERER=cairo WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=$unsafe HEARTH_WALK="${walk% *}" \
+      HEARTH_SHOTS="$OUT/rich-$theme-pages" HEARTH_THEME="$theme" HEARTH_WINDOW=1024x720 \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 240 "$BIN/hearth"; then
+      echo "walk failed: $walk"
+      status=1
+    fi
+  done
+fi
+exit $status

@@ -10,6 +10,8 @@ rust-version.workspace = true
 hearth-core = { path = "../core" }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+# Pages and diagrams of a reply (WebKitGTK 6).
+webkit = { package = "webkit6", version = "0.6", features = ["v2_50"] }
 tokio = { workspace = true }
 serde_json = { workspace = true }
 dirs = "6"

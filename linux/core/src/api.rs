@@ -351,7 +351,7 @@ pub fn apply_chat_change(list: &mut Vec<ChatSummary>, push: &Value, profile: &st
 }
 
 /// An id as one piece of a path.
-fn seg(id: &str) -> String {
+pub(crate) fn seg(id: &str) -> String {
     url::form_urlencoded::byte_serialize(id.as_bytes()).collect()
 }
 
@@ -375,8 +375,8 @@ fn read_reply(status: u16, json: Option<Value>) -> Result<Value, ApiError> {
 /// The REST client for one server.
 #[derive(Clone)]
 pub struct Api {
-    server: ServerUrl,
-    token: String,
+    pub(crate) server: ServerUrl,
+    pub(crate) token: String,
     http: reqwest::Client,
 }
 
@@ -399,13 +399,17 @@ impl Api {
         read_reply(status, json)
     }
 
-    async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ApiError> {
         let url = url::Url::parse_with_params(&self.server.rest(path), query).map_err(|_| ApiError::Unreachable)?;
         self.send(self.http.get(url)).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
+    pub(crate) async fn post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
         self.send(self.http.post(self.server.rest(path)).json(&body)).await
+    }
+
+    pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, ApiError> {
+        self.send(self.http.put(self.server.rest(path)).json(&body)).await
     }
 
     /// A call the server may take longer over: it reads a chat, or copies files.

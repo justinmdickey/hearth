@@ -14,7 +14,8 @@ pub enum MdBlock {
     Heading(u8, String),
     /// A code block with its language word (may be empty). An unclosed fence runs to the end.
     Code { lang: String, text: String },
-    /// A list; every item is Pango markup. `start` is the first number of a numbered list.
+    /// A list; every item is Pango markup, after a tab for each list it lies in. `start` is the
+    /// first number of a numbered list.
     List { start: Option<u64>, items: Vec<String> },
     /// A table; every cell is Pango markup.
     Table { head: Vec<String>, rows: Vec<Vec<String>> },
@@ -192,9 +193,22 @@ fn item_markup(text: &str) -> String {
     }
 }
 
+/// How deep an item lies in other lists, by the indents of the ones it is in.
+fn depth(line: &str, indents: &mut Vec<usize>) -> usize {
+    let indent = line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum();
+    while indents.last().is_some_and(|i| *i > indent) {
+        indents.pop();
+    }
+    if indents.last().is_none_or(|i| *i < indent) {
+        indents.push(indent);
+    }
+    indents.len() - 1
+}
+
 /// Cuts an answer into blocks.
 pub fn parse(text: &str) -> Vec<MdBlock> {
     let lines: Vec<&str> = text.lines().collect();
+    let mut indents = Vec::new();
     let mut out = Vec::new();
     let mut para: Vec<&str> = Vec::new();
     let flush = |para: &mut Vec<&str>, out: &mut Vec<MdBlock>| {
@@ -224,6 +238,9 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
             flush(&mut para, &mut out);
             i += 1;
             continue;
+        }
+        if list_item(line).is_none() {
+            indents.clear();
         }
         let hashes = t.chars().take_while(|c| *c == '#').count();
         if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
@@ -265,7 +282,7 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
         }
         if let Some((number, first)) = list_item(line) {
             flush(&mut para, &mut out);
-            let mut items = vec![first.to_owned()];
+            let mut items = vec![(depth(line, &mut indents), first.to_owned())];
             i += 1;
             while i < lines.len() {
                 let l = lines[i];
@@ -273,10 +290,10 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
                     if n.is_some() != number.is_some() {
                         break;
                     }
-                    items.push(rest.to_owned());
+                    items.push((depth(l, &mut indents), rest.to_owned()));
                 } else if !l.trim().is_empty() && l.starts_with(' ') {
                     // A continuation line of the item above.
-                    let last = items.last_mut().unwrap();
+                    let last = &mut items.last_mut().unwrap().1;
                     last.push(' ');
                     last.push_str(l.trim());
                 } else {
@@ -284,7 +301,7 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
                 }
                 i += 1;
             }
-            out.push(MdBlock::List { start: number, items: items.iter().map(|t| item_markup(t)).collect() });
+            out.push(MdBlock::List { start: number, items: items.iter().map(|(deep, t)| "\t".repeat(*deep) + &item_markup(t)).collect() });
             continue;
         }
         para.push(line);

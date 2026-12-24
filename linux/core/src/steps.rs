@@ -66,6 +66,14 @@ pub fn step_line(step: &Step) -> String {
     }
 }
 
+/// All of a command, as it ran.
+pub fn step_command(step: &Step) -> Option<&str> {
+    match step.name.to_ascii_lowercase().as_str() {
+        "bash" | "shell" | "exec" => arg(&step.args, &["command", "cmd"]).map(str::trim_end),
+        _ => None,
+    }
+}
+
 /// The detail under a step: the command for a command, else nothing.
 pub fn step_detail(step: &Step) -> Option<String> {
     match step.name.to_ascii_lowercase().as_str() {
@@ -108,6 +116,13 @@ mod tests {
         assert_eq!(step_line(&step("灯", json!({}), StepState::Done)), "灯");
         assert_eq!(step_line(&step("bash", json!({}), StepState::Failed)), "Ran a command · failed");
         assert_eq!(step_line(&step("read", json!({"path": 7}), StepState::Done)), "Read");
+    }
+
+    #[test]
+    fn a_command_is_told_whole() {
+        let s = step("bash", json!({"command": "test a == b\n  echo \"->\"\n"}), StepState::Done);
+        assert_eq!(step_command(&s), Some("test a == b\n  echo \"->\""));
+        assert_eq!(step_command(&step("read", json!({"command": "x"}), StepState::Done)), None);
     }
 
     #[test]

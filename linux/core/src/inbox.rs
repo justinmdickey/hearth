@@ -11,10 +11,8 @@ use crate::approval::{cut, length, visible};
 use crate::chat_list::{civil, local_day, when_label};
 use crate::json::JsonExt;
 
-/// A row shows its whole command in at most this many lines, or it does not offer Allow.
-pub const WHOLE_LINES: i32 = 6;
-/// What a row that cannot show it all shows of it.
-pub const PART_LINES: i32 = 2;
+/// The most lines a row shows of a command; a longer one says how many more there are.
+pub const LINES: i32 = 6;
 pub const PART_HINT: &str = "Open to read all of it";
 pub const OFFLINE: &str = "Couldn’t reach the server";
 /// How long Undo is there, and so how long a settle or snooze is held back.
@@ -84,9 +82,9 @@ impl Asked {
     /// lines each of them may take.
     pub fn part(&self) -> (String, i32) {
         let text = self.shown();
-        let first: Vec<&str> = text.lines().take(PART_LINES as usize).collect();
+        let first: Vec<&str> = text.lines().take(LINES as usize).collect();
         let more = text.lines().count() > first.len();
-        (first.join("\n") + if more { " …" } else { "" }, PART_LINES / first.len().max(1) as i32)
+        (first.join("\n") + if more { " …" } else { "" }, LINES / first.len().max(1) as i32)
     }
 
     /// "Shell · delete 3 files".
@@ -103,11 +101,9 @@ impl Asked {
     }
 }
 
-/// What you approve is what runs: Allow only when the row shows the whole text, in at most six
-/// lines, together with its buttons (`fits`). `lines` is what it takes at the row's width;
-/// `None` = not measured yet.
-pub fn may_allow(a: &Asked, lines: Option<i32>, fits: bool) -> bool {
-    fits && !a.truncated && !a.detail.trim().is_empty() && lines.is_some_and(|n| n <= WHOLE_LINES)
+/// What you approve is what runs: no Allow for a text that is not whole, or not there.
+pub fn may_allow(a: &Asked) -> bool {
+    !a.truncated && !a.detail.trim().is_empty()
 }
 
 fn upper_first(s: &str) -> String {
@@ -697,23 +693,23 @@ mod tests {
     }
 
     #[test]
-    fn allow_needs_the_whole_text_on_the_row() {
+    fn allow_needs_a_text_that_was_sent_whole() {
         let a = |v: Value| List::from_json(&json!({"items": [v]}), "personal").items[0].asked.clone().unwrap();
         let whole = a(asks("a", "1", "rm x"));
-        assert!(may_allow(&whole, Some(6), true));
-        assert!(!may_allow(&whole, Some(7), true) && !may_allow(&whole, None, true) && !may_allow(&whole, Some(1), false));
+        assert!(may_allow(&whole));
+        assert!(may_allow(&a(asks("a", "1", &"rm x\n".repeat(300)))), "however long it is");
         let mut v = asks("a", "1", "rm x");
         v["approval"]["truncated"] = json!(true);
-        assert!(!may_allow(&a(v), Some(1), true));
+        assert!(!may_allow(&a(v)));
         let mut v = asks("a", "1", "rm x");
         v["approval"]["detailLength"] = json!(5000);
-        assert!(!may_allow(&a(v), Some(1), true), "more than was sent");
+        assert!(!may_allow(&a(v)), "more than was sent");
         let mut v = asks("a", "1", &"x".repeat(2000));
         v["approval"]["truncated"] = Value::Null;
-        assert!(!may_allow(&a(v), Some(1), true), "an older server cuts without a word");
-        assert!(!may_allow(&a(asks("a", "1", " ")), Some(1), true));
-        assert_eq!(a(asks("a", "1", "one\ntwo\nthree")).part(), ("one\ntwo …".to_owned(), 1));
-        assert_eq!(a(asks("a", "1", "one long line")).part(), ("one long line".to_owned(), 2));
+        assert!(!may_allow(&a(v)), "an older server cuts without a word");
+        assert!(!may_allow(&a(asks("a", "1", " "))));
+        assert_eq!(a(asks("a", "1", "1\n2\n3\n4\n5\n6\n7")).part(), ("1\n2\n3\n4\n5\n6 …".to_owned(), 1));
+        assert_eq!(a(asks("a", "1", "one long line")).part(), ("one long line".to_owned(), 6));
         assert_eq!(a(asks("a", "1", "ls \u{202e}x")).shown(), "ls ⟨U+202E⟩x");
     }
 

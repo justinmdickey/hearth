@@ -4,7 +4,7 @@
 //! rebuilds its own row and the rest of the page (and a text selection in it) stays put.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,18 +16,24 @@ use hearth_core::api::{self, ModelInfo, ModelRef};
 use hearth_core::approval::Hold;
 use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
 use hearth_core::draft::{self, Draft, Drafts};
+use hearth_core::rich_flow::timing::GLIDE_MS;
 use hearth_core::transcript::{Approval, Block, ItemRef};
+use hearth_core::work::{self, Now, Work};
 
 use hearth_core::pictures::Picture;
 
 use super::blocks;
 use super::picture;
+use super::rich::COLUMN;
+use super::rich_soft;
 use super::scale::{self, scaled};
+use super::work::WorkRow;
 
 /// One row of the page.
 #[derive(Clone, PartialEq)]
 pub enum RowSpec {
     Item(ItemRef),
+    Work(Work),
     Out(Outgoing),
     Queued(String),
     Approval(Approval),
@@ -39,6 +45,7 @@ impl RowSpec {
     fn same_row(&self, other: &RowSpec) -> bool {
         match (self, other) {
             (RowSpec::Item(a), RowSpec::Item(b)) => a.key == b.key,
+            (RowSpec::Work(a), RowSpec::Work(b)) => a.key == b.key,
             (RowSpec::Out(a), RowSpec::Out(b)) => a.id == b.id,
             (RowSpec::Queued(a), RowSpec::Queued(b)) => a == b,
             (RowSpec::Approval(a), RowSpec::Approval(b)) => a.id == b.id,
@@ -51,7 +58,19 @@ struct Row {
     spec: RowSpec,
     holder: gtk::Box,
     /// An answer's own widgets, so that new words change its last block and not all of it.
-    answer: Option<blocks::AnswerRow>,
+    answer: Option<super::rich_answer::AnswerRow>,
+    /// The same for a run of work.
+    work: Option<Rc<WorkRow>>,
+}
+
+/// The conversation as rows, oldest first: steps in a row are one.
+fn page_rows(view: &ChatView) -> Vec<RowSpec> {
+    let now = Now { running: view.running, waiting: view.waiting_subagents > 0, saved: matches!(view.source, Source::SavedCopy { .. }) };
+    let row = |r| match r {
+        work::Row::Item(i) => RowSpec::Item(i),
+        work::Row::Work(w) => RowSpec::Work(w),
+    };
+    work::rows(&view.items, now).into_iter().map(row).collect()
 }
 
 /// A point in the text of the page and how far from the top of the page it lies.
@@ -72,6 +91,10 @@ const PLACE_STILL: u32 = 8;
 const NEAR_TOP: f64 = 600.0;
 
 pub struct ChatPane {
+    /// What the cards in the answers work with.
+    pub rich: Rc<super::rich::Env>,
+    /// What is selected on the page.
+    pub picks: Rc<super::rich_pick::Picks>,
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     /// "Make this a project", for a chat that can become one.
@@ -134,11 +157,10 @@ pub struct ChatPane {
     /// The buttons of the questions on the page, and whether each takes presses now.
     approval_rows: RefCell<Vec<(glib::WeakRef<gtk::Box>, Hold)>>,
     rows_look_queued: Cell<bool>,
-    /// Questions whose text has been on screen to its end, by id and that text. A row drawn
-    /// again keeps that; the same id with another text is another thing to read.
-    approval_seen: RefCell<std::collections::HashSet<(String, String)>>,
     /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
     answer_texts: RefCell<HashMap<String, String>>,
+    /// The runs of work that are open.
+    open_work: RefCell<HashSet<String>>,
     seen_answers_failed: Cell<u64>,
     /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
     /// to its chat: switching away keeps it, coming back brings it back.
@@ -155,6 +177,7 @@ pub struct ChatPane {
     /// True while the page follows the newest line.
     follow: Cell<bool>,
     follow_queued: Cell<bool>,
+    gliding: Cell<bool>,
     /// Where the page has to stay while the size of the interface changes.
     place: RefCell<Option<Place>>,
     /// For how many frames it has stayed there.
@@ -175,8 +198,9 @@ impl ChatPane {
         header.pack_end(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(760).child(&page).valign(gtk::Align::Start).build();
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        page.set_valign(gtk::Align::Start);
+        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
+        super::rubber::band(&scroller);
 
         let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
         status.add_css_class("status");
@@ -184,7 +208,7 @@ impl ChatPane {
         stop_button.add_css_class("stop");
         let dismiss_button = gtk::Button::builder().label("OK").visible(false).build();
         dismiss_button.add_css_class("quiet");
-        let status_row = gtk::Box::builder().spacing(8).margin_start(26).margin_end(20).visible(false).build();
+        let status_row = gtk::Box::builder().spacing(8).margin_start(20).margin_end(20).visible(false).build();
         status_row.append(&status);
         status_row.append(&dismiss_button);
         status_row.append(&stop_button);
@@ -244,20 +268,20 @@ impl ChatPane {
         composer.append(&overlay);
         composer.append(&tools);
 
-        let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(12).margin_end(12).margin_bottom(12).margin_top(4).build();
+        let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
         bottom.append(&composer);
-        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&bottom).build();
+        let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
 
         // In a window too narrow for the project's work beside the chat: one line that opens it.
-        let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(12).margin_end(12).margin_top(4).build();
+        let project_bar = gtk::Box::builder().visible(false).spacing(8).margin_start(20).margin_end(20).margin_top(4).build();
         let project_open = gtk::Button::builder().hexpand(true).tooltip_text("Open the project").build();
         project_open.add_css_class("project-bar");
         let project_stop = gtk::Button::builder().label("Stop").valign(gtk::Align::Center).build();
         project_stop.add_css_class("pill");
         project_bar.append(&project_open);
         project_bar.append(&project_stop);
-        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(784).child(&project_bar).build();
+        let bar_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&project_bar).build();
 
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
@@ -268,7 +292,12 @@ impl ChatPane {
         root.add_top_bar(&header);
         root.set_content(Some(&body));
 
-        let pane = Rc::new(ChatPane {
+        let pane = Rc::new_cyclic(|me: &std::rc::Weak<ChatPane>| ChatPane {
+            picks: super::rich_pick::Picks::new(&page, &scroller, {
+                let me = me.clone();
+                Box::new(move |row| me.upgrade()?.message_of(row))
+            }),
+            rich: super::rich::Env::new(),
             root,
             menu_button,
             make_button,
@@ -313,8 +342,8 @@ impl ChatPane {
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
             rows_look_queued: Cell::new(false),
-            approval_seen: RefCell::new(Default::default()),
             answer_texts: RefCell::new(HashMap::new()),
+            open_work: RefCell::default(),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
             store: RefCell::new(None),
@@ -325,6 +354,7 @@ impl ChatPane {
             seen_retracted: Cell::new(0),
             follow: Cell::new(true),
             follow_queued: Cell::new(false),
+            gliding: Cell::new(false),
             place: RefCell::new(None),
             place_still: Cell::new(0),
             generation: Cell::new(0),
@@ -489,8 +519,7 @@ impl ChatPane {
                     if let Some(pane) = weak.upgrade() {
                         pane.follow_queued.set(false);
                         if pane.follow.get() {
-                            let a = pane.scroller.vadjustment();
-                            a.set_value(a.upper() - a.page_size());
+                            pane.to_end();
                         }
                     }
                 });
@@ -721,7 +750,6 @@ impl ChatPane {
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
-        self.approval_seen.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
         self.pending.replace(kept.pictures);
@@ -947,6 +975,19 @@ impl ChatPane {
         self.follow.set(true);
     }
 
+    /// Sends what a button in an answer says, as the person's message. False when it could not go.
+    pub fn send_words(self: &Rc<Self>, text: &str) -> bool {
+        let Some(chat) = self.chat.borrow().clone() else { return false };
+        if !chat.send_with(text, Vec::new()) {
+            self.show_notice("The chat is changing its model. Send again in a moment.");
+            return false;
+        }
+        self.own_notice.replace(None);
+        self.follow.set(true);
+        self.draw_status();
+        true
+    }
+
     fn update_send(&self) {
         let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
@@ -1134,17 +1175,125 @@ impl ChatPane {
         self.anchor.set(None);
     }
 
-    fn new_row(self: &Rc<Self>, spec: RowSpec) -> Row {
+    /// `new`: it began while the chat was open, so it comes in softly.
+    fn new_row(self: &Rc<Self>, spec: RowSpec, new: bool) -> Row {
         let holder = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        let (widget, answer) = blocks::build(self, &spec);
+        if let RowSpec::Work(w) = &spec {
+            let work = WorkRow::new(self, w);
+            holder.append(&work.root);
+            if new {
+                rich_soft::arrive(&holder);
+            }
+            return Row { spec, holder, answer: None, work: Some(work) };
+        }
+        let (widget, answer) = blocks::build(self, &spec, new);
         holder.append(&widget);
-        Row { spec, holder, answer }
+        Row { spec, holder, answer, work: None }
+    }
+
+    /// Whether a row that has to be built began just now, before the person's eyes: the chat was
+    /// open and at work, and did not have it yet.
+    fn is_new(&self, spec: &RowSpec) -> bool {
+        let view = self.view.borrow();
+        let Some(was) = view.as_ref().filter(|v| v.source == Source::Server) else { return false };
+        let (key, live) = match spec {
+            RowSpec::Item(i) => (&i.key, i.live),
+            RowSpec::Work(w) => (&w.key, false),
+            _ => return false,
+        };
+        (live || was.running || !was.outbox.is_empty()) && !was.items.iter().rev().any(|i| i.key == *key)
+    }
+
+    /// Words of an answer are still coming in.
+    pub fn is_flowing(&self) -> bool {
+        self.rows.borrow().iter().rev().take(20).any(|r| r.answer.as_ref().is_some_and(|a| a.is_moving()))
+    }
+
+    /// Follows the newest line: while an answer grows the page glides, else it is there at once.
+    fn to_end(self: &Rc<Self>) {
+        let a = self.scroller.vadjustment();
+        let end = a.upper() - a.page_size();
+        if !rich_soft::moves() || end - a.value() > a.page_size() || !(self.is_running() || self.is_flowing()) {
+            a.set_value(end);
+            return;
+        }
+        if self.gliding.replace(true) {
+            return;
+        }
+        let (weak, last) = (Rc::downgrade(self), Cell::new(None::<i64>));
+        self.root.add_tick_callback(move |_, clock| {
+            let Some(pane) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let a = pane.scroller.vadjustment();
+            let (end, now) = (a.upper() - a.page_size(), clock.frame_time());
+            let dt = last.replace(Some(now)).map_or(16.0, |l| (now - l) as f64 / 1000.0);
+            let left = end - a.value();
+            if !pane.follow.get() || left <= 0.0 {
+                pane.gliding.set(false);
+                return glib::ControlFlow::Break;
+            }
+            // Whole pixels, so that the text stays sharp on its way.
+            let by = (left * (1.0 - (-dt / GLIDE_MS).exp())).ceil().max(1.0);
+            a.set_value((a.value() + by).min(end));
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Whether a run of work was opened.
+    pub fn work_open(&self, key: &str) -> bool {
+        self.open_work.borrow().contains(key)
+    }
+
+    pub fn set_work_open(&self, key: &str, open: bool) {
+        if open {
+            // The line pressed stays where it is; its rows come below it.
+            self.follow.set(false);
+            self.open_work.borrow_mut().insert(key.to_owned());
+        } else {
+            self.open_work.borrow_mut().remove(key);
+        }
+    }
+
+    /// The conversation itself.
+    pub fn page(&self) -> &gtk::Box {
+        &self.page
     }
 
     /// Opens chats with this many rows (measurements only: a huge number builds every row, as
     /// the app did before rows were windowed).
     pub fn set_window(&self, rows: usize) {
         self.window.set(rows.max(1));
+    }
+
+    /// The widgets of the answers, oldest first (dev checks).
+    /// What a row of the page is called in its menu, and all of its text.
+    fn message_of(&self, row: &gtk::Widget) -> Option<(&'static str, String)> {
+        let rows = self.rows.borrow();
+        let row = rows.iter().find(|r| r.holder == *row)?;
+        match (&row.answer, &row.spec) {
+            (Some(answer), _) => Some(("Copy answer", answer.copied())),
+            (_, RowSpec::Item(item)) => match &item.block {
+                Block::User { text, .. } => Some(("Copy message", hearth_core::rich_blocks::shown_text(text))),
+                _ => None,
+            },
+            (_, RowSpec::Out(o)) => Some(("Copy message", hearth_core::rich_blocks::shown_text(&o.text))),
+            _ => None,
+        }
+        .filter(|m| !m.1.is_empty())
+    }
+
+    pub fn answers(&self) -> Vec<gtk::Widget> {
+        self.rows.borrow().iter().filter(|r| r.answer.is_some()).filter_map(|r| r.holder.first_child()).collect()
+    }
+
+    /// Draws `view` as if the open chat had sent it (dev checks).
+    pub fn show_view(self: &Rc<Self>, view: Arc<ChatView>) {
+        self.draw(view);
+    }
+
+    /// The next view is drawn like that of a chat just opened (dev checks).
+    pub fn forget_view(&self) {
+        self.clear_rows();
+        self.view.replace(None);
     }
 
     /// Moves the page (dev checks).
@@ -1157,6 +1306,7 @@ impl ChatPane {
     pub fn top_row_key(&self) -> String {
         match self.rows.borrow().first().map(|r| &r.spec) {
             Some(RowSpec::Item(i)) => i.key.clone(),
+            Some(RowSpec::Work(w)) => w.key.clone(),
             _ => String::new(),
         }
     }
@@ -1175,12 +1325,13 @@ impl ChatPane {
         }
         let Some(view) = self.view.borrow().clone() else { return };
         // The hidden rows are the oldest blocks of the conversation.
-        if hidden > view.items.len() {
+        let all = page_rows(&view);
+        if hidden > all.len() {
             return;
         }
         let from = hidden.saturating_sub(MORE);
         self.anchor.set(Some(self.scroller.vadjustment().upper()));
-        let mut earlier: Vec<Row> = view.items[from..hidden].iter().cloned().map(|i| self.new_row(RowSpec::Item(i))).collect();
+        let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r, false)).collect();
         for row in earlier.iter().rev() {
             self.page.prepend(&row.holder);
         }
@@ -1188,16 +1339,6 @@ impl ChatPane {
         earlier.append(&mut rows);
         *rows = earlier;
         self.hidden.set(from);
-    }
-
-    /// Whether the end of this very text of question `id` has been on screen.
-    pub fn approval_end_seen(&self, id: &str, text: &str) -> bool {
-        self.approval_seen.borrow().contains(&(id.to_owned(), text.to_owned()))
-    }
-
-    /// The end of a question's text is on screen now.
-    pub fn approval_saw_end(&self, id: &str, text: &str) {
-        self.approval_seen.borrow_mut().insert((id.to_owned(), text.to_owned()));
     }
 
     /// What was typed in the box of question `id` before its row was drawn again.
@@ -1329,7 +1470,7 @@ impl ChatPane {
             }
         }
 
-        let mut specs: Vec<RowSpec> = view.items.iter().cloned().map(RowSpec::Item).collect();
+        let mut specs: Vec<RowSpec> = page_rows(&view);
         specs.extend(view.outbox.iter().cloned().map(RowSpec::Out));
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
         specs.extend(view.approvals.iter().cloned().map(RowSpec::Approval));
@@ -1354,20 +1495,14 @@ impl ChatPane {
             if let Some(row) = rows.get_mut(i) {
                 if row.spec != spec {
                     // An answer whose words changed keeps its widgets and changes its last block.
-                    let text = match (&spec, row.answer.is_some()) {
-                        (RowSpec::Item(item), true) => match &item.block {
-                            Block::Text { text, ending } => Some((text, *ending)),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    match (text, row.answer.as_mut()) {
-                        (Some((text, ending)), Some(answer)) => answer.update(text, ending),
+                    match (&spec, row.answer.as_mut()) {
+                        (RowSpec::Work(w), _) if row.work.is_some() => row.work.iter().for_each(|r| r.update(w)),
+                        (RowSpec::Item(item), Some(answer)) if matches!(item.block, Block::Text { .. }) => answer.update(item),
                         _ => {
                             while let Some(child) = row.holder.first_child() {
                                 row.holder.remove(&child);
                             }
-                            let (widget, answer) = blocks::build(self, &spec);
+                            let (widget, answer) = blocks::build(self, &spec, false);
                             row.holder.append(&widget);
                             row.answer = answer;
                         }
@@ -1375,9 +1510,25 @@ impl ChatPane {
                     row.spec = spec;
                 }
             } else {
-                let row = self.new_row(spec);
+                let new = self.is_new(&spec);
+                let row = self.new_row(spec, new);
                 self.page.append(&row.holder);
                 rows.push(row);
+            }
+        }
+        // Each answer hears what was said after it: a question in it is then answered.
+        let mut later: Vec<String> = Vec::new();
+        for row in rows.iter().rev() {
+            match (&row.spec, &row.answer) {
+                (_, Some(answer)) if answer.ctx.is_watched() => answer.ctx.set_later(&later.iter().rev().cloned().collect::<Vec<_>>()),
+                (_, Some(_)) => {}
+                (RowSpec::Item(item), _) => later.extend(match &item.block {
+                    Block::User { text, .. } => Some(text.clone()),
+                    _ => None,
+                }),
+                (RowSpec::Out(o), _) => later.push(o.text.clone()),
+                (RowSpec::Queued(text), _) => later.push(text.clone()),
+                _ => {}
             }
         }
         drop(rows);

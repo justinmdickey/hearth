@@ -33,7 +33,7 @@ pub fn prepare(bytes: &[u8]) -> Result<Picture, String> {
     Ok(Picture::new("image/jpeg", &base64))
 }
 
-enum Unpacked {
+pub enum Unpacked {
     Ok(Pixbuf),
     /// It claims more pixels than are ever opened.
     TooLarge,
@@ -43,7 +43,7 @@ enum Unpacked {
 /// Unpacks picture bytes with the longest side at about `longest`. The size is decided when
 /// the picture says how large it is, before any of it is unpacked: a huge one is refused
 /// there, a large one is unpacked small, so neither is ever held whole in memory.
-fn unpack(bytes: &[u8], longest: i32) -> Unpacked {
+pub fn unpack(bytes: &[u8], longest: i32) -> Unpacked {
     let loader = PixbufLoader::new();
     let refused = std::rc::Rc::new(std::cell::Cell::new(false));
     let flag = refused.clone();

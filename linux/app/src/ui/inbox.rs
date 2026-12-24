@@ -8,7 +8,7 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::{glib, pango};
 use hearth_core::api::{Api, ChatSummary};
-use hearth_core::approval::{Hold, GUARD};
+use hearth_core::approval::{more, Hold, GUARD};
 use hearth_core::connector;
 use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
@@ -30,14 +30,14 @@ fn offset_at(ms: i64) -> i64 {
 struct Question {
     asked: Asked,
     text: gtk::Label,
-    frame: gtk::Box,
+    fade: gtk::Box,
     hint: gtk::Label,
     buttons: gtk::Box,
     allow: gtk::Button,
     always: gtk::Button,
     read: gtk::Button,
-    /// The whole text is on the row, so Allow is there and not Open.
-    whole: Cell<bool>,
+    /// How many lines of the text the row does not show. Below 0: not measured yet.
+    below: Cell<i32>,
     hold: RefCell<Hold>,
 }
 
@@ -110,6 +110,7 @@ impl InboxPage {
         header.pack_start(&menu_button);
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_bottom(24).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        super::rubber::band(&scroller);
         let offline = label("Offline", &["small", "error-text"]);
         offline.set_margin_start(20);
         let quiet = gtk::Label::builder().wrap(true).build();
@@ -256,7 +257,8 @@ impl InboxPage {
         let frame = gtk::Box::builder().visible(!asked.detail.is_empty()).build();
         frame.add_css_class("approval-box");
         frame.append(&text);
-        let hint = label(inbox::PART_HINT, &["small", "dim"]);
+        let (over, fade) = super::blocks::going_on(&frame);
+        let hint = label("", &["small", "dim"]);
         let buttons = gtk::Box::builder().spacing(8).margin_top(4).sensitive(false).build();
         let (deny, allow, read) = (pill("Deny", false), pill("Allow", true), pill("Open", false));
         let always = pill(connector::ALWAYS, false);
@@ -271,16 +273,15 @@ impl InboxPage {
         if asked.connector.as_ref().is_some_and(|c| c.destructive) {
             below.append(&label(connector::DELETES, &["warning-text"]));
         }
-        below.append(&frame);
+        below.append(&over);
         below.append(&hint);
         if row.expired {
             below.append(&label("Expired", &["dim"]));
         } else {
             below.append(&buttons);
         }
-        let q = Question { asked: asked.clone(), text, frame, hint, buttons, allow, always, read, whole: Cell::new(true), hold: RefCell::new(Hold::new(Instant::now())) };
-        // Until it is measured, nothing says that the whole text is here.
-        q.set_whole(false);
+        let q = Question { asked: asked.clone(), text, fade, hint, buttons, allow, always, read, below: Cell::new(-2), hold: RefCell::new(Hold::new(Instant::now())) };
+        q.set_below(-1);
         q
     }
 
@@ -434,15 +435,14 @@ impl InboxPage {
         let mut asleep = false;
         for line in self.lines.borrow().clone() {
             let Some(q) = &line.question else { continue };
-            let Some(whole) = self.whole(q) else {
+            let Some(below) = self.below(q) else {
                 asleep = true;
                 continue;
             };
-            if whole != q.whole.get() {
-                q.set_whole(whole);
+            if below != q.below.get() {
+                q.set_below(below);
                 q.hold.replace(Hold::new(now));
             }
-            q.allow.set_sensitive(self.in_view(q));
             if let Some(at) = q.buttons.compute_point(&self.root, &gtk::graphene::Point::new(0.0, 0.0)) {
                 q.hold.borrow_mut().lies_at(at.y() * scale::drawn() as f32, now);
             }
@@ -456,38 +456,44 @@ impl InboxPage {
         }
     }
 
-    /// Whether the row can show the whole text with its buttons, at the width it has now.
-    fn whole(&self, q: &Question) -> Option<bool> {
-        let (width, room) = (q.text.width(), self.scroller.vadjustment().page_size());
-        if width <= 0 || room <= 0.0 {
+    /// How many lines of the text do not fit on the row, at the width it has now.
+    fn below(&self, q: &Question) -> Option<i32> {
+        let width = q.text.width();
+        if width <= 0 {
             return None;
         }
-        let layout = q.text.create_pango_layout(Some(&q.asked.shown()));
-        layout.set_wrap(pango::WrapMode::Char);
-        layout.set_width(width * pango::SCALE);
-        let height = f64::from(layout.pixel_size().1 + 22 + 4 + q.buttons.height().max(36) + 12);
-        Some(inbox::may_allow(&q.asked, Some(layout.line_count()), height <= room))
+        let lines = |text: &str, most: Option<i32>| {
+            let layout = q.text.create_pango_layout(Some(text));
+            layout.set_wrap(pango::WrapMode::Char);
+            layout.set_width(width * pango::SCALE);
+            if let Some(most) = most {
+                layout.set_ellipsize(pango::EllipsizeMode::End);
+                layout.set_height(-most);
+            }
+            layout.line_count()
+        };
+        let all = lines(&q.asked.shown(), None);
+        if all <= inbox::LINES {
+            return Some(0);
+        }
+        let (part, most) = q.asked.part();
+        Some((all - lines(&part, Some(most))).max(1))
     }
 
-    /// All of the text is on screen.
-    fn in_view(&self, q: &Question) -> bool {
-        q.frame.compute_bounds(&self.scroller).is_some_and(|b| b.height() > 0.0 && b.y() >= -1.0 && b.y() + b.height() <= self.scroller.height() as f32 + 1.0)
-    }
-
-    /// Deny or Allow of row `key`, or Allow for good. For Allow the row is looked at once more.
+    /// Deny or Allow of row `key`, or Allow for good.
     fn pressed(self: &Rc<Self>, key: &str, yes: bool, for_good: bool) {
         let line = self.lines.borrow().iter().find(|l| l.row.borrow().key == key).cloned();
         let (Some(line), Some(app)) = (line, self.app.borrow().upgrade()) else { return };
         let Some(q) = &line.question else { return };
-        if yes && !(q.whole.get() && self.whole(q) == Some(true) && self.in_view(q)) {
-            return self.look();
+        if yes && !inbox::may_allow(&q.asked) {
+            return;
         }
         app.answer_inbox(key, &q.asked, yes, for_good);
     }
 
-    /// The rows as drawn (dev walk): the key, and which of Allow and Open a question has.
+    /// The rows as drawn (dev walk): the key, and whether a question shows its whole text.
     pub fn drawn(&self) -> Vec<(String, Option<bool>)> {
-        self.lines.borrow().iter().map(|l| (l.row.borrow().key.clone(), l.question.as_ref().map(|q| q.whole.get()))).collect()
+        self.lines.borrow().iter().map(|l| (l.row.borrow().key.clone(), l.question.as_ref().map(|q| q.below.get() == 0))).collect()
     }
 
     /// The widgets of one row (dev walk).
@@ -502,16 +508,20 @@ impl InboxPage {
 }
 
 impl Question {
-    fn set_whole(&self, whole: bool) {
-        self.whole.set(whole);
-        let (text, lines) = if whole { (self.asked.shown(), -1) } else { self.asked.part() };
+    fn set_below(&self, below: i32) {
+        self.below.set(below);
+        let (text, lines) = if below == 0 { (self.asked.shown(), -1) } else { self.asked.part() };
         self.text.set_label(&text);
         self.text.set_lines(lines);
-        self.text.set_ellipsize(if whole { pango::EllipsizeMode::None } else { pango::EllipsizeMode::End });
-        self.hint.set_visible(!whole);
-        self.allow.set_visible(whole);
-        self.always.set_visible(whole && self.asked.connector.as_ref().is_some_and(|c| c.may_always()));
-        self.read.set_visible(!whole);
+        self.text.set_ellipsize(if below == 0 { pango::EllipsizeMode::None } else { pango::EllipsizeMode::End });
+        let may = inbox::may_allow(&self.asked);
+        let says = if self.asked.truncated { Some(inbox::PART_HINT.to_owned()) } else { more(below) };
+        self.fade.set_visible(below > 0);
+        self.hint.set_visible(says.is_some());
+        self.hint.set_label(&says.unwrap_or_default());
+        self.allow.set_visible(may);
+        self.always.set_visible(may && self.asked.connector.as_ref().is_some_and(|c| c.may_always()));
+        self.read.set_visible(!may || below > 0);
     }
 }
 
