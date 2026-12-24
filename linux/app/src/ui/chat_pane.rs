@@ -1564,6 +1564,8 @@ impl ChatPane {
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
         specs.extend(view.approvals.iter().cloned().map(RowSpec::Approval));
 
+        self.steps.update(specs.iter().filter_map(|s| if let RowSpec::Work(w) = s { Some(w) } else { None }));
+
         // Only the newest rows are built. When far more arrive at once than are shown (a chat
         // opening, a long catch-up), the window starts again at the end.
         let built = self.rows.borrow().len();

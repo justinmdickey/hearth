@@ -137,12 +137,29 @@ pub async fn walk(app: Rc<App>, dir: String) {
     }
     println!("check ok: steps that run");
 
+    // What was said between steps turns out to be a note: the two lines become one, and the
+    // panel goes with it.
+    let part = |n: usize, more: &[ItemRef]| [&turn(8, true)[..n], &[item("note", Block::Text { text: "Now the notes.".into(), ending: Ending::Open })], more].concat();
+    panel.close_all();
+    show(&app, &base, part(5, &turn(8, true)[5..]), true);
+    until("the turn is counted on", || heads(&app).len() == 2 && has_text(pane.page().upcast_ref(), "step 8")).await;
+    heads(&app)[1].emit_clicked();
+    settled(&app).await;
+    let few = rows(&panel).len();
+    let mut both = part(5, &turn(8, true)[5..]);
+    both.push(said("now", "And the rest."));
+    show(&app, &base, both, true);
+    settled(&app).await;
+    if few != 4 || heads(&app).len() != 1 || rows(&panel).len() != 8 || !heads(&app)[0].has_css_class("on") {
+        fail(&format!("two lines become one and the panel has {few}, then {} steps", rows(&panel).len()));
+    }
+
     // ---- when it is done ----
     let mut items = turn(47, false);
     items.push(said("end", &format!("The box is ready.\n\n{}", "It scales every recipe by loaves, and the tests say so. ".repeat(40))));
     items.push(asked("ask2", "And the notes?"));
     items.push(item("late", Block::Step(Step { call_id: "late".into(), name: "read".into(), args: json!({"path": "NOTES.md"}), state: StepState::Done, result: "# Notes".into(), at: (None, None) })));
-    items.push(said("end2", &format!("They are there.\n\n```artifact Bread\n{PAGE_HTML}\n```\n\n```mermaid\n{GRAPH}\n```\n\n{}", "A few words after it. ".repeat(60))));
+    items.push(said("end2", &format!("They are there.\n\n```artifact Bread\n{PAGE_HTML}\n```\n\n```mermaid\n{GRAPH}\n```\n\n{}", "A few words after it. ".repeat(200))));
     show(&app, &base, items.clone(), false);
     settled(&app).await;
     let root: gtk::Widget = panel.root.clone().upcast();

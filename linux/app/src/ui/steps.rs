@@ -139,11 +139,22 @@ impl StepsView {
         panel.open(NewTab { key: TAB.to_owned(), title: "Steps".to_owned(), child: self.root.clone().upcast(), closed: Box::new(closed) });
     }
 
-    /// The work went on. Nothing happens when another one is shown.
-    pub fn update(self: &Rc<Self>, work: &Work) {
-        if self.work.borrow().as_ref().is_some_and(|w| w.key == work.key && w != work) {
-            self.work.replace(Some(work.clone()));
-            self.draw(false);
+    /// The chat was drawn again with this work in it. The work that is shown went on, or became
+    /// a part of the line above it, when what stood between them turned out to be a note.
+    pub fn update<'a>(self: &Rc<Self>, all: impl Iterator<Item = &'a Work>) {
+        let Some(old) = self.work.borrow().clone() else { return };
+        let first = old.items.first().map(|i| i.key.as_str());
+        let Some(new) = all.into_iter().find(|w| w.items.iter().any(|i| Some(i.key.as_str()) == first)) else { return };
+        if *new == old {
+            return;
+        }
+        let same = new.key == old.key;
+        self.work.replace(Some(new.clone()));
+        if same || self.follow.get() {
+            self.draw(!same);
+        } else {
+            self.shown.set(self.shown.get() + new.items.len().saturating_sub(old.items.len()));
+            self.keep_from_end(|v| v.draw(true));
         }
     }
 

@@ -29,6 +29,8 @@ pub struct Work {
     pub key: String,
     pub items: Vec<ItemRef>,
     pub state: WorkState,
+    /// Steps of the same turn that stand in lines above this one.
+    pub before: usize,
 }
 
 /// One row of the page.
@@ -120,7 +122,8 @@ pub fn rows(items: &[ItemRef], now: Now) -> Vec<Row> {
         let end = (i + 1..items.len()).find(|&j| !is_step(&items[j]) && !note[j]).unwrap_or(items.len());
         let run = items[i..end].to_vec();
         let state = if run.iter().any(at_work) || (now.saved && end == items.len()) { WorkState::Unknown } else { WorkState::Done };
-        out.push(Row::Work(Work { key: format!("work:{}", items[i].key), items: run, state }));
+        let before = out.iter().rev().take_while(|r| !matches!(r, Row::Item(i) if is_user(i))).map(|r| if let Row::Work(w) = r { w.count() } else { 0 }).sum();
+        out.push(Row::Work(Work { key: format!("work:{}", items[i].key), items: run, state, before }));
         i = end;
     }
     // Work right before the place where the person stopped it was stopped, not finished.
@@ -164,9 +167,13 @@ impl Work {
         }
     }
 
+    fn count(&self) -> usize {
+        self.items.iter().filter(|i| is_step(i)).count()
+    }
+
     /// "4 steps".
     pub fn steps(&self) -> String {
-        plural(self.items.iter().filter(|i| is_step(i)).count(), "step")
+        plural(self.count(), "step")
     }
 
     /// "1 error", or nothing when all went well.
@@ -178,7 +185,7 @@ impl Work {
     /// 2 files".
     pub fn says(&self) -> String {
         if self.state == WorkState::Live {
-            let steps = self.items.iter().filter(|i| is_step(i)).count();
+            let steps = self.before + self.count();
             let subs = self.items.iter().filter(|i| matches!(i.block, Block::Subagent(_)) && at_work(i)).count();
             let now = self.items.iter().rev().find_map(|i| if let Block::Step(s) = &i.block { at_work(i).then(|| steps::step_line(s)) } else { None });
             let now = if subs > 0 { format!("Working with {}", plural(subs, "subagent")) } else { now.unwrap_or_else(|| "Working".to_owned()) };
@@ -298,6 +305,11 @@ mod tests {
         let r = rows(&items, RUNNING);
         assert_eq!((work(&r, 0).label(), shape(&r)), ("Working", "u [a b]".to_owned()));
         assert_eq!(work(&r, 0).says(), "Running a command · step 2");
+        // The steps of a turn are counted on, whatever is said between them.
+        let more = [user("u"), step("a", Done), step("b", Done), say("x", "Now the shed.", Ending::Open), step("c", Running)];
+        assert_eq!(work(&rows(&more, RUNNING), 1).says(), "Running a command · step 3");
+        let next = [step("z", Done), user("u"), step("a", Running)];
+        assert_eq!(work(&rows(&next, RUNNING), 1).says(), "Running a command · step 1");
         // Cut off, or a saved copy: nobody knows, so nothing claims to run.
         for now in [Now::default(), Now { running: true, waiting: false, saved: true }] {
             let r = rows(&items, now);

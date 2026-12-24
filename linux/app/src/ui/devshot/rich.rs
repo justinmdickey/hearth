@@ -450,7 +450,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("and then what was done", || idle(&app) && has_text(root, "Ran 5 commands") && has_text(root, "1 error") && !has_text(root, "a command")).await;
     shot(&app, &dir, "window-steps-folded").await;
     open_work(root);
-    until("the panel has a row for each", || has_text(&side, "Ran a command · failed") && has_text(&side, "Now the shed.")).await;
+    until("the panel has a row for each", || has_text(&side, "Ran a command · failed") && has_text(&side, "Now the shed.") && all::<gtk::Button>(&side).iter().filter(|b| b.has_css_class("step-row")).count() == 5).await;
     all::<gtk::Button>(&side).into_iter().find(|b| b.has_css_class("step-row")).unwrap().emit_clicked();
     until("which opens to exactly what ran", || has_text(&side, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone")).await;
     shot(&app, &dir, "window-steps-open").await;

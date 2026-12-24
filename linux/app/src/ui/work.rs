@@ -61,9 +61,6 @@ impl WorkRow {
     pub fn update(&self, work: &Work) {
         self.work.replace(work.clone());
         self.draw();
-        if let Some(pane) = self.pane.upgrade() {
-            pane.steps.update(work);
-        }
     }
 
     pub fn work(&self) -> Work {

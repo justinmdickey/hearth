@@ -306,7 +306,8 @@ fn in_sight(strip: &gtk::ScrolledWindow, pill: &gtk::Box) {
             return glib::ControlFlow::Continue;
         }
         if let Some(b) = pill.parent().and_then(|p| pill.compute_bounds(&p)) {
-            a.clamp_page(f64::from(b.x()), f64::from(b.x() + b.width()));
+            // With the space on both sides of the row.
+            a.clamp_page(f64::from(b.x()), f64::from(b.x() + b.width()) + 24.0);
         }
         glib::ControlFlow::Break
     });
