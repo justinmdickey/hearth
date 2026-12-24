@@ -121,6 +121,20 @@ const MARKED_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
 /// a quick scroll does not reach it.
 const NEAR_TOP: f64 = 2000.0;
 
+/// Marks the answers that steps follow: they stand as close to them as the steps to what is next.
+fn mark_steps(rows: &[Row]) {
+    for (i, row) in rows.iter().enumerate() {
+        let on = row.answer.is_some() && rows.get(i + 1).is_some_and(|next| next.work.is_some());
+        if on != row.holder.has_css_class("goes-on") {
+            if on {
+                row.holder.add_css_class("goes-on")
+            } else {
+                row.holder.remove_css_class("goes-on")
+            }
+        }
+    }
+}
+
 /// Takes a row off the page, and the boxes around it that are empty then.
 fn take_out(row: &gtk::Box) {
     let mut gone = row.clone();
@@ -2139,6 +2153,7 @@ impl ChatPane {
         let mut rows = self.rows.borrow_mut();
         earlier.append(&mut rows);
         *rows = earlier;
+        mark_steps(&rows);
         self.hidden.set(from);
         drop(rows);
         let Some(stays) = stays else { return };
@@ -2372,6 +2387,7 @@ impl ChatPane {
                 rows.push(row);
             }
         }
+        mark_steps(&rows);
         // Each answer hears what was said after it: a question in it is then answered.
         let mut later: Vec<String> = Vec::new();
         for row in rows.iter().rev() {

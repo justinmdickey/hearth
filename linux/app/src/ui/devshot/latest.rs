@@ -70,6 +70,28 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the button once more", shown).await;
     app.open_chat("chat-lens", true);
     until("another chat has none", || idle(&app) && !shown()).await;
+    // ---- the keyboard's way through the page ----
+    app.open_chat("chat-sourdough", true);
+    until("the chat again", || idle(&app) && has_text(&root, "Sourdough timings")).await;
+    pause(500).await;
+    let window = pane.root.root().and_downcast::<gtk::Window>().unwrap();
+    // Without a real keyboard GTK never leaves a row of the side list.
+    all::<gtk::ListBox>(window.upcast_ref()).iter().for_each(|l| l.set_can_focus(false));
+    pane.input.grab_focus();
+    let mut way = Vec::new();
+    for _ in 0..60 {
+        window.child_focus(gtk::DirectionType::TabForward);
+        let Some(f) = gtk::prelude::GtkWindowExt::focus(&window) else { continue };
+        way.push(if &f == pane.input.upcast_ref::<gtk::Widget>() { "the box".into() } else { f.tooltip_text().unwrap_or_default().to_string() });
+        if way.last().is_some_and(|w| w == "the box") {
+            break;
+        }
+    }
+    let at = |what: &str| way.iter().position(|w| w == what).unwrap_or_else(|| fail(&format!("Tab does not come to {what:?}: {way:?}")));
+    let order = ["Add", "Make this a project", "Change message", "Copy answer", "the box"].map(at);
+    if !order.is_sorted() {
+        fail(&format!("Tab goes another way than the eye: {way:?}"));
+    }
     println!("walk ok: latest");
     println!("walk done");
     std::process::exit(0);
