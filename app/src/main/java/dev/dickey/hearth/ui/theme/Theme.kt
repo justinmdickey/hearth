@@ -52,6 +52,11 @@ class HearthColors(
     /** These are the colors on a sheet ([onSheet]). */
     val sheet: Boolean = false,
 ) {
+    /** What lies in a group and is set apart from it. In light nothing is lighter than white, so it is a step darker. */
+    val block: Color get() = if (sheet) raised else if (isDark) hairline else background
+    /** Around a button that has no fill: a hairline is for groups, and cannot be told from one. */
+    val buttonLine: Color get() = track
+
     /**
      * The same colors one step up, for what lies over the page: a sheet is as light as a group on the page, so its edge can be seen, and
      * fields and groups on it are a step lighter again. A sheet over a sheet looks the same.

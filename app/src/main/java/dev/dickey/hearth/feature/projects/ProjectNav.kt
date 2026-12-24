@@ -1,11 +1,10 @@
 package dev.dickey.hearth.feature.projects
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.ChatSummary
@@ -35,16 +33,16 @@ import dev.dickey.hearth.net.ProjectDetail
 import dev.dickey.hearth.net.ProjectsException
 import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.EditDialog
-import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.LoadLine
-import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.components.OpenRow
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 /** What the person does to a project from anywhere: each says what happened in one line at the bottom. */
 object ProjectDo {
@@ -229,13 +227,15 @@ fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Projects", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "New project", onClick = onNew)))
-        if (projects.isEmpty()) StateBlock("No projects yet", action = "New project", onAction = onNew)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-            ProjectLogic.order(projects).forEach { p -> ProjectRow(p, false, now, today, { onOpen(p) }, { onLong(p) }) }
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onArchived).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Archived", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
-                HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            if (projects.isNotEmpty()) SettingsSection(null) { ProjectLogic.order(projects).forEach { p -> ProjectGroupRow(p, now, today, { onOpen(p) }, { onLong(p) }) } }
+            else Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("No projects yet", style = HearthType.title, color = c.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                PillButton("New project", onNew, quiet = true)
             }
+            SettingsSection(null) { OpenRow("Archived", onClick = onArchived) }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

@@ -1,8 +1,6 @@
 package dev.dickey.hearth.feature.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.RadioButton
@@ -35,8 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,12 +42,14 @@ import dev.dickey.hearth.data.SttConfig
 import dev.dickey.hearth.data.SttModelsState
 import dev.dickey.hearth.data.TtsConfig
 import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.HDialog
 import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.LoadLine
 import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.SearchBox
 import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.StatusDot
 import dev.dickey.hearth.ui.components.TextAction
@@ -62,7 +58,6 @@ import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.voice.Connected
 import dev.dickey.hearth.voice.EndpointCheck
 import dev.dickey.hearth.voice.EndpointDraft
-import dev.dickey.hearth.voice.EndpointModels
 import dev.dickey.hearth.voice.FoundModels
 import dev.dickey.hearth.voice.PickOption
 import dev.dickey.hearth.voice.SpeechKind
@@ -156,7 +151,7 @@ fun <T> SpeechPicker(title: String, options: List<PickOption<T>>, more: List<Pic
     val whole = if (all) options + more else options
     val shown = remember(whole, q) { SpeechPage.search(whole, q) }
     HDialog(title, onDismiss, confirm = {}, body = {
-        if (whole.size > SttModelLogic.SEARCH_FROM) SearchField(q) { q = it }
+        if (whole.size > SttModelLogic.SEARCH_FROM) SearchBox(q, { q = it }, "Search models", Modifier.padding(bottom = 8.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).semantics { contentDescription = "Options" }) {
             items(shown) { o ->
                 val on = selected(o.value)
@@ -170,23 +165,9 @@ fun <T> SpeechPicker(title: String, options: List<PickOption<T>>, more: List<Pic
                 }
             }
             if (shown.isEmpty()) item("none") { Text("No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 16.dp)) }
-            if (!all && more.isNotEmpty()) item("more") { TextAction(moreLabel, { all = true }) }
+            if (!all && more.isNotEmpty()) item("more") { PillButton(moreLabel, { all = true }, quiet = true) }
         }
     })
-}
-
-@Composable
-private fun SearchField(q: String, onChange: (String) -> Unit) {
-    val c = Hearth.colors
-    BasicTextField(
-        q, onChange, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { contentDescription = "Search models" },
-        decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                if (q.isEmpty()) Text("Search models", style = HearthType.rowTitle, color = c.textMuted); inner()
-            }
-        },
-    )
 }
 
 /** A speech address kept on this phone. [found] and [voices]: what it offers; [asked]: it was asked, so without a list the names are typed. */
@@ -212,8 +193,8 @@ fun EndpointForm(ui: EndpointUi, a: EndpointActions) {
     var open by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(ui.choose) { if (ui.choose) { open = "model"; a.onChosen() } }
     Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.padding(start = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = GROUP_SIDE), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.padding(start = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusDot(if (ui.saved) ui.ok else null)
                 Text(if (ui.checking) "Checking\u2026" else if (!ui.saved) "Not set" else if (ui.ok == true) "Connected" else "Saved", style = HearthType.body, color = c.textSecondary)
             }
@@ -229,9 +210,9 @@ fun EndpointForm(ui: EndpointUi, a: EndpointActions) {
             else OpenRow("Model", ui.model.takeIf { it in ui.found.all } ?: "Choose") { open = "model" }
             if (ui.voices != null && ui.voice != null) OpenRow("Voice", ui.voice) { open = "voice" }
         }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = GROUP_SIDE, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(if (ui.checking) "Checking\u2026" else "Connect", a.onConnect, enabled = !ui.checking && ui.address.isNotBlank())
-            if (ui.saved) TextAction("Remove", a.onRemove, enabled = !ui.checking)
+            if (ui.saved) PillButton("Remove", a.onRemove, enabled = !ui.checking, quiet = true)
         }
         if (ui.error != null) Text(ui.error, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 28.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }

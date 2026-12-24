@@ -1,7 +1,6 @@
 package dev.dickey.hearth.feature.projects
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,10 +28,15 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.model.ProjectDraft
 import dev.dickey.hearth.model.RepoItem
 import dev.dickey.hearth.model.RepoSource
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HSwitch
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.ToggleRow
+import dev.dickey.hearth.ui.components.block
+import dev.dickey.hearth.ui.components.buttonLine
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import java.time.LocalDate
@@ -44,24 +47,18 @@ fun NewProjectContent(onRepo: () -> Unit, onIdea: () -> Unit, onArchived: () -> 
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text("New project", style = HearthType.title, color = c.text, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        Choice(HIcons.Download, "Add a repo", "One you already have on GitHub or Forgejo", onRepo)
-        Choice(HIcons.Chat, "Start from an idea", "Talk it through first; make the project when it\u2019s real", onIdea)
-        Box(Modifier.padding(horizontal = 12.dp)) { TextAction("Archived projects", onArchived, color = c.textSecondary) }
+        Group(Modifier.padding(horizontal = GROUP_SIDE)) {
+            Choice(HIcons.Download, "Add a repo", "One you already have on GitHub or Forgejo", onRepo)
+            Choice(HIcons.Chat, "Start from an idea", "Talk it through first; make the project when it\u2019s real", onIdea)
+        }
+        Spacer(Modifier.height(12.dp))
+        Group(Modifier.padding(horizontal = GROUP_SIDE)) { GroupRow("Archived projects", onClick = onArchived) }
     }
 }
 
 @Composable
-private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, second: String, onClick: () -> Unit) {
-    val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(c.surface), contentAlignment = Alignment.Center) { HIcon(icon, null, c.textSecondary, size = 22.dp) }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = HearthType.rowTitle, color = c.text)
-            Text(second, style = HearthType.body, color = c.textSecondary)
-        }
-        HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
-    }
-}
+private fun Choice(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, second: String, onClick: () -> Unit) =
+    GroupRow(title, second = second, secondLines = 3, onClick = onClick, leading = { Box(Modifier.size(40.dp).block(), contentAlignment = Alignment.Center) { HIcon(icon, null, Hearth.colors.textSecondary, size = 22.dp) } })
 
 /**
  * "Add a repo". [picked] null = the search list; set = the confirmation with what will happen.
@@ -98,18 +95,14 @@ fun AddRepoContent(ui: AddRepoUi, a: AddRepoActions) {
                         if (ui.sources.isNotEmpty() && ui.sources.none { it.status == "ok" }) "No repos to show: no login works for this profile yet." else if (ui.query.isBlank()) "No repos found" else "No repos match \u201c${ui.query.trim()}\u201d",
                         style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))
                 }
-                ui.repos.forEach { r ->
-                    val taken = r.projectId != null
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = { if (taken) a.onOpenProject(r.projectId!!) else a.onPick(r) }).padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(r.name, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (taken) "Already a project here · open it" else ProjectLogic.repoLine(r, ui.today), style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+                if (ui.repos.isNotEmpty()) Group(Modifier.padding(horizontal = GROUP_SIDE)) {
+                    ui.repos.forEach { r ->
+                        val taken = r.projectId != null
+                        GroupRow(r.name, titleLines = 1, second = if (taken) "Already a project here · open it" else ProjectLogic.repoLine(r, ui.today), onClick = { if (taken) a.onOpenProject(r.projectId!!) else a.onPick(r) })
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) { TextAction("Cancel", a.onCancel, color = c.textSecondary) }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.End) { PlainButton("Cancel", a.onCancel) }
         } else {
             Text(ProjectLogic.repoLine(picked, ui.today), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp))
             Spacer(Modifier.height(12.dp))
@@ -139,7 +132,7 @@ private fun Found(text: String) {
 @Composable
 private fun SheetField(value: String, onChange: (String) -> Unit, hint: String, icon: Boolean = false) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(c.surface).buttonLine(RoundedCornerShape(10.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (icon) HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, style = HearthType.rowTitle, color = c.textMuted)
@@ -166,7 +159,7 @@ fun MakeProjectContent(ui: MakeProjectUi, a: MakeProjectActions) {
                 androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = c.accentText, strokeWidth = 2.dp)
                 Column { Text("Reading the chat", style = HearthType.rowTitle, color = c.text); Text("Drafting a name and a first AGENTS.md. This can take half a minute.", style = HearthType.body, color = c.textSecondary) }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) { TextAction("Cancel", a.onCancel, color = c.textSecondary) }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.End) { PlainButton("Cancel", a.onCancel) }
             return@Column
         }
         if (ui.draftProblem != null) Notice("Couldn't draft from the chat: ${ui.draftProblem} You can still create it and write AGENTS.md yourself.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), tone = Tone.Quiet, actions = listOf("Try the draft again" to a.onRetryDraft))
@@ -179,27 +172,15 @@ fun MakeProjectContent(ui: MakeProjectUi, a: MakeProjectActions) {
             Text(label, style = HearthType.code, color = c.text, modifier = Modifier.weight(1f, fill = false))
         }
         Text("FIRST AGENTS.MD", style = HearthType.settingsLabel, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-        Text(ui.agentsMd.ifBlank { "Empty. Write it on the project page." }, style = HearthType.code, color = c.textSecondary, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(12.dp)).background(c.surface).padding(12.dp))
+        Text(ui.agentsMd.ifBlank { "Empty. Write it on the project page." }, style = HearthType.code, color = c.textSecondary, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).groupPart(first = true, last = true).padding(12.dp))
         Text(if (ui.draft?.drafted == "model") "Drafted from this chat. You can edit it on the project page." else "No model was free to read the chat, so this AGENTS.md is a blank starter. You can fill it in now or later.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Switch, onClick = { a.onRepo(!ui.createRepo) }).padding(horizontal = 24.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Also create a GitHub repo", style = HearthType.rowTitle, color = c.text)
-                Text(if (ui.createRepo) "It will be private." else "Off: the project stays on your server.", style = HearthType.body, color = c.textSecondary)
-            }
-            HSwitch(ui.createRepo)
-        }
         val made = ui.draft?.filesCount ?: 0
-        if (made > 0) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Switch, onClick = { a.onFiles(!ui.copyFiles) }).padding(horizontal = 24.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Bring the ${ProjectLogic.files(made)} this chat made", style = HearthType.rowTitle, color = c.text)
-                    Text(if (ui.copyFiles) "Copied into the project. The originals stay where they are." else "Off: the project starts in a new, empty folder. The files stay where they are.", style = HearthType.body, color = c.textSecondary)
-                }
-                HSwitch(ui.copyFiles)
-            }
-            val skipped = ui.draft?.filesSkipped.orEmpty()
-            if (ui.copyFiles && skipped.isNotEmpty()) Text("Left out because they look like secrets: " + skipped.joinToString(", "), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp))
+        Group(Modifier.padding(horizontal = GROUP_SIDE)) {
+            ToggleRow("Also create a GitHub repo", ui.createRepo, a.onRepo, second = if (ui.createRepo) "It will be private." else "Off: the project stays on your server.", secondLines = 4)
+            if (made > 0) ToggleRow("Bring the ${ProjectLogic.files(made)} this chat made", ui.copyFiles, a.onFiles, second = if (ui.copyFiles) "Copied into the project. The originals stay where they are." else "Off: the project starts in a new, empty folder. The files stay where they are.", secondLines = 6)
         }
+        val skipped = ui.draft?.filesSkipped.orEmpty()
+        if (made > 0 && ui.copyFiles && skipped.isNotEmpty()) Text("Left out because they look like secrets: " + skipped.joinToString(", "), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
         ProjectLogic.fileNotes(ui.draft).forEach { Text(it, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)) }
         if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

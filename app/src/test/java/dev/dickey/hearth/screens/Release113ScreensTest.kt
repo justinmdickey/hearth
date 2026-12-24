@@ -105,7 +105,7 @@ class Release113ScreensTest {
     @Test fun newChat() = shot("chat-new") {
         ChatContent(null, ChatState(attached = true), 0L, ComposerState(dictationAvailable = true), ChatActions(
             header = ChatHeaderUi(title = "New chat"),
-            empty = { NewChatEmpty(listOf("personal" to "Personal", "work" to "Work", "homelab" to "Homelab"), "personal", {}, listOf("Plan my week", "Summarise a long article", "Help me write an email", "Explain something simply"), {}) }))
+            empty = { NewChatEmpty(listOf("personal" to "Personal", "work" to "Work", "homelab" to "Homelab"), "personal", {}, listOf("Plan my week", "Summarize a long article", "Help me write an email", "Explain something simply"), {}) }))
     }
     @Test fun brain() = shot("brain") { BrainContent(12, 4, 3, {}, {}) }
     @Test fun settings() = shot("settings") {

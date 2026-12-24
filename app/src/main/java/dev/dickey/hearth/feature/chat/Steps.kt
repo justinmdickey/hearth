@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,11 +39,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.ui.components.Chevron
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
@@ -57,12 +59,12 @@ import kotlinx.coroutines.delay
 fun WorkLine(group: Row.Working, onOpen: (StepsOpen) -> Unit, onSendText: (String) -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).clickable(role = Role.Button, onClickLabel = "Show steps") { onOpen(StepsOpen(group)) }.heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp),
+        Row(Modifier.fillMaxWidth().groupPart(first = true, last = true).clickable(role = Role.Button, onClickLabel = "Show steps") { onOpen(StepsOpen(group)) }.heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (group.state == WorkState.Live) { RunDot(); Box(Modifier.padding(start = 10.dp)) }
             Text(StepsLogic.headline(group), style = HearthType.body, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
             StepsLogic.errors(group)?.let { TextAction(it, { onOpen(StepsOpen(group, StepsLogic.failures(group).first(), unfold = true)) }, color = c.error) } ?: Box(Modifier.padding(start = 12.dp))
-            HIcon(HIcons.Chevron, null, c.textMuted, size = 16.dp)
+            Chevron()
         }
         StepsLogic.going(group).forEach { SubagentCardView(it, onRetry = { onSendText(it.description) }) }
     }
@@ -111,40 +113,38 @@ fun StepsContent(open: StepsOpen, group: Row.Working, now: Long, waits: (() -> U
     }
     fun toggle(key: String) { follow = false; unfolded = if (key in unfolded) unfolded - key else unfolded + key }
     Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp)) {
             Text(StepsLogic.TITLE, style = HearthType.title, color = c.text, modifier = Modifier.semantics { heading() })
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(StepsLogic.headline(group), style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
                 val failed = StepsLogic.failures(group)
                 // Opened at the first one, the next tap goes to the second.
                 var next by remember(open.id) { mutableStateOf(if (open.unfold) 1 else 0) }
-                if (failed.isNotEmpty()) TextAction("${failed.size} failed", {
+                if (failed.isNotEmpty()) PillButton("${failed.size} failed", {
                     val key = failed[next % failed.size]; next++
                     follow = false; unfolded = unfolded + key; goal = key to (goal?.second ?: 0) + 1
-                }, color = c.error)
+                }, quiet = true, color = c.error)
             }
         }
-        if (waits != null) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).clickable(role = Role.Button, onClick = waits).heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (waits != null) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).fillMaxWidth().groupPart(first = true, last = true).clickable(role = Role.Button, onClick = waits).heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(StepsLogic.WAITS, style = HearthType.rowTitle, color = c.accentText, modifier = Modifier.weight(1f))
-            HIcon(HIcons.Chevron, null, c.textMuted, size = 16.dp)
+            Chevron()
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             items(cells.size) { i ->
                 val cell = cells[i]
                 val top = i == 0; val end = i == cells.lastIndex
-                val shape = RoundedCornerShape(topStart = if (top) 14.dp else 0.dp, topEnd = if (top) 14.dp else 0.dp, bottomStart = if (end) 14.dp else 0.dp, bottomEnd = if (end) 14.dp else 0.dp)
-                Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).then(if (tinted == cell.item && (cell is StepCell.Step || cell is StepCell.Note || cell is StepCell.Unnamed)) Modifier.background(c.accentMuted) else Modifier)) {
-                    if (!top && cells[i - 1].item != cell.item) HorizontalDivider(color = c.hairline)
+                Column(Modifier.fillMaxWidth().groupPart(top, end, line = !top && cells[i - 1].item != cell.item).then(if (tinted == cell.item && (cell is StepCell.Step || cell is StepCell.Note || cell is StepCell.Unnamed)) Modifier.background(c.accentMuted) else Modifier)) {
                     when (cell) {
                         is StepCell.Step -> StepHead(cell.step, cell.open, now, frozen = !live) { toggle(cell.item) }
-                        is StepCell.Sub -> SubagentCardView(cell.status, onRetry = { onSendText(cell.status.description) })
+                        is StepCell.Sub -> SubagentPart(cell.status, onRetry = { onSendText(cell.status.description) })
                         // A note between steps: readable as text, with room around it.
                         is StepCell.Note -> Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { AssistantBlock(cell.note, {}, last = false, canRetry = false, speaking = speaking == cell.item, onSpeak = { onSpeak(cell.item, cell.note.text) }) }
                         is StepCell.Unnamed -> Text(ChatLogic.unnamedLine(cell.count), style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
                         is StepCell.Thought -> Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) { SoftPlainText(cell.step.output.orEmpty(), live && cell.step.status == StepStatus.Running, HearthType.body, c.textSecondary) }
                         is StepCell.PartHead -> PartHead(cell.part)
                         is StepCell.PartLines -> PartLines(cell)
-                        is StepCell.ShowAll -> TextAction("Show all", { follow = false; whole = whole + StepsLogic.whole(cell.item, cell.n) }, Modifier.padding(start = 4.dp))
+                        is StepCell.ShowAll -> PillButton("Show all", { follow = false; whole = whole + StepsLogic.whole(cell.item, cell.n) }, Modifier.padding(start = 16.dp, bottom = 4.dp), quiet = true)
                         is StepCell.Empty -> Text(cell.words, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp))
                     }
                 }

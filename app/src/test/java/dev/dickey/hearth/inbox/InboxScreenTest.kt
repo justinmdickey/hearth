@@ -153,9 +153,9 @@ class InboxScreenTest {
             HearthTheme(theme, AccentChoice.Gold) {
                 Box(Modifier.size(360.dp, height.dp).background(Hearth.colors.background).testTag("shot")) {
                     InboxScreen(state(), connected, notSent, now, a, zone = zone, uptime = { up }, landed = { landed ?: up }, covered = covered())
-                    if (snoozing) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Hearth.colors.raised).padding(top = 20.dp)) {
+                    if (snoozing) dev.dickey.hearth.feature.shell.OnSheet { sheet -> Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(sheet).padding(top = 20.dp)) {
                         SnoozeChoices(InboxLogic.snoozeChoices(now, zone)) {}
-                    }
+                    } }
                 }
             }
         }

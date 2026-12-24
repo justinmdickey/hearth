@@ -1,22 +1,8 @@
 package dev.dickey.hearth.feature.library
 
-import dev.dickey.hearth.feature.shell.HSheet
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,53 +10,35 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.feature.shell.SheetItem
 import dev.dickey.hearth.model.LibraryRef
 import dev.dickey.hearth.net.LibraryException
 import dev.dickey.hearth.ui.components.EditDialog
-import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** The five rows, always in this order. A row that cannot work right now is grey and stays where it is. */
 @Composable
 fun ActionRows(pinned: Boolean, offline: Boolean, canShow: Boolean, onPin: () -> Unit, onRename: () -> Unit, onShare: () -> Unit, onShow: () -> Unit, onDelete: () -> Unit) {
-    val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Row5(HIcons.Pin, "Pin", !offline, if (pinned) c.accentText else c.textSecondary, c.text, onPin)
-        Row5(HIcons.Edit, "Rename…", !offline, c.textSecondary, c.text, onRename)
-        Row5(HIcons.Share, "Share", !offline, c.textSecondary, c.text, onShare)
-        Row5(HIcons.Chat, "Show in chat", canShow, c.textSecondary, c.text, onShow)
-        Row5(HIcons.Trash, "Delete", !offline, c.error, c.error, onDelete)
-    }
-}
-
-@Composable
-private fun Row5(icon: ImageVector, label: String, enabled: Boolean, iconTint: Color, textTint: Color, onClick: () -> Unit) {
-    val c = Hearth.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp)
-            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.semantics { disabled() })
-            .padding(horizontal = 24.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        HIcon(icon, null, if (enabled) iconTint else c.textMuted.copy(alpha = 0.55f))
-        Text(label, style = HearthType.rowTitle, color = if (enabled) textTint else c.textMuted.copy(alpha = 0.55f))
+    Group(Modifier.padding(horizontal = GROUP_SIDE).padding(bottom = 16.dp)) {
+        SheetItem(HIcons.Pin, "Pin", onPin, enabled = !offline, tint = if (pinned) Hearth.colors.accentText else null)
+        SheetItem(HIcons.Edit, "Rename…", onRename, enabled = !offline)
+        SheetItem(HIcons.Share, "Share", onShare, enabled = !offline)
+        SheetItem(HIcons.Chat, "Show in chat", onShow, enabled = canShow)
+        SheetItem(HIcons.Trash, "Delete", onDelete, destructive = true, enabled = !offline)
     }
 }
 

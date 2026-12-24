@@ -1,21 +1,16 @@
 package dev.dickey.hearth.feature.profiles
 
-import dev.dickey.hearth.feature.shell.HSheet
-import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,18 +19,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.model.ModelInfo
 import dev.dickey.hearth.model.ModelRef
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupLabel
+import dev.dickey.hearth.ui.components.GroupPick
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.SearchBox
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import java.util.Locale
@@ -167,39 +167,32 @@ fun ModelPickerContent(
     val recents = remember(shown, recent, allowed) { if (q.isNotBlank()) emptyList() else recent.mapNotNull { r -> shown.firstOrNull { it.ref == r && (!allowed || it.usable != false) } } }
     val pick = remember(shown, providerNames, allowed) { if (allowed) dev.dickey.hearth.feature.chat.HandoffLogic.groups(shown, providerNames) else emptyList() }
     val tap: (ModelInfo) -> Unit = if (locked != null) ({}) else onPick
+    fun androidx.compose.foundation.lazy.LazyListScope.rows(kind: String, l: List<ModelInfo>) = itemsIndexed(l, key = { _, it -> kind + it.provider + "/" + it.id }) { i, m -> Row(m, current, tap, Modifier.groupPart(i == 0, i == l.lastIndex)) }
     val groups = remember(shown) { shown.groupBy { it.provider }.entries.sortedBy { (providerNamesKey(it.key)) } }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (picked != null) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.accentMuted).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.accentMuted).padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Using ${picked.name}", style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (profileName != null) { if (defaulted) Text("Default for $profileName ✓", style = HearthType.caption, color = c.accentText, modifier = Modifier.padding(end = 12.dp)) else TextAction("Make default for $profileName", onMakeDefault) }
+                if (profileName != null) { if (defaulted) Text("Default for $profileName ✓", style = HearthType.caption, color = c.accentText, modifier = Modifier.padding(vertical = 14.dp)) else PillButton("Make default for $profileName", onMakeDefault, quiet = true) }
             }
         }
         if (error != null) Text(error, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 8.dp))
-        BasicTextField(
-            q, { q = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search models" },
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                    if (q.isEmpty()) Text("Search models", style = HearthType.rowTitle, color = c.textMuted); inner()
-                }
-            },
-        )
-        if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Use the server default", onClear) }
+        SearchBox(q, { q = it }, "Search models")
+        if (onClear != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Use the server default", onClear, quiet = true) }
         if (locked != null) Text(locked, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 8.dp))
         if (shown.isEmpty()) Text(if (models.isEmpty()) "No models yet" else "No matches", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp))
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
         LazyColumn(Modifier.fillMaxWidth().alpha(if (locked != null) 0.5f else 1f)) {
-            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; items(recents, key = { "r:" + it.provider + it.id }) { Row(it, current, tap) } }
+            if (recents.isNotEmpty()) { item("h-recent") { Header("Recent") }; rows("r:", recents) }
             if (allowed) pick.forEach { g ->
                 item("h-${g.provider}") { Header(g.title) }
                 if (g.blocked != null) item("b-${g.provider}") { BlockedRow(g.title.substringBefore(" · "), g.blocked, onBlocked?.let { f -> { f(g.provider) } }) }
-                else items(g.models, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
+                else rows("m:", g.models)
             } else groups.forEach { (prov, list) ->
                 item("h-$prov") { Header(providerNames[prov] ?: prov) }
-                items(list, key = { "m:" + it.provider + "/" + it.id }) { Row(it, current, tap) }
+                rows("m:", list)
             }
-            if (onLogins != null) item("logins") { Row(Modifier.fillMaxWidth().padding(top = 8.dp)) { TextAction("Models and logins", onLogins) } }
+            if (onLogins != null) item("logins") { Group(Modifier.padding(top = 24.dp)) { GroupRow("Models and logins", onClick = onLogins) } }
         }
         }
     }
@@ -211,36 +204,25 @@ private fun providerNamesKey(id: String) = id.lowercase()
 @Composable
 private fun BlockedRow(name: String, why: String, onClick: (() -> Unit)?) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(if (onClick != null) Modifier.clickable(onClickLabel = "Open details", onClick = onClick) else Modifier).padding(horizontal = 8.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}) {
-        Text(name, style = HearthType.rowTitle, color = c.textMuted)
-        Text(why, style = HearthType.caption, color = c.textMuted)
-    }
+    GroupRow(name, Modifier.groupPart(first = true, last = true), second = why, secondLines = 3, titleColor = c.textMuted, secondColor = c.textMuted, onClick = onClick, onClickLabel = "Open details")
 }
 
 @Composable
-private fun Header(t: String) {
-    Text(t.uppercase(), style = HearthType.settingsLabel, color = Hearth.colors.textMuted, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
-}
+private fun Header(t: String) = GroupLabel(t, Modifier.offset(x = -GROUP_SIDE))
 
 @Composable
-private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit) {
+private fun Row(m: ModelInfo, current: ModelRef?, onPick: (ModelInfo) -> Unit, modifier: Modifier) {
     val c = Hearth.colors
-    val on = current == m.ref
     // 1.15: a model that failed with a model error stays tappable (it may work again), muted, with the reason.
     val off = m.available == false
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
-            .clickable(role = Role.Button, onClickLabel = "Use ${m.name}") { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp, muted = off)
-        Column(Modifier.weight(1f)) {
-            Text(ModelFormat.title(m), style = HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (off) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    GroupPick(
+        ModelFormat.title(m), current == m.ref, { onPick(m) }, modifier, onClickLabel = "Use ${m.name}", titleColor = if (off) c.textMuted else null,
+        leading = { dev.dickey.hearth.ui.components.ModelLogo(m.id, m.name, m.provider, if (off) c.textMuted else c.textSecondary, 20.dp, muted = off) },
+        trailing = if (m.images) ({ HIcon(HIcons.Image, "Takes images", c.textSecondary, size = 18.dp) }) else null,
+        under = {
             ModelFormat.caption(m)?.let { Text(it, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (off) Text(m.reason ?: "Didn't work last time", style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             else ModelFormat.detail(m).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-        if (m.images) HIcon(HIcons.Image, "Takes images", c.textSecondary, size = 18.dp)
-        if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)
-    }
+        },
+    )
 }

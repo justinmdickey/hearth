@@ -115,9 +115,9 @@ class AttachScreenTest {
     @Test fun `share - the profile, a new chat or a recent one`() {
         val chats = listOf("Fence" to "c1", "Garden path" to "c2").map { (t, id) -> ChatSummary(id = id, title = t) }
         show {
-            Box(Modifier.fillMaxWidth().background(Hearth.colors.raised)) {
+            dev.dickey.hearth.feature.shell.OnSheet { sheet -> Box(Modifier.fillMaxWidth().background(sheet)) {
                 ShareContent(Shared("", listOf(Uri.parse("content://com.example.files/a"), Uri.parse("content://com.example.files/b"))), listOf(ProfileItem("personal", "Personal", Hearth.colors.accent, 3), ProfileItem("work", "Work", Hearth.colors.success, 2)), "work", chats, null, { did += "profile $it" }, { did += "pick $it" })
-            }
+            } }
         }
         rule.onNodeWithText("2 files").assertExists(); rule.onNodeWithText("Work").assertIsSelected()
         rule.onNodeWithText("Personal").assertHeightIsAtLeast(48.dp).performClick(); rule.onNodeWithText("New chat").performClick(); rule.onNodeWithText("Garden path").assertHeightIsAtLeast(48.dp).performClick()

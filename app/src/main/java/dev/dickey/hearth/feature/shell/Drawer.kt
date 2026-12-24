@@ -1,21 +1,18 @@
 package dev.dickey.hearth.feature.shell
 
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -42,15 +40,17 @@ import dev.dickey.hearth.data.ChatGroups
 import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.SearchHit
+import dev.dickey.hearth.ui.components.Chevron
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.RunDot
+import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
-import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 
 /** "3:05 PM" today, "Yesterday" shortened to "Yes", a weekday or a date shortened to three letters: the little time at a row's right. */
 fun whenLabel(at: Long, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String {
@@ -102,16 +102,16 @@ fun DrawerPanel(
     val searchingNow = query.isNotBlank()
     LaunchedEffect(searchingNow) { if (searchingNow) projects?.onSearch?.invoke() }
     LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
-    Column(Modifier.fillMaxSize().background(c.background)) {
+    Column(Modifier.fillMaxSize().background(c.surface)) {
         // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
         if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { onProfile() } }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(c.surface).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.block).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
             // 1.13.2: no text field exists until the row is tapped, so nothing in the drawer can take focus (and raise the keyboard) when it opens.
             var searching by remember { mutableStateOf(initialQuery.isNotEmpty()) }
-            Box(Modifier.weight(1f).heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
                 if (!searching) {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Search chats") { searching = true }.semantics { contentDescription = "Search chats" }, contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Search chats") { searching = true }.semantics { contentDescription = "Search chats" }, contentAlignment = Alignment.CenterStart) {
                         Text("Search", style = HearthType.rowTitle, color = c.textMuted)
                     }
                 } else {
@@ -141,9 +141,9 @@ fun DrawerPanel(
                         dev.dickey.hearth.feature.projects.ProjectRow(p, p.id == projects.currentId, projects.now, today, { projects.onOpen(p) }, { projects.onLong(p) })
                     }
                     if (projects.total > projects.projects.size) item(key = "project-all") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = projects.onAll).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).rowTap(projects.onAll).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("All projects · ${projects.total}", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
-                            HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+                            Chevron()
                         }
                     }
                     item(key = "project-new") { dev.dickey.hearth.feature.projects.NewProjectRow(projects.onNew) }
@@ -170,13 +170,15 @@ fun DrawerPanel(
                 if (titles.isEmpty() && msgs.isEmpty() && found.isEmpty() && old.isEmpty()) item { State(if (query.trim().length < 2) "Type two letters" else "No matches") }
             }
         }
+        // What stays when the list scrolls begins at a line.
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
         // 1.29: with projects in the list, Files / Brain / Controls sit in one row at the bottom.
         if (projects != null && query.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ToolTab(HIcons.File, "Files", null, a.onFiles, Modifier.weight(1f))
             ToolTab(HIcons.Book, "Brain", null, a.onBrain, Modifier.weight(1f))
             ToolTab(HIcons.Shield, "Controls", if (waiting > 0) waiting.toString() else null, a.onControls, Modifier.weight(1f))
         }
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Settings", onClick = a.onSettings).padding(horizontal = 16.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().rowTap(a.onSettings, onClickLabel = "Settings").padding(horizontal = 16.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.title, color = c.accentText) }
             Column(Modifier.weight(1f)) {
                 Text("Hearth", style = HearthType.title, color = c.text)
@@ -199,7 +201,7 @@ private fun InboxNavRow(inbox: DrawerInbox) {
     val n = dev.dickey.hearth.feature.inbox.InboxLogic.badge(inbox.needsYou)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (inbox.current) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = inbox.onOpen).padding(horizontal = 16.dp).testTag("drawer-inbox").semantics(mergeDescendants = true) { if (n != null) contentDescription = "Inbox, $n need you" },
+            .rowTap(inbox.onOpen).padding(horizontal = 16.dp).testTag("drawer-inbox").semantics(mergeDescendants = true) { if (n != null) contentDescription = "Inbox, $n need you" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         HIcon(HIcons.Inbox, null, c.textSecondary, size = 22.dp)
@@ -215,7 +217,7 @@ private fun InboxNavRow(inbox: DrawerInbox) {
 @Composable
 private fun ToolTab(icon: ImageVector, label: String, badge: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Hearth.colors
-    Column(modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(vertical = 6.dp).semantics(mergeDescendants = true) { if (badge != null) contentDescription = "$label, $badge waiting" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).rowTap(onClick).padding(vertical = 6.dp).semantics(mergeDescendants = true) { if (badge != null) contentDescription = "$label, $badge waiting" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box {
             HIcon(icon, null, c.textSecondary, size = 22.dp)
             if (badge != null) Box(Modifier.align(Alignment.TopEnd).padding(start = 16.dp).heightIn(min = 16.dp).clip(RoundedCornerShape(8.dp)).background(c.accent).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) { Text(badge, style = HearthType.caption.copy(fontWeight = FontWeight.Bold), color = c.onAccent) }
@@ -227,7 +229,7 @@ private fun ToolTab(icon: ImageVector, label: String, badge: String?, onClick: (
 @Composable
 private fun NavRow(icon: ImageVector, label: String, badge: String?, onClick: () -> Unit) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).rowTap(onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         HIcon(icon, null, c.textSecondary, size = 22.dp)
         Text(label, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
         if (badge != null) Box(Modifier.heightIn(min = 20.dp).clip(RoundedCornerShape(10.dp)).background(c.accent).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) { Text(badge, style = HearthType.caption.copy(fontWeight = FontWeight.Bold), color = c.onAccent) }
@@ -240,7 +242,7 @@ fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalD
     val c = Hearth.colors
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (current) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
-            .combinedClickable(onClick = { a.onOpenChat(chat.id, null) }, onLongClick = { a.onLongChat(chat) }).padding(horizontal = 16.dp),
+            .rowTap({ a.onOpenChat(chat.id, null) }, { a.onLongChat(chat) }).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (chat.kind == ChatKind.Auto) HIcon(HIcons.Clock, "Automation", c.textMuted, size = 16.dp)
@@ -258,7 +260,7 @@ fun ChatRow(chat: ChatSummary, current: Boolean, a: DrawerActions, today: LocalD
 @Composable
 private fun HitRow(h: SearchHit, q: String, a: DrawerActions, today: LocalDate) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable { a.onOpenChat(h.chatId, h.messageId) }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).rowTap({ a.onOpenChat(h.chatId, h.messageId) }).padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text(h.chatTitle, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(highlight(h, q), style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)

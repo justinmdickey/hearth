@@ -1,6 +1,5 @@
 package dev.dickey.hearth.feature.chat
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,11 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.model.SideQuestion
@@ -30,11 +27,12 @@ import dev.dickey.hearth.net.Frame
 import dev.dickey.hearth.net.str
 import dev.dickey.hearth.reply.MemoryBlockStore
 import dev.dickey.hearth.reply.ReplyEnv
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.IconTap
 import dev.dickey.hearth.ui.components.PillButton
-import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.CoroutineScope
@@ -189,12 +187,7 @@ private fun AskPart(u: SideUi, onText: (String) -> Unit, onAsk: () -> Unit, onSh
     HField(u.text, onText, "Question", Modifier.heightIn(max = 240.dp), singleLine = false, minLines = 2, enabled = !u.sending)
     Problem(u)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Ask", onAsk, enabled = !u.sending && u.text.isNotBlank()) }
-    u.list.forEach { q ->
-        Column(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { onShow(q.id) }.padding(vertical = 6.dp), verticalArrangement = Arrangement.Center) {
-            Text(q.question, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!q.done) Text(if (q.running) "Answering\u2026" else SideLogic.FAILED, style = HearthType.caption, color = c.textSecondary)
-        }
-    }
+    if (u.list.isNotEmpty()) Group { u.list.forEach { q -> GroupRow(q.question, second = if (q.done) null else if (q.running) "Answering\u2026" else SideLogic.FAILED, titleLines = 1, onClick = { onShow(q.id) }) } }
 }
 
 @Composable
@@ -213,7 +206,7 @@ private fun Answer(q: SideQuestion, u: SideUi, env: ReplyEnv, onDiscard: (String
     }
     Problem(u)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-        TextAction(SideLogic.DISCARD, { onDiscard(q.id) }, color = c.textSecondary, enabled = !u.sending)
+        PillButton(SideLogic.DISCARD, { onDiscard(q.id) }, enabled = !u.sending, quiet = true)
         if (q.done) PillButton(if (q.becameChat != null) SideLogic.OPEN else SideLogic.CHAT, { onChat(q.id) }, enabled = !u.sending)
     }
 }

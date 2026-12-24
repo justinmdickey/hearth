@@ -1,69 +1,66 @@
 package dev.dickey.hearth.feature.chat
 
-import dev.dickey.hearth.feature.shell.HSheet
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.CompositionLocalProvider
-import dev.dickey.hearth.reply.LocalReplyEnv
-import kotlinx.coroutines.delay
-import dev.dickey.hearth.reply.ReplyEnv
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.feature.shell.ChatHeader
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.model.ImageData
-import dev.dickey.hearth.ui.components.AppHeader
-import dev.dickey.hearth.ui.components.ConnectionLine
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.reply.ReplyEnv
+import dev.dickey.hearth.ui.components.Chevron
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
-import dev.dickey.hearth.feature.shell.ChatHeader
-import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The words being dictated, drawn in the field: what was typed before the cursor, the spoken words, what was typed after it. */
 data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false,
@@ -498,16 +495,18 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
     val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
     val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
     val tick = (usage?.autoCompactPct ?: 80).coerceIn(1, 99)
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
             if (model != null) dev.dickey.hearth.ui.components.FamilyLogo(modelFamily, c.accentText, 16.dp, Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+            Box(Modifier.padding(start = 4.dp)) { Chevron() }
         }
         // How hard the model thinks, one tap away: the same sheet /effort opens.
-        if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
+        if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
             Text("Effort", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f))
+            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+            Box(Modifier.padding(start = 4.dp)) { Chevron() }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
@@ -575,8 +574,8 @@ private fun ComposerLineRow(line: ComposerLine, a: ChatActions) {
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
         Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
-        if (line.action != null) dev.dickey.hearth.ui.components.TextAction(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } })
-        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.TextAction("Delete", a.onDropRecording, color = c.textSecondary)
+        if (line.action != null) dev.dickey.hearth.ui.components.PillButton(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } }, quiet = true)
+        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.PillButton("Delete", a.onDropRecording, quiet = true)
     }
 }
 

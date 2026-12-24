@@ -28,7 +28,8 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.data.QuestionsState
 import dev.dickey.hearth.model.Asked
 import dev.dickey.hearth.model.Question
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.buttonLine
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -67,7 +68,7 @@ fun QuestionCardView(card: QuestionCard, enabled: Boolean, onAnswer: (String) ->
             val picked = card.sending == label
             val said = ApprovalText.visible(label)
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (picked) c.accentMuted else c.raised).alpha(if (free || picked) 1f else 0.4f)
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (picked) c.accentMuted else c.block).buttonLine(RoundedCornerShape(14.dp)).alpha(if (free || picked) 1f else 0.4f)
                     .clickable(enabled = free, role = Role.Button, onClickLabel = "Answer") { onAnswer(label) }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -76,6 +77,6 @@ fun QuestionCardView(card: QuestionCard, enabled: Boolean, onAnswer: (String) ->
             }
         }
         card.note?.let { Text(it, style = HearthType.body, color = c.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        TextAction(QuestionText.ELSE, onWrite, enabled = card.sending == null)
+        PillButton(QuestionText.ELSE, onWrite, enabled = card.sending == null, quiet = true)
     }
 }

@@ -1,9 +1,7 @@
 package dev.dickey.hearth.feature.inbox
 
-import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -26,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -39,20 +38,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -62,23 +59,31 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
-import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.InboxState
 import dev.dickey.hearth.feature.chat.ApprovalText
 import dev.dickey.hearth.feature.chat.bottomFade
+import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.ui.components.ConnectionLine
 import dev.dickey.hearth.ui.components.Dot
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupLabel
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.components.groupPart
+import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class InboxActions(
     val onMenu: () -> Unit = {}, val onOpen: (InboxItem) -> Unit = {},
@@ -177,22 +182,22 @@ private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatS
                 else -> LazyColumn(
                     // Any finger on the list holds the rows where they are. Nothing is consumed: taps and swipes still reach the rows.
                     Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); touching = e.changes.any { it.pressed } } } },
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    items(entries, key = { it.key }) { e ->
+                    itemsIndexed(entries, key = { _, e -> e.key }) { i, e ->
+                        // A section is a group: its rows from one label to the next.
+                        val part = if (e is InboxEntry.Header) Modifier else Modifier.padding(horizontal = GROUP_SIDE).groupPart(i == 0 || entries[i - 1] is InboxEntry.Header, i == entries.lastIndex || entries[i + 1] is InboxEntry.Header)
                         when (e) {
-                            is InboxEntry.Header -> Text(e.text.uppercase(), style = HearthType.settingsLabel, color = c.textMuted, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp))
-                            is InboxEntry.More -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = a.onMore).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Spacer(Modifier.width(20.dp))
-                                Text("More", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
-                                HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
-                            }
+                            is InboxEntry.Header -> GroupLabel(e.text)
+                            is InboxEntry.More -> GroupRow("More", part, onClick = a.onMore)
                             is InboxEntry.Line -> {
                                 val row = e.row
-                                SwipeRow(row, enabled = !offline, onSwipe = { s ->
-                                    when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
-                                }) {
-                                    RowView(row, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
+                                Box(part) {
+                                    SwipeRow(row, enabled = !offline, onSwipe = { s ->
+                                        when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
+                                    }) {
+                                        RowView(row, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
+                                    }
                                 }
                             }
                         }
@@ -244,12 +249,7 @@ fun SnoozeChoices(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit) {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text("Snooze", style = HearthType.sectionTitle, color = c.text, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
-        choices.forEach { ch ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { onPick(ch) }.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(ch.label, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
-                Text(ch.at, style = HearthType.body, color = c.textMuted)
-            }
-        }
+        Group(Modifier.padding(horizontal = GROUP_SIDE)) { choices.forEach { ch -> GroupRow(ch.label, value = ch.at, onClick = { onPick(ch) }, chevron = false) } }
     }
 }
 
@@ -265,7 +265,7 @@ private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, 
     var x by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(0) }
     val drag = rememberDraggableState { d -> x = (x + d).coerceIn(if (left != null) -width.toFloat() else 0f, if (right != null) width.toFloat() else 0f) }
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (x != 0f) c.raised else Color.Transparent).onSizeChanged { width = it.width }) {
+    Box(Modifier.fillMaxWidth().background(if (x != 0f) c.track else Color.Transparent).onSizeChanged { width = it.width }) {
         if (x > 0f && right != null) Row(Modifier.matchParentSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HIcon(HIcons.Check, null, c.accentText, size = 18.dp)
             Text(right.label, style = HearthType.label, color = c.accentText)
@@ -275,7 +275,7 @@ private fun SwipeRow(row: InboxRow, enabled: Boolean, onSwipe: (Swipe) -> Unit, 
             HIcon(HIcons.Clock, null, c.textSecondary, size = 18.dp)
         }
         Box(
-            Modifier.offset { IntOffset(x.roundToInt(), 0) }.background(c.background).draggable(
+            Modifier.offset { IntOffset(x.roundToInt(), 0) }.background(c.surface).draggable(
                 drag, Orientation.Horizontal,
                 onDragStopped = { v ->
                     val far = width * 0.35f
@@ -296,7 +296,7 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a
     val c = Hearth.colors
     val open = taps.target(row.item, row.item.chat.id, act = a.onOpen)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).then(open.modifier).clickable(onClickLabel = "Open", onClick = open.onClick).padding(horizontal = 12.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).then(open.modifier).rowTap(open.onClick, onClickLabel = "Open", role = null).padding(horizontal = 16.dp, vertical = 8.dp).testTag("inbox-row-" + row.key),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
@@ -316,7 +316,7 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a
             if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else if (row.kind == RowKind.Question || row.kind == RowKind.Reminder) c.text else c.textSecondary, maxLines = if (row.kind == RowKind.Question || row.kind == RowKind.Reminder) 8 else 1, overflow = TextOverflow.Ellipsis)
             if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, taps, a)
             if (row.kind == RowKind.Question) QuestionPart(row, online, busy, taps, a)
-            if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
+            if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); PillButton("Open", quiet = true, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -344,7 +344,7 @@ private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Ta
         Column(Modifier.fillMaxWidth()) {
             if (shown.isNotEmpty()) Text(
                 shown, style = HearthType.code, color = c.text, maxLines = lines, overflow = if (below > 0) TextOverflow.Clip else TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.look() }.clip(RoundedCornerShape(8.dp)).background(c.raised).bottomFade(below > 0, c.raised).padding(12.dp).testTag("approval-text-" + row.key),
+                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.look() }.clip(RoundedCornerShape(8.dp)).background(c.block).bottomFade(below > 0, c.block).padding(12.dp).testTag("approval-text-" + row.key),
             )
             if (below > 0) Text(ApprovalText.more(below), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
@@ -352,15 +352,15 @@ private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Ta
             else Buttons {
                 val asked = remember(row.item.chat.id, approval.id, approval.detail) { Triple(row.item.chat.id, approval.id, approval.detail) }
                 val deny = taps.target(row.item, asked, act = a.onDeny)
-                Pill("Deny", filled = false, enabled = online && !busy, onClick = deny.onClick, modifier = Modifier.weight(1f).testTag("deny-" + row.key).then(deny.modifier))
-                if (offer == Offer.Whole) { val t = taps.target(row.item, asked, command = command, act = a.onAllow); Pill("Allow", filled = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
-                else { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
+                PillButton("Deny", quiet = true, enabled = online && !busy, onClick = deny.onClick, modifier = Modifier.weight(1f).testTag("deny-" + row.key).then(deny.modifier))
+                if (offer == Offer.Whole) { val t = taps.target(row.item, asked, command = command, act = a.onAllow); PillButton("Allow", enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
+                else { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); PillButton("Open", quiet = true, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
             }
             // The card's rule: a longer request says how many more lines there are and holds nothing up.
             if (!row.expired && InboxLogic.mayAlways(approval)) Buttons {
                 val asked = remember(row.item.chat.id, approval.id, approval.detail, approval.connector) { listOf(row.item.chat.id, approval.id, approval.detail, approval.connector) }
                 val t = taps.target(row.item, asked, command = command, act = a.onAlways)
-                Pill("Always allow", filled = false, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("always-" + row.key).then(t.modifier))
+                PillButton("Always allow", quiet = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("always-" + row.key).then(t.modifier))
             }
         }
     }
@@ -374,29 +374,14 @@ private fun QuestionPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Ta
         q.answers.forEachIndexed { i, label ->
             androidx.compose.runtime.key(q.id, label) {
                 val t = taps.target(row.item, q.id to label) { a.onAnswer(it, label) }
-                Pill(dev.dickey.hearth.feature.chat.ApprovalText.visible(label), filled = false, enabled = online && !busy, onClick = t.onClick, modifier = Modifier.fillMaxWidth().testTag("answer-$i-" + row.key).then(t.modifier))
+                PillButton(dev.dickey.hearth.feature.chat.ApprovalText.visible(label), quiet = true, enabled = online && !busy, onClick = t.onClick, modifier = Modifier.fillMaxWidth().testTag("answer-$i-" + row.key).then(t.modifier))
             }
         }
         val t = taps.target(row.item, q.id, act = a.onWrite)
-        Box(Modifier.testTag("write-" + row.key).then(t.modifier).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = t.onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-            Text(dev.dickey.hearth.feature.chat.QuestionText.ELSE, style = HearthType.label, color = Hearth.colors.accentText)
-        }
+        PillButton(dev.dickey.hearth.feature.chat.QuestionText.ELSE, t.onClick, Modifier.fillMaxWidth().testTag("write-" + row.key).then(t.modifier), quiet = true)
     }
 }
 
 @Composable
 private fun Buttons(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
     Row(Modifier.widthIn(max = 260.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
-
-/** A 34 dp pill in a 48 dp target: filled with the accent for the one thing that acts, outlined otherwise. Greyed in place when it cannot be used. */
-@Composable
-private fun Pill(label: String, filled: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = Hearth.colors
-    val shape = RoundedCornerShape(17.dp)
-    Box(modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else 0.4f).clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(shape).then(if (filled) Modifier.background(c.accent) else Modifier.border(1.dp, c.track, shape)),
-            contentAlignment = Alignment.Center,
-        ) { Text(label, style = HearthType.label, color = if (filled) c.onAccent else c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
-    }
-}

@@ -202,7 +202,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     androidx.compose.material3.ModalNavigationDrawer(
         drawerState = drawer, gesturesEnabled = route == "chat" || drawer.isOpen,
         drawerContent = {
-            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.background, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
+            androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.surface, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
                 dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote,
                     inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") })
             }

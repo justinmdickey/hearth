@@ -3,19 +3,18 @@ package dev.dickey.hearth.feature.share
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,8 +36,14 @@ import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.feature.profiles.ProfileAvatar
 import dev.dickey.hearth.feature.profiles.ProfileItem
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupLabel
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.buttonLine
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.launch
@@ -101,14 +106,14 @@ fun ShareSheet(container: AppContainer, shared: Shared, profiles: List<ProfileIt
 @Composable
 fun ShareContent(shared: Shared, profiles: List<ProfileItem>, profile: String?, recent: List<ChatSummary>?, problem: String?, onProfile: (String) -> Unit, onPick: (String?) -> Unit) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Share to", style = HearthType.title, color = c.text, modifier = Modifier.padding(horizontal = 8.dp))
-        Text(ShareLogic.line(shared), style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp).padding(bottom = 4.dp))
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = GROUP_SIDE).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Share to", style = HearthType.title, color = c.text, modifier = Modifier.padding(horizontal = 16.dp))
+        Text(ShareLogic.line(shared), style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp))
         if (profiles.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             profiles.forEach { p ->
                 val on = p.id == profile
                 Row(
-                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (on) c.accentMuted else c.surface).selectable(on, role = Role.RadioButton) { onProfile(p.id) }.padding(horizontal = 14.dp),
+                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (on) c.accentMuted else c.surface).buttonLine(RoundedCornerShape(24.dp)).selectable(on, role = Role.RadioButton) { onProfile(p.id) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ProfileAvatar(p.name, p.accent, 22, p.icon)
@@ -116,20 +121,11 @@ fun ShareContent(shared: Shared, profiles: List<ProfileItem>, profile: String?, 
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).clickable(role = Role.Button) { onPick(null) }.padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) { HIcon(HIcons.NewChat, null, c.accentText, size = 20.dp); Text("New chat", style = HearthType.rowTitle, color = c.text) }
-        if (problem != null) Text(problem, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 8.dp))
+        Group { GroupRow("New chat", onClick = { onPick(null) }, chevron = false, leading = { HIcon(HIcons.NewChat, null, c.accentText, size = 20.dp) }) }
+        if (problem != null) Text(problem, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp))
         else if (!recent.isNullOrEmpty()) {
-            Text("Recent", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
-            Column {
-                recent.forEach { chat ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button) { onPick(chat.id) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(chat.title, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+            GroupLabel("Recent", Modifier.offset(x = -GROUP_SIDE))
+            Group { recent.forEach { chat -> GroupRow(chat.title, onClick = { onPick(chat.id) }, chevron = false, titleLines = 1) } }
         }
     }
 }

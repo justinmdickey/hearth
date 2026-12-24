@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -101,7 +102,7 @@ class Screens18Test {
     @Test fun `a choices block locks after the person answered`() {
         val sent = mutableListOf<String>()
         rule.setContent(host(samples["choices"]!!, ReplyEnv(send = { sent += it }, userAfter = { listOf("Wednesday 10 AM") })))
-        rule.onNodeWithText("✓").assertExists()
+        rule.onNodeWithContentDescription("Chosen").assertExists()
         rule.onNodeWithText("Friday 9 AM").performClick()
         assertTrue(sent.isEmpty())
     }

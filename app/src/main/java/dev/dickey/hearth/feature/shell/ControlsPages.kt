@@ -1,8 +1,5 @@
 package dev.dickey.hearth.feature.shell
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,17 +10,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.model.Access
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.GroupSwitchRow
 import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.SettingsSection
@@ -50,23 +48,31 @@ fun ControlsPage(container: AppContainer, onBack: () -> Unit, onOpen: (String) -
     val waiting = sessions.count { it.status == "needs_input" }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { container.access.refresh(); container.ha.refresh(); container.automations.refresh(); container.profiles.refresh() }
+    ControlsContent(
+        access?.let { a -> { k: Connector -> a[k.access] == true } } ?: { false }, ha?.connected == true, ps.profiles.count { !it.archived }.takeIf { ps.available == true }, waiting, autos, onBack, onOpen,
+        onSwitch = { a, on -> scope.launch { container.automations.upsert(a.copy(enabled = on)) } },
+        onNew = { scope.launch { container.automations.create(dev.dickey.hearth.model.Automation("", "New automation", schedule = "0 8 * * *", prompt = "New automation", enabled = false)); container.automations.refresh() } },
+    )
+}
+
+/** [profiles]: how many, or null on a server without them. [waiting]: chats that need an answer. */
+@Composable
+fun ControlsContent(allowed: (Connector) -> Boolean, home: Boolean, profiles: Int?, waiting: Int, autos: List<dev.dickey.hearth.model.Automation>, onBack: () -> Unit, onOpen: (String) -> Unit, onSwitch: (dev.dickey.hearth.model.Automation, Boolean) -> Unit, onNew: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppHeader("Controls", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsSection("Tools") {
                 Connector.entries.forEach { k ->
-                    val on = access?.get(k.access) == true
-                    val sub = if (k == Connector.Home) (if (ha?.connected == true) "Connected" else "Not connected") else if (on) "Allowed" else "Off"
-                    OpenRow(k.label, second = sub, onClick = { onOpen("connector/${k.id}") })
+                    OpenRow(k.label, if (k == Connector.Home) (if (home) "Connected" else "Not connected") else if (allowed(k)) "Allowed" else "Off", onClick = { onOpen("connector/${k.id}") })
                 }
             }
             SettingsSection("Access") {
-                OpenRow("Profiles", ps.profiles.count { !it.archived }.takeIf { ps.available == true }?.toString(), onClick = { onOpen("profiles") })
-                OpenRow("Approvals", if (waiting > 0) "$waiting waiting" else null, onClick = { onOpen("approvals") })
+                OpenRow("Profiles", profiles?.toString(), onClick = { onOpen("profiles") })
+                OpenRow("Approvals", when { waiting <= 0 -> null; waiting == 1 -> "1 needs you"; else -> "$waiting need you" }, onClick = { onOpen("approvals") })
             }
             SettingsSection("Automations") {
-                autos.forEach { a -> ToggleRowOpen(a.name, dev.dickey.hearth.feature.brain.Schedule.parse(a.schedule)?.describe() ?: a.whenText, a.enabled, { scope.launch { container.automations.upsert(a.copy(enabled = it)) } }) { onOpen("automation/${a.id}") } }
-                ActionRow("New automation", { scope.launch { container.automations.create(dev.dickey.hearth.model.Automation("", "New automation", schedule = "0 8 * * *", prompt = "New automation", enabled = false)); container.automations.refresh() } })
+                autos.forEach { a -> GroupSwitchRow(a.name, a.enabled, { onSwitch(a, it) }, second = a.whenText.ifBlank { dev.dickey.hearth.feature.brain.Schedule.parse(a.schedule)?.describe() }, titleColor = if (a.enabled) null else Hearth.colors.textSecondary, onOpen = { onOpen("automation/${a.id}") }, secondLines = 2) }
+                ActionRow("New automation", onNew)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -102,12 +108,17 @@ fun ApprovalsPage(container: AppContainer, onBack: () -> Unit, onOpenChat: (Stri
     val chats by container.chatIndex.chats.collectAsState()
     var log by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<dev.dickey.hearth.data.ApprovalEntry>?>(null) }
     LaunchedEffect(Unit) { log = container.chatIndex.approvals() }
-    val waiting = sessions.filter { it.status == "needs_input" }
+    ApprovalsContent(sessions.filter { it.status == "needs_input" }.map { s -> s.id to (chats.firstOrNull { it.id == s.id }?.title ?: "Chat") }, log, onBack, onOpenChat)
+}
+
+/** [waiting]: the chats that need an answer, by id and title. [log] null = still being read. */
+@Composable
+fun ApprovalsContent(waiting: List<Pair<String, String>>, log: List<dev.dickey.hearth.data.ApprovalEntry>?, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Approvals", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            if (waiting.isNotEmpty()) SettingsSection("Waiting") { waiting.forEach { s -> OpenRow(chats.firstOrNull { it.id == s.id }?.title ?: "Chat", "Waiting", onClick = { onOpenChat(s.id) }) } }
+            if (waiting.isNotEmpty()) SettingsSection("Needs you") { waiting.forEach { (id, title) -> OpenRow(title, onClick = { onOpenChat(id) }) } }
             val past = log.orEmpty().filter { it.result != "pending" }
             if (past.isNotEmpty()) SettingsSection("History") {
                 past.forEach { e ->
@@ -121,19 +132,3 @@ fun ApprovalsPage(container: AppContainer, onBack: () -> Unit, onOpenChat: (Stri
 }
 
 private fun resultLabel(r: String) = when (r) { "allow" -> "Allowed"; "deny" -> "Denied"; "timeout" -> "Timed out"; "cancelled" -> "Canceled"; else -> r.replaceFirstChar { it.uppercase() } }
-
-@Composable
-private fun ToggleRowOpen(title: String, second: String, on: Boolean, onChange: (Boolean) -> Unit, onOpen: () -> Unit) {
-    val c = Hearth.colors
-    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().androidxClickable(onOpen).padding(start = 16.dp, end = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(title, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            if (second.isNotBlank()) Text(second, style = HearthType.body, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        androidx.compose.foundation.layout.Box(Modifier.androidxToggle(on, onChange).padding(8.dp).androidxMin()) { dev.dickey.hearth.ui.components.HSwitch(on) }
-    }
-}
-
-private fun Modifier.androidxClickable(f: () -> Unit) = this.then(Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = f))
-private fun Modifier.androidxToggle(on: Boolean, f: (Boolean) -> Unit) = this.then(Modifier.toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = f))
-private fun Modifier.androidxMin() = this.then(Modifier.heightIn(min = 48.dp))

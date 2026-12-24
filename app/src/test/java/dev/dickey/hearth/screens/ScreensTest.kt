@@ -186,7 +186,7 @@ class ScreensTest {
     @Test fun memoryEmpty() = shot("memory-empty") { MemoryContent(emptyList(), {}, {}, { _, _ -> }, {}, {}) }
 
     @Test fun skills() = shot("skills") {
-        SkillsContent(listOf(Skill("1", "Weekly review", "Summarises the week from my notes", enabled = true), Skill("2", "Trip planner", "Builds an itinerary from a few ideas", enabled = true), Skill("3", "Expense report", "Turns receipts into a table", enabled = false)), {}, {}, {}, {})
+        SkillsContent(listOf(Skill("1", "Weekly review", "Summarizes the week from my notes", enabled = true), Skill("2", "Trip planner", "Builds an itinerary from a few ideas", enabled = true), Skill("3", "Expense report", "Turns receipts into a table", enabled = false)), {}, {}, {}, {})
     }
 
     @Test fun automations() = shot("automations") {

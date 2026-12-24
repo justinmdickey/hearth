@@ -5,10 +5,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,50 +106,27 @@ fun Dot(color: Color, modifier: Modifier = Modifier, size: Int = 8) {
     Box(modifier.size(size.dp).background(color, CircleShape))
 }
 
-/** Two-line list row. Whole row is one tap target. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * The app's button: a pill 34 dp tall in a target of 48. Filled with the accent for the one thing that acts; [quiet] = with a line
+ * around it, for every other. [busy] shows a small wheel and holds further taps.
+ */
 @Composable
-fun ListRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    second: AnnotatedString? = null,
-    secondColor: Color? = null,
-    secondLeading: (@Composable () -> Unit)? = null,
-    titleColor: Color? = null,
-    onClick: (() -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
-) {
+fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, busy: Boolean = false, color: Color? = null) {
     val c = Hearth.colors
-    val click = if (onClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).then(click).padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val shape = RoundedCornerShape(17.dp)
+    val ink = if (quiet) color ?: c.text else if (enabled) c.onAccent else c.textSecondary
+    Box(
+        modifier.heightIn(min = 48.dp).clickable(source, null, enabled = enabled && !busy, role = Role.Button, onClick = onClick).semantics { if (busy) stateDescription = "Working" }
+            .padding(vertical = 7.dp).alpha(if (quiet && !enabled) 0.5f else 1f).clip(shape)
+            .then(if (quiet) Modifier.buttonLine(shape) else Modifier.background(if (enabled) c.accent else c.track))
+            .indication(source, androidx.compose.foundation.LocalIndication.current).padding(horizontal = 16.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-            Text(title, style = HearthType.rowTitle, color = titleColor ?: c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (second != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    secondLeading?.invoke()
-                    Text(second, style = HearthType.body, color = secondColor ?: c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = if (quiet) c.textSecondary else ink, strokeWidth = 2.dp)
+            Text(label, style = HearthType.label, color = ink, textAlign = TextAlign.Center)
         }
-        if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
-    }
-}
-
-/** Pill button: accent fill, 34 dp drawn in a 48 dp target. */
-@Composable
-fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val c = Hearth.colors
-    Box(modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
-                .background(if (enabled) c.accent else c.track)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(label, style = HearthType.label, color = if (enabled) c.onAccent else c.textSecondary) }
     }
 }
 
@@ -168,7 +145,7 @@ fun StateBlock(line: String, modifier: Modifier = Modifier, action: String? = nu
     val c = Hearth.colors
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(line, style = HearthType.title, color = c.textSecondary, textAlign = TextAlign.Center)
-        if (action != null && onAction != null) { Spacer(Modifier.height(8.dp)); TextAction(action, onAction) }
+        if (action != null && onAction != null) { Spacer(Modifier.height(8.dp)); if (action == "Try again") TextAction(action, onAction) else PillButton(action, onAction, quiet = true) }
     }
 }
 

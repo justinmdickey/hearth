@@ -1,35 +1,25 @@
 package dev.dickey.hearth.feature.brain
 
-import androidx.compose.ui.layout.layout
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.requiredWidth
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.draw.clip
-import dev.dickey.hearth.ui.components.HDialog
-import dev.dickey.hearth.ui.components.ToggleRow
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -44,36 +34,47 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.model.Automation
 import dev.dickey.hearth.model.Fact
-import dev.dickey.hearth.model.Skill
-import dev.dickey.hearth.model.Change
 import dev.dickey.hearth.model.Note
+import dev.dickey.hearth.model.Skill
 import dev.dickey.hearth.model.Tell
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.ChoiceRow
 import dev.dickey.hearth.ui.components.ConfirmDialog
 import dev.dickey.hearth.ui.components.EditDialog
-import dev.dickey.hearth.ui.components.HField
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.GroupLabel
+import dev.dickey.hearth.ui.components.GroupRow
+import dev.dickey.hearth.ui.components.GroupSwitchRow
 import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HSwitch
 import dev.dickey.hearth.ui.components.HeaderAction
 import dev.dickey.hearth.ui.components.InfoRow
-import dev.dickey.hearth.ui.components.ListRow
 import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.PickerDialog
+import dev.dickey.hearth.ui.components.SearchBox
 import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.TextRow
+import dev.dickey.hearth.ui.components.ToggleRow
+import dev.dickey.hearth.ui.components.buttonLine
+import dev.dickey.hearth.ui.components.groupRow
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** The room over and under the rows of a page that is one group. */
+private val LIST = androidx.compose.foundation.layout.PaddingValues(top = 12.dp, bottom = 24.dp)
 
 // ---------------- Brain hub ----------------
 
@@ -142,25 +143,25 @@ fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit
             HeaderAction(HIcons.Search, "Search", if (searching) c.accentText else null) { searching = !searching; if (!searching) query = "" },
             HeaderAction(HIcons.Plus, "Add") { adding = true },
         ))
-        if (searching) HField(query, { query = it }, "Search", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        if (searching) SearchBox(query, { query = it }, "Search", Modifier.padding(horizontal = GROUP_SIDE, vertical = 4.dp))
         Box(Modifier.weight(1f)) {
             val groups = MemoryLogic.grouped(facts, query)
             if (facts.isEmpty()) StateBlock("Nothing remembered yet")
             else if (groups.isEmpty()) StateBlock("No results")
-            else LazyColumn(Modifier.fillMaxSize()) {
+            else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
                 groups.forEach { (g, list) ->
-                    item(key = "h:$g") { Text(g.uppercase(), style = HearthType.captionHeading, color = c.textMuted, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp)) }
-                    items(list, key = { it.id }) { f ->
+                    item(key = "h:$g") { GroupLabel(g) }
+                    itemsIndexed(list, key = { _, it -> it.id }) { i, f ->
                         val st = rememberSwipeToDismissBoxState()
                         LaunchedEffect(st.currentValue) { if (st.currentValue != SwipeToDismissBoxValue.Settled) { onForget(f); forgot = f } }
-                        SwipeToDismissBox(st, backgroundContent = { Box(Modifier.fillMaxSize().background(c.surface)) }) {
-                            Box(Modifier.background(c.background)) { ListRow(f.text, onClick = { editing = f }) }
+                        SwipeToDismissBox(st, modifier = Modifier.groupRow(i, list.size), backgroundContent = { Box(Modifier.fillMaxSize().background(c.track)) }) {
+                            GroupRow(f.text, Modifier.background(c.surface), titleLines = 4, onClick = { editing = f })
                         }
                     }
                 }
             }
             forgot?.let { f ->
-                Row(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().background(c.raised, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().background(c.raised, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).buttonLine(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Forgot", style = HearthType.body, color = c.text, modifier = Modifier.weight(1f))
                     TextAction("Undo", { onUndo(f); forgot = null })
                 }
@@ -188,14 +189,8 @@ fun MemoryScreen(c: AppContainer, onBack: () -> Unit) {
 // ---------------- Skills ----------------
 
 @Composable
-private fun SwitchRow(title: String, second: String?, on: Boolean, muted: Boolean, onOpen: () -> Unit, onToggle: (Boolean) -> Unit, secondColor: androidx.compose.ui.graphics.Color? = null) {
-    val c = Hearth.colors
-    ListRow(title, second = second?.let { AnnotatedString(it) }, secondColor = secondColor, titleColor = if (muted) c.textMuted else null, onClick = onOpen,
-        trailing = { Box(Modifier.clickable { onToggle(!on) }.padding(8.dp)) { HSwitch(on) } })
-}
-
-@Composable
 fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Skill) -> Unit, onRemove: (Skill) -> Unit, openId: String? = null) {
+    val c = Hearth.colors
     var adding by remember { mutableStateOf(false) }
     var editId by remember { mutableStateOf(openId) }
     val editing = skills.firstOrNull { it.id == editId }
@@ -203,8 +198,10 @@ fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Un
     Column(Modifier.fillMaxSize()) {
         AppHeader("Skills", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
         if (skills.isEmpty()) StateBlock("No skills yet")
-        else LazyColumn(Modifier.fillMaxSize()) {
-            items(skills, key = { it.id }) { s -> SwitchRow(s.name, s.description.ifBlank { null }, s.enabled, !s.enabled, { editId = s.id }, { onSave(s.copy(enabled = it)) }) }
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
+            itemsIndexed(skills, key = { _, it -> it.id }) { i, s ->
+                GroupSwitchRow(s.name, s.enabled, { onSave(s.copy(enabled = it)) }, Modifier.groupRow(i, skills.size), second = s.description.ifBlank { null }, onOpen = { editId = s.id }, secondLines = 2, titleColor = if (s.enabled) null else c.textMuted)
+            }
         }
     }
     if (adding) EditDialog("Name", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false })
@@ -256,11 +253,12 @@ fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (Stri
     Column(Modifier.fillMaxSize()) {
         AppHeader("Automations", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
         if (items.isEmpty()) StateBlock("No automations yet")
-        else LazyColumn(Modifier.fillMaxSize()) {
-            items(items, key = { it.id }) { a ->
-                if (a.done) ListRow(a.name, second = AnnotatedString(a.whenText), titleColor = c.textMuted, onClick = { editId = a.id })
-                else SwitchRow(a.name, if (a.failed) "Failed · ${a.whenText.substringAfter("· ", a.whenText)}" else a.whenText, a.enabled, !a.enabled, { editId = a.id }, { onSave(a.copy(enabled = it)) },
-                    secondColor = if (a.failed) c.error else null)
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
+            itemsIndexed(items, key = { _, it -> it.id }) { i, a ->
+                val row = Modifier.groupRow(i, items.size)
+                if (a.done) GroupRow(a.name, row, second = a.whenText, titleColor = c.textMuted, onClick = { editId = a.id })
+                else GroupSwitchRow(a.name, a.enabled, { onSave(a.copy(enabled = it)) }, row, second = if (a.failed) "Failed · ${a.whenText.substringAfter("· ", a.whenText)}" else a.whenText, onOpen = { editId = a.id },
+                    secondLines = 2, titleColor = if (a.enabled) null else c.textMuted, secondColor = if (a.failed) c.error else null)
             }
         }
     }
@@ -321,10 +319,10 @@ fun SchedulePickerContent(days: Set<Int>, onDays: (Set<Int>) -> Unit, time: andr
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("When", style = HearthType.sectionTitle, color = c.text)
         // Presets: a small two-part segmented control.
-        Row(Modifier.fillMaxWidth().height(36.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(c.surface).padding(3.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(c.block).padding(3.dp)) {
             listOf("Every day" to (1..7).toSet(), "Weekdays" to Schedule.WEEKDAYS).forEach { (l, d) ->
                 val on = days == d
-                Box(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(15.dp)).background(if (on) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
+                Box(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(21.dp)).background(if (on) c.accentMuted else androidx.compose.ui.graphics.Color.Transparent)
                     .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onDays(d) }, contentAlignment = Alignment.Center) {
                     Text(l, style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
                 }
@@ -334,10 +332,12 @@ fun SchedulePickerContent(days: Set<Int>, onDays: (Set<Int>) -> Unit, time: andr
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Schedule.NAMES.forEachIndexed { i, n ->
                 val on = (i + 1) in days
-                Box(Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) c.accentMuted else c.surface)
-                    .semantics { contentDescription = n; selected = on }
+                // Seven of them side by side: as wide as the dialog lets them be, and 48 dp tall under the finger.
+                Box(Modifier.weight(1f).height(48.dp).semantics { contentDescription = n; selected = on }
                     .clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { onDays(if ((i + 1) in days) days - (i + 1) else days + (i + 1)) }, contentAlignment = Alignment.Center) {
-                    Text(n.take(1), style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+                    Box(Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) c.accentMuted else c.block), contentAlignment = Alignment.Center) {
+                        Text(n.take(1), style = HearthType.label, color = if (on) c.accentText else c.textSecondary)
+                    }
                 }
             }
         }
@@ -400,8 +400,8 @@ fun KnowledgeContent(items: List<Note>, onBack: () -> Unit, onAdd: (String) -> U
     Column(Modifier.fillMaxSize()) {
         AppHeader("Knowledge", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
         if (items.isEmpty()) StateBlock("No notes yet")
-        else LazyColumn(Modifier.fillMaxSize()) {
-            items(items, key = { it.id }) { n -> ListRow(n.name, second = n.description.ifBlank { null }?.let { AnnotatedString(it) }, onClick = { editId = n.id }) }
+        else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
+            itemsIndexed(items, key = { _, it -> it.id }) { i, n -> GroupRow(n.name, Modifier.groupRow(i, items.size), second = n.description.ifBlank { null }, onClick = { editId = n.id }) }
         }
     }
     if (adding) EditDialog("Name", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false })

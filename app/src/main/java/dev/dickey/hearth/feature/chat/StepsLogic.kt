@@ -47,7 +47,7 @@ object StepsLogic {
     const val TITLE = "Steps"
     private const val LIVE_THOUGHT = "k:live"
     /** The words of the banner over the chat. */
-    const val WAITS = "Waiting for you"
+    const val WAITS = "Needs you"
     /** So much of a part is drawn at first. Copy always takes all of it. */
     const val LINES = 200
     const val LETTERS = 20_000

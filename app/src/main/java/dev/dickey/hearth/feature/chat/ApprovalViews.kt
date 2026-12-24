@@ -41,7 +41,6 @@ import dev.dickey.hearth.model.ApprovalCard
 import dev.dickey.hearth.model.ApprovalStatus
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.PillButton
-import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -79,8 +78,8 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
         Text(ApprovalText.title(card), style = HearthType.title, color = c.text)
         if (card.connector?.destructive == true) Text(dev.dickey.hearth.feature.profiles.ConnectorLogic.DELETES, style = HearthType.body, color = c.warning)
         if (card.detail.isNotEmpty()) {
-            val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.raised)
-            if (pending) Box(box.heightIn(max = APPROVAL_TEXT_MAX).testTag("approval-text").bottomFade(below > 0, c.raised).verticalScroll(scroll).padding(12.dp)) {
+            val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.block)
+            if (pending) Box(box.heightIn(max = APPROVAL_TEXT_MAX).testTag("approval-text").bottomFade(below > 0, c.block).verticalScroll(scroll).padding(12.dp)) {
                 Text(shown, style = HearthType.code, color = c.text, onTextLayout = { lines = it })
             } else Text(shown, style = HearthType.code, color = c.textSecondary, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = box.padding(12.dp))
         }
@@ -97,9 +96,9 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
             val asked = remember(card.id, card.detail, card.connector) { Triple(card.id, card.detail, card.connector) }
             val allow = taps.target(asked, act = onAllow); val always = taps.target(asked, act = onAlways)
             // Three buttons go onto a second line in large type.
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextAction("Deny", onDeny, color = c.textSecondary, enabled = !card.busy)
-                if (ApprovalText.mayAlways(card)) TextAction("Always allow", always.onClick, always.modifier, enabled = may)
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                PillButton("Deny", onDeny, enabled = !card.busy, quiet = true)
+                if (ApprovalText.mayAlways(card)) PillButton("Always allow", always.onClick, always.modifier, enabled = may, quiet = true)
                 PillButton("Allow", allow.onClick, allow.modifier, enabled = may)
             }
         } else Text(

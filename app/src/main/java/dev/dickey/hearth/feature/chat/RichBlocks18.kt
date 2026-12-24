@@ -1,7 +1,5 @@
 package dev.dickey.hearth.feature.chat
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,9 +10,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -28,9 +25,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,7 +46,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,13 +57,17 @@ import dev.dickey.hearth.net.DeviceException
 import dev.dickey.hearth.net.DeviceState
 import dev.dickey.hearth.reply.LocalMsg
 import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.PickChip
 import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.buttonLine
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.material3.Text as M3Text
 
 // ---------- shared ----------
 
@@ -96,12 +97,12 @@ fun ChoicesView(b: ChoicesBlock) {
             val picked = state is Blocks18.ChoiceState.Picked && state.index == i
             val dim = state !is Blocks18.ChoiceState.Live && !picked
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (picked) c.accentMuted else c.surface).alpha(if (dim) 0.4f else 1f)
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (picked) c.accentMuted else c.surface).buttonLine(RoundedCornerShape(14.dp)).alpha(if (dim) 0.4f else 1f)
                     .clickable(enabled = live, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Choose $o") { env.send(o) }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 T(o, HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), c.text, Modifier.weight(1f))
-                if (picked) T("✓", HearthType.rowTitle, c.accentText)
+                if (picked) HIcon(HIcons.Check, "Chosen", c.accentText, size = 20.dp)
             }
         }
     }
@@ -129,7 +130,7 @@ fun FormView(b: FormBlock, idOverride: String? = null) {
         env.blocks.put("form:$id", values.entries.joinToString("\u0001") { it.key + "\u0002" + it.value })
     }
     val ok = Blocks18.canSubmit(b, shown)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         T(b.title, HearthType.title)
         b.fields.forEach { f ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -150,13 +151,13 @@ fun FormView(b: FormBlock, idOverride: String? = null) {
                             android.app.TimePickerDialog(cx, { _, h, m -> set(f.name, "%02d:%02d".format(h, m)) }, t.hour, t.minute, android.text.format.DateFormat.is24HourFormat(cx)).show()
                         }
                     }
-                    FormType.Choice -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        f.options.forEach { o -> Chip(o, v == o, !locked) { set(f.name, if (v == o && !f.required) "" else o) } }
+                    FormType.Choice -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        f.options.forEach { o -> PickChip(o, v == o, { set(f.name, if (v == o && !f.required) "" else o) }, enabled = !locked) }
                     }
                     FormType.Multi -> {
                         val chosen = Blocks18.multiOf(f, v)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            f.options.forEach { o -> Chip(o, o in chosen, !locked) { set(f.name, f.options.filter { x -> if (x == o) o !in chosen else x in chosen }.joinToString(",")) } }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            f.options.forEach { o -> PickChip(o, o in chosen, { set(f.name, f.options.filter { x -> if (x == o) o !in chosen else x in chosen }.joinToString(",")) }, enabled = !locked, role = androidx.compose.ui.semantics.Role.Checkbox) }
                         }
                     }
                     FormType.Toggle -> Switch(
@@ -190,15 +191,6 @@ private fun FormPicker(text: String, hint: String, enabled: Boolean, open: (andr
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(c.raised).border(1.dp, c.track, RoundedCornerShape(10.dp)).clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button) { open(ctx) }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
         if (text.isEmpty()) T(hint, HearthType.rowTitle, c.textMuted) else T(text, HearthType.rowTitle, if (enabled) c.text else c.textSecondary)
     }
-}
-
-@Composable
-private fun Chip(label: String, on: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val c = Hearth.colors
-    Box(
-        Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (on) c.accentMuted else c.raised)
-            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center,
-    ) { T(label, HearthType.label, if (on) c.accentText else if (enabled) c.textSecondary else c.textMuted) }
 }
 
 // ---------- map ----------
@@ -405,7 +397,7 @@ fun DetailsView(b: DetailsBlock, index: Int) {
     val c = Hearth.colors
     var open by remember { mutableStateOf(false) }
     val blocks = remember(b.body) { Markdown.parse(b.body, inDetails = true) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             T(b.summary, HearthType.rowTitle, modifier = Modifier.weight(1f))
             T(if (open) "−" else "+", HearthType.title, c.textSecondary)
@@ -422,7 +414,7 @@ fun DetailsView(b: DetailsBlock, index: Int) {
 fun DiffView(b: DiffBlock) {
     val c = Hearth.colors
     val adds = b.lines.count { it.kind == DiffKind.Add }; val dels = b.lines.count { it.kind == DiffKind.Del }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             T(b.title ?: "Diff", HearthType.caption, c.textSecondary, Modifier.weight(1f), maxLines = 1)
             T("+$adds", HearthType.caption, c.success); Spacer(Modifier.width(8.dp)); T("−$dels", HearthType.caption, c.error)
@@ -470,7 +462,7 @@ private fun Modifier.fillMaxHeightCompat() = this.fillMaxHeight()
 @Composable
 fun CompareView(b: CompareBlock) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(vertical = 8.dp)) {
         b.title?.let { T(it, HearthType.title, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Spacer(Modifier.weight(0.7f))
@@ -500,7 +492,7 @@ fun StepsView(b: StepsBlock) {
     var at by remember(id) { mutableIntStateOf(env.blocks.get("steps:$id")?.toIntOrNull() ?: 0) }   // b.steps.size = done
     fun go(n: Int) { at = n; env.blocks.put("steps:$id", n.toString()) }
     val n = b.steps.size; val done = at >= n
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         b.title?.let { T(it, HearthType.caption, c.textSecondary) }
         if (done) {
             b.steps.forEachIndexed { i, (t, _) -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T("✓", HearthType.rowTitle, c.accentText); T("${i + 1}. $t", HearthType.rowTitle, c.textSecondary) } }
@@ -525,7 +517,7 @@ fun StepsView(b: StepsBlock) {
 fun GaugeView(b: GaugeBlock) {
     val c = Hearth.colors
     val fill = Blocks18.gaugeFill(b); val mark = Blocks18.gaugeMark(b); val over = Blocks18.gaugeOver(b)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         b.title?.let { T(it, HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) }
         KvRow(b.label, Blocks18.plain(b.value) + b.unit, HearthType.title, HearthType.body, c.text, c.textSecondary)
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(c.track), contentAlignment = Alignment.CenterStart) {
@@ -550,7 +542,7 @@ fun GaugeView(b: GaugeBlock) {
 fun SourcesView(b: SourcesBlock) {
     val c = Hearth.colors; val env = LocalReplyEnv.current; val uri = androidx.compose.ui.platform.LocalUriHandler.current; val scope = rememberCoroutineScope()
     var line by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         b.items.forEachIndexed { i, s ->
             if (i > 0) androidx.compose.material3.HorizontalDivider(color = c.hairline)
             Row(

@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -57,10 +58,14 @@ object SubagentCardLogic {
 }
 
 @Composable
-fun SubagentCardView(status: SubagentStatus, onRetry: () -> Unit) {
+fun SubagentCardView(status: SubagentStatus, onRetry: () -> Unit) = SubagentPart(status, onRetry, Modifier.groupPart(first = true, last = true))
+
+/** The same without a card around it, for a group it is a row of. */
+@Composable
+fun SubagentPart(status: SubagentStatus, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     val c = Hearth.colors
     var open by remember(status.callId) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SubagentDot(status.state)
             Text(status.description, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -71,7 +76,7 @@ fun SubagentCardView(status: SubagentStatus, onRetry: () -> Unit) {
                 Text(status.step, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 16.dp))
             }
             SubagentState.Done -> if (status.result != null) {
-                Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Result", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(start = 16.dp))
                     HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, c.textMuted, size = 16.dp)
                 }

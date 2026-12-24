@@ -9,15 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasurePolicy
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,12 +36,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import dev.dickey.hearth.reply.LocalReplyEnv
 import dev.dickey.hearth.reply.LocalMsg
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.ui.components.PickChip
 import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthColors
 import dev.dickey.hearth.ui.theme.HearthType
@@ -84,7 +85,7 @@ private fun UiViewBody(b: UiBlock) {
 fun UiFailedView(b: UiFailed) {
     val c = Hearth.colors
     var open by rememberSaveable(b.source) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         androidx.compose.material3.Text("This layout could not be drawn", style = HearthType.body, color = c.textSecondary)
         androidx.compose.material3.Text(if (open) "Hide source" else "Show source", style = HearthType.caption, color = c.accentText, modifier = Modifier.heightIn(min = 32.dp).clickable { open = !open })
         if (open) androidx.compose.material3.Text(b.source, style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth())
@@ -109,13 +110,13 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "grid" -> UiWrap(columns = 2) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         }
-        "card" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        "card" -> Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             n.s("title")?.let { T(it, HearthType.title, if (n.s("level") != null) n.tone(c) else c.text) }
             n.kids.forEach { UiNodeView(it, x) }
         }
         "section" -> {
             var open by rememberSaveable(x.blockId, n.s("title")) { mutableStateOf(!n.b("collapsed")) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) {
+            Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); T(if (open) "−" else "+", HearthType.title, c.textSecondary)
                 }
@@ -125,18 +126,16 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "tabs" -> {
             var at by rememberSaveable(x.blockId, n.tabs.firstOrNull()?.first) { mutableIntStateOf(0) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     n.tabs.forEachIndexed { i, (t, _) ->
-                        Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (i == at) c.accentMuted else c.raised).clickable { at = i }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                            T(t, HearthType.label, if (i == at) c.accentText else c.textSecondary)
-                        }
+                        PickChip(t, i == at, { at = i })
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
         "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
-        "stat" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        "stat" -> Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 T(n.s("value").orEmpty(), HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
@@ -149,7 +148,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
             val col = if (n.s("level") != null) n.tone(c) else c.accentText
             val text = Blocks18.plain(v) + (n.s("unit") ?: "")
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
                 } else {
@@ -175,7 +174,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             }
         }
         "tags" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
+            n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).groupPart(first = true, last = true).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
         }
         "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun row(o: JsonObject, bold: Boolean) = KvRow(
@@ -216,7 +215,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
 @Composable
 fun BoardView(b: BoardBlock) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         b.title?.let { T(it, HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold)) }
         UiWrap(columns = 3) {
             BoardLane("Deployed", b.rows.filter { it.status == BoardStatus.Deployed }) {

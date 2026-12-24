@@ -1,6 +1,5 @@
 package dev.dickey.hearth.feature.profiles
 
-import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,10 +22,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupPick
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -94,25 +95,16 @@ fun ProfileSheet(p: ProfileUi, onDismiss: () -> Unit) {
 @Composable
 fun ProfileSheetContent(p: ProfileUi, onDismiss: () -> Unit) {
     val c = Hearth.colors
-    run {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Group {
             p.items.forEach { it ->
                 val on = it.id == p.active.id
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
-                        .clickable(role = Role.Button, onClickLabel = "Switch to ${it.name}") { onDismiss(); if (!on) p.onSwitch(it.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ProfileAvatar(it.name, it.accent, 36, it.icon)
-                    Column(Modifier.weight(1f)) {
-                        Text(it.name, style = HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (it.topics == 1) "1 topic" else "${it.topics} topics", style = HearthType.caption, color = c.textSecondary)
-                    }
-                    if (!on && it.id in p.needs) dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("needs-" + it.id).semantics { contentDescription = "Needs you" })
-                    if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)
-                }
+                GroupPick(
+                    it.name, on, { onDismiss(); if (!on) p.onSwitch(it.id) }, second = if (it.topics == 1) "1 topic" else "${it.topics} topics", onClickLabel = "Switch to ${it.name}", leading = { ProfileAvatar(it.name, it.accent, 36, it.icon) },
+                    trailing = if (!on && it.id in p.needs) ({ dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("needs-" + it.id).semantics { contentDescription = "Needs you" }) }) else null,
+                )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Manage", { onDismiss(); p.onManage() }) }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Manage", { onDismiss(); p.onManage() }, quiet = true) }
     }
 }

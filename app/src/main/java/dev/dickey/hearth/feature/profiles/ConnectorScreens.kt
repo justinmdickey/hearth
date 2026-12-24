@@ -1,19 +1,8 @@
 package dev.dickey.hearth.feature.profiles
 
-import dev.dickey.hearth.feature.shell.HSheet
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.stateDescription
-import dev.dickey.hearth.ui.components.HIcon
-import dev.dickey.hearth.ui.components.HIcons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,11 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,12 +29,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -57,6 +44,7 @@ import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.ConnectorsState
 import dev.dickey.hearth.feature.projects.Notice
 import dev.dickey.hearth.feature.projects.Tone
+import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.model.AccountConnector
 import dev.dickey.hearth.model.ConnectorState
@@ -64,8 +52,16 @@ import dev.dickey.hearth.model.ConnectorTool
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.ChoiceRow
+import dev.dickey.hearth.ui.components.Dot
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupPick
+import dev.dickey.hearth.ui.components.GroupRow
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.PickerDialog
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.ToggleRow
@@ -124,40 +120,27 @@ fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActi
 
 /** Whose switches these are. Tap to see another profile's. */
 @Composable
-private fun ProfileRow(who: ProfileUi, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClickLabel = "Choose another profile", onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-) {
-    Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(who.active.name, who.active.accent, 28, who.active.icon) }
-    Text(who.active.name, style = HearthType.title, color = Hearth.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { contentDescription = "Profile: ${who.active.name}" })
-    HIcon(HIcons.ChevronDown, null, Hearth.colors.textMuted, size = 18.dp)
-}
+private fun ProfileRow(who: ProfileUi, onClick: () -> Unit) = GroupRow(
+    who.active.name, Modifier.semantics { contentDescription = "Profile: ${who.active.name}" }, onClick = onClick, onClickLabel = "Choose another profile", chevron = false, titleLines = 1, titleStyle = HearthType.title,
+    leading = { Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(who.active.name, who.active.accent, 28, who.active.icon) } }, trailing = { HIcon(HIcons.ChevronDown, null, Hearth.colors.textMuted, size = 20.dp) },
+)
 
 @Composable
-private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).semantics { stateDescription = if (open) "Open" else "Closed" }.padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Text(text, style = HearthType.rowTitle, color = Hearth.colors.text, modifier = Modifier.weight(1f))
-    HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, Hearth.colors.textMuted, size = 18.dp)
-}
+private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) = GroupRow(
+    text, Modifier.semantics { stateDescription = if (open) "Open" else "Closed" }, onClick = onClick, chevron = !open,
+    trailing = if (open) ({ HIcon(HIcons.ChevronDown, null, Hearth.colors.textMuted, size = 20.dp) }) else null,
+)
 
 @Composable
 private fun ProfileChoice(who: ProfileUi, onDismiss: () -> Unit) = HSheet(onDismiss) { ProfileChoiceContent(who, onDismiss) }
 
 /** The profiles, to look at the connectors of. It does not change the profile you chat in. */
 @Composable
-fun ProfileChoiceContent(who: ProfileUi, onDismiss: () -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    val c = Hearth.colors
-    who.items.forEach { p ->
-        val on = p.id == who.active.id
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface).selectable(on, role = Role.RadioButton) { onDismiss(); if (!on) who.onSwitch(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(p.name, p.accent, 28, p.icon) }
-            Text(p.name, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText, modifier = Modifier.clearAndSetSemantics { })
+fun ProfileChoiceContent(who: ProfileUi, onDismiss: () -> Unit) = Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = GROUP_SIDE).padding(bottom = 24.dp)) {
+    Group {
+        who.items.forEach { p ->
+            val on = p.id == who.active.id
+            GroupPick(p.name, on, { onDismiss(); if (!on) who.onSwitch(p.id) }, leading = { Box(Modifier.clearAndSetSemantics { }) { ProfileAvatar(p.name, p.accent, 28, p.icon) } })
         }
     }
 }
@@ -166,7 +149,7 @@ fun ProfileChoiceContent(who: ProfileUi, onDismiss: () -> Unit) = Column(Modifie
 private fun Empty(line: String, fix: ConnectorFix, enabled: Boolean, onFix: (ConnectorFix) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Text(line, style = HearthType.title, color = Hearth.colors.textSecondary, textAlign = TextAlign.Center)
     Spacer(Modifier.height(8.dp))
-    TextAction(fix.label, { onFix(fix) }, enabled = enabled)
+    if (fix == ConnectorFix.Retry) TextAction(fix.label, { onFix(fix) }, enabled = enabled) else PillButton(fix.label, { onFix(fix) }, enabled = enabled, quiet = true)
 }
 
 class ConnectorActions(val onSwitch: (Boolean) -> Unit = {}, val onSignIn: () -> Unit = {}, val onCheck: () -> Unit = {}, /** The tool runs without a question from now on, or asks again. */ val onAlways: (ConnectorTool, Boolean) -> Unit = { _, _ -> })
@@ -185,13 +168,7 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
             ToggleRow("Use in $profile", on, a.onSwitch, enabled = st.live)
             if (on) {
                 val (line, tone) = ConnectorLogic.state(c, true)
-                Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (tone != Tone.Quiet) { Box(Modifier.size(8.dp).clip(CircleShape).background(col.warning)); Spacer(Modifier.size(8.dp)) }
-                        Text(line, style = HearthType.rowTitle, color = col.text)
-                    }
-                    c.message?.let { Text(it, style = HearthType.body, color = col.textSecondary) }
-                }
+                GroupRow(line, second = c.message, secondLines = 8, leading = if (tone != Tone.Quiet) ({ Dot(col.warning) }) else null)
                 if (busy) InfoRow("One moment…", "")
                 else if (st.live) {
                     if (c.canSignIn) ActionRow("Sign in on claude.ai", a.onSignIn)
@@ -220,13 +197,8 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
 }
 
 @Composable
-private fun ToolRow(t: ConnectorTool, all: List<ConnectorTool>, value: String? = null) = Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-        Text(ConnectorLogic.toolLine(t, all), style = HearthType.rowTitle, color = Hearth.colors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (t.destructive) Text(ConnectorLogic.ALWAYS_ASKS, style = HearthType.body, color = Hearth.colors.textSecondary)
-    }
-    if (value != null) Text(value, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(start = 12.dp))
-}
+private fun ToolRow(t: ConnectorTool, all: List<ConnectorTool>, value: String? = null) =
+    GroupRow(ConnectorLogic.toolLine(t, all), second = if (t.destructive) ConnectorLogic.ALWAYS_ASKS else null, value = value, valueColor = Hearth.colors.textMuted, titleLines = 3, secondLines = 2)
 
 // ---- the routes
 

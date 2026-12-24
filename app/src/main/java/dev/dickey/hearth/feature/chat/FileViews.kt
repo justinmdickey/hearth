@@ -1,6 +1,5 @@
 package dev.dickey.hearth.feature.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import dev.dickey.hearth.model.SentFile
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -74,7 +74,7 @@ private fun AddRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label:
 @Composable
 internal fun BoxFileRow(f: BoxFile, a: ChatActions) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).groupPart(first = true, last = true).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         HIcon(HIcons.File, null, c.textSecondary, size = 20.dp)
         Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}) {
             Text(f.name, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)

@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.SettingsSection
-import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.update.UpdateState
@@ -71,9 +70,9 @@ fun UpdateSection(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (state) {
                 UpdateState.Disabled -> Text("Updates are off in debug builds.", style = HearthType.body, color = c.textSecondary)
-                UpdateState.Idle -> { Text("Looks for a newer release on GitHub.", style = HearthType.body, color = c.textSecondary); TextAction("Check now", onCheck) }
+                UpdateState.Idle -> { Text("Looks for a newer release on GitHub.", style = HearthType.body, color = c.textSecondary); PillButton("Check now", onCheck, quiet = true) }
                 UpdateState.Checking -> Text("Checking for updates…", style = HearthType.body, color = c.textSecondary)
-                is UpdateState.UpToDate -> { Text("Up to date", style = HearthType.body, color = c.text); TextAction("Check again", onCheck) }
+                is UpdateState.UpToDate -> { Text("Up to date", style = HearthType.body, color = c.text); PillButton("Check again", onCheck, quiet = true) }
                 is UpdateState.Available -> {
                     Text("Version ${state.info.version} is available", style = HearthType.title, color = c.text)
                     UpdateLogic.shortNotes(state.info.notes).takeIf { it.isNotEmpty() }?.let { Text(it, style = HearthType.body, color = c.textSecondary, maxLines = 8, overflow = TextOverflow.Ellipsis) }
@@ -86,7 +85,7 @@ fun UpdateSection(
                 is UpdateState.NeedsInstallPermission -> {
                     Text("Android needs your OK before Hearth may install the update. Allow it, then come back: the install goes on by itself.", style = HearthType.body, color = c.text)
                     PillButton("Allow installs", onAllow)
-                    TextAction("Install ${state.info.version}", onInstall)
+                    PillButton("Install ${state.info.version}", onInstall, quiet = true)
                 }
                 is UpdateState.Installing -> { Text("Version ${state.info.version} is downloaded and checked. Opening the installer…", style = HearthType.body, color = c.text); ProgressLine(1f) }
                 is UpdateState.AwaitingConfirmation -> {

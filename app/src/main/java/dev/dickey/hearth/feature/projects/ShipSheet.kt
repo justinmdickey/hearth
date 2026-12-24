@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,7 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.model.ShipPlan
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -77,7 +77,7 @@ fun ShipSheetContent(project: String, s: ShipSheetUi, a: ShipSheetActions) {
             s.askVersion -> {
                 title(if (s.versionNeeded) "Which version is this?" else "Change version")
                 if (s.versionNeeded) Text("This project has never shipped, so there is no last version to count up from.", style = HearthType.body, color = c.textSecondary)
-                OutlinedTextField(s.version, a.onVersion, label = { Text("Version") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(), textStyle = HearthType.body)
+                HField(s.version, a.onVersion, "Version", keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 Text("Three numbers with dots, such as 1.0.0.", style = HearthType.caption, color = c.textMuted)
                 buttons { PlainButton("Show the plan", { a.onPlan(s.version) }, enabled = ChangesLogic.versionOk(s.version)); PlainButton("Cancel", { if (s.versionNeeded) a.onCancel() else a.onAskVersion(false) }) }
             }
@@ -96,9 +96,9 @@ fun ShipSheetContent(project: String, s: ShipSheetUi, a: ShipSheetActions) {
                 plan.alreadyDone.forEach { (t, why) -> Text("Already done: $t. $why", style = HearthType.caption, color = c.textMuted) }
                 plan.warnings.forEach { Notice(it, tone = Tone.Act) }
                 s.problem?.let { Notice(it) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (plan.steps.any { !it.command.isNullOrBlank() || it.files.isNotEmpty() }) TextAction(if (s.commands) "Hide commands" else "Show commands", { a.onCommands(!s.commands) })
-                    TextAction("Change version", { a.onAskVersion(true) })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (plan.steps.any { !it.command.isNullOrBlank() || it.files.isNotEmpty() }) PlainButton(if (s.commands) "Hide commands" else "Show commands", { a.onCommands(!s.commands) })
+                    PlainButton("Change version", { a.onAskVersion(true) })
                 }
                 Text("Nothing else is touched. You can stop it between steps.", style = HearthType.caption, color = c.textMuted)
                 buttons {
@@ -114,9 +114,9 @@ fun ShipSheetContent(project: String, s: ShipSheetUi, a: ShipSheetActions) {
 @Composable
 private fun Steps(plan: ShipPlan, commands: Boolean, greyed: Boolean) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().alpha(if (greyed) 0.55f else 1f).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(vertical = 6.dp)) {
+    Group(Modifier.fillMaxWidth().alpha(if (greyed) 0.55f else 1f)) {
         plan.steps.forEachIndexed { i, st ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).semantics(mergeDescendants = true) { contentDescription = "Step ${i + 1} of ${plan.steps.size}: ${st.title}" + if (commands && !st.command.isNullOrBlank()) ". Command: ${st.command}" else "" }) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics(mergeDescendants = true) { contentDescription = "Step ${i + 1} of ${plan.steps.size}: ${st.title}" + if (commands && !st.command.isNullOrBlank()) ". Command: ${st.command}" else "" }) {
                 Text("${i + 1}", style = HearthType.body, color = c.textMuted, modifier = Modifier.width(24.dp))
                 Column(Modifier.weight(1f)) {
                     Text(st.title, style = HearthType.body, color = c.text)
