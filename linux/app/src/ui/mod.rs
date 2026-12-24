@@ -11,6 +11,7 @@ mod aloud_page;
 mod aside;
 mod attach;
 mod auto_ship;
+mod blocked;
 mod blocks;
 mod brain;
 mod chat_menu;
@@ -1338,6 +1339,55 @@ impl App {
         });
     }
 
+    /// The chat "Fix the checks" goes to: the open one when it is the project's, else its newest.
+    pub fn fix_chat(&self, project: &str) -> Option<(String, String)> {
+        let s = self.session.borrow();
+        let s = s.as_ref()?;
+        let mine = |c: &&ChatSummary| c.project_id.as_deref() == Some(project);
+        let open = s.chats.iter().filter(mine).find(|c| Some(&c.id) == s.open_id.as_ref());
+        open.or_else(|| s.chats.iter().find(mine)).map(|c| (c.id.clone(), c.display_title()))
+    }
+
+    /// Opens that chat and sends it what failed.
+    pub fn fix_checks(self: &Rc<Self>, project: &str, message: &str) {
+        let Some((chat, _)) = self.fix_chat(project) else { return };
+        self.open_chat(&chat, true);
+        let there = self.session.borrow().as_ref().and_then(|s| s.open_session.clone().map(|session| s.hub.open(&session, &chat)));
+        if !there.is_some_and(|c| c.send_all(message, Vec::new(), Vec::new())) {
+            self.shell.pane.show_notice("Couldn’t send that. Open the project and try again.");
+        }
+    }
+
+    /// Turns a project back into plain chats. It stays in the archive, with its files.
+    pub fn project_to_chats(self: &Rc<Self>, id: &str, name: &str) {
+        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+        let (app, generation, id, name) = (self.clone(), self.generation.get(), id.to_owned(), name.to_owned());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.project_to_chats(&id).await }).await;
+            if app.generation.get() != generation || !app.shows_profile(&profile) {
+                return;
+            }
+            match done {
+                Ok((project, moved)) => {
+                    if let (Some(s), Some(p)) = (app.session.borrow_mut().as_mut(), project) {
+                        let list = s.archived.get_or_insert_with(Vec::new);
+                        list.retain(|a| a.id != p.id);
+                        list.insert(0, p.clone());
+                        s.projects.apply(p);
+                    }
+                    app.shell.project_page.close_menu();
+                    app.show_all_projects(false);
+                    app.request_refresh(generation);
+                    app.say_at_bottom(&hearth_core::projects::to_chats_done(&name, moved), false);
+                }
+                Err(e) => {
+                    app.shell.project_page.close_menu_ask();
+                    app.shell.project_page.say(Some(&e.plain()));
+                }
+            }
+        });
+    }
+
     /// Makes an empty project and opens it.
     pub fn new_project(self: &Rc<Self>, name: &str) {
         let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
@@ -1490,6 +1540,8 @@ impl App {
             let models = rt::net(async move { api.models_for_chat(&chat).await }).await;
             let still_open = app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(id.as_str()));
             if app.generation.get() == generation && still_open {
+                let name = app.session.borrow().as_ref().and_then(|s| s.profiles.iter().find(|p| p.id == s.profile).map(|p| p.name.clone()));
+                app.shell.pane.blocked.profile.replace(name.unwrap_or_else(|| "this profile".to_owned()));
                 app.shell.pane.set_models(models.unwrap_or_default());
             }
         });

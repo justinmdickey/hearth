@@ -132,6 +132,8 @@ struct Inner {
     /// said in the sessions they left. Off, the entries go along (tests from before).
     splits: bool,
     left_entries: HashMap<String, Vec<Value>>,
+    /// Models that are switched off for every profile.
+    pub(crate) models_off: Vec<String>,
     /// Each chat's sessions in order, and its handoffs.
     stretches: HashMap<String, Vec<String>>,
     handoffs: HashMap<String, Vec<Value>>,
@@ -400,6 +402,7 @@ impl FakeHost {
             .route("/api/projects/{id}/changes", get(projects::changes))
             .route("/api/projects/{id}/diff", get(projects::diff))
             .route("/api/projects/{id}/checks", get(projects::checks))
+            .route("/api/projects/{id}/to-chats", post(projects::to_chats))
             .route("/api/projects/{id}/checks/run", post(projects::checks_run))
             .route("/api/projects/{id}/checks/accept", post(projects::checks_accept))
             .route("/api/projects/{id}/ship", get(projects::ship_get))
@@ -543,6 +546,11 @@ impl FakeHost {
     pub fn is_attached(&self, session: &str) -> bool {
         let g = self.inner.lock().unwrap();
         g.chat_of(session).is_some_and(|chat| g.conns.iter().any(|c| c.attached.contains(&chat)))
+    }
+
+    /// Switches a model off, as a profile does with a provider.
+    pub fn switch_off(&self, model: &str) {
+        self.inner.lock().unwrap().models_off.push(model.to_owned());
     }
 
     /// A chat that changes engine begins empty there, with a handoff, as on a real server.
@@ -834,7 +842,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -852,12 +860,18 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
+    let off = st.lock().unwrap().models_off.clone();
     let list: Vec<Value> = MODELS
         .iter()
         .map(|(id, name, description, levels, usable)| {
             let mut m = json!({"provider":provider_of(id),"id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
             if !usable {
                 m["reason"] = json!("Sign in to Spark on the server first");
+            }
+            if off.iter().any(|o| o == id) {
+                m["usable"] = json!(false);
+                m["reasonCode"] = json!("off_for_profile");
+                m["reason"] = json!("Switched off for this profile");
             }
             m
         })

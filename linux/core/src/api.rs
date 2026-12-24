@@ -160,6 +160,27 @@ pub struct ModelInfo {
     /// False when this profile cannot use it now; `reason` says why in one sentence.
     pub usable: bool,
     pub reason: String,
+    /// The same in one word: `off_for_profile`, `no_key`, `not_signed_in`, `unreachable`, ...
+    pub reason_code: String,
+}
+
+/// Why the chat's own model cannot answer, for the line over the message box. `None` when it can,
+/// or when the server still lets a message through.
+pub fn chat_blocked(m: &ModelInfo, profile: &str) -> Option<String> {
+    if m.usable {
+        return None;
+    }
+    let provider = if m.provider == "claude-code" { "Claude" } else { "This model" };
+    let why = match m.reason_code.as_str() {
+        "off_for_profile" => format!("{provider} is switched off for {profile}."),
+        "no_key" => "This model’s provider has no key saved.".to_owned(),
+        "not_signed_in" => "Claude isn’t signed in on the server.".to_owned(),
+        "unreachable" => return None,
+        _ if !m.reason.trim().is_empty() => m.reason.trim().to_owned(),
+        _ => format!("{provider} can’t be used right now."),
+    };
+    let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+    Some(format!("{why}{stop} Pick another model to carry on."))
 }
 
 impl ModelInfo {
@@ -175,6 +196,7 @@ impl ModelInfo {
             thinking_levels: if reasoning && levels.len() > 1 { levels } else { Vec::new() },
             usable: v.bool_at("usable") != Some(false) && v.bool_at("available") != Some(false),
             reason: v.str_at("reason").unwrap_or("").to_owned(),
+            reason_code: v.str_at("reasonCode").unwrap_or("").to_owned(),
             id,
         })
     }
@@ -650,6 +672,12 @@ impl Api {
     /// Archives a project, or restores it.
     pub async fn set_project_archived(&self, id: &str, archived: bool) -> Result<Project, ApiError> {
         self.patch_project(id, json!({ "archived": archived })).await
+    }
+
+    /// Turns a project back into plain chats: its chats, and the project, which is archived now.
+    pub async fn project_to_chats(&self, id: &str) -> Result<(Option<Project>, usize), ApiError> {
+        let v = self.post(&format!("/api/projects/{}/to-chats", seg(id)), json!({})).await?;
+        Ok((v.get("project").and_then(Project::from_json), v.arr_at("chats").len()))
     }
 
     /// The model new chats of the project start with; `None` = the profile's own.

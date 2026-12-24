@@ -149,6 +149,7 @@ pub struct ChatPane {
     layout_cards: RefCell<Vec<(glib::WeakRef<gtk::Button>, hearth_core::layout::Change)>>,
     rows: RefCell<Vec<Row>>,
     status_row: gtk::Box,
+    pub blocked: super::blocked::Blocked,
     status: gtk::Label,
     stop_button: gtk::Button,
     dismiss_button: gtk::Button,
@@ -358,6 +359,8 @@ impl ChatPane {
         let aside = super::aside::Aside::new();
         bottom.append(&aside.line);
         bottom.append(&meters.limit);
+        let blocked = super::blocked::Blocked::new();
+        bottom.append(&blocked.root);
         bottom.append(&dictate.row);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
@@ -419,6 +422,7 @@ impl ChatPane {
             page,
             rows: RefCell::new(Vec::new()),
             status_row,
+            blocked,
             status,
             stop_button,
             dismiss_button,
@@ -555,6 +559,12 @@ impl ChatPane {
         pane.stop_button.connect_clicked(move |_| {
             if let Some(pane) = weak.upgrade() {
                 pane.stop();
+            }
+        });
+        let weak = Rc::downgrade(&pane);
+        pane.blocked.pick.connect_clicked(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.open_picker();
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -1354,6 +1364,7 @@ impl ChatPane {
             (None, Some(c)) => c.id.clone(),
             (None, None) => String::new(),
         };
+        self.blocked.show(info);
         self.model_label.set_label(&name);
         self.model_button.set_visible(!name.is_empty());
         // Levels come from the server, per model; a model that does not think shows no effort.
@@ -1437,6 +1448,10 @@ impl ChatPane {
         }
         if self.pick.moving.get() {
             return self.show_notice("The chat is changing its project. Send again in a moment.");
+        }
+        // Its model cannot answer: the words stay in the box.
+        if self.blocked.on() {
+            return self.show_notice(super::blocked::NOT_SENT);
         }
         // A file that has not arrived cannot go: nothing is sent without it.
         if let Some(why) = self.tray.holds_up() {
