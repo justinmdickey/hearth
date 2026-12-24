@@ -71,11 +71,14 @@ fun ChatHeader(h: ChatHeaderUi) {
     }
 }
 
-/** A bottom sheet in the app's look. */
+/** A bottom sheet in the app's look: every sheet is one of these. What is in it draws with the colors of a sheet ([HearthColors.onSheet]). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { content() }
+fun HSheet(onDismiss: () -> Unit, /** As tall as what it holds, never resting halfway. */ full: Boolean = false, /** A pull down closes it. */ gestures: Boolean = true, content: @Composable () -> Unit) {
+    val c = Hearth.colors.onSheet()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = full), sheetGesturesEnabled = gestures, containerColor = c.background) {
+        androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.ui.theme.LocalHearthColors provides c) { content() }
+    }
 }
 
 @Composable

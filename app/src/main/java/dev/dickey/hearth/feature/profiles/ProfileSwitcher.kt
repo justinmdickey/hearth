@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -86,11 +86,9 @@ fun ProfileTitle(p: ProfileUi, live: Boolean, onClick: () -> Unit) {
 }
 
 /** The profiles and "Manage". Switching swaps the whole chat. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSheet(p: ProfileUi, onDismiss: () -> Unit) {
-    val c = Hearth.colors
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) { ProfileSheetContent(p, onDismiss) }
+    HSheet(onDismiss) { ProfileSheetContent(p, onDismiss) }
 }
 
 @Composable

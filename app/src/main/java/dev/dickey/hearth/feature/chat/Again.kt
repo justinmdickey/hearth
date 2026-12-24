@@ -134,25 +134,29 @@ fun ChangeContent(u: AgainUi, onText: (String) -> Unit, onSend: () -> Unit, onCa
 
 /** The versions of [m] before the one in the chat. Only to read. */
 @Composable
-fun VersionsSheet(m: UserItem, rewinds: Map<String, Rewind>, start: Int? = null, onClose: () -> Unit) {
+fun VersionsSheet(m: UserItem, rewinds: Map<String, Rewind>, start: Int? = null, want: String? = null, onClose: () -> Unit) {
     val older = remember(m, rewinds) { AgainLogic.older(m, rewinds) }
     val open = LocalOpenChat.current
     // A link to an older chat opens behind the sheet: it goes first.
-    if (older.isNotEmpty()) HSheet(onClose) { CompositionLocalProvider(LocalOpenChat provides { onClose(); open(it) }) { VersionsContent(older, m.version, start) } }
+    if (older.isNotEmpty()) HSheet(onClose) { CompositionLocalProvider(LocalOpenChat provides { onClose(); open(it) }) { VersionsContent(older, m.version, start, want) } }
 }
 
 @Composable
-fun VersionsContent(older: List<List<ChatItem>>, of: Int, start: Int? = null) {
+fun VersionsContent(older: List<List<ChatItem>>, of: Int, start: Int? = null, /** The message to land on. */ want: String? = null) {
     val c = Hearth.colors
     var at by remember { mutableStateOf((start ?: older.lastIndex).coerceIn(0, older.lastIndex)) }
-    var open by remember(at) { mutableStateOf(emptySet<String>()) }
     // The oldest ones may not be on this phone: the numbers count back from the version in the chat.
     val first = of - older.size
-    val rows = remember(older, at, open) { ChatLogic.rows(Transcript(items = older[at]), null, open).filter { it is Row.Message || it is Row.Working || it is Row.Note } }
+    val rows = remember(older, at) { ChatLogic.rows(Transcript(items = older[at]), null).filter { it is Row.Message || it is Row.Working || it is Row.Note } }
+    val place = remember { want?.let { ChatLogic.place(it, rows, emptySet()) } }
+    var steps by remember(at) { mutableStateOf((place as? ChatLogic.Place.Step)?.takeIf { at == start }?.let { StepsOpen(rows[it.row] as Row.Working, it.item) }) }
+    // The head is the first item of the list.
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(when (place) { is ChatLogic.Place.At -> place.row + 1; is ChatLogic.Place.Step -> place.row + 1; else -> 0 }.takeIf { it > 1 } ?: 0)
     val was = LocalReplyEnv.current
     val env = remember(was) { was.copy(readOnly = true, send = {}, checks = null, devices = null, blocks = MemoryBlockStore(), focusEntry = null) }
     CompositionLocalProvider(LocalReplyEnv provides env) {
-        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        steps?.let { StepsSheet(it, it.group, 0L) { steps = null } }
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = "head") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -167,13 +171,13 @@ fun VersionsContent(older: List<List<ChatItem>>, of: Int, start: Int? = null) {
             }
             items(rows.size, key = { "$at:$it" }) { i ->
                 when (val r = rows[i]) {
-                    is Row.Working -> WorkingCard(r, onToggle = { open = if (r.key in open) open - r.key else open + r.key })
+                    is Row.Working -> WorkLine(r, { steps = it })
                     is Row.Note -> NoteLine(r.text)
                     is Row.Message -> when (val it = r.item) {
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
                         // Not "last": the buttons under an answer belong to the chat as it is now.
                         is AssistantItem -> AssistantBlock(it, {}, last = false, canRetry = false)
-                        is StepItem -> StepRowView(it, 0L, frozen = true)
+                        is StepItem -> {}
                         is CompactItem -> CompactMarker(it)
                     }
                     else -> {}

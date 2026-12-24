@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.chat
 
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -207,7 +208,9 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var older by remember { mutableStateOf<Pair<UserItem, Int?>?>(null) }
-    older?.let { (m, n) -> VersionsSheet(m, chat.transcript.rewinds, n) { older = null } }
+    var olderAt by remember { mutableStateOf<String?>(null) }
+    older?.let { (m, n) -> VersionsSheet(m, chat.transcript.rewinds, n, olderAt) { older = null; olderAt = null } }
+    var steps by remember { mutableStateOf<StepsOpen?>(null) }
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
     // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
     val stale = a.saved != null
@@ -222,6 +225,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
+    val actions = remember(rows, chat.transcript.running, chat.transcript.subagentsLeft) { ChatLogic.actionsAt(rows, chat.transcript.running || chat.transcript.subagentsLeft > 0) }
     val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = -1
@@ -255,15 +259,24 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             val want = focusEnv.focusEntry ?: return@LaunchedEffect
             val at = when (val p = ChatLogic.place(want, rows, expanded, parts, chat.transcript.rewinds)) {
                 is ChatLogic.Place.At -> p.row
+                // Among the steps of some work: they open there, over the line they belong to.
+                is ChatLogic.Place.Step -> { steps = StepsOpen(rows[p.row] as Row.Working, p.item); p.row }
                 // Opened first; then the rows are others and this runs again.
                 is ChatLogic.Place.Fold -> { expanded = expanded + p.key; return@LaunchedEffect }
-                is ChatLogic.Place.Version -> { older = p.of to p.n; focusEnv.focusDone(); return@LaunchedEffect }
+                is ChatLogic.Place.Version -> { older = p.of to p.n; olderAt = want; focusEnv.focusDone(); return@LaunchedEffect }
                 // Everything is here and it is not: the chat opens as always, and nothing jumps later.
                 null -> { if (chat.attached && (a.head == null || parts.isNotEmpty())) focusEnv.focusDone(); return@LaunchedEffect }
             }
             pinned = false; opened = true
-            list.scrollToItem(at); tinted = keys[at]
+            list.scrollToItem(at); if (rows[at] !is Row.Working) tinted = keys[at]
             focusEnv.focusDone()
+        }
+        steps?.let { was ->
+            val group = StepsLogic.follow(was.group, rows)
+            // It is found again by what it held when it was last seen.
+            LaunchedEffect(group) { if (group == null) steps = null else if (group != was.group) steps = steps?.let { it.next(group) } }
+            val asks = rows.indexOfFirst { (it is Row.Approval && it.card.status == dev.dickey.hearth.model.ApprovalStatus.Pending) || it is Row.Ask }
+            if (group != null) StepsSheet(was, group, now, waits = if (asks < 0) null else ({ steps = null; pinned = false; scope.launch { list.scrollToItem(asks) } }), onSendText = a.onSendText, speaking = a.speaking, onSpeak = a.onSpeak) { steps = null }
         }
         LaunchedEffect(tinted) { if (tinted != null) { delay(1600); tinted = null } }
         // While at the bottom, glide with the list's growing end (see [Glide]): starts when something grows, stops when the end is reached.
@@ -297,7 +310,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Note -> NoteLine(r.text)
-                    is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onAlways = a.onAlways, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
+                    is Row.Working -> WorkLine(r, { steps = it }, a.onSendText)
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
                     is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
@@ -307,13 +320,9 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                             UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
                                 onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
-                        is StepItem -> {
-                            // A live subagent_status frame for this call swaps the plain row for the card; anything
-                            // missing keeps the legacy row (SubagentCardLogic.renderable + the reducer's own checks).
-                            val sub = chat.transcript.subagentStatuses[it.key.removePrefix("t:")]
-                            if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { a.onSendText(sub.description) }) else StepRowView(it, now)
-                        }
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == actions) chat.lastRun else null)
+                        // Always among the steps of a [Row.Working].
+                        is StepItem -> {}
                         is CompactItem -> CompactMarker(it)
                     }
                 }
@@ -471,14 +480,13 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, effort: String? = null, onEffort: () -> Unit = {}) {
     val c = Hearth.colors
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusManager.clearFocus(); keyboard?.hide() }   // 1.13.1: no keyboard over the sheet
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
+    HSheet(onDismiss) {
         ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel, modelFamily, effort, onEffort)
     }
 }

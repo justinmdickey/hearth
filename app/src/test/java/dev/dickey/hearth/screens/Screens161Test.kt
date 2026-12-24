@@ -51,10 +51,10 @@ class Screens161Test {
 
     @Test fun stepRowsAlign() = shot("step-rows") {
         Column(verticalArrangementSpace()) {
-            WorkingCard(Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done))))
-            StepRowView(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("k:1", StepKind.Thought, "thinking", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("t:2", StepKind.Search, "web_search", input = "{\"query\":\"x\"}", status = StepStatus.Running, startedAt = 0L), 14_000L)
+            WorkLine(Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done))), {})
+            val work = Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done), StepItem("k:1", StepKind.Thought, "thinking", status = StepStatus.Done),
+                StepItem("t:2", StepKind.Search, "web_search", input = "{\"query\":\"x\"}", status = StepStatus.Running, startedAt = 0L)), WorkState.Live)
+            StepsContent(StepsOpen(work), work, 14_000L)
         }
     }
     private fun verticalArrangementSpace() = Modifier.fillMaxSize()

@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
+import dev.dickey.hearth.feature.shell.HSheet
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
@@ -142,9 +142,8 @@ private fun FoldRow(text: String, open: Boolean, onClick: () -> Unit) = Row(
     HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, Hearth.colors.textMuted, size = 18.dp)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProfileChoice(who: ProfileUi, onDismiss: () -> Unit) = ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { ProfileChoiceContent(who, onDismiss) }
+private fun ProfileChoice(who: ProfileUi, onDismiss: () -> Unit) = HSheet(onDismiss) { ProfileChoiceContent(who, onDismiss) }
 
 /** The profiles, to look at the connectors of. It does not change the profile you chat in. */
 @Composable

@@ -32,7 +32,7 @@ import dev.dickey.hearth.ui.theme.HearthType
 /**
  * The subagent card (design mockup treatment B): status dot, description title, elapsed in the meta slot,
  * a live step line while running, the result behind a chevron when done, and an error plus a Retry action when failed.
- * A status only reaches this card when [SubagentCardLogic.renderable] accepts it; everything else stays on [StepRowView].
+ * A status only reaches this card when [SubagentCardLogic.renderable] accepts it; everything else is a plain step.
  */
 object SubagentCardLogic {
     /** A card renders only for a fully-shaped status; anything else keeps today's plain step row. */

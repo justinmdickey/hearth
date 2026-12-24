@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.inbox
 
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -232,10 +233,9 @@ private fun Bar(text: String, action: String?, onAction: () -> Unit) {
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SnoozeSheet(choices: List<SnoozeChoice>, onPick: (SnoozeChoice) -> Unit, onDismiss: () -> Unit) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.raised) { SnoozeChoices(choices, onPick) }
+    HSheet(onDismiss) { SnoozeChoices(choices, onPick) }
 }
 
 /** What the snooze sheet holds: the title and one row per choice, the time at the right. */

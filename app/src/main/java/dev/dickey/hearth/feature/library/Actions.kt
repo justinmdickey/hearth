@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.library
 
+import dev.dickey.hearth.feature.shell.HSheet
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -16,9 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +75,6 @@ private fun Row5(icon: ImageVector, label: String, enabled: Boolean, iconTint: C
 }
 
 /** The sheet for one artifact or file: hold a row, or tap the menu in a viewer. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionsSheet(
     ref: LibraryRef, offline: Boolean, container: AppContainer, onDismiss: () -> Unit, current: String?,
@@ -87,7 +85,7 @@ fun ActionsSheet(
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
     var line by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.surface) {
+    HSheet(onDismiss, full = true) {
         if (line != null) Text(line!!, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
         ActionRows(
             ref.pinned, offline, canShow = ref.message != null && ref.session != null,

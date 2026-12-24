@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.chat
 
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -79,13 +79,12 @@ fun RateLimitLine(text: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuietSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focus.clearFocus(); keyboard?.hide() }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { content() }
+    HSheet(onDismiss) { content() }
 }
 
 /** `/effort`: the current model's levels; a tap sets it and closes. */

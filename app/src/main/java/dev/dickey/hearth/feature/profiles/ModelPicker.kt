@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,9 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,14 +140,13 @@ object ModelFormat {
 }
 
 /** Pick the model for this conversation. [picked] is the model just chosen: the sheet then offers to make it the profile's default. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelSheet(
     models: List<ModelInfo>, providerNames: Map<String, String>, current: ModelRef?, recent: List<ModelRef>, profileName: String?,
     picked: ModelInfo?, defaulted: Boolean, onPick: (ModelInfo) -> Unit, onMakeDefault: () -> Unit, onDismiss: () -> Unit, error: String? = null, refreshing: Boolean = false, onRefresh: () -> Unit = {}, onClear: (() -> Unit)? = null,
     allowed: Boolean = false, locked: String? = null, onLogins: (() -> Unit)? = null, onBlocked: ((String) -> Unit)? = null,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetGesturesEnabled = false) {   // a pull down refreshes the list; tap outside or Back closes
+    HSheet(onDismiss, full = true, gestures = false) {   // a pull down refreshes the list; tap outside or Back closes
         ModelPickerContent(models, providerNames, current, recent, profileName, picked, defaulted, onPick, onMakeDefault, error, refreshing, onRefresh, onClear, allowed, locked, onLogins, onBlocked)
     }
 }

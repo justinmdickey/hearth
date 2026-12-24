@@ -158,7 +158,7 @@ class ChatLinksTest {
         fun rows(open: Set<String> = emptySet()) = ChatLogic.rows(Transcript(), null, open, listOf(old), titles = listOf("Before")).filter { it is Row.Earlier || it is Row.Message } + ChatLogic.rows(t, null, open).filter { it is Row.Message || it is Row.Working }
         fun at(e: String, open: Set<String> = emptySet()) = ChatLogic.place(e, rows(open), open, listOf(old), t.rewinds)
         assertEquals(ChatLogic.Place.At(1), at("m5")); assertEquals(ChatLogic.Place.At(3), at("m7"))
-        assertEquals(ChatLogic.Place.Fold("working:t:1"), at("m6")); assertEquals("opened, the card is the place", ChatLogic.Place.At(2), at("m6", setOf("working:t:1")))
+        assertEquals("among the steps", ChatLogic.Place.Step(2, "a:6"), at("m6"))
         assertEquals(ChatLogic.Place.Fold("earlier:0"), at("m2")); assertEquals(ChatLogic.Place.At(2), at("m2", setOf("earlier:0")))
         assertEquals(ChatLogic.Place.Version(t.items[0] as UserItem, 0), at("m4")); assertNull(at("m9"))
     }

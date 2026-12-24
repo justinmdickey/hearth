@@ -49,7 +49,18 @@ class HearthColors(
     val successTint: Color,
     val warningTint: Color,
     val infoTint: Color,
-)
+    /** These are the colors on a sheet ([onSheet]). */
+    val sheet: Boolean = false,
+) {
+    /**
+     * The same colors one step up, for what lies over the page: a sheet is as light as a group on the page, so its edge can be seen, and
+     * fields and groups on it are a step lighter again. A sheet over a sheet looks the same.
+     */
+    fun onSheet(): HearthColors = if (sheet) this else HearthColors(
+        isDark, background = surface, surface = raised, raised = if (isDark) hairline else background, hairline = if (isDark) track else hairline, track, text, textSecondary, textMuted, accent, accentText, onAccent, accentMuted, scrim,
+        error, destructive, success, warning, info, errorTint, successTint, warningTint, infoTint, sheet = true,
+    )
+}
 
 enum class ThemeChoice(val label: String) {
     System("System"), Light("Light"), Dark("Dark");

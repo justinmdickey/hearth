@@ -51,7 +51,7 @@ fun WaitingBanner() {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().background(c.accentMuted).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Dot(c.accentText)
-        Text("Waiting for you", style = HearthType.label, color = c.text)
+        Text(StepsLogic.WAITS, style = HearthType.label, color = c.text)
     }
 }
 

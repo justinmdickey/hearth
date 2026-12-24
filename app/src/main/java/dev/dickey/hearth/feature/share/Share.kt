@@ -15,10 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
+import dev.dickey.hearth.feature.shell.HSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -80,7 +78,6 @@ object ShareLogic {
 }
 
 /** Where to: a profile, then a new chat or a recent one. It opens there with everything in the message box. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShareSheet(container: AppContainer, shared: Shared, profiles: List<ProfileItem>, active: String?, onOpened: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -93,7 +90,7 @@ fun ShareSheet(container: AppContainer, shared: Shared, profiles: List<ProfileIt
         val p = profile; problem = null
         if (p != null && p != active && p !in others) try { val l = container.chatsApi.list(limit = 30, of = p).chats; others = others + (p to l) } catch (e: dev.dickey.hearth.net.ChatsException) { problem = e.message }
     }
-    ModalBottomSheet(onDismissRequest = { container.shared.value = null }, containerColor = Hearth.colors.background, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    HSheet({ container.shared.value = null }, full = true) {
         ShareContent(shared, profiles, profile, if (profile == active) ShareLogic.recent(mine) else others[profile]?.let(ShareLogic::recent), problem, onProfile = { profile = it }) { chat ->
             if (!busy) { busy = true; scope.launch { if (container.shareTo(profile, chat, shared)) onOpened() else problem = "Couldn\u2019t switch the profile"; busy = false } }
         }

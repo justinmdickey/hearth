@@ -240,6 +240,8 @@ object TranscriptReducer {
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)
                 val stop = m.str("stopReason"); val server = byServer(m)
+                // The message was stored when its first tool began. When the others in it began is not known.
+                var began = millis(entryTs)
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
                         is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop, server = server))
@@ -247,7 +249,8 @@ object TranscriptReducer {
                         is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
                             val old = t.step("t:${b.id}")
-                            t.withItem(old?.copy(input = b.args, toolName = b.name, kind = kindOf(b.name)) ?: StepItem("t:${b.id}", kindOf(b.name), b.name, input = b.args, startedAt = null))
+                            t.withItem(old?.copy(input = b.args, toolName = b.name, kind = kindOf(b.name)) ?: StepItem("t:${b.id}", kindOf(b.name), b.name, input = b.args, startedAt = began))
+                                .also { began = null }
                                 .logActivity(now, "tool", b.name, b.id)
                         }
                         else -> t
@@ -263,12 +266,17 @@ object TranscriptReducer {
                     val text = blocks(m["content"]).filterIsInstance<Block.Text>().joinToString("\n") { it.text }
                     val failed = m.bool("isError") == true
                     val base = t.step("t:$id") ?: StepItem("t:$id", kindOf(m.str("toolName").orEmpty()), m.str("toolName").orEmpty())
-                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done))
+                    // Of the tools of one message only the last one's end says something: the others may have waited for each other.
+                    val at = t.items.indexOfFirst { it.key == base.key }
+                    val others = (t.items.getOrNull(at + 1) as? StepItem)?.let { it.kind != StepKind.Thought && it.startedAt == null } == true
+                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done, endedAt = base.endedAt ?: if (others) null else millis(entryTs)))
                 }
             }
         }
         return t
     }
+
+    private fun millis(iso: String?): Long? = iso?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private fun Transcript.logActivity(at: Long, kind: String, label: String, toolCallId: String?): Transcript =
         if (activity.any { it.toolCallId == toolCallId && it.kind == kind }) this else copy(activity = activity + ActivityEvent(at, kind, label, toolCallId))
@@ -411,16 +419,7 @@ object TranscriptReducer {
 
 /** The one-line phrase for a step: verb phrase, then the thing it acted on. */
 object StepText {
-    fun title(s: StepItem): String {
-        val subject = subject(s)
-        val running = s.status == StepStatus.Running
-        return when (s.kind) {
-            StepKind.Search -> (if (running) "Searching" else "Searched") + (subject?.let { " · $it" } ?: "")
-            StepKind.Read -> (if (running) "Reading" else "Read") + (subject?.let { " · $it" } ?: "")
-            StepKind.Thought -> if (running) "Thinking" else "Thought"
-            StepKind.Tool -> if (s.nameless) (if (running) "Working" else "Earlier step") else (if (running) "Using " else "Used ") + s.toolName.replace('_', ' ')
-        }
-    }
+    fun title(s: StepItem): String = StepsLogic.title(s)
 
     private fun subject(s: StepItem): String? {
         val args = dev.dickey.hearth.net.parseObject(s.input)

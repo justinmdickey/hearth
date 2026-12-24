@@ -123,7 +123,7 @@ class AgainScreenTest {
         val steps = Transcript(items = talk.items + UserItem("u:3", "And the paths?", entryId = "m3") + StepItem("t:1", StepKind.Read, "read", status = StepStatus.Done) + AssistantItem("a:3", "Checking the paths.", stop = "toolUse", entryId = "m4") + StepItem("t:2", StepKind.Read, "read", status = StepStatus.Done) + AssistantItem("a:4", "Gravel.", stop = "stop", entryId = "m5"), rewinds = talk.rewinds)
         show { ChatContent(null, ChatState(attached = true, transcript = steps), 0L, composer, ChatActions(header = ChatHeaderUi(id = "c1", title = "Beds")), ReplyEnv(focusEntry = want, focusDone = { want = null; done++ })) }
         rule.waitForIdle(); rule.onNodeWithText("Older version").assertExists(); rule.onNodeWithText("three feet wide", substring = true).assertExists(); assertEquals(1, done)
-        rule.onNodeWithText("Checking the paths.").assertDoesNotExist(); want = "m4"; rule.waitForIdle(); rule.onNodeWithText("Checking the paths.").assertExists(); assertEquals(2, done)
+        rule.onNodeWithText("Checking the paths.").assertDoesNotExist(); want = "m4"; rule.waitForIdle(); rule.onNodeWithText("Steps").assertExists(); rule.onNodeWithText("Checking the paths.").assertExists(); assertEquals(2, done)
         want = "m9"; rule.waitForIdle(); assertEquals("nothing jumps later", 3, done)
     }
     @Test fun `none of the words says undo or restore`() = assertTrue(listOf(AgainLogic.CHANGE, AgainLogic.RETRY, AgainLogic.CHANGE_SEND, AgainLogic.STAYS, AgainLogic.LOST).none { Regex("undo|restore", RegexOption.IGNORE_CASE).containsMatchIn(it) })
