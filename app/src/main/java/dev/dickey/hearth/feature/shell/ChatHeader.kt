@@ -130,6 +130,9 @@ fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, on
 /** What is true of a deleted chat: Undo at once, and Settings, Deleted chats until the server removes it for good. */
 const val DELETE_CHAT_NOTE = "You can restore it for 30 days."
 
+/** The server refused, or there was no answer: the chat is still there. */
+fun notDeleted(title: String) = "Couldn\u2019t delete $title"
+
 @Composable
 private fun DeleteChatStep(title: String, onDelete: () -> Unit, onCancel: () -> Unit) {
     val c = Hearth.colors

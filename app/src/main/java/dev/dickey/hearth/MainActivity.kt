@@ -300,7 +300,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             onPin = { longChat = null; scope.launch { container.chatIndex.setPinned(c.id, !c.pinned) } },
             onRename = { longChat = null; renaming = c },
             onDelete = { longChat = null; scope.launch {
-                container.chatIndex.delete(c.id); if (current == c.id) container.sessions.blank()
+                if (!container.chatIndex.delete(c.id)) { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.shell.notDeleted(c.title))); return@launch }
+                if (current == c.id) container.sessions.blank()
                 container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted ${c.title}", undo = { container.scope.launch { container.chatIndex.restore(c.id) } }))
             } },
             onDismiss = { longChat = null },

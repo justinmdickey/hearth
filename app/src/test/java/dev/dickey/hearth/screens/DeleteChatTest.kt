@@ -73,13 +73,14 @@ class DeleteChatTest {
         key = "k2"; rule.waitForIdle(); assertTrue("another chat starts with its rows", onScreen("Rename…"))
     }
 
-    @Test fun `from the side menu and from the title - asked first, then gone, with Undo`() {
-        val host = FakePiHost(); val asked = CopyOnWriteArrayList<String>()
+    @Test fun `from the side menu and from the title - asked first, then gone, with Undo - refused is said`() {
+        val host = FakePiHost(); val asked = CopyOnWriteArrayList<String>(); var refuse = false
         val row = buildJsonObject { put("id", "c1"); put("title", "Dinner ideas"); put("profile", "personal"); put("updatedAt", 1_798_003_600_000) }
         host.rest = { r ->
             val p = r.url.encodedPath
             if (r.method == "DELETE" || p.endsWith("/restore")) asked += "${r.method} $p"
             when {
+                refuse && r.method == "DELETE" -> MockResponse.Builder().code(409).addHeader("Content-Type", "application/json").body("""{"error":"busy","message":"The chat is running"}""").build()
                 r.headers["Upgrade"] != null || p.startsWith("/api/brain") -> null
                 p == "/api/chats" -> MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(buildJsonObject { put("chats", JsonArray(listOf(row))) }.toString()).build()
                 p == "/api/chats/c1" || p == "/api/chats/c1/restore" -> MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(buildJsonObject { put("chat", row) }.toString()).build()
@@ -109,6 +110,20 @@ class DeleteChatTest {
             rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }
             rule.waitForIdle(); assertEquals(2, asked.size)
             rule.onNodeWithText("Delete").performClick(); until { asked.size == 3 && onScreen("Undo") }
+
+            // The server refuses: one line says so, the chat stays in the list and stays open.
+            rule.waitUntil(30_000) { rule.waitForIdle(); container.sessions.current.value != "c1" && !onScreen("Undo") }
+            refuse = true; runBlocking { container.chatIndex.refresh(); container.sessions.openChat("c1") }
+            until { container.sessions.current.value == "c1" && rule.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNode(title).performClick(); until { onScreen("Delete…") }
+            rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }
+            rule.onNodeWithText("Delete").performClick(); until { onScreen("Couldn’t delete Dinner ideas") }
+            assertEquals("c1", container.sessions.current.value); assertEquals(listOf("c1"), container.chatIndex.chats.value.map { it.id }); assertEquals(false, onScreen("Undo"))
+            rule.onNode(androidx.compose.ui.test.hasContentDescription("Menu", substring = true)).performClick(); until { rule.onAllNodes(inMenu).fetchSemanticsNodes().isNotEmpty() && !onScreen("Couldn’t delete Dinner ideas") }
+            rule.onNode(inMenu).performTouchInput { longClick() }; until { onScreen("Delete…") }
+            rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }
+            rule.onNodeWithText("Delete").performClick(); until { onScreen("Couldn’t delete Dinner ideas") }
+            assertEquals("c1", container.sessions.current.value); assertEquals(5, asked.size)
         } finally { container.client.disconnect(); container.scope.cancel(); host.stop() }
     }
 }

@@ -87,8 +87,8 @@ interface ChatIndex {
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
     suspend fun rename(id: String, title: String?): Boolean
     suspend fun setPinned(id: String, pinned: Boolean)
-    /** Leaves the list at once (a tombstone); [restore] is the Undo. */
-    suspend fun delete(id: String)
+    /** Leaves the list at once (a tombstone); [restore] is the Undo. False when the server refused or did not answer: the chat is in the list again. */
+    suspend fun delete(id: String): Boolean
     suspend fun restore(id: String)
     suspend fun markRead(id: String)
     suspend fun search(query: String, limit: Int = 30): List<SearchHit>
@@ -233,10 +233,10 @@ class ServerChatIndex(
     override suspend fun setPinned(id: String, pinned: Boolean) { optimistic(id, { it.copy(pinned = pinned) }) { api.patch(id, pinned = pinned) } }
     override suspend fun markRead(id: String) { if (_chats.value.firstOrNull { it.id == id }?.unread == true) optimistic(id, { it.copy(unread = false) }) { api.patch(id, lastRead = true) } }
 
-    override suspend fun delete(id: String) {
+    override suspend fun delete(id: String): Boolean {
         val before = _chats.value
         _chats.update { l -> l.filter { it.id != id } }; recount()
-        try { api.delete(id) } catch (e: ChatsException) { _chats.value = before; recount() }
+        return try { api.delete(id); true } catch (e: ChatsException) { _chats.value = before; recount(); false }
     }
     override suspend fun restore(id: String) { try { api.restore(id)?.let { upsert(it); recount() } } catch (_: ChatsException) { refresh() } }
 
