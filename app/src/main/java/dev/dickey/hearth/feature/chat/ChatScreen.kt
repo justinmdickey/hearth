@@ -275,6 +275,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         }
     }
 
+    /** What waited is in the box again. Files are on the server already and go by their ids, in this chat only. */
+    fun cleared(c: Cleared) = _composer.update { ComposerLogic.takenBack(it, c) }
+
     fun removeImage(i: Int) = _composer.update { it.copy(attachments = it.attachments.filterIndexed { n, _ -> n != i }) }
     fun setDictationAvailable(v: Boolean) = _composer.update { if (it.dictationAvailable == v) it else it.copy(dictationAvailable = v) }
     fun setMicDenied(v: Boolean) = _composer.update { if (it.micDenied == v) it else it.copy(micDenied = v, notice = if (!v && it.notice == ChatLogic.MIC_OFF) null else it.notice) }
@@ -305,6 +308,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         if (typed.isEmpty() && s.attachments.isEmpty() && s.files.isEmpty()) return
         // A file that has not arrived cannot go: nothing is sent without it.
         s.files.firstOrNull { !it.ready }?.let { f -> notice(if (f.problem == null) "Still uploading ${f.name}" else "${f.name} didn\u2019t upload. Try again or remove it."); return }
+        // More can be here than one message takes, when several came back from the queue.
+        val most = container.projects.state.value.features.filesPerMessage
+        if (s.files.size > most) { notice(dev.dickey.hearth.data.FileLogic.tooMany(most)); return }
         val goes = s.goes
         val slash = if (goes.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
         // A prefix several commands share: nothing happens, the text and the popup stay so the person can pick.
@@ -915,9 +921,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             } }))
         } },
         onClearQueue = { container.scope.launch {
-            // The engine hands the cleared text back: it lands in the composer so nothing the person typed is lost.
-            val t = vm.controller.clearQueue()
-            if (t.isNotBlank()) vm.text(if (composer.text.isEmpty()) t else composer.text + "\n\n" + t)
+            // The engine hands the messages back: they land in the box, so nothing the person typed or added is lost.
+            vm.controller.clearQueue()?.let(vm::cleared)
         } },
     )
     // From a home-screen widget: Live or Transcribe, once the chat is attached.
@@ -989,6 +994,13 @@ object ComposerLogic {
     /** A message that did not go out returns to the box, above anything typed or added since. */
     fun giveBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
         s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images.filter { it.file == null } + s.attachments, files = back(images) + s.files)
+
+    /** Messages taken back from the queue go under what is typed now. */
+    fun takenBack(s: ComposerState, c: Cleared): ComposerState = s.copy(
+        text = listOf(s.text, c.text).filter { it.isNotBlank() }.joinToString("\n\n"),
+        attachments = s.attachments + c.images.filter { it.file == null }, files = s.files + back(c.images),
+        notice = if (c.mayBeRead) MAY_BE_READ else s.notice)
+    const val MAY_BE_READ = "Claude may have read this already"
 
     /** A kept message is being sent by the chat itself after a restart: the copy the box still showed (it had not been emptied on disk yet) goes. */
     fun afterKept(s: ComposerState, kept: String): ComposerState =

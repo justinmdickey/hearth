@@ -149,7 +149,7 @@ object ChatLogic {
             if (!t.running && !asks && items.isNotEmpty() && approvals.none { it.status == dev.dickey.hearth.model.ApprovalStatus.Pending }) (if (t.subagentsLeft > 0) waitingLine(t.subagentsLeft) else tailNote(items))?.let { out += Row.Note("ended:${items.last().key}", it) }
         }
         if (queue) t.queueTexts().forEachIndexed { n, q -> out += Row.Queued(n, q) }
-        if (queue) t.unsent.forEach { out += Row.Queued(UNSENT_ROW + it.n, it.text) }
+        if (queue) t.unsent.forEach { out += Row.Queued(UNSENT_ROW + it.n, it.words) }
         return out
     }
 

@@ -1147,8 +1147,13 @@ Any file, of any type, for the assistant to open with its tools. `features.attac
 REST) carries `"attachments": ["att_…"]`, and its text may be empty. A user message in the transcript has
 `"attachments": [{"id", "name", "size", "type"}]`. `GET /api/chats/:id/can?profile=` says with `files.ok` and `files.reason` whether this chat takes files.
 
+`clear_queue` gives waiting messages back whole (`features.queueMessages: 1`): `messages: [{"mode", "text", "images", "attachments", "mayBeRead"}]`,
+beside the texts in `steering` and `followUp`. A given-back file goes by its id again, in the same chat only.
+
 ### In the app
 
+- "Clear" puts the text, pictures and files of `messages` into the message box. The answer comes once: when the connection breaks before it,
+  what is then neither in the queue nor in the chat shows as "Not sent" with Retry (`ChatController.clearQueue`).
 - `data/Uploads.kt` copies the file into the app's own folder first (the right to read another app's file ends with its screen),
   counts the bytes itself, and sends 2 MB at a time. A broken connection goes on from what arrived. The copy goes with the
   message, with the X, or after a day.

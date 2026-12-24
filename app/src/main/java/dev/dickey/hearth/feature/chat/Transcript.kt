@@ -36,7 +36,11 @@ data class WaitingSend(
     val n: Int, val text: String, val images: List<ImageData> = emptyList(),
     /** The id of the copy on the phone's disk ([KeptSend]) when this row stands for one: a stored message with the same words does not settle it. */
     val kept: String? = null,
-)
+) {
+    /** What the server's queue calls it: a message of files alone goes by their names. */
+    val words: String get() = text.trim().ifEmpty { ImageData.names(images) }
+    fun isThis(said: String) = said.trim().let { it == text.trim() || it == words }
+}
 
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
@@ -100,8 +104,8 @@ data class Transcript(
      */
     fun queueTexts(): List<String> {
         val left = queued.toMutableList()
-        val extra = waiting.filter { w -> val i = left.indexOfFirst { it.trim() == w.text.trim() }; if (i >= 0) { left.removeAt(i); false } else true }
-        return queued + extra.map { it.text }
+        val extra = waiting.filter { w -> val i = left.indexOfFirst(w::isThis); if (i >= 0) { left.removeAt(i); false } else true }
+        return queued + extra.map { it.words }
     }
 
     fun withWaiting(n: Int, text: String, images: List<ImageData>) = copy(waiting = waiting + WaitingSend(n, text, images))
@@ -180,17 +184,17 @@ object TranscriptReducer {
         when (role) {
             "user" -> {
                 val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } + dev.dickey.hearth.model.SentFile.ofMessage(m).map { ImageData.of(it) } }
-                val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && it.text == text }
+                val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && (it.text == text || it.text.isBlank() && text.isNotBlank() && ImageData.names(it.images) == text.trim()) }
                 val (clean, marked) = stripMarker(text)
                 val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked)
                 // Sent while the run was busy: it leaves the queue row and lands here, where the assistant got it.
-                val wait = if (local < 0) t.waiting.firstOrNull { it.text.trim() == text.trim() } else null
+                val wait = if (local < 0) t.waiting.firstOrNull { it.isThis(text) } else null
                 t = if (wait != null) t.withoutWaiting(wait.n).withItem(if (images.isEmpty()) item.copy(images = wait.images) else item)
                 else if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
                 else t.withItem(item)
                 // Marked "Not sent" and here after all: it was sent.
                 // (Not one that stands for a kept copy: the same words can be sent twice on purpose, so only the count of stored messages settles that.)
-                t.unsent.firstOrNull { it.kept == null && it.text.trim() == text.trim() }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
+                t.unsent.firstOrNull { it.kept == null && it.isThis(text) }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
             }
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)

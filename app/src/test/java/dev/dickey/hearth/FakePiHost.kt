@@ -56,6 +56,8 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var contextUsage: JsonObject = buildJsonObject { put("tokens", 42000); put("maxTokens", 200000); put("percent", 21.0) }
     /** 1.15: more get_session_stats fields (model, rateLimit, thinkingLevel, cost), merged into the answer as given. */
     @Volatile var statsExtra: JsonObject = JsonObject(emptyMap())
+    /** The connection breaks when the queue is cleared, before the answer. */
+    @Volatile var cutOnClear = false
     /** What `clear_queue` answers as its data: the cleared queue (null = no data, like an older server). */
     @Volatile var clearData: JsonObject? = null
     /** What `abort` answers as its data (a server that sends waiting messages on after Stop says `{"queueKept":n}`; null = an older server, which dropped them). */
@@ -320,6 +322,7 @@ class FakePiHost(val token: String = "test-token") {
                 }
                 "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")
+                    if (cutOnClear && cmd?.str("type") == "clear_queue") { cutOnClear = false; webSocket.cancel(); return }
                     val answer: () -> Unit = { reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
                         if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
                         if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }

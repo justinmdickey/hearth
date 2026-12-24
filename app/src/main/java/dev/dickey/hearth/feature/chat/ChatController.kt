@@ -392,6 +392,7 @@ class ChatController(
         delta.forEach { e -> TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text) } }
         // What the server holds in its queue right now (a chat opened in the middle of a run shows it at once).
         data.obj("queue")?.let { q -> t = t.copy(queued = (q.arr("steering").orEmpty() + q.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }) }
+        t = lostInClear(t, delta)
         // Joining a live run: text that is streaming now started before this attach.
         t = if (running) t.copy(running = true, joinedLate = true) else t.settled()
         val since0 = if (running) (_state.value.runSince ?: RunClock.fromItems(t.items) ?: System.currentTimeMillis()) else null
@@ -734,20 +735,44 @@ class ChatController(
     }
 
     /**
-     * Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can
-     * take it back: what the server hands back, plus anything sent from here that it had not listed yet. The queue_update that follows empties the list.
+     * Take back everything the person sent while a run was busy (the engine's clear_queue), for the message box. A server with
+     * `features.queueMessages` gives whole messages back, with their pictures and files. An older one gives text: then it is what the
+     * server hands back plus what was sent from here and it had not listed yet, and pictures and files come from this phone's own rows.
+     * Null = no answer; the messages stay where they are, see [clearing].
      */
-    suspend fun clearQueue(): String {
+    suspend fun clearQueue(): Cleared? {
         val before = _state.value.transcript
-        val answer = runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } } }.getOrNull()
+        clearing = before.waiting
+        val answer = try { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            // Refused: nothing was taken back. Too slow: the next attach tells, so ask for it now.
+            catch (e: ProtocolException) { if (e.code == "timeout") scope.launch { attach() } else clearing = emptyList(); return null }
+            catch (_: Exception) { return null }
+        clearing = emptyList()
         // The cleared queue is the command's data; older servers put it at the top of the answer.
-        val data = answer?.obj("response")?.obj("data") ?: answer?.obj("data")
+        val data = answer.obj("response")?.obj("data") ?: answer.obj("data")
+        _state.update { it.copy(transcript = it.transcript.copy(waiting = emptyList())) }
+        data?.arr("messages")?.let { return Cleared.of(it) }
         val server = (data?.arr("steering").orEmpty() + data?.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }.filter { it.isNotBlank() }
-        if (answer == null) return ""
         // The server said nothing back (an older one): what the queue row showed is what was cleared.
         val texts = if (server.isNotEmpty()) server + before.copy(queued = server).queueTexts().drop(server.size) else before.queueTexts()
-        _state.update { it.copy(transcript = it.transcript.copy(waiting = emptyList())) }
-        return texts.joinToString("\n\n")
+        val left = before.waiting.toMutableList()
+        val mine = texts.map { t -> left.firstOrNull { it.isThis(t) }?.also { left.remove(it) } }
+        return Cleared(texts.mapIndexed { i, t -> mine[i]?.text ?: t }.filter { it.isNotBlank() }.joinToString("\n\n"), mine.flatMap { it?.images.orEmpty() })
+    }
+
+    /**
+     * What waited when the person asked for it back and no answer came. The server may have taken it out of its queue, and it says
+     * so only once. The next attach tells: what is neither in the queue nor in the chat shows as "Not sent", with Retry.
+     */
+    @Volatile private var clearing: List<WaitingSend> = emptyList()
+
+    private fun lostInClear(t: Transcript, delta: List<JsonObject>): Transcript {
+        val asked = clearing; if (asked.isEmpty()) return t
+        clearing = emptyList()
+        val said = (t.queued + delta.mapNotNull(TranscriptReducer::userText)).toMutableList()
+        val lost = asked.filter { w -> val i = said.indexOfFirst(w::isThis); if (i >= 0) { said.removeAt(i); false } else true }
+        return t.copy(waiting = t.waiting.filterNot { w -> lost.any { it.n == w.n } }, unsent = t.unsent + lost.filter { l -> t.unsent.none { it.n == l.n } })
     }
 
     /**
