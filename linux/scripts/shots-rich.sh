@@ -58,12 +58,16 @@ if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then
   "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
   PIDS+=("$!")
   sleep 0.5
-  for walk in "pages dark" "pages light" "pages-unsafe dark"; do
-    theme=${walk#* }
-    [ "${walk% *}" = pages-unsafe ] && unsafe=1 || unsafe=0
-    mkdir -p "$OUT/rich-$theme-pages"
-    if ! dbus-run-session -- env "${screen[@]}" GSK_RENDERER=cairo WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=$unsafe HEARTH_WALK="${walk% *}" \
-      HEARTH_SHOTS="$OUT/rich-$theme-pages" HEARTH_THEME="$theme" HEARTH_WINDOW=1024x720 \
+  # "side" is the panel at the right: beside the chat, over it, and as the whole window.
+  for walk in "pages dark 1024x720" "pages light 1024x720" "pages-unsafe dark 1024x720" \
+    "side dark 1280x800" "side light 1024x720" "side dark 1600x900" "side dark 420x760"; do
+    read -r what theme size <<<"$walk"
+    out="$OUT/rich-$theme-pages"
+    [ "$what" = side ] && out="$OUT/side-$theme-$size"
+    [ "$what" = pages-unsafe ] && unsafe=1 || unsafe=0
+    mkdir -p "$out"
+    if ! dbus-run-session -- env "${screen[@]}" GSK_RENDERER=cairo WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=$unsafe HEARTH_WALK="$what" \
+      HEARTH_SHOTS="$out" HEARTH_THEME="$theme" HEARTH_WINDOW="$size" \
       HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 240 "$BIN/hearth"; then
       echo "walk failed: $walk"
       status=1

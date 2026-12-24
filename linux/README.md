@@ -76,6 +76,20 @@ of the same kind makes a picture of a diagram; one that cannot be drawn shows it
 
 `HEARTH_WALK=pages` lets a page try all of it against a server that counts who calls.
 
+## The panel at the right
+
+What a turn did is one line in the chat. It opens the steps in a panel at the right, where a page or
+a diagram opened large gets a tab too (six at most; the one not looked at for longest goes first).
+Beside the chat from about 1100 px of window at the current size, over it below that, and the whole
+window when that is narrow.
+
+| Key | Does |
+|---|---|
+| Ctrl+J | Opens or closes the newest steps |
+| Ctrl+W | Closes the tab, while the panel has the focus |
+| Escape | Closes the panel |
+| Left, Right on its edge | Narrower, wider |
+
 ## Selecting and copying
 
 One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text
