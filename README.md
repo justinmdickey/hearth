@@ -11,6 +11,8 @@ Hearth is only the client. The assistant itself is a `pi-host` daemon (the durab
 
 All screenshots use invented data and an example server name.
 
+What is being worked on and what comes next: [Roadmap](ROADMAP.md).
+
 ## What it does
 
 - **One conversation.** `/new` starts fresh, `/compact` shortens it. Photos can be attached.
