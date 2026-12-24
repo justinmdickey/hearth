@@ -90,7 +90,8 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
         until("the automation's chat is open", || app.shows(&View::Chat) && idle(app)).await;
         calm().await;
         let session = app.session.borrow().as_ref().and_then(|s| s.open_session.clone()).unwrap_or_default();
-        say(app, "a long one");
+        // Not a "long" one: the pretend server takes half a minute for those in the full walk.
+        say(app, "said while another chat is open");
         until("it works", || !idle(app)).await;
         app.open_chat("chat-bike", true);
         until("it ended while another chat is open", || app.session.borrow().as_ref().is_some_and(|s| s.statuses.get(&session).is_some_and(|w| w == "idle"))).await;

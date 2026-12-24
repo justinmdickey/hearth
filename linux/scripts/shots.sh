@@ -76,10 +76,14 @@ run() {
       # What an earlier run of this walk left: the profile is to be clean.
       for old in first-start first-no-keyring keyring; do [ ! -d "$OUT/.state/$old" ] || rm -r "${OUT:?}/.state/$old"; done
       mkdir -p "$OUT/.state/keyring"
+      # Root in a container has some capabilities but not all, and the keyring gives up when it cannot
+      # change them. It starts with none there; anybody else has none anyway.
+      local bare=""
+      [ "$(id -u)" != 0 ] || bare="setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all"
       for what in first first-again; do
         app first-start dark 1024x720 120 dbus-run-session -- env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN XDG_DATA_HOME="$OUT/.state/keyring" \
           HEARTH_WALK=$what HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests \
-          sh -c 'printf walk | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; exec "$@"' sh || break
+          BARE="$bare" sh -c 'printf walk | $BARE gnome-keyring-daemon --unlock --components=secrets >/dev/null || echo "the keyring did not start"; exec "$@"' sh || break
       done
       app first-no-keyring light 420x760 120 env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN \
         HEARTH_WALK=first-no-keyring HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests || true
