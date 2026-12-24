@@ -28,15 +28,19 @@ pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Qu
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let g = st.lock().unwrap();
-    if g.no_commands {
+    if st.lock().unwrap().no_commands {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
     let mut all: Value = serde_json::from_str(include_str!("../../../docs/fixtures/commands-claude.json")).unwrap();
-    let model = q.get("chat").and_then(|c| g.sessions.get(c)).map_or("", |s| s.model.as_str());
-    if engine_of(model) == "durable" {
+    let durable = {
+        let g = st.lock().unwrap();
+        engine_of(q.get("chat").and_then(|c| g.sessions.get(c)).map_or("", |s| s.model.as_str())) == "durable"
+    };
+    if durable {
         all["engine"] = json!("durable");
         all["commands"].as_array_mut().unwrap().retain(|c| c["source"] == "hearth" && c["name"] != "effort");
+        // Late, so that an answer from before a change of the engine comes after the new one's.
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     }
     Json(all).into_response()
 }

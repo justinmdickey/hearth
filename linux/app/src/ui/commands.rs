@@ -29,6 +29,8 @@ pub struct Slash {
     moved: Cell<bool>,
     /// What stood in the box when Escape put the list away.
     away: RefCell<Option<String>>,
+    /// Counts the times the list was asked for: only the newest answer counts.
+    asked: Cell<u64>,
 }
 
 impl Slash {
@@ -41,7 +43,7 @@ impl Slash {
         // The words go on into the box while it is there.
         let popover = gtk::Popover::builder().child(&scaled(&scroll)).has_arrow(false).autohide(false).can_focus(false).position(gtk::PositionType::Top).build();
         popover.add_css_class("picker");
-        Slash { popover, list, scroll, app: RefCell::default(), all: RefCell::new(commands::builtin()), known: RefCell::default(), shown: RefCell::default(), moved: Cell::default(), away: RefCell::default() }
+        Slash { popover, list, scroll, app: RefCell::default(), all: RefCell::new(commands::builtin()), known: RefCell::default(), shown: RefCell::default(), moved: Cell::default(), away: RefCell::default(), asked: Cell::default() }
     }
 
     pub fn wire(&self, app: &Rc<App>, pane: &Rc<ChatPane>, composer: &gtk::Box) {
@@ -78,12 +80,14 @@ impl Slash {
     pub fn read(&self, pane: &Rc<ChatPane>) {
         let Some((app, api, id, profile)) = self.place() else { return };
         self.all.replace(self.known.borrow().get(&profile).cloned().unwrap_or_else(commands::builtin));
+        let turn = self.asked.get() + 1;
+        self.asked.set(turn);
         let (pane, generation) = (pane.clone(), app.generation());
         glib::spawn_future_local(async move {
             let (asked, chat) = (profile.clone(), id.clone());
             let Ok(all) = rt::net(async move { api.commands_for_chat(&asked, &chat).await }).await else { return };
             let open = app.session.borrow().as_ref().and_then(|s| s.open_id.clone());
-            if app.generation() != generation || open.as_ref() != Some(&id) {
+            if app.generation() != generation || open.as_ref() != Some(&id) || pane.slash.asked.get() != turn {
                 return;
             }
             pane.slash.known.borrow_mut().insert(profile, all.clone());

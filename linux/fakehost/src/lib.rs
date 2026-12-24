@@ -821,6 +821,15 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
+    // Another engine is another session: that takes a while, and the commands asked for meanwhile
+    // are the old one's (`commands::list` answers those late).
+    let other = {
+        let wanted = body.get("modelId").and_then(Value::as_str).unwrap_or("");
+        st.lock().unwrap().sessions.get(&id).is_some_and(|s| engine_of(&s.model) != engine_of(wanted))
+    };
+    if other {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     let mut g = st.lock().unwrap();
     let wanted = body.get("modelId").and_then(Value::as_str).unwrap_or("");
     let Some(model) = MODELS.iter().find(|m| m.0 == wanted) else {
