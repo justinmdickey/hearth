@@ -307,6 +307,8 @@ fn editor(pane: &Rc<ChatPane>, o: &Open) -> gtk::Widget {
     let weak = input.downgrade();
     glib::timeout_add_local_once(FOCUS_LATER, move || {
         weak.upgrade().filter(|i| i.is_mapped()).iter().for_each(|i| {
+            // It asked for its height before it had a width.
+            i.queue_resize();
             i.grab_focus();
         })
     });
@@ -329,6 +331,7 @@ fn older(pane: &Rc<ChatPane>, entry: &str) {
     let total = all.len() + 1;
     let (back, on) = (icons::button("back", "Older"), icons::button("chevron", "Newer"));
     let says = words("", &["small", "dim", "nums"]);
+    says.set_wrap(false);
     let head = row(4);
     head.add_css_class("versions-head");
     [back.upcast_ref::<gtk::Widget>(), says.upcast_ref(), on.upcast_ref()].into_iter().for_each(|w| head.append(w));

@@ -145,7 +145,7 @@ button.work-head.on { background: {{surface}}; }
 .mine-tools button.icon { min-width: 26px; min-height: 26px; margin: 0 2px; opacity: 0; color: {{muted}}; transition: opacity 120ms; }
 .mine-tools button.icon .line-icon { -gtk-icon-size: 16px; }
 .mine:hover .mine-tools button.icon:not(:disabled), .mine-tools button.icon:focus-visible { opacity: 1; }
-button.version { padding: 0 4px; min-height: 22px; font-size: 12px; color: {{muted}}; }
+button.version { padding: 0 6px; margin: -2px 0; min-height: 22px; font-size: 12px; color: {{muted}}; }
 .changing { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 12px 14px; }
 .changing textview, .changing textview text { background: transparent; color: {{text}}; }
 .versions-head { padding: 6px 10px; }
@@ -154,3 +154,4 @@ button.version { padding: 0 4px; min-height: 22px; font-size: 12px; color: {{mut
 button.aside-line { background: {{raised}}; border: 1px solid {{hairline}}; box-shadow: none; border-radius: 999px; min-height: 28px; padding: 0 10px 0 14px; font-weight: 400; color: {{text}}; }
 button.aside-line:hover { background: {{track}}; }
 .aside-line .line-icon { -gtk-icon-size: 14px; }
+.aside-list { margin: 0 -12px; }

@@ -5,6 +5,7 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod again;
 mod attach;
 mod auto;
 mod brain;
@@ -1322,6 +1323,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "pages-unsafe" => pages::unsafe_walk(app, dir).await,
             "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
+            "again" => again::walk(app, dir).await,
             "attach" => attach::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

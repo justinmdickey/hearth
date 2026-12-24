@@ -292,7 +292,7 @@ impl Aside {
         }
         let new = self.drawn.borrow().as_ref().is_none_or(|d| d.0 != now.0);
         self.drawn.replace(Some(now));
-        let typing = self.input.has_focus();
+        let typing = self.input.is_focus();
         while let Some(c) = self.page.first_child() {
             self.page.remove(&c);
         }
@@ -335,6 +335,7 @@ impl Aside {
         self.page.append(&line);
         self.problem(side);
         let list = column(2);
+        list.add_css_class("aside-list");
         for q in &side.list {
             let inside = column(2);
             let name = gtk::Label::builder().label(&q.question).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
@@ -356,6 +357,20 @@ impl Aside {
     }
 
     fn answer(&self, pane: &Rc<ChatPane>, env: &Rc<Env>, side: &Side, q: &Question) {
+        let head = row(8);
+        let apart = words(APART, &["small", "dim"]);
+        apart.set_hexpand(true);
+        head.append(&apart);
+        let more = icons::button("plus", "Ask something else");
+        let weak = Rc::downgrade(pane);
+        more.connect_clicked(move |_| {
+            weak.upgrade().iter().for_each(|p| {
+                p.aside.show(p, None);
+                p.aside.type_here();
+            })
+        });
+        head.append(&more);
+        self.page.append(&head);
         let item = |key: &str, block| Item { key: format!("side:{}:{key}", q.id), block, live: false, entry: format!("side:{}", q.id) };
         let asked = item("u", Block::User { text: q.question.clone(), images: Vec::new(), files: Vec::new() });
         self.page.append(&blocks::said(env, &asked, None));
@@ -370,15 +385,13 @@ impl Aside {
             }
         }
         self.problem(side);
-        // They wrap where the panel is narrow.
-        let acts = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(8).row_spacing(8).max_children_per_line(3).halign(gtk::Align::Start).build();
+        let acts = row(8);
         let add = |name: &str, primary: bool, act: Act| {
             let b = pill(name, primary);
             b.set_sensitive(!side.sending);
             let weak = Rc::downgrade(pane);
             b.connect_clicked(move |_| weak.upgrade().iter().for_each(&act));
             acts.append(&b);
-            b.parent().iter().for_each(|c| c.set_focusable(false));
         };
         if q.state == State::Done {
             let one = q.clone();
@@ -386,14 +399,6 @@ impl Aside {
         }
         let id = q.id.clone();
         add("Discard", false, Box::new(move |p| p.aside.discard(p, &id)));
-        add(
-            "Ask something else",
-            false,
-            Box::new(|p| {
-                p.aside.show(p, None);
-                p.aside.type_here();
-            }),
-        );
         self.page.append(&acts);
     }
 }
