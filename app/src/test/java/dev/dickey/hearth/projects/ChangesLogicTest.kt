@@ -1,9 +1,9 @@
 package dev.dickey.hearth.projects
 
 import dev.dickey.hearth.FakeProjects
-import dev.dickey.hearth.feature.projects.CardUi
 import dev.dickey.hearth.feature.projects.ChangesLogic
-import dev.dickey.hearth.feature.projects.CheckAction
+import dev.dickey.hearth.feature.projects.ShipOffer
+import dev.dickey.hearth.feature.projects.ChatAsk
 import dev.dickey.hearth.feature.projects.DiffPiece
 import dev.dickey.hearth.feature.projects.ProjectLogic
 import dev.dickey.hearth.feature.projects.Tone
@@ -19,7 +19,7 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Projects, parts 4 and 6 without a screen: the card's states, the diff's pieces, the ship card's sentences. */
+/** Projects, parts 4 and 6 without a screen: what the project page offers, the diff's pieces, a ship run's sentences. */
 class ChangesLogicTest {
     private val fake = FakeProjects()
     private val utc = ZoneId.of("UTC")
@@ -27,8 +27,7 @@ class ChangesLogicTest {
     private fun p(o: JsonObject) = ProjectParse.project(o)!!
     private fun ready(checks: String = "passed", source: String = "command") = p(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = 5, additions = 212, deletions = 40, checks = checks, checksSummary = "42 tests · 2 min", checksSource = source))
     private fun changes() = ProjectParse.changes(fake.changesOf("p1", fake.file("screens/Tracker.kt", 148, 31), fake.file("notes.txt", 3, 0, status = "untracked"), fake.file("logo.png", 0, 0, binary = true), fake.file("screens/History.kt", 22, 9), fake.file("old/Week.kt", 0, 39, status = "deleted")))
-    private fun card(project: dev.dickey.hearth.model.Project = ready(), checks: JsonObject? = null, working: Boolean = false, saved: Long? = null, noPlan: Boolean = false) =
-        ChangesLogic.card(project, changes(), checks?.let(ProjectParse::checks), working, saved, noPlan, today, utc)
+    private fun offer(project: dev.dickey.hearth.model.Project = ready(), checks: JsonObject? = null, noPlan: Boolean = false) = ChangesLogic.offer(project, changes(), checks?.let(ProjectParse::checks), noPlan)
 
     @Test fun `files are listed most changed first, with what is not text last`() {
         assertEquals(listOf("screens/Tracker.kt", "old/Week.kt", "screens/History.kt", "notes.txt", "logo.png"), ChangesLogic.order(changes().files).map { it.path })
@@ -67,119 +66,130 @@ class ChangesLogicTest {
         assertEquals("Lines 1,200 to 1,204", (ChangesLogic.pieces("@@ -1,1 +1200,5 @@\n+a")[1] as DiffPiece.Place).label)
     }
 
-    @Test fun `a long path loses its front, never the file name`() {
-        assertEquals("a/b.kt", ChangesLogic.shortPath("a/b.kt"))
-        val s = ChangesLogic.shortPath("app/src/main/java/dev/example/feature/settings/NotificationQuiet.kt")
-        assertTrue(s, s.startsWith("\u2026/") && s.endsWith("/NotificationQuiet.kt") && s.length <= 36)
-        assertEquals("\u2026/AVeryLongFileNameThatFillsTheWholeRowByItself.kt", ChangesLogic.shortPath("x/y/AVeryLongFileNameThatFillsTheWholeRowByItself.kt"))
-    }
+    // ---- what the project page offers, first match wins
 
-    // ---- the card, first match wins
-
-    @Test fun `passed checks - files, the checks row and Ship`() {
-        val c = card(checks = fake.checksOf("p1"))
-        assertEquals(CardUi.Kind.Changes, c.kind); assertEquals("the full answer counts, not the summary", "5 files  +173 \u221279", c.header)
-        assertEquals(listOf("screens/Tracker.kt", "old/Week.kt"), c.files.map { it.path }); assertEquals(3, c.more)
-        assertEquals("Checks passed", c.check!!.text); assertEquals(Tone.Good, c.check!!.tone); assertEquals("42 tests · 2 min", c.checkDetail)
-        assertTrue(c.ship); assertFalse(c.fix); assertNull(c.note)
-        assertEquals("Changes: 5 files, 173 lines added, 79 removed", c.spoken)
+    @Test fun `passed checks offer Ship`() {
+        val o = offer(checks = fake.checksOf("p1"))
+        assertTrue(o.ship); assertFalse(o.fix); assertNull(o.note)
     }
 
     @Test fun `unknown is never shown as passed, whatever the reason`() {
         for (reason in listOf("not_run", "stale", "not_accepted", "something_new", null)) {
-            val c = card(ready("unknown"), fake.checksOf("p1", status = "unknown", reason = reason, summary = null))
-            assertFalse("$reason", c.check!!.text.contains("passed", ignoreCase = true)); assertFalse("$reason", c.ship); assertTrue(c.note!!.contains("Ship appears when"))
+            val o = offer(ready("unknown"), fake.checksOf("p1", status = "unknown", reason = reason, summary = null))
+            assertFalse("$reason", o.ship); assertTrue(o.note!!.contains("Ship appears when"))
         }
         // An unknown status word from a newer server is unknown too.
-        val odd = card(ready("splendid"), null)
-        assertFalse(odd.ship); assertEquals("Checks not run yet", odd.check!!.text)
+        assertFalse(offer(ready("splendid"), null).ship)
         // Only the summary is held (the full answer has not come): still not passed.
-        assertFalse(card(ready("unknown"), null).ship)
+        assertFalse(offer(ready("unknown"), null).ship)
     }
 
-    @Test fun `stale checks say so, and remember that they passed before`() {
-        val c = card(ready("unknown"), fake.checksOf("p1", status = "unknown", stale = true, reason = "stale", last = "passed"))
-        assertEquals("Not checked since the last change", c.check!!.text); assertEquals(CheckAction.Run, c.checkAction)
-        assertEquals("They passed before the latest change. Ship appears when they pass again.", c.note)
-        assertEquals("Ship appears when the checks pass.", card(ready("unknown"), fake.checksOf("p1", status = "unknown", stale = true, reason = "stale")).note)
+    @Test fun `stale checks remember that they passed before`() {
+        assertEquals("They passed before the latest change. Ship appears when they pass again.", offer(ready("unknown"), fake.checksOf("p1", status = "unknown", stale = true, reason = "stale", last = "passed")).note)
+        assertEquals("Ship appears when the checks pass.", offer(ready("unknown"), fake.checksOf("p1", status = "unknown", stale = true, reason = "stale")).note)
     }
 
-    @Test fun `a command nobody has accepted is waiting for an OK, with Review`() {
-        val c = card(ready("unknown"), fake.checksOf("p1", status = "unknown", reason = "not_accepted", accepted = false))
-        assertEquals("Checks are waiting for your OK", c.check!!.text); assertEquals(CheckAction.Review, c.checkAction); assertFalse(c.ship)
-    }
-
-    @Test fun `failed checks - names, Fix the checks, and no Ship`() {
+    @Test fun `failed checks - Fix the checks, and no Ship`() {
         val names = listOf("Week starting Sunday counts 7 days", "Total survives a midnight entry", "Three", "Four", "Five")
         val checks = fake.checksOf("p1", status = "failed", summary = "5 of 44 tests failed", failures = names)
-        val c = card(ready("failed"), checks)
-        assertEquals("Checks failed", c.check!!.text); assertEquals("5 of 44 tests failed", c.checkDetail); assertEquals(names.take(3), c.failures); assertEquals(2, c.moreFailures)
-        assertTrue(c.fix); assertFalse(c.ship); assertEquals("Ship stays off until the checks pass.", c.note)
+        val o = offer(ready("failed"), checks)
+        assertTrue(o.fix); assertFalse(o.ship); assertEquals("Ship stays off until the checks pass.", o.note)
         assertEquals("The checks failed: ${names.joinToString("; ")}. Find the cause and fix it.", ChangesLogic.fixMessage(ProjectParse.checks(checks), null))
         assertEquals("The checks failed: The build broke. Find the cause and fix it.", ChangesLogic.fixMessage(null, "The build broke."))
         assertEquals("The checks failed. Find the cause and fix it.", ChangesLogic.fixMessage(null, null))
-        assertEquals("Checks failed, 5 of 44 tests failed", ChangesLogic.announce(c))
     }
 
     @Test fun `running checks, no checks, and checks the repo runs itself`() {
-        val running = card(ready("running"), fake.checksOf("p1", status = "running", summary = null))
-        assertEquals("Checks running", running.check!!.text); assertFalse(running.ship); assertEquals("Ship appears when the checks pass.", running.note)
-        val none = card(ready("unknown", "none"), fake.checksOf("p1", status = "unknown", source = "none", reason = "not_set_up", command = null, summary = "No checks are set up for this project."))
-        assertEquals("No checks set up", none.check!!.text); assertEquals("nothing is tested", none.checkDetail); assertTrue("no checks is a warning on the sheet, not a wall", none.ship)
-        val ci = card(ready("unknown", "ci"), fake.checksOf("p1", status = "unknown", source = "ci", reason = "ci_not_seen", command = null, summary = null))
-        assertEquals("Checked by the repo, after it is sent", ci.check!!.text); assertTrue(ci.ship); assertNull(ci.checkAction)
+        val running = offer(ready("running"), fake.checksOf("p1", status = "running", summary = null))
+        assertFalse(running.ship); assertEquals("Ship appears when the checks pass.", running.note)
+        val none = offer(ready("unknown", "none"), fake.checksOf("p1", status = "unknown", source = "none", reason = "not_set_up", command = null, summary = "No checks are set up for this project."))
+        assertTrue("no checks is a warning on the sheet, not a wall", none.ship)
+        val ci = offer(ready("unknown", "ci"), fake.checksOf("p1", status = "unknown", source = "ci", reason = "ci_not_seen", command = null, summary = null))
+        assertTrue(ci.ship); assertTrue(ci.note!!.contains("have not seen these files yet"))
     }
 
-    @Test fun `while a run is live the card only says so`() {
-        val c = card(p(fake.project("p1", "Soda tracker", state = "working", files = 5)), fake.checksOf("p1"), working = true)
-        assertEquals(CardUi.Kind.Working, c.kind); assertFalse(c.ship)
+    @Test fun `nothing is offered while a run is live, with no changes, or in an archived project`() {
+        assertEquals(ShipOffer(), offer(p(fake.project("p1", "Soda tracker", state = "working", files = 5, checks = "passed")), fake.checksOf("p1")))
+        assertEquals(ShipOffer(), ChangesLogic.offer(p(fake.project("p1", "Soda tracker", files = 0, checks = "passed", shipped = "1.3.2")), null, null))
+        assertEquals(ShipOffer(), ChangesLogic.offer(p(fake.project("p1", "Soda tracker", files = null, checks = "passed")), null, null))
+        assertEquals(ShipOffer(), offer(p(fake.project("p1", "x", state = "cloning", clonePercent = 3))))
+        assertEquals(ShipOffer(), offer(p(fake.project("p1", "x", archived = true, files = 5, checks = "passed"))))
     }
 
-    @Test fun `nothing changed - no card, or one grey line after a ship`() {
-        fun none(shipped: String?) = ChangesLogic.card(p(fake.project("p1", "Soda tracker", files = 0, shipped = shipped)), null, null, false, today = today, zone = utc)
-        assertEquals(CardUi.Kind.Hidden, none(null).kind)
-        assertEquals(CardUi.Kind.Line, none("1.3.2").kind); assertTrue(none("1.3.2").line!!.startsWith("Nothing waiting to ship · last shipped 1.3.2 "))
-        assertEquals(CardUi.Kind.Hidden, ChangesLogic.card(p(fake.project("p1", "Soda tracker", files = null)), null, null, false).kind)
-        assertEquals(CardUi.Kind.Hidden, ChangesLogic.card(p(fake.project("p1", "x", state = "cloning", clonePercent = 3)), null, null, false).kind)
-    }
-
-    @Test fun `a folder without history says so instead of no changes`() {
-        val c = ChangesLogic.card(ready(), ProjectParse.changes(fake.changesOf("p1", isRepo = false)), null, false)
-        assertEquals(CardUi.Kind.NoRepo, c.kind); assertTrue(c.line!!.contains("keeps no history"))
-    }
-
-    @Test fun `offline the numbers stay, as a saved copy`() {
-        val c = card(checks = fake.checksOf("p1"), saved = 1_798_003_600_000)
-        assertEquals("Saved copy from " + ProjectLogic.clock(1_798_003_600_000, utc), c.saved); assertTrue(c.ship)
+    @Test fun `a folder without history says so, and is not shipped`() {
+        val o = ChangesLogic.offer(ready(), ProjectParse.changes(fake.changesOf("p1", isRepo = false)), null)
+        assertFalse(o.ship); assertTrue(o.note!!.contains("keeps no history"))
     }
 
     @Test fun `after the server said it has no way to ship, Ship becomes Set up shipping`() {
-        val c = card(checks = fake.checksOf("p1"), noPlan = true)
-        assertFalse(c.ship); assertTrue(c.setUpShipping)
+        val o = offer(checks = fake.checksOf("p1"), noPlan = true)
+        assertFalse(o.ship); assertTrue(o.setUpShipping)
+    }
+
+    @Test fun `Fix the checks goes to the chat the person came from, if it is the project's`() {
+        val chats = listOf("c3", "c2", "c1").map { dev.dickey.hearth.data.ChatSummary(it, it) }
+        val project = p(fake.project("p1", "Soda tracker", files = 5, lastChatId = "c2"))
+        assertEquals("c1", ChangesLogic.fixChat(chats, project, "c1")!!.id)
+        assertEquals("a chat of something else is on screen: the project's last one", "c2", ChangesLogic.fixChat(chats, project, "other")!!.id)
+        assertEquals("the last one is gone: the newest there is", "c3", ChangesLogic.fixChat(chats, p(fake.project("p1", "Soda tracker", lastChatId = "gone")), null)!!.id)
+        assertNull(ChangesLogic.fixChat(emptyList(), project, "c1"))
+        val ask = ChatAsk("c1", "Fix it", 1_000)
+        assertTrue(ask.isFor("c1", 1_200)); assertFalse("no other chat takes it", ask.isFor("c2", 1_200)); assertFalse("nor this one, much later", ask.isFor("c1", 60_000))
     }
 
     @Test fun `the test build row appears only for something real`() {
-        fun tb(status: String, url: String? = null, message: String? = null) = kotlinx.serialization.json.buildJsonObject { put("status", kotlinx.serialization.json.JsonPrimitive(status)); put("version", kotlinx.serialization.json.JsonPrimitive("1.4.0-test")); url?.let { put("installUrl", kotlinx.serialization.json.JsonPrimitive(it)) }; message?.let { put("message", kotlinx.serialization.json.JsonPrimitive(it)) } }
-        assertNull(card(checks = fake.checksOf("p1")).testBuild)
-        assertEquals("Test build 1.4.0-test", card(checks = fake.checksOf("p1", testBuild = tb("ready", "https://example.com/a.apk"))).testBuild!!.text)
-        assertEquals("https://example.com/a.apk", card(checks = fake.checksOf("p1", testBuild = tb("ready", "https://example.com/a.apk"))).testBuild!!.installUrl)
-        assertEquals("Building a test build\u2026", card(checks = fake.checksOf("p1", testBuild = tb("building"))).testBuild!!.text)
-        assertEquals("The signing step failed.", card(checks = fake.checksOf("p1", testBuild = tb("failed", message = "The signing step failed."))).testBuild!!.text)
-        assertNull(card(checks = fake.checksOf("p1", testBuild = tb("something_new"))).testBuild)
+        fun tb(status: String, url: String? = null, message: String? = null) = ChangesLogic.testBuild(ProjectParse.checks(fake.checksOf("p1", testBuild = kotlinx.serialization.json.buildJsonObject {
+            put("status", kotlinx.serialization.json.JsonPrimitive(status)); put("version", kotlinx.serialization.json.JsonPrimitive("1.4.0-test"))
+            url?.let { put("installUrl", kotlinx.serialization.json.JsonPrimitive(it)) }; message?.let { put("message", kotlinx.serialization.json.JsonPrimitive(it)) }
+        })).testBuild)
+        assertNull(ChangesLogic.testBuild(ProjectParse.checks(fake.checksOf("p1")).testBuild))
+        assertEquals("Test build 1.4.0-test", tb("ready", "https://example.com/a.apk")!!.text)
+        assertEquals("https://example.com/a.apk", tb("ready", "https://example.com/a.apk")!!.installUrl)
+        assertEquals("Building a test build\u2026", tb("building")!!.text)
+        assertEquals("The signing step failed.", tb("failed", message = "The signing step failed.")!!.text)
+        assertNull(tb("something_new"))
+    }
+
+    // ---- nothing to ship
+
+    @Test fun `a plain folder with nothing to ship is ready nowhere`() {
+        fun plain(source: String = "none", repo: String? = null, shipped: String? = null, ship: JsonObject? = null) = p(fake.project("p1", "Recipes", state = "ready_to_ship", files = 3, checksSource = source, repo = repo, shipped = shipped, ship = ship, lastWorkedAt = 1_798_003_600_000))
+        val none = plain()
+        assertTrue(ProjectLogic.stateLine(none, today = today, zone = utc).text.startsWith("Last worked"))
+        assertNull(dev.dickey.hearth.widget.WidgetWorkLogic.of(listOf(none)))
+        assertEquals("Recipes is done" to "3 files changed.", dev.dickey.hearth.notify.NotifyLogic.doneNote(none, "Done."))
+        assertTrue("its own page still offers Ship", ChangesLogic.offer(none, null, null).ship)
+        // Each of the three alone brings it back.
+        for (one in listOf(plain(source = "command"), plain(repo = "sam/recipes"), plain(shipped = "1.0.0"))) {
+            assertEquals("Ready to ship", ProjectLogic.stateLine(one, today = today, zone = utc).text)
+            assertEquals("ready", dev.dickey.hearth.widget.WidgetWorkLogic.of(listOf(one))!!.kind)
+        }
+        // So does a ship run.
+        assertFalse(ProjectLogic.nothingToShip(plain(ship = fake.shipRun("s1", "1.0.0", "running", "Name it" to "running"))))
+    }
+
+    @Test fun `the chat says only that a ship failed, until the project page was opened`() {
+        fun after(status: String, state: String, detail: String?) = p(fake.project("p1", "S", state = state, detail = detail, files = 5, checks = "passed", ship = fake.shipRun("s1", "1.2.0", status, "Name it" to "done", finishedAt = 1_798_003_900_000)))
+        val failed = after("failed", "needs_you", "ship_failed")
+        assertTrue(ChangesLogic.shipFailed(failed, null)); assertTrue(ChangesLogic.shipFailed(after("interrupted", "needs_you", "ship_interrupted"), null))
+        assertTrue("another run was seen", ChangesLogic.shipFailed(failed, "s0")); assertFalse(ChangesLogic.shipFailed(failed, "s1"))
+        assertFalse("the project moved on", ChangesLogic.shipFailed(after("failed", "ready_to_ship", null), null))
+        assertFalse(ChangesLogic.shipFailed(after("stopped", "needs_you", "ship_stopped"), null)); assertFalse(ChangesLogic.shipFailed(after("done", "idle", null), null))
+        assertFalse(ChangesLogic.shipFailed(after("running", "working", null), null)); assertFalse(ChangesLogic.shipFailed(ready("failed"), null)); assertFalse(ChangesLogic.shipFailed(ready(), null))
     }
 
     // ---- ship
 
     private fun run(status: String, vararg steps: Pair<String, String>, stop: Boolean = false, message: String? = null) = ProjectParse.ship(fake.shipRun("s1", "1.4.0", status, *steps, message = message, stopRequested = stop, finishedAt = if (status == "running") null else 1_798_003_900_000))!!
 
-    @Test fun `a running ship takes the card's place, and so does one that did not finish`() {
-        val live = p(fake.project("p1", "Soda tracker", state = "working", files = 5, ship = fake.shipRun("s1", "1.4.0", "running", "Merge" to "done", "Name it" to "running")))
-        assertEquals(CardUi.Kind.Ship, ChangesLogic.card(live, null, null, true).kind)
-        val failed = p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_failed", files = 5, ship = fake.shipRun("s1", "1.4.0", "failed", "Merge" to "done", "Publish" to "failed")))
-        assertEquals(CardUi.Kind.Ship, ChangesLogic.card(failed, null, null, false).kind)
-        // Once the server has moved the project on (files changed, or shipped), the ordinary card is back.
+    @Test fun `a running ship takes the place of the offer, and so does one that did not finish`() {
+        val live = p(fake.project("p1", "Soda tracker", state = "working", files = 5, checks = "passed", ship = fake.shipRun("s1", "1.4.0", "running", "Merge" to "done", "Name it" to "running")))
+        assertEquals("running", ChangesLogic.offer(live, null, null).run!!.status); assertFalse(ChangesLogic.offer(live, null, null).ship)
+        val failed = p(fake.project("p1", "Soda tracker", state = "needs_you", detail = "ship_failed", files = 5, checks = "passed", ship = fake.shipRun("s1", "1.4.0", "failed", "Merge" to "done", "Publish" to "failed")))
+        assertEquals("failed", ChangesLogic.offer(failed, null, null).run!!.status); assertFalse(ChangesLogic.offer(failed, null, null).ship)
+        // Once the server has moved the project on (files changed, or shipped), the ordinary offer is back.
         val moved = p(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = 5, checks = "passed", ship = fake.shipRun("s1", "1.4.0", "failed", "Merge" to "done", "Publish" to "failed")))
-        assertEquals(CardUi.Kind.Changes, ChangesLogic.card(moved, null, null, false).kind)
+        assertNull(ChangesLogic.offer(moved, null, null).run); assertTrue(ChangesLogic.offer(moved, null, null).ship)
     }
 
     @Test fun `the ship card says exactly what is done and what is not`() {
@@ -222,6 +232,6 @@ class ChangesLogicTest {
         assertEquals("One-page layout · shipping 1.4.0", ProjectLogic.subtitle(shipping, "One-page layout", false))
         assertEquals("One-page layout · shipping failed", ProjectLogic.subtitle(p(fake.project("p1", "S", state = "needs_you", detail = "ship_failed", files = 5)), "One-page layout", false))
         assertEquals("One-page layout · shipping stopped", ProjectLogic.subtitle(p(fake.project("p1", "S", state = "needs_you", detail = "ship_stopped", files = 5)), "One-page layout", false))
-        assertEquals("One-page layout · 5 files changed", ProjectLogic.subtitle(ready(), "One-page layout", false))
+        assertEquals("the count is on the project page", "One-page layout", ProjectLogic.subtitle(ready(), "One-page layout", false))
     }
 }

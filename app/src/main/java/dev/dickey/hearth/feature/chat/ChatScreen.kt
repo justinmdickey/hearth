@@ -5,14 +5,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,20 +21,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dickey.hearth.AppContainer
-import dev.dickey.hearth.data.Resolve
 import dev.dickey.hearth.data.VoiceConfig
+import dev.dickey.hearth.feature.projects.ProjectLogic
+import dev.dickey.hearth.feature.projects.ProjectPickChip
+import dev.dickey.hearth.feature.projects.ProjectPickSheet
 import dev.dickey.hearth.net.LinkState
-import dev.dickey.hearth.ui.components.AppHeader
-import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.Motion
-import androidx.compose.foundation.background
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,14 +65,17 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** The last send the server never took. Sent again unchanged it keeps its id, so a first copy that did arrive is not run twice. */
     private val failed = MutableStateFlow<FailedSend?>(null)
     val composer: StateFlow<ComposerState> = _composer.asStateFlow()
-    val voice = VoiceModeController(controller, container.scope, container.recorder, container.stt, container.speech)
+    val voice = VoiceModeController(controller, container.scope, container.recorder, container.sttOf { profile()?.id }, container.speech)
     val checks = dev.dickey.hearth.data.ChecksStore(container.brainApi, id, container.scope)
     /** Slider and stepper positions, table sort, the picked chart point: kept while the chat screen lives. */
     val replyState = androidx.compose.runtime.mutableStateMapOf<String, String>()
-    /** Batch dictation transcribes one clip after you stop, so it gets more patience than the live model's last words. */
-    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttLive, doneWaitMs = 60_000)
-    private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
-    private var stopping = false
+    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttFor(id) { profile()?.id }, doneWaitMs = 60_000)
+    @Volatile private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
+    /** The person stopped; the last words are on their way and still show as they come. */
+    @Volatile private var stopping = false
+    /** One ending at a time: Send during it waits for the words instead of going without them. */
+    private val finishing = kotlinx.coroutines.sync.Mutex()
+    private val letGoLate: () -> Unit
     private val jobs = mutableListOf<Job>()
 
     init {
@@ -96,11 +93,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             }
         }
         // Listening before this returns, so a connection that completes right now is not missed.
-        jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.connected.collect { if (!draft) checks.load(); flushOutbox(); loadCommands() } }
+        jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.connected.collect { if (!draft) checks.load(); _composer.value.files.filter { it.again }.forEach(::upload); flushOutbox(); loadCommands(); loadCan() } }
         // 1.15: the profile's slash commands; the last good list (or /new and /compact) until the server answers.
         _composer.update { it.copy(commands = container.commands.commandsFor(profile()?.id, chatId)) }
         // 1.29: the chat changed engine a moment ago; what was typed came along.
-        if (!draft) container.composerCarry.remove(id)?.let { (t, imgs) -> _composer.update { it.copy(text = t, attachments = imgs) } }
+        if (!draft) container.composerCarry.remove(id)?.let { was -> _composer.update { it.copy(text = was.text, attachments = was.images, files = was.files) }; was.files.filter { it.going }.forEach(::upload) }
         // What the box held when the app was last alive: the typed text and the messages still waiting to go.
         // Offline queues an earlier build kept beside the typed text are in the store before this screen reads either place.
         container.moveQueues()
@@ -129,10 +126,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             // Its pictures come back from the disk, off this thread.
             if (f != null && inBox.any { it.id == f.id && it.pics > 0 }) jobs += container.scope.launch {
                 val imgs = ledger.images(f.id).orEmpty()
-                if (imgs.isNotEmpty() && _composer.value.attachments.isEmpty() && (f.text.isBlank() || _composer.value.text.trim() == f.text.trim())) { failed.update { it?.takeIf { x -> x.id == f.id }?.copy(images = imgs) ?: it }; _composer.update { if (it.attachments.isEmpty()) it.copy(attachments = imgs) else it } }
+                if (imgs.isNotEmpty() && _composer.value.goes.isEmpty() && (f.text.isBlank() || _composer.value.text.trim() == f.text.trim())) { failed.update { it?.takeIf { x -> x.id == f.id }?.copy(images = imgs) ?: it }; _composer.update { if (it.goes.isEmpty()) ComposerLogic.with(it, imgs) else it } }
             }
             boxed.filter { e -> inBox.none { it.id == e.id } }.forEach { ledger.remove(it.id) }
         }
+        letGoLate = container.lateWords.hold(id) { had, now -> _composer.update { it.copy(text = LateWords.settle(it.text, had, now)) } }
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(_composer.map { Triple(it.text, it.outbox, it.outboxIds) }.distinctUntilChanged(), failed) { c, f -> c to f }.collect { saveBox() }
         }
@@ -145,8 +143,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         jobs += container.scope.launch {
             kotlinx.coroutines.flow.combine(container.profiles.state, container.chatIndex.chats) { _, _ -> profile()?.let { it.id to it.engine } }.distinctUntilChanged().collect { loadCommands() }
         }
-        if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it) } }
+        if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it); filesFor(it) } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
+        jobs += container.scope.launch { container.recordings.waiting.map { it[id] }.distinctUntilChanged().collect { w -> _composer.update { it.copy(recordings = w) } } }
         // A send that got no answer in time put its text back in the field. If the message arrived after all, the field lets go of it,
         // so it is not sent a second time.
         jobs += container.scope.launch { controller.lateSent.collect { t ->
@@ -182,6 +181,10 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun text(t: String) = _composer.update { it.copy(text = t, notice = null, quiet = null) }
     fun notice(line: String?) = _composer.update { it.copy(notice = line, quiet = null) }
+    /** A shortcut on Home: its words are in the box, to change or to send. Never sent by themselves. */
+    fun putPrompt(prompt: String) { _composer.update { it.copy(text = dev.dickey.hearth.feature.home.LayoutLogic.put(it.text, prompt), notice = null, quiet = null) }; write() }
+    /** The message box, ready to type in. */
+    fun write() = _composer.update { it.copy(writeSeq = it.writeSeq + 1) }
     /** One quiet line: a command did what was asked. */
     fun quiet(line: String) = _composer.update { it.copy(quiet = line, notice = null) }
 
@@ -200,12 +203,90 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             it.copy(attachments = images, notice = notice)
         }
     }
+    // ---- files: copied, uploaded at once, named in the message when it is sent ----
+
+    /** What works in this chat; null until the server has said, or on one that cannot say. */
+    val can = MutableStateFlow<dev.dickey.hearth.model.ChatCan?>(null)
+    suspend fun loadCan() {
+        if (draft || container.projects.state.value.features.let { !it.attachments && !it.again && !it.sideQuestions }) return
+        val p = profile()?.id ?: return
+        runCatching { container.chatsApi.can(id, p) }.onSuccess { can.value = it; if (it.sideQuestions?.ok == true) side.load() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
+    /** Changing one's own message, or trying it again. */
+    val again = Again(container.scope, { profile()?.id }, container.chatsApi, id) { notice(it) }
+    /** Questions about this chat that do not go into it. */
+    val side = Side(container.scope, { profile()?.id }, container.chatsApi, id) { container.sessions.openChat(it) }
+    init { if (!draft) jobs += container.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { container.client.frames.collect(side::onFrame) } }
+    /** Asked on the side: the words leave the box, if they still stand there. */
+    fun askedAside(words: String) { if (_composer.value.text.trim() == words) text("") }
+    private val uploading = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private fun here(): String? = if (draft) container.profiles.state.value.active else profile()?.id
+
+    /** Any files, from the picker or shared by another app. One that cannot come says why; the others still do. */
+    fun addFiles(uris: List<android.net.Uri>, from: android.content.ContentResolver) {
+        if (uris.isEmpty()) return
+        container.scope.launch {
+            // Shared right after the app started: what the server can do may not be known yet.
+            if (!container.projects.state.value.features.attachments) kotlinx.coroutines.withTimeoutOrNull(10_000) { container.projects.state.first { it.loaded && !it.saved } }
+            val f = container.projects.state.value.features
+            if (!f.attachments) { notice(if (container.client.isConnected) dev.dickey.hearth.data.FileLogic.OLD_SERVER else "Can\u2019t send files while offline"); return@launch }
+            can.value?.files?.takeIf { !it.ok }?.let { notice(it.reason ?: "Files can\u2019t be attached in this chat"); return@launch }
+            var why: String? = null
+            for (u in uris) {
+                if (_composer.value.files.size >= f.filesPerMessage) { why = dev.dickey.hearth.data.FileLogic.tooMany(f.filesPerMessage); break }
+                when (val t = container.uploads.take(from, u, f.fileMax)) {
+                    is dev.dickey.hearth.data.Taken.No -> why = why ?: t.line
+                    is dev.dickey.hearth.data.Taken.Ok -> t.file.copy(profile = here()).let { n -> _composer.update { it.copy(files = it.files + n, notice = null) }; upload(n) }
+                }
+            }
+            why?.let { notice(it) }
+        }
+    }
+    /** What another app shared: words under what is typed, pictures as photos, everything else as files. Nothing is sent. */
+    fun addShared(s: dev.dickey.hearth.feature.share.Shared, ctx: android.content.Context) {
+        if (s.text.isNotEmpty()) _composer.update { it.copy(text = dev.dickey.hearth.feature.share.ShareLogic.under(it.text, s.text), notice = null, quiet = null) }
+        if (s.uris.isEmpty()) return
+        container.scope.launch {
+            val (photos, files) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val made = s.uris.map { u -> u to if (runCatching { ctx.contentResolver.getType(u) }.getOrNull()?.startsWith("image/") == true) ImagePrep.prepare(ctx, u) else null }
+                made.mapNotNull { it.second as? Prepared.Ok } to made.filter { it.second !is Prepared.Ok }.map { it.first }
+            }
+            addImages(photos); addFiles(files, ctx.contentResolver)
+        }
+    }
+    private fun upload(f: dev.dickey.hearth.model.BoxFile) {
+        uploading.remove(f.uploadId)?.cancel()
+        // Started after it is in the map, so a Remove that comes at once finds it.
+        val job = container.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { container.uploads.run(f) { st -> _composer.update { s -> s.copy(files = s.files.map { if (it.uploadId == st.uploadId && it.profile == st.profile) st else it }) } } }
+        uploading[f.uploadId] = job; job.start()
+    }
+    fun retryFile(uploadId: String) { _composer.value.files.firstOrNull { it.uploadId == uploadId && it.again }?.let(::upload) }
+    fun removeFile(uploadId: String) {
+        val f = _composer.value.files.firstOrNull { it.uploadId == uploadId } ?: return
+        val job = uploading.remove(uploadId); job?.cancel()
+        _composer.update { it.copy(files = it.files.filterNot { x -> x.uploadId == uploadId }, notice = null) }
+        container.scope.launch { job?.join(); container.uploads.takeBack(f) }
+    }
+    /** A new chat goes to the profile on screen: files picked under another one are uploaded again, for this one. */
+    private fun filesFor(p: String?) {
+        p ?: return
+        _composer.value.files.filter { it.profile != null && it.profile != p }.forEach { f ->
+            uploading.remove(f.uploadId)?.cancel()
+            val n = dev.dickey.hearth.model.BoxFile(f.uploadId, f.name, f.size, f.type, profile = p)
+            _composer.update { s -> s.copy(files = s.files.map { if (it.uploadId == f.uploadId) n else it }) }
+            upload(n)
+        }
+    }
+
+    /** What waited is in the box again. Files are on the server already and go by their ids, in this chat only. */
+    fun cleared(c: Cleared) = _composer.update { ComposerLogic.takenBack(it, c) }
+
     fun removeImage(i: Int) = _composer.update { it.copy(attachments = it.attachments.filterIndexed { n, _ -> n != i }) }
     fun setDictationAvailable(v: Boolean) = _composer.update { if (it.dictationAvailable == v) it else it.copy(dictationAvailable = v) }
     fun setMicDenied(v: Boolean) = _composer.update { if (it.micDenied == v) it else it.copy(micDenied = v, notice = if (!v && it.notice == ChatLogic.MIC_OFF) null else it.notice) }
 
     fun send() {
-        if (_composer.value.dict != null) { container.scope.launch { finishDictation(null); sendNow() }; return }
+        if (_composer.value.dict != null) { container.scope.launch { if (finishDictation(null)) sendNow() }; return }
         sendNow()
     }
 
@@ -227,8 +308,14 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     private fun sendNow() {
         val s = _composer.value
         val typed = s.text.trim()
-        if (typed.isEmpty() && s.attachments.isEmpty()) return
-        val slash = if (s.attachments.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
+        if (typed.isEmpty() && s.attachments.isEmpty() && s.files.isEmpty()) return
+        // A file that has not arrived cannot go: nothing is sent without it.
+        s.files.firstOrNull { !it.ready }?.let { f -> notice(if (f.problem == null) "Still uploading ${f.name}" else "${f.name} didn\u2019t upload. Try again or remove it."); return }
+        // More can be here than one message takes, when several came back from the queue.
+        val most = container.projects.state.value.features.filesPerMessage
+        if (s.files.size > most) { notice(dev.dickey.hearth.data.FileLogic.tooMany(most)); return }
+        val goes = s.goes
+        val slash = if (goes.isEmpty()) SlashCommands.forSend(typed, s.commands) else SlashSend.Message
         // A prefix several commands share: nothing happens, the text and the popup stay so the person can pick.
         if (slash == SlashSend.Hold) return
         val inv = (slash as? SlashSend.Run)?.invocation
@@ -238,21 +325,21 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         // 1.29: the chat's own model was switched off: nothing goes out and nothing typed is lost; the line above the box says why.
         if (blocked() != null) { _composer.update { it.copy(notice = ChatSeats.NOT_SENT, quiet = null) }; return }
         // Offline: the message waits and goes when the connection is back (photos can't wait: they stay in the field).
-        if (draft && container.client.isConnected) { startChat(text, s.attachments); return }
+        if (draft && container.client.isConnected) { startChat(text, goes); return }
         if (!container.client.isConnected) {
-            if (s.attachments.isNotEmpty()) { _composer.update { it.copy(notice = "Can't send photos while offline") }; return }
+            if (goes.isNotEmpty()) { _composer.update { it.copy(notice = if (s.files.isEmpty()) "Can't send photos while offline" else "Can\u2019t send files while offline") }; return }
             _composer.update { SendIds.add(it, text, SendIds.forSend(failed.value, text, emptyList())).copy(text = "", notice = null) }
             return
         }
         // An id that was settled already is not reused: these words now are a new message.
-        val cid = SendIds.forSend(failed.value, text, s.attachments).let { if (container.sendLedger.get(it) == null && container.sendLedger.hasLeft(it)) SendIds.newId() else it }
+        val cid = SendIds.forSend(failed.value, text, goes).let { if (container.sendLedger.get(it) == null && container.sendLedger.hasLeft(it)) SendIds.newId() else it }
         // On disk before the box empties: from here until the server answers, Android closing the app cannot lose it.
-        keptThen(cid, text, s.attachments) {
+        keptThen(cid, text, goes) {
             // An older message that had come back into the box went with this text: its own copy is done.
             controller.sends?.dropBoxed(cid)
             emptyBox(s)
             container.scope.launch {
-                sendKeepingId(text, s.attachments, cid) { _composer.update { ComposerLogic.giveBack(it, text, s.attachments).copy(notice = controller.state.value.error ?: "Couldn't send") } }
+                sendKeepingId(text, goes, cid) { _composer.update { ComposerLogic.giveBack(it, text, goes).copy(notice = controller.state.value.error ?: "Couldn't send") } }
             }
         }
     }
@@ -264,32 +351,41 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
      * written off the main thread and the box empties only when they are on disk (a second tap on Send meanwhile does nothing).
      * When the phone cannot write, nothing is sent and everything stays in the box, with one line saying so.
      */
-    private fun keptThen(cid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, then: () -> Unit) {
-        if (images.isEmpty()) { if (controller.keep(cid, text)) then() else notice(SAVE_FAILED); return }
+    private fun keptThen(cid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, failed: () -> Unit = {}, then: () -> Unit) {
+        if (images.isEmpty()) { if (controller.keep(cid, text)) then() else { failed(); notice(SAVE_FAILED) }; return }
         if (!keeping.compareAndSet(false, true)) return
         container.scope.launch {
             val ok = try { controller.keepOff(cid, text, images) } finally { keeping.set(false) }
-            if (ok) then() else notice(SAVE_FAILED)
+            if (ok) then() else { failed(); notice(SAVE_FAILED) }
         }
     }
 
     /** The box lets go of what was just sent from it ([sent] is the box as it was then); anything typed since stays. */
-    private fun emptyBox(sent: ComposerState) = _composer.update { it.copy(text = if (it.text == sent.text) "" else it.text, attachments = if (it.attachments == sent.attachments) emptyList() else it.attachments, notice = null) }
+    private fun emptyBox(sent: ComposerState) = _composer.update { it.copy(text = if (it.text == sent.text) "" else it.text, attachments = if (it.attachments == sent.attachments) emptyList() else it.attachments,
+        files = it.files.filter { f -> sent.files.none { s -> s.ready && s.uploadId == f.uploadId } }, notice = null) }.also { sent.files.forEach { f -> container.uploads.drop(f.uploadId) } }
 
     /** The first message of a new chat. Text only: the server creates the chat and sends it in one call. With photos: a draft, and the message goes over the socket once the chat is open. */
     fun startChat(text: String, images: List<dev.dickey.hearth.model.ImageData> = emptyList(), live: Boolean = false) {
         // Kept until the server has made the chat: if the app dies in between, the message is back in the new chat's box.
         val kid = SendIds.newId()
         val box = _composer.value
-        if (text.isEmpty() && images.isEmpty()) { emptyBox(box); createChat(kid, text, images, live) }
-        else keptThen(kid, text, images) { emptyBox(box); createChat(kid, text, images, live) }
+        // The chat goes where it was when it was sent, whatever is tapped while the server makes it.
+        val project = if (live) null else draftProject()?.id
+        starting.value = true
+        if (text.isEmpty() && images.isEmpty()) { emptyBox(box); createChat(kid, text, images, live, project) }
+        else keptThen(kid, text, images, failed = { starting.value = false }) { emptyBox(box); createChat(kid, text, images, live, project) }
     }
 
-    private fun createChat(kid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, live: Boolean) {
+    /** The first message is on its way: the project can no longer be changed. */
+    val starting = MutableStateFlow(false)
+    /** The project the new chat will be in, if the server still has it. */
+    private fun draftProject() = if (draft) container.projects.state.value.let { s -> if (s.available) s.byId(container.draftProjectNow()) else null } else null
+    /** The chip: only the project of the new chat changes. Not once something was sent, or waits to be. */
+    fun pickProject(project: String?) { if (draft && !starting.value && _composer.value.outbox.isEmpty()) container.setDraftProject(project) }
+
+    private fun createChat(kid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, live: Boolean, inProject: String?) {
         container.scope.launch {
             try {
-                // 1.29: "New chat" on a project makes the chat in that project.
-                val inProject = container.draftProjectNow().takeIf { !live }
                 val first = text.takeIf { images.isEmpty() && it.isNotEmpty() }
                 // 1.29: a model picked for this chat is honoured whatever the profile's own engine is.
                 val own = perChat() && draftModel.value != null
@@ -297,6 +393,10 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                     else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
                     else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
                 picks.created()
+                // What was said in the new chat and has no text yet belongs to it.
+                container.recordings.move(id, r.chat.id)
+                // The project became plain chats a moment ago (on another device, too): this chat is a plain one, and the list learns it.
+                if (inProject != null && r.chat.projectId == null && container.projects.state.value.features.projectToChats) container.scope.launch { container.projects.refresh() }
                 if (images.isNotEmpty()) {
                     // With pictures the message goes over the socket once the new chat's screen is open. Its copy for the new
                     // chat is written before the new-chat copy goes, so the hand-over is never in memory only.
@@ -312,7 +412,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 container.sendLedger.remove(kid)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
                 container.sessions.openChat(r.chat.id)
+                // Not before the screen has gone to the chat: the chip must not come back for a moment.
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { container.sessions.current.first { it != null } }
+                starting.value = false
             } catch (e: Exception) {
+                starting.value = false
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _composer.update { ComposerLogic.giveBack(it, text, images).copy(notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
                 saveBox(); container.sendLedger.remove(kid)
@@ -356,7 +460,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         val c = inv.command
         container.scope.launch {
             when (c.run to c.target) {
-                "client" to "new" -> if (!draft) { controller.persist(); container.sessions.blank() }   // the screen swaps to the empty new chat
+                "client" to "new" -> if (!draft) { controller.persist(); container.newPlainChat() } else if (container.draftProjectNow() != null && !starting.value && _composer.value.outbox.isEmpty()) container.newPlainChat()   // the screen swaps to the empty new chat
                 "client" to "compact" -> if (draft) notice("Nothing to compact") else controller.compact(inv.args)?.let { notice(it) }
                 "picker" to "model" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Model } else modelByName(inv.args)
                 "picker" to "effort" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Effort } else {
@@ -393,15 +497,17 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
     /** Stop listening to this chat's session: the chat goes on in another one. */
     @Volatile var retired = false
+    @Volatile private var gone = false
         private set
     fun retire() {
         if (retired) return; retired = true
+        leaveDictation()
         container.chatTurns.merge(id, 1, Int::plus)
-        _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty()) container.composerCarry[id] = c.text to c.attachments }
-        controller.persist(); voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; jobs.clear(); controller.stop()
+        _composer.value.let { c -> if (c.text.isNotEmpty() || c.attachments.isNotEmpty() || c.files.isNotEmpty()) container.composerCarry[id] = Carried(c.text, c.attachments, c.files) }
+        controller.persist(); voice.end(); jobs.forEach { it.cancel() }; jobs.clear(); uploading.values.forEach { it.cancel() }; controller.stop()
     }
     /** The model the chat runs (or, for the new chat, will run). */
-    fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
+    fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value ?: draftProject()?.model else controller.state.value.model) ?: profile()?.model
     private fun engine(): String? = if (!draft && controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else profile()?.engine
 
     private suspend fun modelByName(arg: String) {
@@ -501,7 +607,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         val at = cursor.coerceIn(0, t.length)
         stopping = false
         dictSession = t.take(at) to t.drop(at)
-        _composer.update { it.copy(dictating = true, dict = DictView(t.take(at), "", "", t.drop(at)), notice = null, edit = false) }
+        _composer.update { it.copy(dictating = true, dict = DictView(t.take(at), "", "", t.drop(at), status = dictStatus(dev.dickey.hearth.voice.DictPhase.Live)), notice = null, edit = false) }
         dictation.start()
     }
 
@@ -512,28 +618,77 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun cancelDictation() { dictation.cancel(); dictSession = null; _composer.update { it.copy(dict = null, dictating = false) } }
 
+    private fun dictStatus(phase: dev.dickey.hearth.voice.DictPhase) = dev.dickey.hearth.voice.SttModelLogic.status(phase, stopping, container.voiceModels() == true)
+
+    /** Whoever takes it puts the words in the box: exactly one of finishing and leaving. */
+    @Synchronized private fun takeSession(): Pair<String, String>? = dictSession.also { dictSession = null }
+
     private fun onDictation(u: dev.dickey.hearth.voice.DictationUi) {
         val (b, a) = dictSession ?: return
-        if (stopping) return
-        if (!u.active && u.state.done) { container.scope.launch { finishDictation(null) }; return }
-        _composer.update { it.copy(dict = DictView(b, u.state.settled, u.state.partial, a, u.level, u.state.fallback)) }
+        if (!stopping && !u.active && u.state.done) { stopDictation(); return }
+        _composer.update { if (it.dict == null) it else it.copy(dict = DictView(b, u.state.settled, u.state.partial, a, u.level, u.state.fallback, dictStatus(u.state.phase))) }
     }
 
-    private suspend fun finishDictation(offset: Int?) {
-        val (b, a) = dictSession ?: return
-        if (stopping) return
+    /** Ends the dictation and puts its words in the box. True when all of them came: only then may a waiting Send go. */
+    private suspend fun finishDictation(offset: Int?): Boolean = finishing.withLock {
+        val (b, a) = dictSession ?: return@withLock _composer.value.let { it.notice == null && it.recordings == null }
         stopping = true
+        _composer.update { c -> c.copy(dict = c.dict?.copy(level = 0f, status = dictStatus(dev.dickey.hearth.voice.DictPhase.Live))) }
         val st = dictation.stop()
-        dictSession = null
+        // The screen was let go meanwhile: [leaveDictation] has the words.
+        takeSession() ?: return@withLock false
         val view = DictView(b, st.settled, "", a)
         _composer.update {
-            it.copy(text = view.text, dict = null, dictating = false, cursor = (offset ?: view.spokenEnd).coerceIn(0, view.text.length), cursorSeq = it.cursorSeq + 1, edit = offset != null,
-                notice = st.error ?: if (st.settled.isBlank() && !st.fallback) "Couldn't hear you" else null)
+            // Something came back into the box meanwhile (a message that was not sent): the words go after it.
+            val same = it.text == b + a
+            val text = if (same) view.text else dev.dickey.hearth.voice.joinWords(it.text, st.settled)
+            it.copy(text = text, dict = null, dictating = false, cursor = (if (same) offset ?: view.spokenEnd else text.length).coerceIn(0, text.length), cursorSeq = it.cursorSeq + 1, edit = offset != null,
+                // A recording that waits says so itself, with "Try again".
+                notice = if (st.error != null && container.recordings.waiting.value[id]?.why == st.error) null else st.error ?: st.note ?: if (st.settled.isBlank() && !st.fallback) "Couldn't hear you" else null)
         }
         stopping = false
+        st.error == null
     }
 
-    override fun onCleared() { voice.end(); dictation.cancel(); jobs.forEach { it.cancel() }; controller.stop() }
+    /** Dictations whose text did not come are sent again, oldest first, to what this chat dictates with now. Their words go after what is in the box. */
+    fun retryRecordings() {
+        if (_composer.value.dict != null) return
+        val clips = container.recordings.take(id)
+        if (clips.isEmpty()) return
+        _composer.update { it.copy(notice = null, quiet = dev.dickey.hearth.voice.SttModelLogic.WORKING) }
+        container.scope.launch {
+            val stt = container.sttOf { profile()?.id }
+            var failed: String? = null
+            for (clip in clips) {
+                if (failed != null) { clip.failed(failed); continue }
+                try {
+                    val words = stt.transcribe(clip)
+                    // The new chat may have got its id meanwhile: the words follow the recording.
+                    val at = clip.chat ?: id
+                    if (retired || gone || at != id) container.lateWords.deliver(at, "", words)
+                    else { _composer.update { it.copy(text = dev.dickey.hearth.voice.joinWords(it.text, words), cursor = -1, cursorSeq = it.cursorSeq + 1) }; saveBox() }
+                    clip.sent()
+                } catch (e: Exception) {
+                    clip.failed((e.message?.takeIf { e is dev.dickey.hearth.net.VoiceException || e is IllegalStateException } ?: "Can't reach the speech service").also { failed = it })
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+            _composer.update { if (it.quiet == dev.dickey.hearth.voice.SttModelLogic.WORKING) it.copy(quiet = null) else it }
+        }
+    }
+    fun dropRecordings() = container.recordings.drop(id)
+
+    /** This screen goes for good while someone is dictating: what was heard goes into the box now, the last words follow when they come. */
+    private fun leaveDictation() {
+        letGoLate()
+        val (b, a) = takeSession() ?: return
+        val had = dictation.ui.value.state.spoken
+        _composer.update { it.copy(text = if (it.text == b + a) DictView(b, had, "", a).text else dev.dickey.hearth.voice.joinWords(it.text, had), dict = null, dictating = false) }
+        saveBox()
+        container.scope.launch { container.lateWords.deliver(id, had, dictation.stop().settled) }
+    }
+
+    override fun onCleared() { gone = true; if (!retired) leaveDictation(); container.questions.seen(id); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
 
     class Factory(private val c: AppContainer, private val id: String, private val session: String = id) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id, session) as T
@@ -545,7 +700,13 @@ class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit
     /** 1.29: open another page by its route (a project's changes, checks, page). */
     val go: (String) -> Unit = {},
     /** 1.29: "Make this a project" was chosen for this chat. */
-    val makeProject: (String) -> Unit = {})
+    val makeProject: (String) -> Unit = {},
+    /** From Home: a chat (true = out of the Inbox part), a project. */
+    val openChat: (String, Boolean) -> Unit = { _, _ -> }, val openProject: (dev.dickey.hearth.model.Project) -> Unit = {})
+
+/** The profile whose Connectors page a chat leads to, or null: an older server, or a chat that Claude does not answer. */
+internal fun connectorsOf(f: dev.dickey.hearth.model.ServerFeatures, model: dev.dickey.hearth.model.ModelRef?, profile: String?): String? =
+    profile?.takeIf { f.connectors && model?.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE }
 
 /** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
@@ -584,7 +745,14 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var voiceOpen by remember { mutableStateOf(false) }
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
-    LaunchedEffect(stt.enabled) { vm.setDictationAvailable(stt.enabled) }
+    val served by container.projects.state.collectAsState()
+    val canDictate = dev.dickey.hearth.voice.SttModelLogic.available(served.features.voiceModels, stt.enabled)
+    val canTalk = canDictate && voiceCfg.tts.enabled
+    LaunchedEffect(vm, canDictate) { vm.setDictationAvailable(canDictate) }
+    // Leaving the chat or the app ends a dictation; its words land in this chat's box. Turning the phone does not.
+    val turning = { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.isChangingConfigurations == true }
+    androidx.compose.runtime.DisposableEffect(vm) { onDispose { if (!turning()) vm.stopDictation() } }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (!turning()) vm.stopDictation() }
     val gone by container.library.gone.collectAsState()
     val libVersion by container.library.version.collectAsState()
     LaunchedEffect(id, libVersion, link) { if (link == LinkState.Connected) container.library.refreshGone(id) }
@@ -605,6 +773,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLogic.MAX_PICKS)) { uris ->
         if (uris.isNotEmpty()) scope.launch { vm.addImages(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uris.map { uri -> ImagePrep.prepare(ctx, uri) } }) }
     }
+    // Any file, as many as fit on a message.
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.addFiles(uris, ctx.applicationContext.contentResolver) }
+    val can by vm.can.collectAsState()
+    val sideUi by vm.side.ui.collectAsState()
+    LaunchedEffect(vm, link, served.features) { if (link == LinkState.Connected) vm.loadCan() }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { vm.setMicDenied(false); if (voiceOpen) vm.voice.start() else vm.toggleDictation(pendingCursor) }
@@ -618,7 +791,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         dev.dickey.hearth.reply.ReplyEnv(
             files = container.files, checks = vm.checks, diagrams = container.diagrams, state = vm.replyState, reduceMotion = reduce,
             saveFile = { path, name -> dev.dickey.hearth.reply.saveToDownloads(ctx, container.files, path, name) },
-            session = id, artifactGone = { it in gone }, focusEntry = focus, focusDone = { container.chatFocus.value = null },
+            session = id, artifactGone = { it in gone }, focusEntry = focus?.takeIf { it.chat == id }?.message, focusDone = { container.chatFocus.value = null },
             send = vm::sendBlock, blocks = dev.dickey.hearth.reply.PrefsBlockStore(ctx), devices = container.devices, cacheDir = ctx.cacheDir,
             openMaps = { uri -> runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
         )
@@ -633,7 +806,12 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var pickedModel by remember { mutableStateOf<dev.dickey.hearth.model.ModelInfo?>(null) }
     var madeDefault by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
-    val dm by vm.draftModel.collectAsState()
+    // The project of the new chat, and its model where nothing else was picked (the server's own rule).
+    val projectsNow by container.projects.state.collectAsState()
+    val draftIn by container.draftProject.collectAsState()
+    val draftProject = projectsNow.takeIf { it.available && vm.draft }?.byId(draftIn)
+    val pickedDraft by vm.draftModel.collectAsState()
+    val dm = pickedDraft ?: draftProject?.model
     // The listed name first (the server names Claude Code aliases such as opus[1m] or best), then the stats' name, then the id.
     val listed = vm.pickerModels()
     fun listedRow(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed) ?: ps.models.firstOrNull { it.ref == m }
@@ -681,10 +859,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // 1.29: the chat's own model was switched off (or lost its key) for this profile: say so above the message box; nothing answers with another model.
     LaunchedEffect(id, link) { if (id.isNotEmpty() && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id) }
     val blockedLine = if (chat.model == null) null else vm.blocked()
-    val projectsNow by container.projects.state.collectAsState()
-    val draftProject by container.draftProject.collectAsState()
-    val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
-    val shipLine = projectNow?.takeIf { it.ship?.running == true }
+    val projectNow = draftProject ?: projectsNow.takeIf { it.available }?.byId(me?.projectId)
+    val projectLine = projectNow?.takeIf { dev.dickey.hearth.feature.projects.ChangesLogic.chatLine(it, projectsNow.features, null) }
+    // The project page's "Fix the checks": sent once, by the chat it is for and no other.
+    val asked by container.chatAsk.collectAsState()
+    LaunchedEffect(asked, id) { asked?.let { a -> if (id.isNotEmpty() && a.isFor(id, System.currentTimeMillis()) && container.chatAsk.compareAndSet(a, null)) vm.sendBlock(a.text) } }
     val accentNow = Hearth.colors.accent
     val knownProfile = remember(known, accents, accentNow) {
         ChatMeta.profile(known)?.let { (pid, name, icon) ->
@@ -698,17 +877,23 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         if (id.isNotEmpty() && me != null && meta != known) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.transcripts.saveMeta(id, meta) }
     }
     var titleSheet by remember { mutableStateOf(false) }
+    // The new chat's project, on a chip over the message box until the first message goes.
+    val starting by vm.starting.collectAsState()
+    val cameFrom by container.cameFrom.collectAsState()
+    var projectSheet by remember { mutableStateOf(false) }
+    val choices = remember(projectsNow, cameFrom) { if (projectsNow.available) ProjectLogic.newChatChoices(projectsNow.projects, cameFrom) else emptyList() }
+    val chip = vm.draft && !starting && composer.outbox.isEmpty() && (choices.isNotEmpty() || draftProject != null)
+    if (projectSheet && chip) ProjectPickSheet(choices, draftProject?.id, onPick = vm::pickProject, onDismiss = { projectSheet = false })
     var renaming by remember { mutableStateOf(false) }
     val header = dev.dickey.hearth.feature.shell.ChatHeaderUi(
         id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: known["title"] ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
         unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile ?: knownProfile, onProfile = shell.openProfiles,
-        onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
+        onNewChat = { scope.launch { if (!vm.draft) vm.controller.persist(); container.newPlainChat() } }, canNew = id.isNotEmpty() || (draftProject != null && !starting && composer.outbox.isEmpty()),
     ).let { h ->
         // 1.29: a project chat is headed by its project.
         val pr = projectNow
         if (pr == null) h else h.copy(title = pr.name, subtitle = dev.dickey.hearth.feature.projects.ProjectLogic.subtitle(pr, me?.title, id.isEmpty()), profile = null,
-            onTitle = { if (id.isEmpty()) shell.go("project/${pr.id}") else titleSheet = true },
-            onNewChat = { scope.launch { vm.controller.persist(); container.newProjectChat(pr.id) } })
+            onTitle = { if (id.isEmpty()) shell.go("project/${pr.id}") else titleSheet = true })
     }
     // Opening a chat reads it.
     LaunchedEffect(id, me?.unread) { if (id.isNotEmpty() && me?.unread == true) container.chatIndex.markRead(id) }
@@ -727,18 +912,33 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var speakJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // New chat: just the mark. No canned questions: they were never the person's own.
     val draftProfile by vm.draftProfile.collectAsState()
+    val homeState by container.layout.state.collectAsState()
+    val home = homeState.of(ps.active)
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
-        // 1.14: a new chat always goes into the active profile; no profile chips here.
-        dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        // 1.14: a new chat always goes into the active profile; no profile chips here. A new chat of a project is about that project: no Home.
+        if (draftProject != null || home.shown?.sections.isNullOrEmpty() && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        else dev.dickey.hearth.feature.home.HomeRoute(container, home, vm::putPrompt, shell.openChat, shell.openProject, shell.go)
     })
 
+    // Shared by another app, for this chat and no other.
+    val handed by container.shareFor.collectAsState()
+    LaunchedEffect(handed, id) { handed?.let { h -> if (h.first == id && container.shareFor.compareAndSet(h, null)) vm.addShared(h.second, ctx.applicationContext) } }
+    val asks by container.questions.state.collectAsState()
+    // "Something else" in the Inbox: once the page has slid in (a page change puts the keyboard away).
+    val writeIn by container.writeIn.collectAsState()
+    LaunchedEffect(writeIn, id) { if (writeIn != null && writeIn == id) { kotlinx.coroutines.delay(400); if (container.writeIn.compareAndSet(id, null)) vm.write() } }
     val actions = ChatActions(
+        canUndoHome = { ch -> home.custom && home.profile == ch.profile && home.rev == ch.rev },
+        onUndoHome = { ch -> container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
+        questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
-        tail = projectNow?.let { pr -> { dev.dickey.hearth.feature.projects.ProjectChatCard(container, pr, chat.transcript.running && saved == null, connection != null || saved != null, shell.go, vm::sendBlock) } },
-        aboveComposer = if (shipLine == null && blockedLine == null) null else ({
-            shipLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr) }
+        aboveComposer = if (projectLine == null && blockedLine == null && !chip) null else ({
+            projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
+            if (chip) ProjectPickChip(draftProject?.name) { projectSheet = true }
         }),
+        onSide = if (served.features.sideQuestions && can?.sideQuestions?.ok == true) ({ vm.side.open(vm.composer.value.text) }) else null, side = sideUi.waiting, onShowSide = vm.side::show,
+        can = can, onAgain = if (served.features.again) ({ m, change -> if (vm.blocked() != null) vm.notice(ChatSeats.NOT_SENT) else vm.again.open(m.entryId!!, change) }) else null,
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent, onRemoveUnsent = vm::removeUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
@@ -757,34 +957,47 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onStop = vm::stopRun,
         onSendText = vm::sendBlock,
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onFile = if (served.features.attachments && can?.files?.ok != false) ({ pickFiles.launch(arrayOf("*/*")) }) else null,
+        onConnectors = connectorsOf(served.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id)?.let { pid -> { shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
+        onRemoveFile = vm::removeFile, onRetryFile = vm::retryFile,
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = {
             if (vm.draft) { vm.startChat("", live = true) } else {
             if (composer.dict != null) vm.stopDictation()       // stops listening, keeps what was heard in the draft
-            voiceOpen = true; if (voiceCfg.enabled) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            voiceOpen = true; if (canTalk) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
             }
         },
         onDictate = { cursor ->
             when {
                 composer.dict != null -> vm.toggleDictation(cursor)
-                !stt.enabled -> onOpenStt()
+                !canDictate -> onOpenStt()
                 link != LinkState.Connected -> vm.notice("Dictation needs the server")
                 !hasMic() && composer.micDenied -> vm.notice(ChatLogic.MIC_OFF)
                 !hasMic() -> { pendingCursor = cursor; micPermission.launch(Manifest.permission.RECORD_AUDIO) }
                 else -> vm.toggleDictation(cursor)
             }
         },
-        onEditDictation = vm::editDictation,
+        onEditDictation = vm::editDictation, onRetryRecording = vm::retryRecordings, onDropRecording = vm::dropRecordings,
         onOpenMicSettings = { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) },
         onCompact = vm::compactNow,
         onRetry = vm::retry,
         onApprove = { id, allow -> container.scope.launch { vm.controller.answerApproval(id, allow) } },
+        onAlways = { approval -> container.scope.launch {
+            val ask = chat.approvals.firstOrNull { it.id == approval }?.connector
+            if (ask != null && vm.controller.alwaysAllow(approval)) container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.profiles.ConnectorLogic.alwaysSaid(ask), undo = { container.scope.launch {
+                try { container.setAlways(id, ask, false) } catch (e: dev.dickey.hearth.net.ProjectsException) { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Still always allowed. Change it under Connectors.")) }
+            } }))
+        } },
         onClearQueue = { container.scope.launch {
-            // The engine hands the cleared text back: it lands in the composer so nothing the person typed is lost.
-            val t = vm.controller.clearQueue()
-            if (t.isNotBlank()) vm.text(if (composer.text.isEmpty()) t else composer.text + "\n\n" + t)
+            // The engine hands the messages back: they land in the box, so nothing the person typed or added is lost.
+            vm.controller.clearQueue()?.let(vm::cleared)
         } },
     )
+    val againUi by vm.again.ui.collectAsState()
+    // The new version is in the chat: whatever became of the answer to the request, it was sent.
+    LaunchedEffect(chat.transcript.rewinds) { vm.again.arrived(chat.transcript.rewinds.values) }
+    againUi?.let { AgainHost(it, vm.again::text, vm.again::send, vm.again::close, vm.again::cancel) }
+    SideHost(sideUi, env, vm.side, vm::askedAside)
     // From a home-screen widget: Live or Transcribe, once the chat is attached.
     val widgetCmd by container.chatCommand.collectAsState()
     LaunchedEffect(widgetCmd, chat.attached) {
@@ -816,7 +1029,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             }
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Hearth.colors.background)) {
-            VoiceModeContent(ui, voiceCfg.enabled, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
+            VoiceModeContent(ui, canTalk, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
                 onOpenSettings = { vm.voice.end(); voiceOpen = false; onOpenSettings() }, onInterrupt = vm.voice::interrupt)
         }
     }
@@ -840,12 +1053,27 @@ object ChatMeta {
     }
 }
 
+/** What was in the box when a chat went over to another session. */
+data class Carried(val text: String, val images: List<dev.dickey.hearth.model.ImageData> = emptyList(), val files: List<dev.dickey.hearth.model.BoxFile> = emptyList())
+
 object ComposerLogic {
     const val SENT_AFTER_ALL = "That message was sent after all"
 
+    /** The files of a message that came back: the server has them already. */
+    private fun back(images: List<dev.dickey.hearth.model.ImageData>) = images.mapNotNull { i -> i.file?.let { f -> dev.dickey.hearth.model.BoxFile(f.id, f.name, f.size, f.type, sent = f, received = f.size, ready = true) } }
+    /** The box with what [images] holds: pictures and files each in their own place. */
+    fun with(s: ComposerState, images: List<dev.dickey.hearth.model.ImageData>): ComposerState = s.copy(attachments = images.filter { it.file == null }, files = back(images))
+
     /** A message that did not go out returns to the box, above anything typed or added since. */
     fun giveBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
-        s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images + s.attachments)
+        s.copy(text = if (s.text.isBlank()) text else if (text.isBlank()) s.text else text + "\n\n" + s.text, attachments = images.filter { it.file == null } + s.attachments, files = back(images) + s.files)
+
+    /** Messages taken back from the queue go under what is typed now. */
+    fun takenBack(s: ComposerState, c: Cleared): ComposerState = s.copy(
+        text = listOf(s.text, c.text).filter { it.isNotBlank() }.joinToString("\n\n"),
+        attachments = s.attachments + c.images.filter { it.file == null }, files = s.files + back(c.images),
+        notice = if (c.mayBeRead) MAY_BE_READ else s.notice)
+    const val MAY_BE_READ = "Claude may have read this already"
 
     /** A kept message is being sent by the chat itself after a restart: the copy the box still showed (it had not been emptied on disk yet) goes. */
     fun afterKept(s: ComposerState, kept: String): ComposerState =
@@ -856,11 +1084,11 @@ object ComposerLogic {
 
     /** The first message of a new chat that was on its way when the app died: back in the box, unless the box still holds it. */
     fun keptBack(s: ComposerState, text: String, images: List<dev.dickey.hearth.model.ImageData>): ComposerState =
-        if (text.isNotBlank() && (s.text.trim() == text.trim() || s.text.startsWith(text + "\n\n"))) (if (s.attachments.isEmpty()) s.copy(attachments = images) else s) else giveBack(s, text, images)
+        if (text.isNotBlank() && (s.text.trim() == text.trim() || s.text.startsWith(text + "\n\n"))) (if (s.goes.isEmpty()) with(s, images) else s) else giveBack(s, text, images)
 
     /** A message whose send timed out has arrived: it leaves the field, so it is not sent twice; what was typed under it stays. */
     fun afterLateSend(s: ComposerState, arrived: String): ComposerState =
-        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), notice = null, quiet = SENT_AFTER_ALL)
+        if (s.text.isNotBlank() && s.text.trim() == arrived.trim()) s.copy(text = "", attachments = emptyList(), files = emptyList(), notice = null, quiet = SENT_AFTER_ALL)
         else if (arrived.isNotBlank() && s.text.startsWith(arrived + "\n\n")) s.copy(text = s.text.removePrefix(arrived + "\n\n"), notice = null, quiet = SENT_AFTER_ALL)
         else s
 }

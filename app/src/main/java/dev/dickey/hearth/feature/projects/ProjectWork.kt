@@ -6,6 +6,7 @@ import dev.dickey.hearth.model.Project
 import dev.dickey.hearth.model.ProjectChanges
 import dev.dickey.hearth.model.ProjectChecks
 import dev.dickey.hearth.model.ProjectParse
+import dev.dickey.hearth.model.ReleaseFiles
 import dev.dickey.hearth.model.ShipPlan
 import dev.dickey.hearth.net.ProjectsApi
 import dev.dickey.hearth.net.ProjectsException
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,6 +36,9 @@ data class ShipSheetUi(
     val blocked get() = busy != null || (plan != null && !plan.canShip && !versionNeeded)
 }
 
+/** Auto ship's question. [files] is what the person is shown, and its version is what their yes is to. [changed]: they moved since the last look. */
+data class AutoShipAsk(val files: ReleaseFiles, val resume: Boolean = false, val changed: Boolean = false)
+
 data class WorkState(
     val changes: ProjectChanges? = null, val checks: ProjectChecks? = null,
     /** True until the first answer (or failure) of both. */
@@ -46,6 +51,11 @@ data class WorkState(
     /** The AGENTS.md version for which the server said it has no way to ship. */
     val noPlanFor: String? = null,
     val sheet: ShipSheetUi? = null, val stopping: Boolean = false,
+    /** The ship run whose end was on the project page. */
+    val shipSeen: String? = null,
+    val autoAsk: AutoShipAsk? = null, val autoBusy: Boolean = false,
+    /** One line when the auto ship switch did not work. */
+    val autoNotice: String? = null,
 )
 
 /**
@@ -80,6 +90,7 @@ class ProjectWork(val id: String, private val api: ProjectsApi, private val proj
         }
     }
 
+    fun shipSeen(run: String) = state.update { it.copy(shipSeen = run) }
     fun clearNotice() = state.update { it.copy(notice = null) }
 
     suspend fun runChecks() {
@@ -108,6 +119,32 @@ class ProjectWork(val id: String, private val api: ProjectsApi, private val proj
     }
 
     suspend fun diff(path: String): Result<FileDiff> = try { Result.success(api.diff(id, path)) } catch (e: ProjectsException) { Result.failure(e) }
+
+    // ---- auto ship
+
+    /** Ask before the first yes. [files] is what is on screen; its version stays with the question, whatever the list hears meanwhile. */
+    fun askAutoShip(files: ReleaseFiles) = state.update { it.copy(autoAsk = AutoShipAsk(files), autoNotice = null) }
+    fun closeAutoShip() = state.update { it.copy(autoAsk = null) }
+
+    /**
+     * Switch auto ship, or go on after a pause. [seen] is the version of the release files the person was shown: without one no yes is
+     * sent. When they changed meanwhile the server refuses, and the files as they are now are a new question.
+     */
+    suspend fun autoShip(on: Boolean, seen: String? = null) {
+        if (state.getAndUpdate { it.copy(autoBusy = true) }.autoBusy) return
+        val resume = project()?.autoShip == true
+        state.update { it.copy(autoAsk = null, autoNotice = null) }
+        if (on && seen.isNullOrBlank()) { state.update { it.copy(autoBusy = false, autoNotice = "Couldn\u2019t turn on auto ship. Try again.") }; return }
+        val no = projects.setAutoShip(id, on, seen)
+        val now = if (on && no?.conflict == true) ProjectParse.releaseFiles(no.body?.obj("releaseFiles")) else null
+        state.update { s ->
+            s.copy(autoBusy = false, autoAsk = now?.let { AutoShipAsk(it, resume, changed = true) }, autoNotice = when {
+                no == null || now != null -> null
+                no.offline -> "Couldn\u2019t turn ${if (on) "on" else "off"} auto ship: no connection."
+                else -> no.message
+            })
+        }
+    }
 
     // ---- ship
 
@@ -143,7 +180,7 @@ class ProjectWork(val id: String, private val api: ProjectsApi, private val proj
         return try {
             val run = api.shipRun(id, plan.planId)
             projects.applyShip(id, run)
-            state.update { it.copy(sheet = null) }
+            state.update { it.copy(sheet = null, notice = null) }
             true
         } catch (e: ProjectsException) {
             val stale = ChangesLogic.staleReason(e.code)

@@ -16,7 +16,7 @@ All screenshots use invented data and an example server name.
 - **One conversation.** `/new` starts fresh, `/compact` shortens it. Photos can be attached.
 - **Brain.** Memory, skills, automations and knowledge notes, stored on your server and editable in the app. The "Recent changes" list can undo a change.
 - **Access.** Switches for what the agent may use (web, shell, Home Assistant). Risky commands ask you first, in the chat.
-- **Live chat.** Hands-free: speak, it answers aloud. You point it at your own speech-to-text and text-to-speech servers (any OpenAI-style `/v1/audio` endpoints).
+- **Live chat.** Hands-free: speak, it answers aloud. Speech to text comes from Hearth or any provider you added; text to speech from your own server (any OpenAI-style `/v1/audio` endpoint).
 - **Updates.** The bottom of Settings checks the latest GitHub release when it opens, offers the update in place, checks the sha256, and hands the APK to Android's installer.
 
 ## Point it at your own server

@@ -4,10 +4,7 @@ import dev.dickey.hearth.eventually
 import dev.dickey.hearth.data.SttConfig
 import dev.dickey.hearth.voice.BatchSttConnector
 import dev.dickey.hearth.voice.RemoteStt
-import dev.dickey.hearth.voice.RoutedSttConnector
 import dev.dickey.hearth.voice.SttEvent
-import dev.dickey.hearth.voice.SttLink
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -17,7 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Dictation follows the app's speech setting: a configured endpoint transcribes the whole clip at stop, none means the server's live model. */
+/** Dictation follows the app's speech setting: an address transcribes the whole recording at stop. */
 class DictationBatchTest {
     private val http = OkHttpClient()
 
@@ -57,20 +54,5 @@ class DictationBatchTest {
             assertEquals("The speech key was refused", err.message)
             assertTrue(!err.fallback)
         }
-    }
-
-    @Test fun `dictation routes to the app endpoint when set and the server live model when not`() = runBlocking {
-        var appSet = true
-        var opened = ""
-        fun fake(): SttLink = object : SttLink {
-            override val events = emptyFlow<SttEvent>()
-            override fun audio(pcm: ByteArray, len: Int) {}
-            override fun stop() {}
-            override fun close() {}
-        }
-        val routed = RoutedSttConnector({ appSet }, { opened = "batch"; fake() }, { opened = "live"; fake() })
-        routed.open(); assertEquals("batch", opened)
-        appSet = false
-        routed.open(); assertEquals("live", opened)
     }
 }

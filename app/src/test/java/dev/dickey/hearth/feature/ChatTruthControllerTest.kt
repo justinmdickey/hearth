@@ -153,13 +153,13 @@ class ChatTruthControllerTest {
         eventually(what = "running") { c.state.value.transcript.running }
         // An older server answers with no data: the text comes from what the row showed.
         assertTrue(c.send("water the beds"))
-        assertEquals("water the beds", c.clearQueue())
+        assertEquals("water the beds", c.clearQueue()?.text)
         assertTrue(c.state.value.transcript.waiting.isEmpty())
         // The server hands the cleared queue back as the command's data.
         host.clearData = ev("""{"steering":["prune the hedge"],"followUp":["then the lawn"]}""")
         host.pushEvent("s1", ev("""{"type":"queue_update","steering":["prune the hedge"],"followUp":["then the lawn"]}"""))
         eventually(what = "listed") { c.state.value.transcript.queued.size == 2 }
-        assertEquals("prune the hedge\n\nthen the lawn", c.clearQueue())
+        assertEquals("prune the hedge\n\nthen the lawn", c.clearQueue()?.text)
         c.stop()
     }
 

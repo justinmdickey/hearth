@@ -1,8 +1,12 @@
 package dev.dickey.hearth.net
 
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.model.AccountConnector
 import dev.dickey.hearth.model.AgentsFile
 import dev.dickey.hearth.model.ChatSessions
+import dev.dickey.hearth.model.ConnectorChange
+import dev.dickey.hearth.model.ConnectorList
+import dev.dickey.hearth.model.ConnectorParse
 import dev.dickey.hearth.model.FileDiff
 import dev.dickey.hearth.model.GitInfo
 import dev.dickey.hearth.model.Handoff
@@ -42,12 +46,14 @@ class ProjectsException(message: String, val status: Int = 0, val code: String? 
 
 data class ProjectDetail(val project: Project, val chats: List<ChatSummary>, val git: GitInfo?)
 data class CreatedProject(val project: Project, val chat: ChatSummary?, val repoError: String?, val filesCopied: Int? = null, val filesSkipped: List<String> = emptyList(), val filesError: String? = null)
+data class PlainChats(val project: Project?, val chats: List<ChatSummary>)
 data class AgentsDraft(val agentsMd: String, val drafted: String, val version: String)
 data class ModelSwitch(val chat: ChatSummary, val switched: Boolean, val handoff: Handoff?)
 
 /** The projects routes (projects-api.md). Open so tests can stand in for the network. */
 open class ProjectsApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) {
     private val json = "application/json".toMediaType()
+    private companion object { const val CLAUDE_SECONDS = 45 }
 
     private suspend fun call(method: String, vararg path: String, query: Map<String, String?> = emptyMap(), body: JsonObject? = null, timeoutSec: Int? = null): JsonObject {
         val cfg = server() ?: throw ProjectsException("No server set")
@@ -107,6 +113,15 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun patch(id: String, name: String? = null, archived: Boolean? = null, model: ModelRef? = null): Project =
         ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { name?.let { put("name", it) }; archived?.let { put("archived", it) }; model?.let { put("model", modelJson(it)) } }).obj("project")) ?: bad()
 
+    /** Auto ship on or off. On (and on again after a pause) carries [seen], the version of the release files the person was shown. */
+    open suspend fun setAutoShip(id: String, on: Boolean, seen: String?): Project =
+        ProjectParse.project(call("PATCH", "api", "projects", id, body = buildJsonObject { put("autoShip", on); if (on) seen?.let { put("releaseFiles", it) } }).obj("project")) ?: bad()
+
+    /** Take every chat out of the project and archive it. No file is touched. */
+    open suspend fun toChats(id: String): PlainChats = call("POST", "api", "projects", id, "to-chats", body = buildJsonObject { }).let { o ->
+        PlainChats(ProjectParse.project(o.obj("project")), o.arr("chats")?.mapNotNull { ChatParse.chat(it as? JsonObject) }.orEmpty())
+    }
+
     // ---- AGENTS.md
     open suspend fun agents(id: String): AgentsFile = ProjectParse.agents(call("GET", "api", "projects", id, "agents")) ?: bad()
     /** [baseVersion] is the version the text was read at ("none" to create). A `conflict` answer carries the server's text in `current`. */
@@ -136,6 +151,32 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun instructions(profile: String): Pair<String, String?> = call("GET", "api", "profiles", profile, "instructions").let { (it.str("text") ?: it.str("instructions").orEmpty()) to it.str("version") }
     open suspend fun saveInstructions(profile: String, text: String, baseVersion: String?): Pair<String, String?> =
         call("PUT", "api", "profiles", profile, "instructions", body = buildJsonObject { put("text", text); baseVersion?.let { put("baseVersion", it) } }).let { (it.str("text") ?: text) to it.str("version") }
+
+    // ---- connectors of the Claude account (PROTOCOL.md "Connectors"). Asking Claude takes up to 25 s on the server.
+    open suspend fun connectors(profile: String, refresh: Boolean = false): ConnectorList =
+        ConnectorParse.list(call("GET", "api", "profiles", profile, "connectors", query = mapOf("refresh" to if (refresh) "1" else null), timeoutSec = CLAUDE_SECONDS))
+    open suspend fun connector(profile: String, id: String): AccountConnector = one(call("GET", "api", "profiles", profile, "connectors", id, timeoutSec = CLAUDE_SECONDS))
+    open suspend fun setConnector(profile: String, id: String, on: Boolean): ConnectorChange =
+        call("PATCH", "api", "profiles", profile, "connectors", id, body = buildJsonObject { put("on", on) }).let { ConnectorChange(one(it), it.str("applies") == "next_message") }
+    /** The profile's default for connectors nobody switched by hand. Gives the whole list after it: several rows can have changed. */
+    open suspend fun setNewConnectors(profile: String, on: Boolean): ConnectorList =
+        ConnectorParse.list(call("PATCH", "api", "profiles", profile, "connectors", body = buildJsonObject { put("newConnectors", if (on) "on" else "off") }))
+    /** The address to sign in at. It is not checked here: see ConnectorLogic.signInUrl. */
+    open suspend fun connectorSignIn(profile: String, id: String): String? = call("POST", "api", "profiles", profile, "connectors", id, "sign-in", timeoutSec = CLAUDE_SECONDS).str("url")
+    open suspend fun checkConnector(profile: String, id: String): Pair<AccountConnector, String?> =
+        call("POST", "api", "profiles", profile, "connectors", id, "check", timeoutSec = CLAUDE_SECONDS).let { one(it) to it.str("message") }
+    /** Let one tool run without a question, or ask again. */
+    open suspend fun setAlways(profile: String, id: String, tool: String, allow: Boolean): AccountConnector =
+        one(call("PUT", "api", "profiles", profile, "connectors", id, "always", body = buildJsonObject { put("tool", tool); put("allow", allow) }))
+    /** Whether this profile's Claude chats use the account's connectors at all. The server keeps the switch of each connector. */
+    open suspend fun useConnectors(profile: String, on: Boolean) { call("PATCH", "api", "profiles", profile, "access", body = buildJsonObject { put("accountConnectors", on) }) }
+    private fun one(o: JsonObject) = ConnectorParse.connector(o.obj("connector")) ?: bad()
+
+    // ---- the layout of Home (PROTOCOL.md "Home layout"). The answers go on as they are: LayoutLogic reads them.
+    open suspend fun layout(profile: String): JsonObject = call("GET", "api", "profiles", profile, "layout")
+    /** Back to a layout the server still keeps; 0 is the standard one. */
+    open suspend fun restoreLayout(profile: String, rev: Long): JsonObject = call("POST", "api", "profiles", profile, "layout", "restore", body = buildJsonObject { put("rev", rev) })
+    open suspend fun resetLayout(profile: String): JsonObject = call("POST", "api", "profiles", profile, "layout", "reset", body = buildJsonObject { })
 
     // ---- per-chat model
     open suspend fun setChatModel(chatId: String, model: ModelRef): ModelSwitch = call("POST", "api", "chats", chatId, "model", body = modelJson(model)).let { o ->

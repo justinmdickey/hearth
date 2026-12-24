@@ -20,13 +20,42 @@ data class ServerFeatures(
     val projects: Boolean = false, val perChatModel: Boolean = false, val profileAccess: Boolean = false, val ship: Boolean = false, val handoff: Boolean = false,
     /** False when the code is there but Claude Code project chats cannot run yet; [projectsReason] says why. */
     val projectsReady: Boolean = true, val projectsReason: String? = null,
+    /** The Inbox calls exist (PROTOCOL.md "Inbox"). Without it no Inbox shows anywhere. */
+    val inbox: Boolean = false,
+    /** The server lists its speech to text models and a dictation may name one (PROTOCOL.md "Speech to text models"). */
+    val voiceModels: Boolean = false,
+    /** A project can be turned back into plain chats. */
+    val projectToChats: Boolean = false,
+    /** Shipping is agreed in the chat by words, and a project can ship by itself (PROTOCOL.md "Auto ship"). */
+    val shipChat: Boolean = false,
+    /** The connectors of the Claude account can be seen and switched per profile (PROTOCOL.md "Connectors"). */
+    val connectors: Boolean = false,
+    /** The agent can ask the person a question that waits (PROTOCOL.md "Questions"). */
+    val questions: Boolean = false,
+    /** A message can go into a chat over REST, with an id that makes it count once (PROTOCOL.md "Messages over REST"). */
+    val chatMessages: Boolean = false,
+    /** Any file can go with a message (PROTOCOL.md "Files on a message"), up to [fileMax] bytes each and [filesPerMessage] on one message. */
+    val attachments: Boolean = false, val fileMax: Long = 50_000_000, val filesPerMessage: Int = 10,
+    /** A finished recording can be sent to a provider's model (PROTOCOL.md "Speech to text models"). */
+    val voiceTranscribe: Boolean = false,
+    /** Things that happen once, at a time (PROTOCOL.md "Reminders"). */
+    val reminders: Boolean = false,
+    /** A message can be changed or tried again, and the chat goes on from there (PROTOCOL.md "Change a message"). */
+    val again: Boolean = false,
+    /** A question on the side that does not go into the chat (PROTOCOL.md "Side questions"). */
+    val sideQuestions: Boolean = false,
+    /** The assistant can lay out Home (PROTOCOL.md "Home layout"). */
+    val layout: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
-        fun of(o: JsonObject?): ServerFeatures {
+        /** [info]: the whole answer, for the limits that stand beside the features. */
+        fun of(o: JsonObject?, info: JsonObject? = null): ServerFeatures {
             o ?: return None
+            val files = info?.obj("attachments")
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
-            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"))
+            return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"),
+                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"), on("reminders"), on("again"), on("sideQuestions"), on("layout"))
         }
     }
 }
@@ -51,6 +80,12 @@ data class ShipStep(val n: Int, val title: String, val status: String, val start
     /** "command", or "wait" for the step that watches the release run. [files]: exactly what a "save the changes" step puts in. */
     val kind: String = "command", val files: List<String> = emptyList())
 
+/**
+ * The files that decide how a project ships. [version] names exactly the text they have now: it goes back with a yes, so a yes is
+ * never to files the person did not see. [changed] are the ones that differ from the last yes, which is why auto ship is paused.
+ */
+data class ReleaseFiles(val version: String, val changed: List<String> = emptyList())
+
 /** One ship run. [status]: running, done, failed, stopped, interrupted. Anything else is shown as its own word, never as done. */
 data class ShipRun(
     val id: String, val planId: String?, val version: String?, val status: String, val startedAt: Long?, val finishedAt: Long?,
@@ -67,6 +102,8 @@ data class Project(
     val lastWorkedAt: Long? = null, val lastChatId: String? = null, val chatCount: Int = 0, val model: ModelRef? = null,
     val repo: ProjectRepo? = null, val clone: CloneState? = null, val changes: ChangeTotals? = null, val checks: CheckSummary = CheckSummary(),
     val lastShipped: Shipped? = null, val ship: ShipRun? = null, val agents: AgentsInfo = AgentsInfo(),
+    /** [releaseFiles] is null on a server without auto ship. */
+    val autoShip: Boolean = false, val autoShipPaused: Boolean = false, val releaseFiles: ReleaseFiles? = null,
     /** The object as the server sent it, kept for the copy on disk. */
     val raw: JsonObject = JsonObject(emptyMap()),
 )
@@ -80,6 +117,8 @@ data class ProjectDraft(
     val name: String, val slug: String, val folderLabel: String, val agentsMd: String, val drafted: String,
     /** Files the chat made that could be copied into the project. [filesComplete] false: it also ran commands that may have made files the server cannot see. */
     val filesCount: Int = 0, val filesSkipped: List<String> = emptyList(), val filesComplete: Boolean = true, val filesFolder: String? = null,
+    /** The chat wrote its own AGENTS.md here. It is not copied: the project has its own. */
+    val filesAgents: String? = null,
 )
 
 data class RepoSource(val id: String, val name: String, val status: String, val account: String?, val message: String?)
@@ -153,9 +192,13 @@ object ProjectParse {
             changes = totals(o.obj("changes")), checks = checkSummary(o.obj("checks")),
             lastShipped = o.obj("lastShipped")?.let { s -> s.str("version")?.let { Shipped(it, s.long("at") ?: 0L) } },
             ship = ship(o.obj("ship")), agents = o.obj("agents")?.let { a -> AgentsInfo(a.bool("exists") == true, a.str("version") ?: "none", a.int("lines") ?: 0) } ?: AgentsInfo(),
+            autoShip = o.bool("autoShip") == true, autoShipPaused = o.bool("autoShipPaused") == true, releaseFiles = releaseFiles(o.obj("releaseFiles")),
             raw = o,
         )
     }
+
+    /** Without a version there is nothing a yes could be to. */
+    fun releaseFiles(o: JsonObject?): ReleaseFiles? = o?.str("version")?.takeIf { it.isNotBlank() }?.let { ReleaseFiles(it, o.strs("changed")) }
 
     fun totals(o: JsonObject?): ChangeTotals? = o?.let { ChangeTotals(it.int("files") ?: 0, it.int("additions") ?: 0, it.int("deletions") ?: 0, it.int("untracked") ?: 0, it.long("at")) }
     fun checkSummary(o: JsonObject?): CheckSummary = o?.let { CheckSummary(CheckStatus.of(it.str("status")), it.str("source") ?: "none", it.str("summary")?.takeIf { s -> s.isNotBlank() }, it.long("at")) } ?: CheckSummary()
@@ -173,7 +216,7 @@ object ProjectParse {
     fun agents(o: JsonObject?): AgentsFile? = o?.let { AgentsFile(it.bool("exists") == true, it.str("text").orEmpty(), it.str("version") ?: "none", it.int("lines") ?: 0, it.int("bytes") ?: 0) }
 
     fun draft(o: JsonObject) = ProjectDraft(o.str("name").orEmpty(), o.str("slug").orEmpty(), o.str("folderLabel").orEmpty(), o.str("agentsMd").orEmpty(), o.str("drafted") ?: "template",
-        o.obj("files")?.int("count") ?: 0, o.obj("files")?.strs("skipped").orEmpty(), o.obj("files")?.bool("complete") != false, o.obj("files")?.str("folder"))
+        o.obj("files")?.int("count") ?: 0, o.obj("files")?.strs("skipped").orEmpty(), o.obj("files")?.bool("complete") != false, o.obj("files")?.str("folder"), o.obj("files")?.str("agentsMd"))
 
     fun repos(o: JsonObject) = RepoSearch(
         o.objs("sources").mapNotNull { s -> s.str("id")?.let { RepoSource(it, s.str("name") ?: it, s.str("status") ?: "error", s.str("account"), s.str("message")) } },

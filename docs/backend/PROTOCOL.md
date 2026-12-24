@@ -262,8 +262,9 @@ Rules:
 8. **A Hearth approval is a `confirm` whose `message` is the exact thing that runs**, whole: the command, the file call, the Home Assistant call with all its data. It is never a paraphrase and never cut silently. Servers after 0.26.0:
    - `message` carries up to 10,000 characters. Anything longer is **not asked about**: the tool call fails with a message telling the model to split it or put it in a file. (Before, `message` was cut at 2,000 characters while the whole command ran.)
    - Additive fields on the request, also on `GET /api/brain/approvals`: `truncated` (boolean; true = `message`/`detail` is NOT the whole thing) and `detailLength` (characters of the whole thing), plus `tool` and `risk` on the `confirm`. Older clients ignore them. A server that sends neither is an older one.
-   - **Client rule: no Allow when `truncated` is true**, and no Allow until the whole `message` has been reachable on screen. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
+   - **Client rule: no Allow when `truncated` is true.** Otherwise Allow works at once, however long the `message` is, and a box that shows only part of the `message` says how many more lines there are. The whole `message` can always be read in the chat. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
    - `title` is a headline only ("Hearth wants to: …", cut at 300 characters with a visible "…"). Never show it as if it were the command.
+   - Additive: `connector` when a connector of the Claude account asks (see "Connectors"). Its tool can have any name, `bash` too: never draw it as the shell.
    - The ntfy push for an approval says only that one is waiting. It never carries the title or the message.
 
 ---
@@ -474,7 +475,7 @@ Alongside `/ws`, the daemon exposes a small HTTP surface on the same origin — 
 
 All use the same bearer token as `/ws`.
 
-- `WS /api/voice/stt`: live dictation. Client sends `{"type":"start","sample_rate":16000}`, then binary PCM16 mono little-endian frames (about 100 ms each), then `{"type":"stop"}`. Server sends `{"type":"partial","text"}` (replaces the current segment), `{"type":"final","text"}` (appended; the server cuts a segment after about 0.8 s of silence, so several arrive per session), `{"type":"done","text"}` (the whole transcript; the socket then closes) and `{"type":"error","message","fallback"}`. `fallback:true` means the live model is down: the server buffers the audio and transcribes at stop, and the client keeps streaming. 60 s per session at most.
+- `WS /api/voice/stt`: live dictation. Client sends `{"type":"start","sample_rate":16000}`, then binary PCM16 mono little-endian frames (about 100 ms each), then `{"type":"stop"}`. Server sends `{"type":"partial","text"}` (replaces the current segment), `{"type":"final","text"}` (appended; the server cuts a segment after about 0.8 s of silence, so several arrive per session), `{"type":"done","text"}` (the whole transcript; the socket then closes) and `{"type":"error","message","fallback"}`. `fallback:true` means the live model is down: the server buffers the audio and transcribes at stop, and the client keeps streaming. 60 s per session at most. A server with `features.voiceModels` also takes a `model`: see "Speech to text models".
 - `GET /api/brain/checks?session=<id>` returns `{"checks":{"<entryId>:<listIndex>":[bool,...]}}`; `PUT /api/brain/checks` with `{session, entry, list, index, checked}` returns `{"ok":true}`. `list` is the n-th run (from 0) of consecutive `- [ ]` / `- [x]` lines in that assistant message, code fences skipped; `index` is the item in that run.
 - `GET /api/files/<path>` returns a file the assistant made. In replies, links and images that start with `files/` are resolved against `/api/files/`.
 - New fenced blocks in assistant text: ```` ```chart bar|line ````, ```` ```card ````, ```` ```calc ````, ```` ```artifact <Title> ````, plus the existing mermaid, math, callout, table and checklist forms. A block that does not parse is shown as code.
@@ -827,7 +828,7 @@ What the app relies on, all of it optional (an older server leaves it out and th
 
 - **`run_status`** (Claude Code, about every 15 s of a live run): `{type:"run_status", text, elapsedMs, tool?:{callId,name,ageMs}, subagents, backgroundTasks}`. The app sets its one run timer from `elapsedMs` and adds the tool (in plain words) and the counts to the line above the field: "Working · 6 min · Running a command · 1 subagent". It does not show `text`. Without the event the timer counts from `agent_start`, or from the person's last message when the chat was opened mid-run.
 - **`agent_settled.subagentsRunning`**: more than 0 means the run paused while subagents work and starts again by itself. The app says "Waiting for 1 subagent to finish" and not "Ended without a reply".
-- **`stopReason`** on assistant messages: `"stop"` = this text ended the turn, so it is never folded into a Work card; `"toolUse"` = a note between steps; `"aborted"` = the person stopped the run ("Stopped"). Without one (or on older Claude Code turns that marked every text `"stop"`, told by tool results with no stored call) text of 300 characters or more is never folded, and the last text of a turn never is.
+- **`stopReason`** on assistant messages: `"stop"` = this text ended the turn, so it always stands in the chat, never only among the steps; `"toolUse"` = a note between steps; `"aborted"` = the person stopped the run ("Stopped"). Without one (or on older Claude Code turns that marked every text `"stop"`, told by tool results with no stored call) text of 300 characters or more stays in the chat too, and so does the last text of a turn.
 - **`message_start`** for an assistant message may already carry text (Hearth's own engine sends what it has, then only what is added as `text_delta`). The app starts the live text from it.
 - **Attach during a streaming answer**: the server does not replay the text sent so far, so the app shows "… " before what arrives until the finished message replaces it. Showing it from the beginning needs the server to send the partial with the attach answer.
 - **Messages sent during a run**: the app shows each once, in the queue row, matching its own send against `queue_update` by text, until the message's `entry_appended` arrives; it is then drawn where it arrived. `clear_queue` answers with the cleared texts as the command's `data` (`{steering, followUp}`); the app puts them back in the field (with an older server: the texts of its own queue row).
@@ -842,9 +843,18 @@ Everything here is additive and behind `features` in `GET /api/server-info` (`pr
 - **Projects**: `GET/POST /api/projects`, `PATCH /api/projects/:id` (name, archived), `GET/PUT …/agents` with `version`/`baseVersion` (409 `conflict` carries `current`; the app keeps the typed text and offers both), `…/clone/retry`, `…/agents-draft`, `GET /api/profiles/:id/repos`, `POST /api/chats/:id/project-draft`. Push `projects.changed` replaces one project; the app ignores one older than what it holds (`updatedAt`).
 - **Changes and checks**: `GET …/changes`, `…/diff?path=`, `GET/POST …/checks`, `…/checks/accept`. A check that has not run, or ran on other files, is shown as not run, never as passed.
 - **Ship**: `POST …/ship/plan` then `…/ship/run {planId}` and `…/ship/stop`; push `projects.ship`. The sheet lists the plan's steps and the exact command behind each; `tree_changed`, `plan_expired`, `checks_failed` and `no_plan` each have their own sentence. A plan is used once.
+- **Auto ship** (`features.shipChat: 1`): shipping is agreed in the chat, in words, so the app draws no button for it there. A project adds `"autoShip"`, `"autoShipPaused"` and `"releaseFiles": {"version": "ab12", "changed": ["release.sh"]}`: the files that decide how it ships (AGENTS.md, the workflows, and the scripts and build files its steps name). `version` names their text as it is now; `changed` lists those that differ from the last yes, and is empty while auto ship is off.
+  - `PATCH /api/projects/:id` with `{"autoShip": true, "releaseFiles": "<version>"}` switches it on, and goes on after a pause. The app always sends the version that was on screen. `{"autoShip": false}` switches it off and carries no `releaseFiles`.
+  - `409 conflict` with `releaseFiles` in the answer: the files changed since. The app says which (when `changed` names any) and asks again; the next yes is to that version. A `409` without it is an ordinary refusal and its `message` is shown.
+  - How a ship ended is an ordinary assistant message with `provider: "hearth"`, `model: "server"`. The app shows it without Retry and without a model's speed line. With the feature on, the chat's "Shipping failed" line is not drawn; a running ship keeps its line with Stop.
+  - Without the feature none of this shows.
 - **A model per chat**: `GET /api/models?profile=|chat=&allowed=1` (adds `engine`, `usable`, `reasonCode`, `reason`), `POST /api/chats/:id/model`. When the reply says `switched`, the chat goes on in `chat.sessionId` and the app attaches there; `GET /api/chats/:id/sessions` lists the parts it left (read by attaching to each, then detaching) and the handoffs. The handoff card shows the server's `carried` and `notCarried` labels and nothing of its own.
 - **Models and logins**: `GET/PATCH /api/profiles/:id/access` (`?refresh=1`). A switch shows where it is going while the request is out and goes back if the server refuses. `chatsUsing` feeds the "n chats were using it" line.
 - **Notifications and widget**: no new calls. A chat with `projectId` is titled after its project; the finished-run text uses the project's `changes` and `checks` as last pushed.
+
+- **Back into chats** (`features.projectToChats: 1`): `POST /api/projects/:id/to-chats` with `{}` answers `{"project", "chats"}`: the project, now archived, and every chat it had, each with `projectId: null`. No file is moved or deleted. The app puts the chats in its list from the answer, without waiting for a push. Refused with `busy` (something in it is working or waiting for an answer) or `conflict` (its download never finished); `message` is shown as it is. Without the feature the menu item is not there.
+- **`projectId: null` in an answer** takes the chat out of its project in the app, whatever the app believed. `POST /api/chats` with a `project` that was turned into chats a moment ago answers this way; the app then reads its projects again.
+- **A chat's files** in `project-draft`: `files.complete: false` means there may be files the server cannot see, also when `count` is 0. `files.agentsMd` (only when there is one) is the path of an AGENTS.md the chat wrote: it is not copied and not counted, because the project has its own. The app says both before the project is made.
 
 ### One command id per message (1.29)
 
@@ -853,3 +863,417 @@ therefore gives each message one id for its whole life (`m-<uuid>`): a send that
 queue going out again, and Retry on a queued message all reuse it, and the id is kept on disk beside the queue. Two cases get
 a new id on purpose, because the server did take the first one: Retry on a message a Stop dropped ("Not sent"), and Retry
 under a failed answer.
+
+## Speech to text models
+
+Present when `GET /api/server-info` has `features.voiceModels: 1`. Without it the app neither asks for the list nor names a
+model, and dictation is as in "Hearth 1.6 additions". Fake: `FakePiHost` (`voiceModels`, `sttFor`); tests under `app/src/test/.../voice/`.
+
+`GET /api/voice/models?profile=<id>`:
+
+```json
+{
+  "models": [
+    { "id": "house", "label": "House", "provider": "This server", "live": true },
+    { "id": "gateway:some-asr", "label": "Some ASR", "provider": "Example Gateway", "live": false }
+  ],
+  "unreachable": []
+}
+```
+
+- `id` is opaque and goes back unchanged. `live: true` listens while the person speaks. `transcribes: true` (with `features.voiceTranscribe: 1`)
+  takes a finished recording, see below. A model with neither can't be used, and the app does not show it.
+- `unknown`, in the same form: models whose provider does not say what they are for. The app shows them behind "Show all models".
+- `&refresh=1`: every provider is asked again. Sent for a pull on the page, not when it opens. A provider that was just added is asked with the next plain call.
+- `unreachable` names the providers that could not be asked. The app does not call a model of such a provider gone.
+- The choice is kept on the phone, one for each profile: nothing chosen, the server default, the app's own speech address, or a model.
+  The page shows a service (Hearth, each provider with models that can be used) and its models. The app's own address is offered as "Custom"
+  to those who have one, and on a server without `voiceTranscribe`.
+  Nothing chosen means the own address when there is one, else the server default. The own address answers once, after the person stops.
+
+Dictation with a model: `{"type":"start","sample_rate":16000,"model":"house"}` on `WS /api/voice/stt`. Added to the messages of 1.6:
+
+- `{"type":"ready","model"}`: the model listens. Audio may be sent before it; until it comes the app says that it is connecting.
+- Errors carry a `code` and have `fallback: false`. No other model takes the place of a chosen one.
+
+| `code` | Then | The app |
+|---|---|---|
+| `model_unavailable` | `done` (empty), close 1000 | shows `message` |
+| `model_dropped` | `done` with the text so far, close 1000 | turns the mic off, keeps the words, shows `message` |
+| `unknown_model`, `model_not_live` | close 1008, no `done` | goes back to the server default for this profile, says so once, and starts again without a model, with all the audio so far |
+| `bad_request` | close 1008, no `done` | shows `message` |
+
+A finished recording, with `features.voiceTranscribe: 1`: `POST /api/voice/transcriptions?profile=<id>`, `multipart/form-data` with `file` (WAV, 16 kHz,
+one channel, PCM 16 bit), `model` (the whole `id`) and `response_format` `json`. `200 {"text"}`; empty = nothing was said. At most 10 minutes and 25 MB: the
+app ends a recording just before that and says so. It waits 100 seconds. Errors are `{"error", "reason", "message"}` and `message` is shown;
+after `unknown_model`, `model_is_live` and `model_not_allowed` the app reads the list again. The server keeps no recording, so the app has it on
+disk (not in backups) until the text has come, and offers "Try again" and "Delete" in the chat, also after a restart.
+A recording is filed under its chat: what was said in the new chat goes along when that chat gets its id. It goes with a chat that is deleted
+(half a minute later, when Undo is over) or purged, also when that happened while the phone was away (`GET /api/chats/:id` after a connection),
+and all go when the app is disconnected. Another address keeps them, except where the server there does not know the chat. A phone without room ends the recording and says so.
+
+Without a `model` an error has no `code`, and `fallback: true` means what it always did.
+
+After `stop` the app keeps the socket open until `done`, and shows a `partial` or `final` that still comes. A socket that closes without `done` or an
+error ends the dictation with the words so far and a line that says the connection dropped. When the chat is left meanwhile, the
+words so far are already in its box and the last ones follow.
+
+## Inbox
+
+One list per profile of the chats that want something from the person. Additive: an app that does not know it
+ignores the `inbox` field on chats and the `inbox.changed` message, and everything it used is unchanged.
+Present when `GET /api/server-info` has `features.inbox: 1`; without it none of the calls below exist (no fallback).
+
+### The state of a chat
+
+Every chat object (`GET /api/chats`, `GET /api/chats/:id`, `chats.changed`, and every call that returns `{"chat"}`)
+carries:
+
+```json
+"inbox": { "state": "needs_you", "reason": "approval", "since": 1798003600000, "snoozedUntil": null }
+```
+
+All four keys are always present. `state: null` (with the other three `null`) means the chat is not in the Inbox.
+Never in the Inbox: deleted chats, drafts, `kind: "live"`, hidden names (`e2e-`, `test-`, `watch-`), chats of an
+archived project, and a session that is the other engine's half of a chat. Otherwise the first rule that matches:
+
+| # | `state` | `reason` | Fact | `since` |
+|---|---|---|---|---|
+| 1 | `needs_you` | `approval` | A Hearth approval is pending in one of the chat's sessions | `createdAt` of the oldest one |
+| 2 | `needs_you` | `failed` | The last run ended in an error that has not been settled, and no running snooze was made over it | when it failed |
+| 3 | `snoozed` | `null` | The person snoozed it until a time that has not come | when it was snoozed |
+| 4 | `working` | `null` | The chat's `running` is true | when the server first saw the run |
+| 5 | `unseen` | `null` | The chat's `unread` is true | time of the newest reply |
+
+- `snoozedUntil` is the time (ms) for `snoozed`, else `null`.
+- **Failed.** A run that ends in an error (either engine) is remembered across server restarts; the next run in the
+  chat clears it, settle puts it away. A person's Stop is not a failure. It is the same moment the session's status
+  turns `error` (section 7).
+- **Snooze.** A pending approval or a new failure wakes a snoozed chat for good (the server ends the snooze).
+  A finished run does not: when the snooze ends the chat shows whatever is true then (the failure it hid, `working`,
+  `unseen`), or leaves. A snoozed chat keeps `unread: true`, so an older app still shows it unread.
+- `reason` is `approval` or `failed` today. There is no `question`: no engine asks the person anything that is not
+  an approval. A client must treat a `reason` it does not know as "needs you": show the chat title, offer Open, and
+  nothing else (no Allow, no swipe).
+
+### Calls
+
+Same bearer auth as every other call. Each names a profile: `profile` missing or empty is 400 `bad_request`; a chat
+that does not exist or belongs to another profile is 404 `not_found`; a deleted chat is 409 `conflict`. None is under
+`/api/agent`, so a run cannot reach them (the caller gate refuses the sandbox user with 403).
+
+| Call | Does |
+|---|---|
+| `GET /api/inbox?profile=<id>` | The list, below. An unknown profile id gives an empty list. |
+| `POST /api/chats/:id/settle?profile=<id>` | No body (or `{}`; any field is 400). Marks the chat read (`unread: false`, `lastReadAt` = now), puts a failure away, clears a snooze. 409 `busy` while the state is `working` or `needs_you`/`approval`. Returns `{"chat"}`. Sends `chats.changed` with `change: "read"`. |
+| `POST /api/chats/:id/snooze?profile=<id>` | Body `{"until": <ms>}`: a whole number, 1 minute to 30 days after the server's clock; anything else, or any other field, is 400. 409 `busy` for `needs_you`/`approval`. `{"until": null}` wakes (also when it is not snoozed). Returns `{"chat"}`. Sends `chats.changed` with `change: "updated"`. |
+
+Neither call changes `updatedAt`, so the order and paging of `GET /api/chats` do not move.
+
+```json
+{ "at": 1798003700000,
+  "items": [
+    { "id": "<chatId>:<approvalId>", "chat": Chat, "project": { "id": "prj_k3v9x2m4qa", "name": "Garden cam" },
+      "approval": { "id": "apr_…", "sessionId": "…", "tool": "shell", "risk": "rm_recursive", "summary": "…", "detail": "…",
+                    "truncated": false, "detailLength": 11, "createdAt": "<ISO>", "expiresAt": "<ISO>", "expiresInMs": 299000 },
+      "approvalIndex": 1, "approvalCount": 2 },
+    { "id": "<chatId>", "chat": Chat, "project": null, "approval": null, "approvalIndex": 0, "approvalCount": 0 } ],
+  "counts": { "needs_you": 3, "working": 1, "unseen": 2, "snoozed": 1 },
+  "more": false }
+```
+
+- `chat` is the chat object of `GET /api/chats` (project fields included). `approval` is exactly the object of
+  `GET /api/brain/approvals` (same function), `truncated` and `detailLength` included; it is answered with the
+  existing `POST /api/brain/approvals/:id`.
+- One item per pending approval, in the order asked; the items of one chat are adjacent. Every other state: one
+  item per chat. After an engine switch an approval of the second session is an item of the chat (`chat.id`), with
+  the asking session in `approval.sessionId`.
+- Order: needs you (oldest `since` first), working (newest first), unseen (newest first), snoozed (next to wake first).
+- All of needs you, working and snoozed are returned. Unseen is capped at 50; `more: true` when there are others
+  (`GET /api/chats?profile=` pages them).
+- `counts` counts items (two approvals in one chat are 2), and `counts.unseen` counts all of them, not only the 50.
+- A list never holds a chat, an approval, a title or a count of another profile.
+
+### Events
+
+- `chats.changed` (exists), with the full chat, is now also sent when an approval is added or resolved (any
+  decision, a timeout too), a run starts or ends, a failure is recorded, on settle, snooze and wake, and when a snooze
+  ends. For these the server sends it once per change of the chat's `running` or `inbox` (a status repeated while a
+  run streams sends nothing). As before it goes to every connection and is not sent for hidden chats.
+- New, to every connection: `{"type":"inbox.changed","profile":"<id>","counts":{…}}` (plus the envelope `v`, `seq`).
+  At most once in 250 ms per profile, sent 250 ms after the first change of a burst, and only when that profile's
+  list or counts differ from what was last sent. `counts` are of that profile alone.
+- Nothing is replayed. A client that reconnects reads `GET /api/inbox` again. A snooze that ended while the server
+  was down sends no event.
+- When a snooze ends the server sends `chats.changed` for the chat and then `inbox.changed`; this also works across
+  a server restart and for the longest snooze (30 days).
+
+### What the app must not assume
+
+- `until` is checked against the server's clock: a choice less than a minute ahead is refused with 400.
+- `expiresInMs` in an item is as of the response (`at`); count down from `expiresAt`. An approval answered elsewhere
+  or timed out answers 404 on `POST /api/brain/approvals/:id`.
+- `chats.changed` and `inbox.changed` go to every connection whatever profile is shown; filter by `chat.profile` and
+  `profile`. Use another profile's `inbox.changed` for its dot only, never for a number or a title.
+- Settle and snooze are not undone by the server; hold the call back for Undo.
+- An older app, new server: a snoozed chat still shows unread; a settled chat is read.
+
+### In the app
+
+`InboxRepository` (one list per profile, kept on the phone per server and profile), `feature/inbox/` (`InboxLogic`, `InboxScreen`).
+Fake: `FakeInbox` (JVM tests); tests under `app/src/test/.../inbox/`.
+
+- Without `features.inbox` the app asks none of this and shows nothing of it: no drawer row, no dot, Back and notifications as before.
+- The drawer number is the count of this profile's needs-you items. Another profile is only ever a dot on its chip: at connect and on a
+  profile switch the app reads the other profiles' lists once and keeps a yes or no, and from `inbox.changed` of another profile it keeps the same.
+- An approval row shows `detail` through `ApprovalText.visible` and offers Allow only when the text is whole (`truncated` false, not
+  possibly cut by an older server); otherwise Open and Deny. It draws six lines and says how many more there are. A swipe never answers one.
+  A 404 on the answer shows "Expired" until the next list; it is not sent again.
+- Settle and snooze are sent when the Undo bar has gone (4 s) or the screen is left; Undo sends nothing. Nothing is queued while offline.
+- A run that ends in `error` notifies as "Failed" when the chat turns `needs_you`/`failed`; a chat that is `snoozed` does not notify for a finished run.
+
+## Connectors
+
+The connectors of the server's claude.ai account (mail, a calendar, ...) in Claude Code chats. There is one Claude account
+per server, so every profile sees the same ones; each profile has its own switches and its own "always allow".
+`GET /api/server-info` has `features.connectors: 1`. Absent: nothing of this shows anywhere in the app.
+
+### Calls
+
+| Call | Meaning |
+|---|---|
+| `GET /api/profiles/:id/connectors` | The list, from what the server knows. The very first call and `?refresh=1` ask Claude and take 1 to 25 s. |
+| `PATCH /api/profiles/:id/connectors` | `{"newConnectors": "on" or "off"}`, the profile's default. Answers the whole list, without asking Claude. |
+| `GET /api/profiles/:id/connectors/:connector` | `{"connector": Connector}` with `tools`. |
+| `PATCH /api/profiles/:id/connectors/:connector` | `{"on": bool}` answers `{"connector", "applies"}`. Off counts at once (`now`), on from the next message (`next_message`). |
+| `POST .../:connector/sign-in` | `{}` answers `{"url", "message"}`. No link: 502 `no_link`. |
+| `POST .../:connector/check` | `{}` tries it again and answers `{"connector", "message"}`; the message is shown. |
+| `PUT .../:connector/always` | `{"tool", "allow"}` answers `{"connector"}`. 409 for a tool that only reads or that deletes. |
+| `PATCH /api/profiles/:id/access` | `{"accountConnectors": bool}`: whether the profile's Claude chats use connectors at all. The switch of each connector, the default and every "always allow" are kept while it is off. |
+
+```json
+{ "profile": "work", "available": true, "reason": null, "message": null, "newConnectors": "off", "checkedAt": 1790000000000, "checking": false,
+  "connectors": [
+    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "followsDefault": false, "toolCount": 12, "canSignIn": false,
+      "tools": [ { "name": "send", "readOnly": false, "destructive": false, "asks": true, "alwaysAllowed": false, "canAlwaysAllow": true } ] } ] }
+```
+
+- `state`: `ready`, `needs_sign_in`, `connecting`, `not_answering`, `blocked` (by the organization), `off` (in this profile).
+  An unknown one is never drawn as ready. `message` is a sentence to show as it is, or null.
+- `newConnectors` is the profile's default and starts `off` everywhere. It counts for every connector that nobody switched
+  by hand in this profile (`followsDefault: true`), also one that is in the list already. There is no way back from by hand.
+- The list is shown in the order it comes in: on first, then ready, needing a sign-in, the rest, then by name. The app folds
+  those that need a sign-in under one line; for one that is off `canSignIn` says so, as its `state` is hidden.
+- `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; for
+  `account_connectors_off` it offers to turn them on, for `claude_off` and `not_signed_in` it opens the profile's Claude page.
+  An unknown `reason` is like the others.
+- With `available: true` a top-level `message` says that the list is from before.
+- Names that differ only in signs can share an `id`; they then share the switch, and neither can be always allowed.
+- Changes, sign-in and "always allow" need a person: from inside a run they answer 403 `forbidden`.
+
+### The question
+
+A tool marked as read-only runs. Every other one asks with the approvals of section 6, with an extra field on the
+`confirm` request, on `GET /api/brain/approvals` and in the Inbox:
+
+```json
+{ "tool": "send", "risk": "connector", "connector": { "id": "Example_Mail", "name": "Example Mail", "tool": "send", "canAlwaysAllow": true } }
+```
+
+`detail` begins with `Connector: <name>` and `Tool: <tool>`, a line each, then everything the tool gets. `risk` is
+`connector_destructive` for a tool marked as deleting or overwriting. A name over 80 characters is cut in `summary`, never in `detail`.
+The question ends with an answer, with Stop, with the run, or after 5 minutes; without an answer the tool does not run.
+"Always allow" belongs to that one connector and ends when the account no longer lists it.
+
+### In the app
+
+- Allow follows section 6. "Always allow" stands beside it under the same rule, only when `canAlwaysAllow` is true and the
+  tool does not delete. It calls `PUT .../always` first and answers the approval only when that was taken.
+- A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it has the
+  whole `detail`, the detail names the connector and the tool, and the tool does not delete; "Always allow" too, under the
+  card's rule. The row shows 12 lines then and says how many more there are.
+- On the connector's page each tool with `canAlwaysAllow` is "Ask" or "Always allow". One that deletes says that it always asks.
+- Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
+- Offline the last list shows and nothing can be changed.
+
+## Questions
+
+The agent can ask the person something and end its turn; the answer starts the next one. `GET /api/server-info` has
+`features.questions: 1`. Absent: nothing of this shows and nothing is asked.
+
+`Question`: `{ "id": "qst_...", "chatId", "question", "answers": [2 to 4], "createdAt": ms, "status", "answer", "settledAt" }`,
+`status` one of `pending`, `answered`, `replied`, `stopped`, `dismissed`, `gone`. Only `pending` waits.
+
+| Call | Meaning |
+|---|---|
+| `GET /api/questions?profile=` | All that wait in this profile. |
+| `GET /api/questions?profile=&chat=` | The last 50 of one chat, in any state. |
+| `POST /api/questions/:id/answer?profile=` | `{"answer", "requestId"}`, one of the question's own answers exactly. Answers `{"question", "again"}`; the same `requestId` again gives `again: true` and does nothing. |
+
+- 409 with `reason` `already_answered` or `already_settled`: over, with `message` and `question`. Any other 409: nothing
+  happened, the question still waits, and `message` is shown.
+- A message typed into the chat settles its question as `replied`.
+- There is no push for the app. `chats.changed` comes with `chat.inbox` `state: "needs_you"`, `reason: "question"`; the app
+  then reads the questions of that chat. When that chat changes again it reads once more. After every (re)connection it asks
+  every profile.
+- An Inbox item has `question` in place of `approval`. It can be snoozed, not marked as done.
+
+### In the app
+
+- `data/QuestionsRepository.kt` holds what waits, for the chat, the Inbox and the notifications. An answer to a question always
+  has the same request id, so a repeat after a lost reply, or after the app was closed, counts once.
+- `notify/QuestionWatcher.kt` says it once per question (kept on disk) and takes the notification back when it is settled
+  anywhere or the chat is snoozed. It follows the "Approval needed" switch; in quiet hours it makes no sound. A run that ends
+  with a question does not also say that it finished. When a snooze ends the question is said again, once.
+- The notification has the answers as buttons, on an unlocked phone only. Android shows three: with four answers there are the
+  first two and Open, and the text lists all four.
+- "Something else" is the message box of the chat.
+
+## Messages over REST
+
+`POST /api/chats/:id/messages?profile=` with `{"text", "requestId"}` answers `{"sent", "again", "queued"}`. `features.chatMessages: 1`.
+For a reply typed in a notification, where the app may have no connection of its own.
+
+- The same `requestId` is the same message, over this call only: the WebSocket does not know these ids. A repeat goes the way
+  the first try went.
+- It never answers an approval. A question that waits in the chat is settled by it as `replied`.
+- 409 with `message`: nothing was sent, and the id can be used again. 404: another profile's chat, or none.
+
+### In the app
+
+- Reply is on the notification of a finished run and of a question with two answers (three buttons are all Android shows). It
+  needs an unlocked phone. No approval has it. Without the feature, or for a chat whose profile is not known, it is not offered.
+- `data/ReplySender.kt` writes the message to the send ledger before the first try, marked `rest` and "not sent". The id comes
+  from the notification and the text, so a second run of the receiver is the same message.
+- When it did not go, the notification says why and shows the text, and the chat has it as "Not sent". Retry there repeats the
+  same call with the same id. Nothing sends it without a tap.
+
+## Files on a message
+
+Any file, of any type, for the assistant to open with its tools. `features.attachments: 1`; `GET /api/server-info` also has
+`"attachments": {"maxBytes", "perMessage"}`. A file goes up first, and the message names it.
+
+| Call | What |
+|---|---|
+| `POST /api/attachments?profile=` | `{"uploadId", "name", "size"}` → `{"attachment"}`. The same `uploadId` is the same upload: it answers with `received`, and the app goes on from there. |
+| `PUT /api/attachments/:id?profile=&offset=` | The raw bytes from `offset`. 409 with `received` when the server has more or less than that. |
+| `DELETE /api/attachments/:id?profile=` | For a file that was taken out of the message box. |
+
+`Attachment`: `{"id", "name", "size", "type", "received", "status": "uploading" | "ready" | "sent", "chatId"}`. The prompt (WebSocket or
+REST) carries `"attachments": ["att_…"]`, and its text may be empty. A user message in the transcript has
+`"attachments": [{"id", "name", "size", "type"}]`. `GET /api/chats/:id/can?profile=` says with `files.ok` and `files.reason` whether this chat takes files.
+
+`clear_queue` gives waiting messages back whole (`features.queueMessages: 1`): `messages: [{"mode", "text", "images", "attachments", "mayBeRead"}]`,
+beside the texts in `steering` and `followUp`. A given-back file goes by its id again, in the same chat only.
+
+### In the app
+
+- "Clear" puts the text, pictures and files of `messages` into the message box. The answer comes once: when the connection breaks before it,
+  what is then neither in the queue nor in the chat shows as "Not sent" with Retry (`ChatController.clearQueue`).
+- `data/Uploads.kt` copies the file into the app's own folder first (the right to read another app's file ends with its screen),
+  counts the bytes itself, and sends 2 MB at a time. A broken connection goes on from what arrived. The copy goes with the
+  message, with the X, or after a day.
+- The upload starts when the file is added; nothing reaches the assistant before Send. A file belongs to one profile: a new chat whose
+  profile changes sends it up again there.
+- A message never goes without a file that is still in the box: it says which one is not there yet.
+- Pictures go as before, inside the message. Offline, a message with files stays in the box.
+- Share to Hearth (`feature/share/`): text, links, pictures and files from other apps. The person picks the profile and a chat; the box
+  is filled and nothing is sent. Only `content://` addresses of other apps are read, never the app's own.
+
+## Reminders
+
+Things that happen once, at a time. Present when `GET /api/server-info` has `features.reminders: 1`.
+
+A reminder that comes is written into a chat, and that chat is sent with `chats.changed`, once:
+`"inbox": {"state": "needs_you", "reason": "reminder"}, "reminder": {"text", "at", "due", "late"}` (epoch ms). `reminder` is `null` when none
+waits, and the newest one otherwise. It waits until the chat is read or settled; a snooze puts it away and brings it back.
+
+Automations have `once` (local time, or `null`), `action` (`remind` or `task`) and `done`. `whenText` says when, or `Done · …`.
+
+### In the app
+
+- `RemindersRepository` holds what waits in every profile, from `chats.changed` and, after each connection, from `GET /api/inbox` of each profile.
+- A reminder is told apart by chat and `at`, and is said once, also over a restart. When it was snoozed it is said again as it comes back.
+- The notification has the whole text and a reply. It goes away when the reminder was read, settled or snoozed anywhere. It follows
+  the switch for automations. It makes its sound in quiet hours too, because the person asked for that time; not when the
+  profile's notifications are off.
+- In the Inbox a reminder can be settled and snoozed. One that is late says when it was due.
+- An automation with `once` shows `whenText`; its time is not edited here and not sent back.
+
+## Ask on the side
+
+Something asked about a chat that does not go into it. Present when `features.sideQuestions: 1`; `GET /api/chats/:id/can` says with
+`sideQuestions.ok` whether a chat can. Every call has `?profile=`.
+
+- `POST /api/chats/:id/side-questions` `{text, requestId}` → 202 `{sideQuestion}`. A `requestId` counts once.
+- `GET /api/chats/:id/side-questions` → `{sideQuestions}`, newest first. `GET /api/side-questions/:id` → `{sideQuestion}`.
+- `DELETE /api/side-questions/:id` discards it, and stops it while it is being answered.
+- `POST /api/side-questions/:id/chat` → `{chat}`: a chat of its own. Asked again it is the same chat.
+
+`{id, chatId, question, status: running|done|failed, answer, cut, error, at, becameChat}`. Refusals are 409 with a `message` to show.
+The socket says `side.changed` `{profile, chatId, id, status}`, `status` also `discarded`, without any text; the app reads the question then, and
+the list after every connection.
+
+In the app: "Ask on the side" in the + menu, with what stands in the message box. While the sheet is closed a line above the box says that an
+answer is coming or there. Choices and forms in an answer are only to read.
+
+## Links to older chats
+
+The agent links a chat it looked up as `[title](hearth://chat/<chatId>/<messageId>)`, both URL-encoded; the message may be missing. The app opens
+the chat at that message (in a folded part or an older version too), only in the profile on the screen: for a chat of another profile, or one that
+is gone, it says so. Any other `hearth:` address shows its title as plain words.
+
+## Home layout
+
+The assistant can lay out Home, the page of an empty new chat, arrange the side menu, and set the theme and the accent. One document per
+profile. Present when `features.layout` is 1 or more (2 = it may have a `menu`, and may lack a `home`); without it nothing is asked and all is the standard one.
+
+```json
+{ "v": 1, "theme": "dark", "accent": "teal", "menu": { "order": ["files"], "hidden": ["brain"] }, "home": [
+  { "type": "actions", "items": [ { "label": "Plan my day", "prompt": "Plan my day" } ] },
+  { "type": "card", "id": "water", "title": "Water", "ui": { "type": "stat", "label": "Fern", "value": "41", "unit": "%" } },
+  { "type": "inbox", "limit": 3 }, { "type": "projects", "limit": 4 }, { "type": "chats", "limit": 5 } ] }
+```
+
+- All but `v` may be absent. Without `home` it is the standard Home, without `menu` the standard side menu.
+- `menu`: the parts `projects`, `chats`, `files`, `brain`, `controls`, in this order unless `order` names some to come first. `hidden` may name any but `controls`.
+- `GET /api/profiles/:id/layout` → `{layout, rev, revs}`. `layout: null`, `rev: 0` is the standard Home.
+- `POST /api/profiles/:id/layout/restore` `{rev}` → `{layout, rev, previous}`; 409 when that one is no longer kept.
+- `POST /api/profiles/:id/layout/reset` `{}` → `{layout: null, rev: 0, previous}`.
+- The socket says `layout.changed` `{profile, rev, layout}`. `rev` names a layout, it does not count up: an undo brings an older one back, and new
+  content for a card keeps it. What happened without a connection is not sent again: the app reads the layout after every connection.
+- The tool's result in a chat has `details` `{kind: "layout", action: "set", profile, rev, previous, note}`: the app draws a card with Undo
+  (`restore` to `previous`), as long as `rev` is the one in use.
+
+What the app holds itself to:
+
+- Settings, the Inbox, New chat, approvals, the search and the profile switch are not in a layout and cannot be changed by one. Controls can be moved in the
+  menu, never hidden: a `controls` in `hidden` is ignored. What is hidden opens from Settings, "Hidden in the menu".
+- A part it does not know is left out (`apps`, and shortcuts to an app, are drawn by no version yet). When nothing is left, the last good layout
+  stays and a line says so.
+- A shortcut puts its text in the message box, under what is there, and never sends it. An approval on Home only opens its chat.
+- A card says that Hearth wrote it. Its nodes are `text stat meter pairs list tags table chart timeline stack grid`, text with bold, italic and code; a link is only its words, and nothing in it can be tapped.
+- Nothing moves while a finger is on Home or the menu, and a tap within 400 ms of a change does nothing.
+- "Back to the standard layout" in Settings works without a connection; the server is told later, unless it has another `rev` by then.
+- A theme or an accent the person picks in Settings wins on that phone until the next `rev`.
+- A layout that stopped the app while it was drawn is not drawn again.
+
+## Change a message
+
+A person changes one of their messages, or tries it again, and the chat goes on from there. Present when `features.again: 1`;
+`GET /api/chats/:id/can` says with `again.ok` whether a chat can. Only the conversation goes back, files and commits stay as they are.
+
+- `GET /api/chats/:id/again?profile=&message=<entry id>` → `{ok, reason, message, text, mayHaveChanged}`. Changes nothing.
+- `POST /api/chats/:id/again?profile=` `{messageId, requestId, text?}`. Without `text`: the same message. A `requestId` counts once, so a call
+  whose answer was lost is repeated with the same one. 409 has a `message` to show.
+
+The transcript only grows. Before the new message stands `{"type": "custom", "customType": "hearth-rewind", "id": "M", "data": {"from", "version"}}`:
+everything from message `from` to the end leaves the chat and is the version before; the next message of the person is version `version`.
+A mark whose `from` is not known here is ignored, and so is one named by a `hearth-rewind-undone` entry (`data.of`).
+
+### In the app
+
+- Long press on one's own message: "Change message" and "Try again", only while nothing runs and where the server allows it.
+- With `mayHaveChanged` the app says what stays before it sends. Without it, "Try again" goes at once.
+- "2 of 2" under a message opens the older versions. They are only to read: nothing in them can be chosen or sent.
+- An answered approval goes with the version it was asked in. One that waits is always shown.

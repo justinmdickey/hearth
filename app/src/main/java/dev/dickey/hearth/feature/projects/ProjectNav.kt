@@ -1,11 +1,10 @@
 package dev.dickey.hearth.feature.projects
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +21,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.ChatSummary
@@ -35,16 +33,16 @@ import dev.dickey.hearth.net.ProjectDetail
 import dev.dickey.hearth.net.ProjectsException
 import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.EditDialog
-import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.LoadLine
-import dev.dickey.hearth.ui.components.StateBlock
+import dev.dickey.hearth.ui.components.OpenRow
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 /** What the person does to a project from anywhere: each says what happened in one line at the bottom. */
 object ProjectDo {
@@ -57,6 +55,17 @@ object ProjectDo {
     }
     fun restore(c: AppContainer, p: Project, quiet: Boolean = false) {
         c.scope.launch { val err = c.projects.setArchived(p.id, false); if (err != null) c.snacks.tryEmit(Snack(err)) else if (!quiet) c.snacks.tryEmit(Snack("${p.name} restored")) }
+    }
+    /** The chats go to Chats at once, the project to the archive. A refusal is the server's own sentence. */
+    fun toChats(c: AppContainer, p: Project, after: () -> Unit = {}) {
+        c.scope.launch {
+            c.projects.toChats(p.id).onSuccess { chats ->
+                chats.forEach { c.chatIndex.accept(it) }
+                // A new chat that was about to start in it starts as a plain one.
+                if (c.draftProjectNow() == p.id) c.sessions.blank()
+                after(); c.snacks.tryEmit(Snack(ProjectLogic.toChatsDone(p, chats.size)))
+            }.onFailure { c.snacks.tryEmit(Snack(it.message ?: "Couldn't turn it back into chats. Try again.")) }
+        }
     }
     fun rename(c: AppContainer, p: Project, name: String) {
         val problem = ProjectLogic.nameProblem(name)
@@ -72,15 +81,18 @@ object ProjectDo {
 
 /** The long-press sheet of a project, and its rename dialog. [project] null = nothing shown. */
 @Composable
-fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project) -> Unit)?, onDismiss: () -> Unit, afterArchive: () -> Unit = {}) {
+fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project) -> Unit)?, onDismiss: () -> Unit, afterArchive: () -> Unit = {}, afterToChats: () -> Unit = {}) {
     var renaming by remember { mutableStateOf<Project?>(null) }
-    if (project != null && renaming == null) ProjectOptionsSheet(
+    var plain by remember { mutableStateOf<Project?>(null) }
+    val features = container.projects.state.collectAsState().value.features
+    if (project != null && renaming == null && plain == null) ProjectOptionsSheet(
         project, onPage = onPage?.let { f -> { onDismiss(); f(project) } },
         onRename = { renaming = project },
         onArchive = { onDismiss(); ProjectDo.archive(container, project, afterArchive) },
         onRestore = { onDismiss(); ProjectDo.restore(container, project) },
-        onDismiss = onDismiss,
+        onDismiss = onDismiss, onToChats = if (ProjectLogic.canToChats(project, features)) ({ plain = project }) else null,
     )
+    plain?.let { p -> ToChatsDialog(p, onConfirm = { ProjectDo.toChats(container, p, afterToChats) }, onDismiss = { plain = null; onDismiss() }) }
     renaming?.let { p -> EditDialog("Rename project", p.name, onSave = { t -> renaming = null; onDismiss(); ProjectDo.rename(container, p, t) }, onDismiss = { renaming = null; onDismiss() }, placeholder = "Project name") }
 }
 
@@ -99,9 +111,12 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val p = st.byId(id) ?: detail?.project
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val work = remember(id) { container.projectWork(id) }
     // Read again when the project changed (a push), when the connection came back, and on Try again.
     LaunchedEffect(id, tick, link == LinkState.Connected, p?.updatedAt) {
         loading = true
+        // The changed files and the checks too: Ship and Fix the checks rest on them. Not cut short when this page is left.
+        container.scope.launch { work.load() }
         try { val d = container.projectsApi.get(id); detail = d; problem = null; container.projects.apply(d.project) }
         catch (e: ProjectsException) { problem = if (e.offline && (detail != null || p != null)) "Offline. Showing the last saved copy." else e.message }
         loading = false
@@ -109,19 +124,38 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     LaunchedEffect(id, p?.agents?.version, p?.agents?.exists) {
         if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
     }
+    val ws by work.state.collectAsState()
+    // How a ship ended is on this page: the chat need not say it any more.
+    LaunchedEffect(p?.ship?.id, p?.ship?.running) { p?.ship?.takeIf { !it.running }?.let { work.shipSeen(it.id) } }
+    val current by container.sessions.current.collectAsState()
+    val pageChats = ProjectLogic.pageChats(detail?.chats, chats, id)
+    val fixIn = p?.let { ChangesLogic.fixChat(pageChats, it, current) }
+    // The page is still there for a moment while the chat slides in: one message a visit.
+    var fixSent by remember(id) { mutableStateOf(false) }
+    var output by remember { mutableStateOf<String?>(null) }
     val repoProblems by container.projects.repoProblems.collectAsState()
     var repoBusy by remember(id) { mutableStateOf(false) }
     ProjectPage(
-        ProjectPageUi(p, ProjectLogic.pageChats(detail?.chats, chats, id), detail?.git, loading, problem, preview, now, LocalDate.now(), repoProblem = repoProblems[id], repoBusy = repoBusy),
+        ProjectPageUi(p, pageChats, detail?.git, loading, problem, preview, now, LocalDate.now(),
+            offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title, stopping = ws.stopping, shipNotice = ws.notice,
+            repoProblem = repoProblems[id], repoBusy = repoBusy,
+            autoShip = p?.takeIf { ProjectLogic.showsAutoShip(it, st.features) }?.let { AutoShipUi(ws.autoBusy, ws.autoNotice) }),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
             onRestore = { p?.let { ProjectDo.restore(container, it) } }, onArchive = { p?.let { ProjectDo.archive(container, it, onBack) } },
+            onShip = { container.scope.launch { work.plan() } }, onOutput = { output = it }, onStop = { container.scope.launch { work.stop() } },
+            onFix = { fixIn?.takeIf { !fixSent }?.let { fixSent = true; container.chatAsk.value = ChatAsk(it.id, ChangesLogic.fixMessage(ws.checks, p?.checks?.summary), System.currentTimeMillis()); openChat(it.id) } },
+            onAutoShip = { on, files -> if (on) files?.let(work::askAutoShip) else container.scope.launch { work.autoShip(false) } },
+            onResume = { files -> container.scope.launch { work.autoShip(true, files.version) } },
             onRetryRepo = { if (!repoBusy) { repoBusy = true; container.scope.launch { container.projects.retryRepo(id); repoBusy = false } } },
             onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
         ),
     )
-    ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack)
+    output?.let { dev.dickey.hearth.feature.chat.CodeFullScreen("", it) { output = null } }
+    p?.let { ShipSheetHost(container, it, go) }
+    ws.autoAsk?.let { ask -> AutoShipDialog(ask, onYes = { seen -> container.scope.launch { work.autoShip(true, seen) } }, onDismiss = work::closeAutoShip) }
+    ProjectOptions(container, p.takeIf { options }, onPage = null, onDismiss = { options = false }, afterArchive = onBack, afterToChats = onBack)
 }
 
 /** AGENTS.md of a project, as a full page. */
@@ -193,13 +227,15 @@ fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Projects", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "New project", onClick = onNew)))
-        if (projects.isEmpty()) StateBlock("No projects yet", action = "New project", onAction = onNew)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-            ProjectLogic.order(projects).forEach { p -> ProjectRow(p, false, now, today, { onOpen(p) }, { onLong(p) }) }
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onArchived).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Archived", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
-                HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            if (projects.isNotEmpty()) SettingsSection(null) { ProjectLogic.order(projects).forEach { p -> ProjectGroupRow(p, now, today, { onOpen(p) }, { onLong(p) }) } }
+            else Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("No projects yet", style = HearthType.title, color = c.textSecondary)
+                Spacer(Modifier.height(8.dp))
+                PillButton("New project", onNew, quiet = true)
             }
+            SettingsSection(null) { OpenRow("Archived", onClick = onArchived) }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -214,7 +250,7 @@ fun AllProjectsRoute(container: AppContainer, onBack: () -> Unit, onOpen: (Proje
 
 /** The "New project" sheet and the "Add a repo" sheet after it. [step]: "menu" or "repo". */
 @Composable
-fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) -> Unit, onIdea: () -> Unit, onArchived: () -> Unit, onOpenProject: (Project) -> Unit) {
+fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) -> Unit, onIdea: () -> Unit, onArchived: () -> Unit, onAdded: (Project) -> Unit, onOpenProject: (Project) -> Unit) {
     val profiles by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
     val profile = profiles.current
@@ -225,7 +261,7 @@ fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) ->
     HSheet(close) {
         AddRepoContent(ui, AddRepoActions(
             onQuery = ctl::query, onRetry = ctl::retry, onPick = ctl::pick, onUnpick = ctl::unpick, onName = ctl::name, onCancel = close,
-            onAdd = { scope.launch { ctl.add()?.let { p -> close(); onOpenProject(p) } } },
+            onAdd = { scope.launch { ctl.add()?.let { p -> close(); onAdded(p) } } },
             onOpenProject = { pid -> container.projects.state.value.byId(pid)?.let { p -> close(); onOpenProject(p) } },
         ))
     }
@@ -256,5 +292,22 @@ fun MakeProjectSheet(container: AppContainer, chat: ChatSummary, onDismiss: () -
     }
 }
 
-/** Where a tap on a project goes: its page while it downloads, failed or is archived; else its last chat; else a new chat in it. */
-fun projectTarget(p: Project): String? = if (p.archived || p.state == ProjectState.Cloning || p.clone?.failed == true || p.stateDetail == "clone_failed") null else p.lastChatId
+/** A project that was just added opens on a new chat in it; one that is still downloading, failed or already has chats opens on its page. */
+fun startsInChat(p: Project): Boolean = ProjectLogic.canNewChat(p) && p.stateDetail != "clone_failed" && p.lastChatId == null
+
+/**
+ * A chat that was opened from a project's page: Back leads there again. [chat] null = the new chat that was started there, whatever its id becomes;
+ * [blanks] tells it from a later new chat. [trail] = the pages that lay over the chat screen, the project's page last. [under] = what lay under them.
+ */
+data class ProjectReturn(val project: String, val chat: String?, val trail: List<String>, val under: Under, val blanks: Int = 0) {
+    /** The chat screen as it was when the page was opened: the chat ([id] null = the empty new one, in [draft]) and where its own Back leads. */
+    data class Under(val id: String?, val draft: String?, val inbox: String?)
+
+    /** Whether the chat on the screen ([current] null = the empty new one, in [draft]) is still that chat. [known] = its row in the list, if it has one yet. */
+    fun holds(current: String?, draft: String?, blanks: Int, known: ChatSummary?): Boolean = when {
+        chat != null -> current == chat
+        blanks != this.blanks -> false
+        current == null -> draft == project
+        else -> known == null || known.projectId == project
+    }
+}

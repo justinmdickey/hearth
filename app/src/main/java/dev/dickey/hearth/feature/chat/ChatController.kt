@@ -114,6 +114,10 @@ class ChatController(
     private val engine: () -> String? = { null },
     /** The copies on the phone's disk of what this chat sent and the server has not answered for. Null: nothing is kept (tests of other things). */
     val sends: ChatSends? = null,
+    /** Lets a connector's tool run without a question from now on, in this chat's profile. Throws on failure. Null: this chat cannot. */
+    private val always: (suspend (dev.dickey.hearth.model.ConnectorAsk) -> Unit)? = null,
+    /** Send a kept message that goes over REST again, under its id. Null: this chat cannot. */
+    private val restAgain: (suspend (id: String) -> dev.dickey.hearth.data.ReplyResult)? = null,
     /** Answer over REST when the socket can't (it dropped). Throws on failure. */
     private val restAnswer: suspend (id: String, allow: Boolean) -> Unit = { _, _ -> throw LinkClosedException() },
 ) {
@@ -211,8 +215,12 @@ class ChatController(
      * The "Not sent" rows that stand for kept messages, brought in line with the disk: one in doubt, one that was on its way
      * when the app died (until the next attach settles it), and one written for another address of this chat. A row whose
      * copy is gone (sent after all, by whoever) goes too.
+     *
+     * One at a time, looking and changing together: it is called from the ledger's changes and from every send, on any thread.
+     * A look from before a send had ended, written after that send had put its "Not sent" row there, took the row away again:
+     * the message was on the disk and nowhere on the screen.
      */
-    private fun showKept() {
+    private fun showKept(): Unit = synchronized(keptLock) {
         val s = sends ?: return
         val want = (s.mine().filter { (it.state == KeptSend.UNSENT || it.state == KeptSend.FLIGHT) && !s.ledger.isFlying(it.id) } + s.foreign()).sortedBy { it.seq }
         val ids = want.map { it.id }.toSet()
@@ -227,6 +235,8 @@ class ChatController(
         // Pictures come from the disk when the row is there, never on this thread.
         fresh.filter { it.second > 0 }.forEach { (row, _) -> scope.launch { s.ledger.images(row.kept!!)?.let { imgs -> _state.update { st -> st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.map { if (it.kept == row.kept) it.copy(images = imgs) else it })) } } } }
     }
+
+    private val keptLock = Any()
 
     private fun dropRow(kept: String) = _state.update { st -> if (st.transcript.unsent.none { it.kept == kept }) st else st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.filterNot { it.kept == kept })) }
 
@@ -388,6 +398,7 @@ class ChatController(
         delta.forEach { e -> TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text) } }
         // What the server holds in its queue right now (a chat opened in the middle of a run shows it at once).
         data.obj("queue")?.let { q -> t = t.copy(queued = (q.arr("steering").orEmpty() + q.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }) }
+        t = lostInClear(t, delta)
         // Joining a live run: text that is streaming now started before this attach.
         t = if (running) t.copy(running = true, joinedLate = true) else t.settled()
         val since0 = if (running) (_state.value.runSince ?: RunClock.fromItems(t.items) ?: System.currentTimeMillis()) else null
@@ -469,10 +480,28 @@ class ChatController(
         }
     }
 
+    /** "Always allow" for a connector's tool: the server is told first, then the question is answered. True when the server took the first; when it refused, nothing is answered. */
+    suspend fun alwaysAllow(id: String): Boolean {
+        val card = _state.value.approvals.firstOrNull { it.id == id } ?: return false
+        val ask = card.connector ?: return false
+        val tell = always ?: return false
+        if (card.status != ApprovalStatus.Pending || card.busy || !ApprovalText.mayAlways(card) || !telling.add(id)) return false
+        busy(id, true)
+        try { tell(ask) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _state.update { it.copy(error = dev.dickey.hearth.feature.profiles.ConnectorLogic.failed("Not always allowed, and not answered", (e as? dev.dickey.hearth.net.ProjectsException)?.offline == true, e.message)) }
+            return false
+        } finally { busy(id, false); telling.remove(id) }
+        answerApproval(id, true)
+        return true
+    }
+    private val telling = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun busy(id: String, on: Boolean) = _state.update { s -> s.copy(approvals = s.approvals.map { if (it.id == id) it.copy(busy = on) else it }) }
+
     /** Allow or Deny a card. The card settles when the server says it is gone (or at once if the server says it already is). */
     suspend fun answerApproval(id: String, allow: Boolean) {
         val card = _state.value.approvals.firstOrNull { it.id == id }
-        if (card == null || card.status != ApprovalStatus.Pending) return
+        if (card == null || card.status != ApprovalStatus.Pending || card.busy) return
         if (allow && card.truncated) return   // text that is not whole can only be denied, whoever asks
         chosen[id] = allow
         try {
@@ -627,8 +656,10 @@ class ChatController(
                     put("type", "prompt")
                     put("message", text)
                     if (busy) put("streamingBehavior", "steer")
-                    if (images.isNotEmpty()) put("images", buildJsonArray {
-                        images.forEach { add(buildJsonObject { put("type", "image"); put("data", it.base64); put("mimeType", it.mimeType) }) }
+                    val files = images.mapNotNull { it.file }
+                    if (files.isNotEmpty()) put("attachments", buildJsonArray { files.forEach { add(JsonPrimitive(it.id)) } })
+                    if (images.any { it.file == null }) put("images", buildJsonArray {
+                        images.filter { it.file == null }.forEach { add(buildJsonObject { put("type", "image"); put("data", it.base64); put("mimeType", it.mimeType) }) }
                     })
                 })
             }
@@ -686,6 +717,12 @@ class ChatController(
         var copy = s.ledger.get(w.kept)
         // The copy is gone: it was sent after all while this row stood here. Nothing goes again.
         if (copy == null) { dropRow(w.kept); return true }
+        // Typed in a notification: its id counts over REST, so there the same message can go again and never twice.
+        if (copy.rest && copy.server == s.serverNow() && restAgain != null) return when (val r = restAgain.invoke(copy.id)) {
+            is dev.dickey.hearth.data.ReplyResult.NotSent -> { _state.update { it.copy(error = r.message) }; false }
+            dev.dickey.hearth.data.ReplyResult.Busy -> false
+            dev.dickey.hearth.data.ReplyResult.Sent -> { dropRow(copy.id); true }
+        }
         if (copy.server == s.serverNow() && copy.state == KeptSend.FLIGHT) {
             // It was on its way and the server has not been asked yet: ask, so that nothing goes twice.
             if (!attach()) return false
@@ -704,20 +741,44 @@ class ChatController(
     }
 
     /**
-     * Drop everything the person sent while a run was busy (the engine's clear_queue). Returns the cleared text so the composer can
-     * take it back: what the server hands back, plus anything sent from here that it had not listed yet. The queue_update that follows empties the list.
+     * Take back everything the person sent while a run was busy (the engine's clear_queue), for the message box. A server with
+     * `features.queueMessages` gives whole messages back, with their pictures and files. An older one gives text: then it is what the
+     * server hands back plus what was sent from here and it had not listed yet, and pictures and files come from this phone's own rows.
+     * Null = no answer; the messages stay where they are, see [clearing].
      */
-    suspend fun clearQueue(): String {
+    suspend fun clearQueue(): Cleared? {
         val before = _state.value.transcript
-        val answer = runCatching { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } } }.getOrNull()
+        clearing = before.waiting
+        val answer = try { withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "clearq-${System.nanoTime()}"); put("type", "clear_queue") }) } } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            // Refused: nothing was taken back. Too slow: the next attach tells, so ask for it now.
+            catch (e: ProtocolException) { if (e.code == "timeout") scope.launch { attach() } else clearing = emptyList(); return null }
+            catch (_: Exception) { return null }
+        clearing = emptyList()
         // The cleared queue is the command's data; older servers put it at the top of the answer.
-        val data = answer?.obj("response")?.obj("data") ?: answer?.obj("data")
+        val data = answer.obj("response")?.obj("data") ?: answer.obj("data")
+        _state.update { it.copy(transcript = it.transcript.copy(waiting = emptyList())) }
+        data?.arr("messages")?.let { return Cleared.of(it) }
         val server = (data?.arr("steering").orEmpty() + data?.arr("followUp").orEmpty()).mapNotNull { (it as? JsonPrimitive)?.content }.filter { it.isNotBlank() }
-        if (answer == null) return ""
         // The server said nothing back (an older one): what the queue row showed is what was cleared.
         val texts = if (server.isNotEmpty()) server + before.copy(queued = server).queueTexts().drop(server.size) else before.queueTexts()
-        _state.update { it.copy(transcript = it.transcript.copy(waiting = emptyList())) }
-        return texts.joinToString("\n\n")
+        val left = before.waiting.toMutableList()
+        val mine = texts.map { t -> left.firstOrNull { it.isThis(t) }?.also { left.remove(it) } }
+        return Cleared(texts.mapIndexed { i, t -> mine[i]?.text ?: t }.filter { it.isNotBlank() }.joinToString("\n\n"), mine.flatMap { it?.images.orEmpty() })
+    }
+
+    /**
+     * What waited when the person asked for it back and no answer came. The server may have taken it out of its queue, and it says
+     * so only once. The next attach tells: what is neither in the queue nor in the chat shows as "Not sent", with Retry.
+     */
+    @Volatile private var clearing: List<WaitingSend> = emptyList()
+
+    private fun lostInClear(t: Transcript, delta: List<JsonObject>): Transcript {
+        val asked = clearing; if (asked.isEmpty()) return t
+        clearing = emptyList()
+        val said = (t.queued + delta.mapNotNull(TranscriptReducer::userText)).toMutableList()
+        val lost = asked.filter { w -> val i = said.indexOfFirst(w::isThis); if (i >= 0) { said.removeAt(i); false } else true }
+        return t.copy(waiting = t.waiting.filterNot { w -> lost.any { it.n == w.n } }, unsent = t.unsent + lost.filter { l -> t.unsent.none { it.n == l.n } })
     }
 
     /**

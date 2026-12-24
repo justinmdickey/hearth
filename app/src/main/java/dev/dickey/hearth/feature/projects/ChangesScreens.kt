@@ -38,12 +38,17 @@ import dev.dickey.hearth.model.CheckStatus
 import dev.dickey.hearth.model.FileDiff
 import dev.dickey.hearth.model.ProjectChanges
 import dev.dickey.hearth.model.ProjectChecks
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.IconTap
 import dev.dickey.hearth.ui.components.LoadLine
+import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.StateBlock
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.block
+import dev.dickey.hearth.ui.components.groupPart
+import dev.dickey.hearth.ui.components.groupRow
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -84,32 +89,32 @@ fun ChangesListScreen(ui: ChangesListUi, onBack: () -> Unit, onFile: (ChangedFil
             ch.files.isEmpty() -> StateBlock("No changes")
             else -> {
                 val files = ChangesLogic.order(ch.files)
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 16.dp)) {
                     if (ui.moved) item { ChangedBanner(ui.working, onReload) }
                     if (ui.problem != null) item { Notice("Couldn\u2019t load the changes: " + ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), tone = Tone.Quiet, actions = listOf("Try again" to onReload)) }
                     items(files.size, key = { files[it].path }) { i ->
                         val f = files[i]
-                        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button) { onFile(f) }.padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = ChangesLogic.spokenFile(f) },
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(ChangesLogic.fileName(f.path), style = HearthType.code.copy(fontSize = HearthType.rowTitle.fontSize), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(ChangesLogic.fileLine(f), style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                            }
-                            ChangesLogic.tag(f)?.let { Tag(it) }
-                            Text(ChangesLogic.counts(f), style = HearthType.caption, color = c.textSecondary, maxLines = 1)
-                            HIcon(HIcons.Chevron, null, c.textMuted, size = 18.dp)
-                        }
+                        GroupRow(
+                            ChangesLogic.fileName(f.path), Modifier.groupRow(i, files.size).semantics(mergeDescendants = true) { contentDescription = ChangesLogic.spokenFile(f) },
+                            second = ChangesLogic.fileLine(f), secondOverflow = TextOverflow.StartEllipsis, titleLines = 1, titleStyle = HearthType.code.copy(fontSize = HearthType.rowTitle.fontSize), onClick = { onFile(f) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ChangesLogic.tag(f)?.let { Tag(it) }
+                                    Text(ChangesLogic.counts(f), style = HearthType.body, color = c.textSecondary, maxLines = 1)
+                                }
+                            },
+                        )
                     }
-                    if (ch.truncated) item { Text("Showing the first ${ChangesLogic.num(ch.files.size)} of ${ChangesLogic.num(ch.totals.files)} files.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    if (ch.truncated) item { Text("Showing the first ${ChangesLogic.num(ch.files.size)} of ${ChangesLogic.num(ch.totals.files)} files.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp)) }
                     val others = ch.worktrees.filter { !it.current && it.path != "." }
                     if (others.isNotEmpty()) item {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(horizontal = 28.dp, vertical = 8.dp)) {
                             Caption("Also in this project")
                             others.forEach { Text("A second working copy · " + ChangesLogic.fileName(it.path), style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp)) }
                             Text("Its changes are not in this list, and Ship does not send them.", style = HearthType.caption, color = c.textMuted)
                         }
                     }
-                    ChangesLogic.footer(ch.base, ch.at, ui.source)?.let { item { Text(it, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) } }
+                    ChangesLogic.footer(ch.base, ch.at, ui.source)?.let { item { Text(it, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp)) } }
                 }
             }
         }
@@ -172,6 +177,7 @@ fun ChangeFileScreen(ui: ChangeFileUi, onBack: () -> Unit, onReload: () -> Unit,
                 }
             }
         }
+        if (ui.count > 1) androidx.compose.material3.HorizontalDivider(color = c.hairline)
         if (ui.count > 1) Row(Modifier.fillMaxWidth().background(c.surface).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { if (ui.previous != null) Row(Modifier.clickable(role = Role.Button) { onStep(-1) }.heightIn(min = 52.dp).padding(horizontal = 12.dp).semantics(mergeDescendants = true) { contentDescription = "Previous file, ${ui.previous}" }, verticalAlignment = Alignment.CenterVertically) {
                 HIcon(HIcons.Back, null, c.textSecondary, size = 18.dp); Text(ui.previous, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
@@ -190,7 +196,7 @@ private fun Label(text: String) = Text(text, style = HearthType.caption, color =
 @Composable
 private fun Folded(title: String, body: String, action: String?, onAction: () -> Unit) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(GROUP_SIDE).groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, style = HearthType.rowTitle, color = c.text)
         Text(body, style = HearthType.body, color = c.textSecondary)
         if (action != null) PlainButton(action, onAction, Modifier.padding(top = 6.dp))
@@ -212,7 +218,7 @@ private fun DiffLineRow(l: DiffPiece.Line, plain: Boolean, open: Boolean, onOpen
             // Soft wrap; continuation lines hang two characters further in than the line's own indent (a monospace letter is 0.6 em wide).
             // The indent is made of spaces that do not break, or a long first word would drop to the next line and leave this one empty.
             Text(text.replace("\t", "    ").let { t -> val lead = t.length - t.trimStart(' ').length; "\u00A0".repeat(lead) + t.substring(lead) }.ifEmpty { " " }, style = HearthType.code.copy(textIndent = androidx.compose.ui.text.style.TextIndent(restLine = ((indent + 2) * 0.6f).em)), color = if (tinted) c.text else c.textSecondary)
-            if (long) Text("Show ${ChangesLogic.num(l.text.length - ChangesLogic.LONG_LINE)} more characters", style = HearthType.caption, color = c.accentText, modifier = Modifier.clickable(role = Role.Button, onClick = onOpen).padding(vertical = 6.dp))
+            if (long) PlainButton("Show ${ChangesLogic.num(l.text.length - ChangesLogic.LONG_LINE)} more characters", onOpen)
         }
     }
 }
@@ -229,8 +235,8 @@ fun ChecksScreen(project: String, checks: ProjectChecks?, loading: Boolean, noti
         TwoLineHeader("Checks", project, a.onBack)
         LoadLine(loading)
         if (checks == null) { if (loading) StateBlock("Reading the checks") else StateBlock(notice ?: "Couldn\u2019t read the checks.", action = "Try again", onAction = a.onRetry); return@Column }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            notice?.let { Notice(it, tone = Tone.Quiet) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            notice?.let { Notice(it, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp), tone = Tone.Quiet) }
             val reason = checks.reason ?: when { checks.stale -> "stale"; checks.source == "none" -> "not_set_up"; else -> null }
             val line = when (checks.status) {
                 CheckStatus.Passed -> StateLine("Checks passed", Tone.Good); CheckStatus.Failed -> StateLine("Checks failed", Tone.Bad); CheckStatus.Running -> StateLine("Checks running", Tone.Live)
@@ -239,39 +245,43 @@ fun ChecksScreen(project: String, checks: ProjectChecks?, loading: Boolean, noti
                     "ci_not_seen", "ci_no_run" -> StateLine("Checked by the repo, after it is sent"); else -> StateLine("Checks not run yet")
                 }
             }
-            StateText(line)
-            checks.summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = HearthType.body, color = c.textSecondary) }
-            if (checks.status == CheckStatus.Unknown && checks.lastStatus == CheckStatus.Passed) Text("They passed before the latest change.", style = HearthType.body, color = c.textSecondary)
-            checks.finishedAt?.takeIf { checks.status == CheckStatus.Passed || checks.status == CheckStatus.Failed }?.let { Text("Finished ${ProjectLogic.day(it)} at ${ProjectLogic.clock(it)}", style = HearthType.caption, color = c.textMuted) }
-
-            when {
-                checks.source == "none" -> { Text("Nothing is tested before shipping. To add a check, put the exact command in a code block under a \u201cChecks\u201d heading in AGENTS.md.", style = HearthType.body, color = c.textSecondary); PlainButton("Open AGENTS.md", a.onAgents) }
-                checks.source == "ci" -> Text("This repo runs its own checks after changes are sent to it. Hearth reads the result; it does not run them here.", style = HearthType.body, color = c.textSecondary)
-                !checks.command.isNullOrBlank() -> {
-                    Caption(if (checks.accepted == false) "AGENTS.md says to check with" else "What runs")
-                    CommandBox(checks.command)
-                    if (checks.accepted == false) {
-                        Text("Hearth has not run this. It comes from the project\u2019s AGENTS.md, which may be somebody else\u2019s text. It runs on your server, inside this project\u2019s folder, only after you say so here, and it asks again if the text changes.", style = HearthType.body, color = c.textSecondary)
-                        PlainButton("Allow this command", { a.onAccept("checks", checks.command) }, enabled = !offline, busy = acceptBusy)
-                    } else PlainButton(if (checks.status == CheckStatus.Running) "Running" else "Run checks", a.onRun, enabled = !offline && checks.status != CheckStatus.Running, busy = busy)
-                }
+            Part(null) {
+                StateText(line)
+                checks.summary?.takeIf { it.isNotBlank() }?.let { Text(it, style = HearthType.body, color = c.textSecondary) }
+                if (checks.status == CheckStatus.Unknown && checks.lastStatus == CheckStatus.Passed) Text("They passed before the latest change.", style = HearthType.body, color = c.textSecondary)
+                checks.finishedAt?.takeIf { checks.status == CheckStatus.Passed || checks.status == CheckStatus.Failed }?.let { Text("Finished ${ProjectLogic.day(it)} at ${ProjectLogic.clock(it)}", style = HearthType.caption, color = c.textMuted) }
+                if (checks.source == "none") { Text("Nothing is tested before shipping. To add a check, put the exact command in a code block under a \u201cChecks\u201d heading in AGENTS.md.", style = HearthType.body, color = c.textSecondary); PlainButton("Open AGENTS.md", a.onAgents) }
+                else if (checks.source == "ci") Text("This repo runs its own checks after changes are sent to it. Hearth reads the result; it does not run them here.", style = HearthType.body, color = c.textSecondary)
             }
-            if (checks.failures.isNotEmpty()) { Caption("What failed"); checks.failures.forEach { Text(it, style = HearthType.body, color = c.text) } }
+            if (checks.source != "none" && checks.source != "ci" && !checks.command.isNullOrBlank()) Part(if (checks.accepted == false) "AGENTS.md says to check with" else "What runs") {
+                CommandBox(checks.command)
+                if (checks.accepted == false) {
+                    Text("Hearth has not run this. It comes from the project\u2019s AGENTS.md, which may be somebody else\u2019s text. It runs on your server, inside this project\u2019s folder, only after you say so here, and it asks again if the text changes.", style = HearthType.body, color = c.textSecondary)
+                    PlainButton("Allow this command", { a.onAccept("checks", checks.command) }, enabled = !offline, busy = acceptBusy)
+                } else PlainButton(if (checks.status == CheckStatus.Running) "Running" else "Run checks", a.onRun, enabled = !offline && checks.status != CheckStatus.Running, busy = busy)
+            }
+            if (checks.failures.isNotEmpty()) SettingsSection("What failed") { checks.failures.forEach { Text(it, style = HearthType.body, color = c.text, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) } }
             checks.testBuild?.let { t ->
-                if (t.status != "unknown" || (t.accepted == false && !t.command.isNullOrBlank())) Caption("Test build")
-                ChangesLogic.testBuild(t)?.let { row ->
-                    Row(verticalAlignment = Alignment.CenterVertically) { StateText(StateLine(row.text, row.tone), Modifier.weight(1f)); if (row.installUrl != null) TextAction("Install", { a.onInstall(row.installUrl) }) }
-                }
-                if (t.accepted == false && !t.command.isNullOrBlank()) {
-                    CommandBox(t.command)
-                    Text("Hearth has not run this either. It builds a test build after the checks pass, once you say it may.", style = HearthType.body, color = c.textSecondary)
-                    PlainButton("Allow this command", { a.onAccept("testBuild", t.command) }, enabled = !offline, busy = acceptBusy)
+                val row = ChangesLogic.testBuild(t)
+                val ask = t.accepted == false && !t.command.isNullOrBlank()
+                if (row != null || ask) Part("Test build".takeIf { t.status != "unknown" || ask }) {
+                    if (row != null) Row(verticalAlignment = Alignment.CenterVertically) { StateText(StateLine(row.text, row.tone), Modifier.weight(1f)); if (row.installUrl != null) PlainButton("Install", { a.onInstall(row.installUrl) }) }
+                    if (ask) {
+                        CommandBox(t.command.orEmpty())
+                        Text("Hearth has not run this either. It builds a test build after the checks pass, once you say it may.", style = HearthType.body, color = c.textSecondary)
+                        PlainButton("Allow this command", { a.onAccept("testBuild", t.command.orEmpty()) }, enabled = !offline, busy = acceptBusy)
+                    }
                 }
             }
-            if (checks.output.isNotBlank()) { Caption("Output"); CommandBox(checks.output.trimEnd()) }
+            if (checks.output.isNotBlank()) SettingsSection("Output") { Text(checks.output.trimEnd(), style = HearthType.code, color = c.text, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) }
         }
     }
 }
 
+/** One group of the checks page: what is in it is one thing, so there are no lines inside. */
 @Composable
-private fun CommandBox(text: String) = Text(text, style = HearthType.code, color = Hearth.colors.text, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Hearth.colors.surface).padding(12.dp))
+private fun Part(label: String?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
+    SettingsSection(label) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content) }
+
+@Composable
+private fun CommandBox(text: String) = Text(text, style = HearthType.code, color = Hearth.colors.text, modifier = Modifier.fillMaxWidth().block().padding(12.dp))

@@ -33,6 +33,9 @@
 -keep class * extends android.service.quicksettings.TileService { <init>(); }
 # One line per manifest receiver / service / activity you add that is not covered above, e.g. the updater's install receiver:
 -keep class dev.dickey.hearth.update.UpdateInstallReceiver { <init>(); }
+# Created by the system from a notification button.
+-keep class dev.dickey.hearth.notify.QuestionReceiver { <init>(); }
+-keep class dev.dickey.hearth.notify.ReplyReceiver { <init>(); }
 
 # Mermaid page talks to this object by name from JavaScript.
 -keepclassmembers class dev.dickey.hearth.reply.MermaidRenderer$Bridge { @android.webkit.JavascriptInterface <methods>; }

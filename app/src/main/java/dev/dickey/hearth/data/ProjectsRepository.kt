@@ -64,7 +64,8 @@ class ProjectsCache(private val dir: File) {
             tmp.writeText(buildJsonObject {
                 put("features", buildJsonObject {
                     put("projects", if (features.projects) 1 else 0); put("perChatModel", if (features.perChatModel) 1 else 0); put("profileAccess", if (features.profileAccess) 1 else 0)
-                    put("ship", if (features.ship) 1 else 0); put("handoff", if (features.handoff) 1 else 0); put("projectsReady", features.projectsReady); features.projectsReason?.let { put("projectsReason", it) }
+                    put("ship", if (features.ship) 1 else 0); put("handoff", if (features.handoff) 1 else 0); put("projectsReady", features.projectsReady)
+                    put("voiceModels", if (features.voiceModels) 1 else 0); put("voiceTranscribe", if (features.voiceTranscribe) 1 else 0); put("projectToChats", if (features.projectToChats) 1 else 0); put("shipChat", if (features.shipChat) 1 else 0); put("connectors", if (features.connectors) 1 else 0); put("attachments", if (features.attachments) 1 else 0); features.projectsReason?.let { put("projectsReason", it) }
                 })
                 put("projects", JsonArray(projects.map { it.raw }))
             }.toString())
@@ -234,13 +235,23 @@ class ProjectsRepository(
 
     suspend fun rename(id: String, name: String): String? = patch(id) { api.patch(id, name = name.trim()) }
     suspend fun setArchived(id: String, archived: Boolean): String? = patch(id) { api.patch(id, archived = archived) }
+    /** Every chat of the project becomes a plain chat again; the project ends up archived. The chats as they are now, or why not. */
+    suspend fun toChats(id: String): Result<List<ChatSummary>> = try {
+        val r = api.toChats(id)
+        _state.update { s -> s.copy(projects = s.projects.filter { it.id != id }, archived = s.archived?.filter { it.id != id }) }
+        r.project?.let { apply(it.copy(archived = true)) } ?: save()
+        Result.success(r.chats)
+    } catch (e: ProjectsException) { Result.failure(e) }
     suspend fun setModel(id: String, model: ModelRef): String? = patch(id) { api.patch(id, model = model) }
-    private suspend fun patch(id: String, call: suspend () -> Project): String? = try {
+    /** Auto ship on or off. Null when it is so now, else the refusal: it can hold the release files as they are. */
+    suspend fun setAutoShip(id: String, on: Boolean, seen: String?): ProjectsException? = refusal(id) { api.setAutoShip(id, on, seen) }
+    private suspend fun patch(id: String, call: suspend () -> Project): String? = refusal(id, call)?.message
+    private suspend fun refusal(id: String, call: suspend () -> Project): ProjectsException? = try {
         val p = call()
         // The answer is the truth even when its clock is behind the copy held.
         _state.update { s -> s.copy(projects = s.projects.filter { it.id != id }, archived = s.archived?.filter { it.id != id }) }
         apply(p); null
-    } catch (e: ProjectsException) { e.message }
+    } catch (e: ProjectsException) { e }
 
     /** Ask for one project again (the page is open, or a push said only that something changed). */
     suspend fun reread(id: String): Project? = try { api.get(id).project.also { apply(it) } } catch (_: ProjectsException) { null }

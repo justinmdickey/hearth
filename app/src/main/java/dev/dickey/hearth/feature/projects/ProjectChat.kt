@@ -1,6 +1,5 @@
 package dev.dickey.hearth.feature.projects
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +43,7 @@ private fun ticking(on: Boolean): Long {
     return now
 }
 
-/** The Ship sheet of a project, wherever it was asked for. */
+/** The Ship sheet of a project, over its page. */
 @Composable
 fun ShipSheetHost(container: AppContainer, project: Project, go: (String) -> Unit) {
     val work = remember(project.id) { container.projectWork(project.id) }
@@ -58,42 +57,26 @@ fun ShipSheetHost(container: AppContainer, project: Project, go: (String) -> Uni
     }
 }
 
-/** The card at the end of a project chat. [running]: a run is live in this chat; [offline]: what is shown is a saved copy. */
+/** Above the message box of a project chat: "Shipping · 2 min · Stop" while a ship runs, "Shipping failed" until the project page was opened (older servers), else nothing. */
 @Composable
-fun ProjectChatCard(container: AppContainer, project: Project, running: Boolean, offline: Boolean, go: (String) -> Unit, send: (String) -> Unit) {
+fun ProjectChatLine(container: AppContainer, project: Project, go: (String) -> Unit) {
     val work = remember(project.id) { container.projectWork(project.id) }
     val ws by work.state.collectAsState()
-    val ctx = LocalContext.current
-    val now = ticking(project.ship?.running == true)
-    var output by remember { mutableStateOf<String?>(null) }
-    val ui = ChangesLogic.card(project, ws.changes, ws.checks, working = running || project.state == ProjectState.Working, saved = if (offline) (ws.changes?.at ?: project.changes?.at ?: project.updatedAt) else null,
-        noPlan = ws.noPlanFor != null && ws.noPlanFor == project.agents.version)
-    Column {
-        ChangesCard(ui, CardActions(
-            onDiff = { val only = ws.changes?.files?.singleOrNull(); go(if (only != null) fileRoute(project.id, only.path) else "changes/${project.id}") },
-            onFile = { go(fileRoute(project.id, it.path)) },
-            onCheck = { if (it == CheckAction.Run) container.scope.launch { work.runChecks() } else go("checks/${project.id}") },
-            onFix = { send(ChangesLogic.fixMessage(ws.checks, project.checks.summary)) },
-            onShip = { container.scope.launch { work.plan() } },
-            onInstall = { openLink(ctx, it, container) }, onOutput = { output = it },
-        ), now, ws.checksBusy)
-        ws.notice?.let { Text(it, style = HearthType.caption, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) }
-    }
-    output?.let { dev.dickey.hearth.feature.chat.CodeFullScreen("", it) { output = null } }
-    ShipSheetHost(container, project, go)
+    val features = container.projects.state.collectAsState().value.features
+    val run = project.ship
+    if (run?.running == true) {
+        ShipLine(run, ticking(true), ws.stopping, onOpen = { go("project/${project.id}") }) { container.scope.launch { work.stop() } }
+        ws.notice?.let { Text(it, style = HearthType.caption, color = Hearth.colors.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+    } else if (ChangesLogic.chatLine(project, features, ws.shipSeen)) ShipFailedLine { go("project/${project.id}") }
 }
 
-/** "Shipping · 2 min · Stop" above the message box. */
-@Composable
-fun ProjectChatLine(container: AppContainer, project: Project) {
-    val run = project.ship ?: return
-    val work = remember(project.id) { container.projectWork(project.id) }
-    val ws by work.state.collectAsState()
-    ShipLine(run, ticking(run.running), ws.stopping) { container.scope.launch { work.stop() } }
+/** A message another screen asks a chat to send, once, when that chat is on screen. One that is not taken within a moment is dropped, never sent later. */
+data class ChatAsk(val chatId: String, val text: String, val at: Long) {
+    fun isFor(id: String, now: Long) = chatId == id && now - at in 0..15_000
 }
 
 @Composable
-private fun offline(container: AppContainer): Boolean { val link by container.client.state.collectAsState(); return link != LinkState.Connected }
+internal fun offline(container: AppContainer): Boolean { val link by container.client.state.collectAsState(); return link != LinkState.Connected }
 
 @Composable
 fun ChangesRoute(container: AppContainer, id: String, onBack: () -> Unit, go: (String) -> Unit) {

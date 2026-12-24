@@ -61,17 +61,17 @@ class WidgetSubagentTest {
     @Test fun `two different callIds both appear in first-seen order`() {
         var s = WidgetReduce.running(WidgetState(), "s1", 100, false)
         s = WidgetReduce.subagent(s, "s1", subagent("c1", "Checking the bin day", step = "Looking up the schedule"))
-        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarising the notes", step = "Reading the notes"))
+        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarizing the notes", step = "Reading the notes"))
         assertEquals(listOf("c1", "c2"), s.subagents.map { it.callId })
         assertEquals("Checking the bin day — Looking up the schedule", s.subagents[0].displayText)
-        assertEquals("Summarising the notes — Reading the notes", s.subagents[1].displayText)
+        assertEquals("Summarizing the notes — Reading the notes", s.subagents[1].displayText)
         assertEquals(WidgetState.Phase.Running, s.phase)
         assertEquals(100, s.startedAt)
     }
 
     @Test fun `a second frame for the same callId updates its step in place`() {
         var s = WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", step = "Looking up the schedule"))
-        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarising the notes"))
+        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarizing the notes"))
         s = WidgetReduce.subagent(s, "s1", subagent("c1", "Checking the bin day", step = "Confirming the day"))
         assertEquals(listOf("c1", "c2"), s.subagents.map { it.callId })
         assertEquals("Confirming the day", s.subagents[0].step)
@@ -159,7 +159,7 @@ class WidgetSubagentTest {
     @Test fun `subagent() stores elapsedMs and updates it on a later frame for the same callId`() {
         var s = WidgetReduce.subagent(WidgetState(), "s1", subagent("c1", "Checking the bin day", elapsedMs = 1200))
         assertEquals(1200, s.subagents.single().elapsedMs)
-        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarising the notes", elapsedMs = 5000))
+        s = WidgetReduce.subagent(s, "s1", subagent("c2", "Summarizing the notes", elapsedMs = 5000))
         s = WidgetReduce.subagent(s, "s1", subagent("c1", "Checking the bin day", elapsedMs = 134000))
         assertEquals(listOf("c1", "c2"), s.subagents.map { it.callId })
         assertEquals(134000, s.subagents[0].elapsedMs)

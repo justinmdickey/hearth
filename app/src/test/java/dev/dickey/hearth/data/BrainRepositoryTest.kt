@@ -62,7 +62,7 @@ class BrainRepositoryTest {
     }
 
     @Test fun `skills toggle sends only the switch and keeps the rest`() = runBlocking {
-        host.brain.seed("skills", "review", "name" to "Weekly review", "description" to "Summarises", "body" to "Do it", "enabled" to true)
+        host.brain.seed("skills", "review", "name" to "Weekly review", "description" to "Summarizes", "body" to "Do it", "enabled" to true)
         val r = skills(); r.refresh()
         r.upsert(r.items.value.single().copy(enabled = false))
         val s = host.brain.items.getValue("skills").getValue("review")

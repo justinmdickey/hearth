@@ -1,22 +1,25 @@
 package dev.dickey.hearth.voice
 
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
 
 object VoiceLogic {
-    /** Accepts a base address or the full endpoint. [leaf] is "audio/transcriptions" or "audio/speech". */
+    /** Accepts a base address or a full endpoint. [leaf] is what is asked for: "audio/transcriptions", "audio/speech", "models". */
     fun endpoint(address: String, leaf: String = "audio/transcriptions"): String? {
         val a = address.trim().trimEnd('/')
         if (a.isEmpty()) return null
-        val withScheme = if (a.contains("://")) a else "https://$a"
+        val full = if (a.contains("://")) a else "https://$a"
+        // The full address of one call leads to its neighbors too.
+        val withScheme = LEAVES.firstOrNull { it != leaf && full.endsWith("/$it") }?.let { full.removeSuffix("/$it") } ?: full
         return when {
             withScheme.endsWith("/$leaf") -> withScheme
             withScheme.endsWith("/v1") -> "$withScheme/$leaf"
             else -> "$withScheme/v1/$leaf"
         }
     }
+
+    private val LEAVES = listOf("audio/transcriptions", "audio/speech")
 
     /** What is worth saying aloud: no code blocks, links as their text, no markup characters. */
     fun speakable(markdown: String): String {
@@ -49,14 +52,14 @@ object VoiceLogic {
         return sqrt(sum / n.coerceAtLeast(1)).toFloat()
     }
 
-    fun wav(pcm: ByteArray, sampleRate: Int = 16_000): ByteArray {
-        val out = ByteArrayOutputStream()
+    fun wav(pcm: ByteArray, sampleRate: Int = 16_000): ByteArray = wavHeader(pcm.size, sampleRate) + pcm
+
+    fun wavHeader(size: Int, sampleRate: Int = 16_000): ByteArray {
         val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        h.put("RIFF".toByteArray()); h.putInt(36 + pcm.size); h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray())
+        h.put("RIFF".toByteArray()); h.putInt(36 + size); h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray())
         h.putInt(16); h.putShort(1); h.putShort(1); h.putInt(sampleRate); h.putInt(sampleRate * 2); h.putShort(2); h.putShort(16)
-        h.put("data".toByteArray()); h.putInt(pcm.size)
-        out.write(h.array()); out.write(pcm)
-        return out.toByteArray()
+        h.put("data".toByteArray()); h.putInt(size)
+        return h.array()
     }
 
     fun timer(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }

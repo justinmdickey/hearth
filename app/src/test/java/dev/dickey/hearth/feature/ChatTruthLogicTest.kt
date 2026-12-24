@@ -16,6 +16,7 @@ import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.StepText
+import dev.dickey.hearth.feature.chat.StepsLogic
 import dev.dickey.hearth.feature.chat.Transcript
 import dev.dickey.hearth.feature.chat.TranscriptReducer
 import dev.dickey.hearth.feature.chat.UserItem
@@ -29,7 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneOffset
 
-/** A long chat must not mislead: saved copies, answers inside Work cards, queued messages, the Work card's own words. Pure logic; invented data. */
+/** A long chat must not mislead: saved copies, answers among steps, queued messages, the words for work. Pure logic; invented data. */
 class ChatTruthLogicTest {
     private fun step(n: Int, status: StepStatus = StepStatus.Done, name: String = "bash", input: String = "ls") = StepItem("t:$n", StepKind.Tool, name, input = input, status = status)
     private fun text(key: String, len: Int, stop: String? = null) = AssistantItem(key, "x".repeat(len), stop = stop)
@@ -105,7 +106,7 @@ class ChatTruthLogicTest {
         assertNull(ChatMeta.profile(emptyMap()))
     }
 
-    // ---- 2. an answer is never hidden in the Work card ----
+    // ---- 2. an answer is never hidden among the steps ----
 
     @Test fun `a long text between steps is an answer and stays outside the card`() {
         val rows = rowsOf(UserItem("u:1", "go"), step(1), text("a:long", 300), step(2), text("a:final", 40))
@@ -194,7 +195,7 @@ class ChatTruthLogicTest {
         assertNull(TranscriptReducer.userText(ev("""{"type":"message","id":"e8","message":{"role":"assistant","timestamp":78,"content":[{"type":"text","text":"ok"}]}}""")))
     }
 
-    // ---- 4. an honest Work card ----
+    // ---- 4. honest words for work ----
 
     @Test fun `the card says Working only while the run is live`() {
         val live = rowsOf(UserItem("u:1", "go"), step(1), step(2, StepStatus.Running), running = true)
@@ -210,11 +211,12 @@ class ChatTruthLogicTest {
 
     @Test fun `only tool calls count as steps, with a correct singular and no timer while live`() {
         val items = listOf<ChatItem>(StepItem("k:1", StepKind.Thought, "thinking", output = "hm", status = StepStatus.Done), step(1).copy(startedAt = 0L, endedAt = 5_000L), text("a:1", 20))
-        assertEquals("1 step · 5s", ChatLogic.workingMeta(items, WorkState.Done))
-        assertEquals("the one timer is above the field", "1 step", ChatLogic.workingMeta(items, WorkState.Live, now = 60_000L))
-        assertEquals("3 steps · 1 error", ChatLogic.workingMeta(listOf(step(1), step(2, StepStatus.Failed), step(3))))
-        assertEquals("2 steps · 2 errors", ChatLogic.workingMeta(listOf(step(1, StepStatus.Failed), step(2, StepStatus.Failed))))
-        assertEquals("", ChatLogic.workingMeta(listOf(StepItem("k:1", StepKind.Thought, "thinking", output = "hm", status = StepStatus.Done))))
+        fun work(items: List<ChatItem>, state: WorkState = WorkState.Done) = Row.Working("w", items, state)
+        assertEquals("Ran 1 command\u00a0· 5\u00a0s", StepsLogic.headline(work(items)))
+        assertEquals("the one timer is above the field", "Working · step 1", StepsLogic.headline(work(items, WorkState.Live)))
+        assertEquals("1 failed", StepsLogic.errors(work(listOf(step(1), step(2, StepStatus.Failed), step(3)))))
+        assertEquals("2 failed", StepsLogic.errors(work(listOf(step(1, StepStatus.Failed), step(2, StepStatus.Failed)))))
+        assertEquals("Thought", StepsLogic.headline(work(listOf(StepItem("k:1", StepKind.Thought, "thinking", output = "hm", status = StepStatus.Done)))))
     }
 
     @Test fun `thinking with nothing in it makes no row`() {
@@ -224,7 +226,7 @@ class ChatTruthLogicTest {
         assertEquals("Thought", StepText.title(kept.items.single() as StepItem))
     }
 
-    @Test fun `steps with no name fold into one quiet line, and a long card comes a page at a time`() {
+    @Test fun `steps with no name fold into one quiet line, and one that failed stays its own`() {
         val orphan = TranscriptReducer.applyEntry(Transcript(), ev("""{"type":"message","id":"e1","message":{"role":"toolResult","toolCallId":"c9","toolName":"tool","timestamp":5,"content":[{"type":"text","text":"ok"}]}}""")).items.single() as StepItem
         assertTrue(orphan.nameless)
         assertFalse("a real call is not", step(1).nameless)
@@ -233,12 +235,10 @@ class ChatTruthLogicTest {
         assertEquals(listOf(CardRow.One(items[0]), CardRow.Unnamed("t:c9", 3), CardRow.One(items[4])), rows)
         assertEquals("3 earlier steps · details weren't saved", ChatLogic.unnamedLine(3))
         assertEquals("1 earlier step · details weren't saved", ChatLogic.unnamedLine(1))
-        val long = (1..100).map { step(it) }
-        val page = ChatLogic.cardRows(long)
-        assertEquals(ChatLogic.CARD_PAGE + 1, page.size)
-        assertEquals(CardRow.Earlier(100 - ChatLogic.CARD_PAGE), page.first())
-        assertEquals("the newest are the ones drawn", CardRow.One(long.last()), page.last())
-        assertEquals(100, ChatLogic.cardRows(long, shown = 100).size)
+        val bad = orphan.copy(key = "t:c12", status = StepStatus.Failed)
+        assertEquals(listOf(CardRow.Unnamed("t:c9", 1), CardRow.One(bad), CardRow.Unnamed("t:c10", 1)), ChatLogic.cardRows(listOf(orphan, bad, orphan.copy(key = "t:c10"))))
+        assertEquals("Worked · failed", StepText.title(bad))
+        assertEquals("a long one is all there", 100, ChatLogic.cardRows((1..100).map { step(it) }).size)
     }
 
     @Test fun `the server's run status joins the working line in plain words`() {

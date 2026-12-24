@@ -52,7 +52,20 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The artifact or file open in the viewer. */
     val viewing = MutableStateFlow<dev.dickey.hearth.model.LibraryRef?>(null)
     /** Show in chat: the message to land on. Cleared once the chat has scrolled there. */
-    val chatFocus = MutableStateFlow<String?>(null)
+    val chatFocus = MutableStateFlow<dev.dickey.hearth.feature.chat.ChatLink?>(null)
+    /** Handed over by another app and waiting for the person to choose a chat; then, with that chat ("" for the new one), waiting for its message box. */
+    val shared = MutableStateFlow<dev.dickey.hearth.feature.share.Shared?>(null)
+    val shareFor = MutableStateFlow<Pair<String, dev.dickey.hearth.feature.share.Shared>?>(null)
+    /** Open [chat] (null: a new one) of [profile] with [s] in its message box. False when the profile could not be switched; the share then still waits. */
+    suspend fun shareTo(profile: String?, chat: String?, s: dev.dickey.hearth.feature.share.Shared): Boolean {
+        if (profile != null && profile != profiles.state.value.active && !switchProfile(profile)) return false
+        shareFor.value = chat.orEmpty() to s
+        if (chat == null) sessions.blank() else sessions.openChat(chat)
+        shared.value = null
+        return true
+    }
+    /** A message the project page wants a chat to send ("Fix the checks"). */
+    val chatAsk = MutableStateFlow<dev.dickey.hearth.feature.projects.ChatAsk?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
     val liveOpen = MutableStateFlow(false)
 
@@ -86,12 +99,47 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
-    /** Dictation uses the app's own speech endpoint when one is configured; with none, the server's live model. */
-    val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.RoutedSttConnector(
-        { settings.stt.first().address.isNotBlank() },
-        { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }).open() },
-        { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
+    /** Dictation recordings that have no text yet. */
+    val recordings = dev.dickey.hearth.voice.Recordings(File(app.noBackupFilesDir, "recordings"))
+    private fun live(model: String?) = dev.dickey.hearth.voice.WsSttConnector(http, model) { settings.serverNow() }
+    private fun recorded(profile: String?, m: dev.dickey.hearth.voice.SttChoice.Model) =
+        dev.dickey.hearth.voice.ServerStt(http, profile ?: "personal", m.id, { settings.serverNow() }) { sttModels.load(profile) }
+    /** 1.32: the server's speech models and what each profile dictates with. */
+    val sttModels = dev.dickey.hearth.data.SttModelsRepository(dev.dickey.hearth.net.VoiceApi(web) { settings.serverNow() }, settings) { line -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) }
+    /** Does the server take a speech model? Null = it has not said yet. */
+    fun voiceModels(): Boolean? = projects.state.value.let { s -> if (s.features.voiceModels) true else if (s.loaded && !s.saved) false else null }
+    private suspend fun sttChoice(profile: String?) = dev.dickey.hearth.voice.SttModelLogic.effective(voiceModels(), settings.sttChoiceFor(profile).first(), settings.stt.first().enabled,
+        projects.state.value.let { s -> if (s.features.voiceTranscribe) true else if (s.loaded && !s.saved) false else null })
+    /** Dictation in [chat], of a profile: the model it chose, its own address, or the server's default. */
+    fun sttFor(chat: String, profile: () -> String?): dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.ChosenSttConnector(
+        choice = { sttChoice(profile()) },
+        choosing = { voiceModels() == true },
+        own = { dev.dickey.hearth.voice.BatchSttConnector(scope, stt) { recordings.start(chat) }.open() },
+        live = { m -> live(m).open() },
+        recording = { m -> dev.dickey.hearth.voice.BatchSttConnector(scope, recorded(profile(), m), dev.dickey.hearth.voice.ServerStt.MAX_BYTES) { recordings.start(chat) }.open() },
+        onGone = { m -> sttModels.letGo(profile(), m) },
     )
+    /** What writes down a finished recording for a profile: a spoken turn of live chat, or a dictation that is tried again. */
+    fun sttOf(profile: () -> String?): dev.dickey.hearth.voice.SpeechToText = dev.dickey.hearth.voice.ChosenStt {
+        val c = sttChoice(profile())
+        when {
+            c is dev.dickey.hearth.voice.SttChoice.Model && !c.live -> recorded(profile(), c)
+            c == dev.dickey.hearth.voice.SttChoice.Own -> stt
+            else -> dev.dickey.hearth.voice.SocketStt(live((c as? dev.dickey.hearth.voice.SttChoice.Model)?.id))
+        }
+    }
+    /** A provider was added from the Speech to text page: it is on for the profile the page is for, and its models are read. */
+    suspend fun addedForSpeech(p: dev.dickey.hearth.model.ProviderInfo) {
+        val who = profiles.state.value.active ?: "personal"
+        val refused = projects.state.value.features.profileAccess && providerAccess.set(who, p.id, true) == null
+        sttModels.load(who)
+        sttModels.added.value = dev.dickey.hearth.data.SttModelsRepository.Added(p.name, if (refused) providerAccess.state.value[who]?.problem else null)
+    }
+    /** The last words of a dictation whose chat was left before they came. */
+    val lateWords = dev.dickey.hearth.feature.chat.LateWords { chat, change ->
+        composerCarry.computeIfPresent(chat) { _, was -> was.copy(text = change(was.text)) }
+        composerDisk.load(chat).let { k -> composerDisk.save(chat, change(k.text), k.outbox, k.ids, k.failed) }
+    }
     val sessions = SessionsRepository(client, settings, scope)
     val profilesApi = dev.dickey.hearth.net.ProfilesApi(web) { settings.serverNow() }
     val profiles = dev.dickey.hearth.data.ProfilesRepository(profilesApi, settings, scope).also { sessions.topics = it }
@@ -99,12 +147,69 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val commands = dev.dickey.hearth.data.CommandsRepository(profilesApi)
     val transcripts = TranscriptCache(File(app.filesDir, "transcripts"))
     /** The list of chats: what the drawer shows, pins, unread marks, delete with Undo, search. */
+    /** Files on their way to the server for a message. */
+    val uploads = dev.dickey.hearth.data.Uploads(dev.dickey.hearth.net.AttachmentsApi(web) { settings.serverNow() }, java.io.File(app.filesDir, "outgoing"))
     val chatsApi = dev.dickey.hearth.net.ChatsApi(web, activeProfile) { settings.serverNow() }
     val chatIndex: dev.dickey.hearth.data.ChatIndex = dev.dickey.hearth.data.ServerChatIndex(chatsApi, client.frames, client.connected, scope)
+    private val recordingKeeper = dev.dickey.hearth.voice.RecordingKeeper(
+        recordings, settings.serverAddress, client.frames, client.connected,
+        there = { id -> try { chatsApi.get(id).deletedAt == null } catch (e: dev.dickey.hearth.net.ChatsException) { if (e.status == 404 && !e.oldServer) false else null } },
+        scope,
+    )
+    /** The Inbox of the active profile. On a server without it its state says "not available" and no Inbox shows anywhere. */
+    val inbox = dev.dickey.hearth.data.InboxRepository(
+        chatsApi,
+        hasInbox = { try { profilesApi.serverInfo().features.inbox } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        profile = activeProfile,
+        others = { profiles.state.value.profiles.filter { !it.archived }.map { it.id } },
+        answerApproval = { id, allow -> brainApi.answerApproval(id, allow) },
+        setAlways = { p, ask -> projectsApi.setAlways(p, ask.id, ask.tool, true) },
+        isGone = { (it as? dev.dickey.hearth.net.BrainException)?.status == 404 },
+        server = { serverAddress() }, cache = dev.dickey.hearth.data.InboxCache(File(app.filesDir, "inbox")),
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
+    private fun openProfiles(): List<String> = profiles.state.value.profiles.filter { !it.archived }.map { it.id }
+    /** Questions the agent asked and waits for, of every profile. On a server that does not announce them nothing is asked. */
+    val questions = dev.dickey.hearth.data.QuestionsRepository(
+        chatsApi,
+        hasQuestions = { try { profilesApi.serverInfo().features.questions } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        // The app may have been started by its background connection alone: then nobody has read the profiles yet.
+        profiles = { openProfiles().ifEmpty { profiles.refresh(); openProfiles() } },
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
+    /** Reminders that came and were not seen, of every profile. On a server that does not announce them nothing is asked. */
+    val reminders = dev.dickey.hearth.data.RemindersRepository(
+        chatsApi,
+        hasReminders = { try { profilesApi.serverInfo().features.reminders } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        profiles = { openProfiles().ifEmpty { profiles.refresh(); openProfiles() } },
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
+    /** The chat whose message box should be ready to type in when it opens ("Something else" on a question in the Inbox). */
+    val writeIn = MutableStateFlow<String?>(null)
+    /** An answer tapped in the Inbox. What went wrong is said at the bottom of the screen: the row may be gone by then. */
+    fun answerFromInbox(a: dev.dickey.hearth.model.Asked, label: String) = scope.launch {
+        when (val r = questions.answer(a, label)) {
+            is dev.dickey.hearth.data.AnswerResult.Settled -> { questions.seen(a.q.chatId); snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.chat.QuestionText.settled(r.closed.message, r.closed.answer))) }
+            is dev.dickey.hearth.data.AnswerResult.Failed -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(r.message))
+            else -> {}
+        }
+        inbox.refresh()
+    }
+    /** The chat that was opened from the Inbox or from a notification: Back from it leads to the Inbox of its profile. */
+    val inboxReturn = MutableStateFlow<String?>(null)
+    /** The chat that was opened from a project's page: Back from it leads to that page. */
+    val projectReturn = MutableStateFlow<dev.dickey.hearth.feature.projects.ProjectReturn?>(null)
     /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
     val projectsApi = dev.dickey.hearth.net.ProjectsApi(web) { settings.serverNow() }
     val projects = dev.dickey.hearth.data.ProjectsRepository(
         projectsApi, { profilesApi.serverInfo().features }, activeProfile, dev.dickey.hearth.data.ProjectsCache(File(app.filesDir, "projects")), client.frames, client.connected, scope,
+    )
+    /** The layout the assistant gave Home. On a server without it its state says "not available" and Home is the standard one. */
+    val layout = dev.dickey.hearth.data.LayoutRepository(
+        projectsApi,
+        hasLayout = { try { profilesApi.serverInfo().features.layout } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        profile = activeProfile, server = { serverAddress() }, store = dev.dickey.hearth.data.LayoutStore(File(app.filesDir, "layout")),
+        frames = client.frames, connected = client.connected, scope = scope,
     )
     /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
     val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
@@ -129,12 +234,23 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The open "Add a repo" and "Make this a project" sheets, kept here so a rotation does not lose what was typed or found. */
     @Volatile var addRepo: dev.dickey.hearth.feature.projects.AddRepoController? = null
     @Volatile var makeProject: dev.dickey.hearth.feature.projects.MakeProjectController? = null
-    /** The project the empty new chat belongs to (set by "New chat" on a project). Forgotten by the next plain New chat or when a chat opens. */
-    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Int>?>(null)
-    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current) { d, n, cur -> d?.takeIf { it.second == n && cur == null }?.first }
+    /** The project the empty new chat belongs to: set by "New chat" on a project or by its chip. Forgotten by the next New chat, when a chat opens, and with the profile. */
+    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<DraftIn?>(null)
+    private data class DraftIn(val project: String, val blank: Int, val profile: String?) { fun holds(n: Int, cur: String?, active: String?) = blank == n && cur == null && profile == active }
+    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current, profiles.state) { d, n, cur, ps -> d?.takeIf { it.holds(n, cur, ps.active) }?.project }
         .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
-    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.second == sessions.blanks.value && sessions.current.value == null }?.first
-    suspend fun newProjectChat(projectId: String) { sessions.blank(); draftIn.value = projectId to sessions.blanks.value }
+    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.holds(sessions.blanks.value, sessions.current.value, profiles.state.value.active) }?.project
+    /** Only the project changes: what is in the box stays as it is. */
+    fun setDraftProject(projectId: String?) { draftIn.value = projectId?.let { DraftIn(it, sessions.blanks.value, profiles.state.value.active) } }
+    suspend fun newProjectChat(projectId: String) { sessions.blank(); setDraftProject(projectId); cameFrom.value = projectId }
+    /** The project the person was in when they asked for the new chat: its chip offers that one first. */
+    val cameFrom = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** New chat: a plain one, wherever it is asked for. */
+    suspend fun newPlainChat() {
+        projectReturn.value = null
+        cameFrom.value = sessions.current.value?.let { id -> chatIndex.chats.value.firstOrNull { it.id == id }?.projectId } ?: draftProjectNow()
+        sessions.blank()
+    }
 
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()
@@ -158,10 +274,14 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         if (p == scopedFor) return@withLock
         val first = scopedFor == null
         scopedFor = p
+        // First, before anything is asked: no row of the profile just left may stay on screen.
+        inbox.turn(); layout.turn()
         library.switchProfile(p)
         if (!first) { memory.reset(); skills.reset(); automations.reset(); knowledge.reset(); changes.reset() }
         if (first) chatIndex.refresh() else chatIndex.reload()
         projects.reload()
+        inbox.reload()
+        layout.refresh()
     }
 
     /**
@@ -173,6 +293,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         if (id == old) return true
         old?.let { settings.setLastChat(it, sessions.current.value) }
         if (!profiles.switchTo(id)) return false
+        projectReturn.value = null
         reloadProfileScope()
         val last = settings.lastChat(id)
         if (last != null && chatIndex.chats.value.any { it.id == last }) sessions.openChat(last) else sessions.blank()
@@ -192,15 +313,48 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** Reload everything the Brain screens show. */
     suspend fun refreshBrain() { memory.refresh(); skills.refresh(); automations.refresh(); knowledge.refresh() }
 
-    val notifier by lazy { Notifier(app) }
+    /** A chat by its id or its session's, whichever profile it is in (of another one only its profile and Inbox mark are known). */
+    private fun chatNamed(sid: String, mine: List<dev.dickey.hearth.data.ChatSummary> = chatIndex.chats.value, others: Map<String, dev.dickey.hearth.data.ChatSummary> = chatIndex.elsewhere.value) =
+        mine.firstOrNull { it.id == sid || it.sessionId == sid } ?: others[sid] ?: others.values.firstOrNull { it.sessionId == sid }
+
+    val notifier by lazy {
+        Notifier(app).also { n ->
+            // A reply needs the chat and its profile; one this phone cannot place gets none, nor does a server that has no such call.
+            n.replyIn = { sid -> chatNamed(sid)?.let { c -> c.profileId?.let { c.id to it } }.takeIf { projects.state.value.features.chatMessages } }
+            // With more than one profile a notification names the one it belongs to. A chat this phone cannot place is not named.
+            // It came with the Inbox: on a server without it notifications are as they were.
+            n.profileOf = { sid -> profiles.state.value.takeIf { st -> inbox.state.value.available && st.profiles.count { !it.archived } > 1 }?.let { st -> sid?.let(::chatNamed)?.let { c -> if (c.profileId == null) st.current else st.profiles.firstOrNull { it.id == c.profileId } }?.name } }
+        }
+    }
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
+    /** The project a chat belongs to, as far as this phone knows (the profile on screen). */
+    private fun projectOf(sid: String) = chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) }
+    fun projectName(chat: String): String? = projectOf(chat)?.name
+    /** The person is looking at [chat] now. `open` is the session a chat runs in now. */
+    private fun chatOnScreen(chat: String) = visible.value && sessions.open.value?.let { it == chat || it == sessionOf(chat) } == true
+    /** The person asked for this very time: quiet hours do not take a reminder's sound. A profile whose notifications are off does. */
+    fun remindsSilently(profile: String?): Boolean = profiles.state.value.profiles.firstOrNull { it.id == profile }?.notifications?.enabled == false
+    val reminderWatcher by lazy { dev.dickey.hearth.notify.ReminderWatcher(reminders.state, notifier, dev.dickey.hearth.notify.NotedQuestions(File(app.filesDir, "inbox/reminders-noted")),
+        wanted = { settings.notifyAutomation.first() }, onScreen = ::chatOnScreen,
+        silent = ::remindsSilently, scope = scope) }
+    val questionWatcher by lazy { dev.dickey.hearth.notify.QuestionWatcher(questions.state, notifier, dev.dickey.hearth.notify.NotedQuestions(File(app.filesDir, "inbox/questions-noted")),
+        wanted = { settings.notifyApproval.first() },
+        onScreen = ::chatOnScreen,
+        project = ::projectName, title = { chat -> chatIndex.chats.value.firstOrNull { it.id == chat }?.title },
+        silent = { p -> profiles.state.value.profiles.firstOrNull { it.id == p }?.notifications?.silentAt(java.time.LocalTime.now()) == true }, scope = scope) }
     val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge,
-        project = { sid -> chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) } }, quiet = { sid ->
+        project = ::projectOf, quiet = { sid ->
         val st = profiles.state.value
         (st.profiles.firstOrNull { it.activeTopic == sid } ?: st.current)?.notifications
-    }) }
+    },
+        inbox = { sid -> chatNamed(sid)?.inbox },
+        failed = { sid ->
+            // The run ended in an error. The server says separately whether that was a failure (a person's Stop is not): wait a moment for it.
+            if (!inbox.state.value.available) false
+            else kotlinx.coroutines.withTimeoutOrNull(1500) { combine(chatIndex.chats, chatIndex.elsewhere) { l, o -> chatNamed(sid, l, o)?.inbox }.first { it?.failed == true } } != null
+        }) }
     /** 1.29: Ship, checks and downloads that end while the person is elsewhere. */
     val projectWatcher by lazy { dev.dickey.hearth.notify.ProjectWatcher(projects.state, notifier,
         watching = { if (!visible.value) null else sessions.current.value?.let { cur -> chatIndex.chats.value.firstOrNull { it.id == cur }?.projectId } },
@@ -209,7 +363,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The person wants Hearth to keep listening in the background, and there is a server to listen to. */
     val listening: kotlinx.coroutines.flow.StateFlow<Boolean> = combine(settings.listen, settings.server) { l, s -> l && s != null }
         .stateIn(scope, SharingStarted.Eagerly, false)
-    val recorder = Recorder()
+    /** The phone's microphone; tests put a fake one here before a chat opens. */
+    @Volatile var recorder: dev.dickey.hearth.voice.MicInput = Recorder()
     val stt = RemoteStt(http) { settings.stt.first() }
     val speech = RemoteSpeech(http, app.cacheDir, config = { settings.tts.first() })
 
@@ -218,6 +373,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
 
     /** 1.29: which providers each profile may use. */
     val providerAccess = dev.dickey.hearth.data.AccessStore(projectsApi)
+    /** The connectors of the Claude account, per profile. */
+    val connectors = dev.dickey.hearth.data.ConnectorsStore(projectsApi, dev.dickey.hearth.data.ConnectorsCache(File(app.filesDir, "connectors"))) { settings.serverNow()?.address }
     /** 1.29: the earlier parts and handoffs of chats that changed engine. */
     val chatParts = dev.dickey.hearth.data.ChatParts(
         sessions = { projectsApi.sessions(it) },
@@ -236,6 +393,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     fun serverAddress(): String? = client.address ?: kotlinx.coroutines.runBlocking { settings.serverNow()?.address }
     /** Every message from Send until the server has answered for it, on disk (see [dev.dickey.hearth.feature.chat.KeptSend]). */
     val sendLedger = dev.dickey.hearth.feature.chat.SendLedger(File(app.filesDir, "outbox"))
+    /** Replies typed in a notification. */
+    val replies = dev.dickey.hearth.data.ReplySender(chatsApi, sendLedger, ::serverAddress, ::sessionOf)
     /** Sends the kept messages of chats nobody has open, when the connection comes back. */
     /** The session a chat runs in now (a chat that changed engine runs in another one). */
     fun sessionOf(chat: String): String = dev.dickey.hearth.feature.chat.ChatSeats.seat(chat, chatIndex.chats.value.firstOrNull { it.id == chat }, null, transcripts.loadMeta(chat)).session
@@ -265,7 +424,12 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
             controller = { s, c -> chat(s, c) })
     }
     /** What was typed in a chat when it changed engine: the screen attaches to another session and the text must come along. */
-    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, Pair<String, List<dev.dickey.hearth.model.ImageData>>>()
+    val composerCarry = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.Carried>()
+
+    /** Let the tool [ask] is about run without a question in the profile of [chatId], or ask again. Throws when the server did not take it. */
+    suspend fun setAlways(chatId: String, ask: dev.dickey.hearth.model.ConnectorAsk, allow: Boolean) {
+        projectsApi.setAlways(profileOf(chatId)?.id ?: throw dev.dickey.hearth.net.ProjectsException("Couldn\u2019t tell which profile this chat is in. Nothing was answered.", 400), ask.id, ask.tool, allow)
+    }
 
     /** The controller of [chatId], attached to [id]: the chat's own id until it changes engine, then the session it runs in now. */
     fun chat(id: String, chatId: String = id) = ChatController(
@@ -279,6 +443,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
             }
         },
         autocompact = { profiles.state.value.current?.autocompact ?: dev.dickey.hearth.model.Profile.DEFAULT_AUTOCOMPACT },
+        always = { ask -> setAlways(chatId, ask, true) },
+        restAgain = { id -> replies.again(id) },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },
@@ -296,6 +462,9 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         listening.onEach { if (it) dev.dickey.hearth.notify.ListenService.start(app) else dev.dickey.hearth.notify.ListenService.stop(app) }.launchIn(scope)
         runWatcher.start()
         projectWatcher.start()
+        questionWatcher.start()
+        recordingKeeper.start()
+        reminderWatcher.start()
         // Messages waiting in chats nobody has open go out when the connection is back.
         sendHub.start()
         // 1.29.1 kept offline queues beside the typed text: all of them move to the kept messages now, then go like the rest.
@@ -303,11 +472,13 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         // The widget names a project that is shipping or ready to ship when no chat is working.
         projects.state.map { dev.dickey.hearth.widget.WidgetWorkLogic.of(it.projects) }.distinctUntilChanged().onEach { widgetBridge.work(it) }.launchIn(scope)
         scope.launch { projects.restore() }
+        scope.launch(Dispatchers.IO) { inbox.restore() }
+        scope.launch(Dispatchers.IO) { layout.restore() }
         profiles.state.map { it.active }.distinctUntilChanged().onEach { if (it != null) runCatching { reloadProfileScope() } }.launchIn(scope)
         // 1.13: automations post into their own chats; a post target left by an older app must go, once.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.connected.collect { if (!settings.targetCleared()) runCatching { brainApi.setTarget(null); settings.setTargetCleared() } } }
         // The widgets show the current profile's name and accent (stored on the phone).
-        combine(profiles.state, profiles.accents, settings.appearance) { st, acc, look -> st.current?.takeIf { st.available == true }?.name to profiles.accentFor(st, acc, look.accent).value }
+        combine(profiles.state, profiles.accents, settings.appearance, layout.state) { st, acc, look, home -> st.current?.takeIf { st.available == true }?.name to home.of(st.active).accent(profiles.accentFor(st, acc, look.accent)).value }
             .onEach { (name, accent) -> widgetBridge.profile(name, accent) }.launchIn(scope)
         // The server tells every connection when an artifact or file is added, renamed, changed or deleted: refresh the open lists.
         library.listen(client.frames, client.connected)

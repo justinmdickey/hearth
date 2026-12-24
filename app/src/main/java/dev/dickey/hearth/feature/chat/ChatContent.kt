@@ -1,70 +1,71 @@
 package dev.dickey.hearth.feature.chat
 
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.CompositionLocalProvider
-import dev.dickey.hearth.reply.LocalReplyEnv
-import kotlinx.coroutines.delay
-import dev.dickey.hearth.reply.ReplyEnv
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.feature.shell.ChatHeader
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.model.ImageData
-import dev.dickey.hearth.ui.components.AppHeader
-import dev.dickey.hearth.ui.components.ConnectionLine
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.reply.ReplyEnv
+import dev.dickey.hearth.ui.components.Chevron
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
-import dev.dickey.hearth.feature.shell.ChatHeader
-import dev.dickey.hearth.feature.shell.OfflineBar
 import dev.dickey.hearth.ui.theme.HearthType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The words being dictated, drawn in the field: what was typed before the cursor, the spoken words, what was typed after it. */
-data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false) {
+data class DictView(val before: String, val settled: String, val partial: String, val after: String, val level: Float = 0f, val fallback: Boolean = false,
+    /** What the dictation is doing, in a few words. Shown in the empty box; beside words only when it is not plain listening. */
+    val status: String = "Listening") {
     private val spoken get() = dev.dickey.hearth.voice.joinWords(settled, partial)
     private val lead get() = if (spoken.isNotEmpty() && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
     private val trail get() = if (spoken.isNotEmpty() && after.isNotEmpty() && !after.first().isWhitespace()) " " else ""
@@ -81,6 +82,8 @@ enum class MicLook { Ready, Grey }
 data class ComposerState(
     val text: String = "",
     val attachments: List<ImageData> = emptyList(),
+    /** Files on their way to the server, or there already, for the next message. */
+    val files: List<dev.dickey.hearth.model.BoxFile> = emptyList(),
     val dictating: Boolean = false,
     /** Speech to text is set up (the mic works). Not set up: the mic stays, grey, and a tap opens that setting. */
     val dictationAvailable: Boolean = false,
@@ -89,6 +92,8 @@ data class ComposerState(
     /** One line above the field ("Too large", "Couldn't transcribe"). */
     val notice: String? = null,
     val dict: DictView? = null,
+    /** Dictations of this chat whose text has not come. */
+    val recordings: dev.dickey.hearth.voice.WaitingRecordings? = null,
     /** Cursor to set when the text is changed from outside (-1 = at the end); [cursorSeq] says it is new. */
     val cursor: Int = -1,
     val cursorSeq: Int = 0,
@@ -98,22 +103,34 @@ data class ComposerState(
     val outboxIds: List<String> = emptyList(),
     /** The last dictation ended with a tap on the words: show the keyboard. */
     val edit: Boolean = false,
+    /** Goes up when something asks for the message box ("Something else" on a question): the field is ready to type in. */
+    val writeSeq: Int = 0,
     /** 1.15: the slash commands of this chat's profile (the server's catalogue, else /new and /compact). */
     val commands: List<dev.dickey.hearth.model.CommandEntry> = SlashCommands.BUILTIN,
     /** 1.15: one quiet line after a command did what was asked ("Effort: high"). */
     val quiet: String? = null,
-)
+) {
+    /** What goes with the message: the pictures and the files that have arrived. */
+    val goes: List<ImageData> get() = attachments + files.filter { it.ready }.mapNotNull { f -> f.sent?.let { ImageData.of(it) } }
+}
 
 class ChatActions(
-    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, val onAttach: () -> Unit = {},
+    /** Is the layout of Home this one brought still in use, so that Undo means something? */
+    val canUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Boolean = { false }, val onUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Unit = {},
+    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Pick photos. */ val onAttach: () -> Unit = {},
+    /** Pick any files, and the connectors of this chat's profile: each is null where it does not work, and then not in the + menu. */
+    val onFile: (() -> Unit)? = null, val onConnectors: (() -> Unit)? = null, val onRemoveFile: (String) -> Unit = {}, val onRetryFile: (String) -> Unit = {},
     val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {},
     /** The mic was tapped; the argument is the cursor position in the field. */
     val onDictate: (cursor: Int) -> Unit = {},
     /** The dictated text was tapped: stop listening, cursor at this offset. */
     val onEditDictation: (offset: Int) -> Unit = {},
     val onOpenMicSettings: () -> Unit = {},
+    val onRetryRecording: () -> Unit = {}, val onDropRecording: () -> Unit = {},
     val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
+    /** "Always allow" for a connector's tool. */
+    val onAlways: (id: String) -> Unit = {},
     /** Send a piece of text as a user message (choices, forms, the subagent card's Retry). */
     val onSendText: (String) -> Unit = {},
     val onMoreEarlier: () -> Unit = {},
@@ -126,9 +143,11 @@ class ChatActions(
     /** Issue #6: drop the messages queued behind the running run. */
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
+    /** What the server says works in this chat; null until it has said. */
+    val can: dev.dickey.hearth.model.ChatCan? = null,
     val onResendOutbox: (Int) -> Unit = {},
-    /** 1.29: a project chat's card, drawn as the last thing in the list, and its line above the message box. */
-    val tail: (@Composable () -> Unit)? = null, val aboveComposer: (@Composable () -> Unit)? = null,
+    /** 1.29: the line above the message box (a project's ship, a model that is switched off). */
+    val aboveComposer: (@Composable () -> Unit)? = null,
     /** 1.29: a chat that changed engine shows its earlier parts folded above, then [head] (the handoff), then the part it runs in now. */
     val head: (@Composable () -> Unit)? = null,
     /** Retry on a message that a Stop left unsent (its number in [Transcript.unsent]). */
@@ -143,17 +162,30 @@ class ChatActions(
     val onRunCommand: (dev.dickey.hearth.model.CommandEntry) -> Unit = {},
     /** The chat is not attached: the line that says the transcript is a saved copy. Null while it is current. */
     val saved: SavedLine? = null,
+    /** What the agent asked in this chat and waits for, an answer to it, and "Something else" (the message box). */
+    /** Change one's own message, or send it again ([change] false). Null where this chat cannot. */
+    val onAgain: ((item: UserItem, change: Boolean) -> Unit)? = null,
+    /** Ask about this chat without adding to it. Null where it cannot be done. [side]: one whose answer was not looked at yet. */
+    val onSide: (() -> Unit)? = null, val side: dev.dickey.hearth.model.SideQuestion? = null, val onShowSide: (String) -> Unit = {},
+    val questions: List<QuestionCard> = emptyList(), val onAnswer: (QuestionCard, String) -> Unit = { _, _ -> }, val onWrite: () -> Unit = {},
     /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
     val effort: String? = null, val onEffort: () -> Unit = {},
 )
 
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
-    var overlay by remember { mutableStateOf<Overlay?>(null) }
     val items = chat.transcript.items
-    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }, openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
-    CompositionLocalProvider(LocalReplyEnv provides scoped) {
-        ChatColumn(connection, chat, now, composer, a, runElapsedSec)
+    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }) }
+    WithOverlays(scoped) { ChatColumn(connection, chat, now, composer, a, runElapsedSec) }
+}
+
+/** What an answer can open over everything: its code, a page, a picture. */
+@Composable
+internal fun WithOverlays(env: ReplyEnv, content: @Composable () -> Unit) {
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    val opening = remember(env) { env.copy(openCode = { l, t -> overlay = Overlay.CodeFull(l, t) }, openArtifact = { t, h -> overlay = Overlay.Page(t, h) }, openPicture = { t, b -> overlay = Overlay.Picture(t, b) }) }
+    CompositionLocalProvider(LocalReplyEnv provides opening) {
+        content()
         when (val o = overlay) {
             is Overlay.CodeFull -> CodeFullScreen(o.lang, o.text) { overlay = null }
             is Overlay.Page -> ArtifactFullScreen(o.title, o.html) { overlay = null }
@@ -174,6 +206,10 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
+    var older by remember { mutableStateOf<Pair<UserItem, Int?>?>(null) }
+    var olderAt by remember { mutableStateOf<String?>(null) }
+    older?.let { (m, n) -> VersionsSheet(m, chat.transcript.rewinds, n, olderAt) { older = null; olderAt = null } }
+    var steps by remember { mutableStateOf<StepsOpen?>(null) }
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
     // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
     val stale = a.saved != null
@@ -183,11 +219,12 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
     }
     val split = partRows.size
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows) {
-        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions) {
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
+    val actions = remember(rows, chat.transcript.running, chat.transcript.subagentsLeft) { ChatLogic.actionsAt(rows, chat.transcript.running || chat.transcript.subagentsLeft > 0) }
     val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = -1
@@ -202,32 +239,55 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         var pinned by remember { mutableStateOf(true) }
         // True while our own follow-scroll moves the list, so it is not mistaken for the person scrolling away.
         var following by remember { mutableStateOf(false) }
-        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress to !list.canScrollForward }.collect { (moving, atEnd) -> if (moving && !following) pinned = atEnd } }
+        // The person is scrolling: it follows on only if they stay at the end (or within a line of it, while text grows under their finger).
+        fun theirs() = list.isScrollInProgress && !following
+        val near = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
+        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it } }
+        val calm = dev.dickey.hearth.reply.LocalReplyEnv.current.reduceMotion
         val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
         // Reads the list's own item count, not `rows`: the effects below outlive the composition that created them, and a captured `rows` goes stale.
         suspend fun toBottom() { val n = list.layoutInfo.totalItemsCount; if (n > 0) { following = true; list.scrollToItem(n - 1, scrollOffset = 100_000); pinned = true; androidx.compose.runtime.withFrameNanos { }; following = false } }
-        LaunchedEffect(rows.size, tail, chat.attached) {
+        LaunchedEffect(rows.size, tail > 0, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
-            else if (opened && pinned) toBottom()
         }
         // Show in chat: land on the message that made the item, tinted for a moment, and stay there.
         val focusEnv = dev.dickey.hearth.reply.LocalReplyEnv.current
         var tinted by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(focusEnv.focusEntry, rows) {
+        LaunchedEffect(focusEnv.focusEntry, rows, chat.attached) {
             val want = focusEnv.focusEntry ?: return@LaunchedEffect
-            val at = rows.indexOfFirst { r -> r is Row.Message && (r.item as? AssistantItem)?.entryId == want }
-            if (at < 0) return@LaunchedEffect
+            val at = when (val p = ChatLogic.place(want, rows, expanded, parts, chat.transcript.rewinds)) {
+                is ChatLogic.Place.At -> p.row
+                // Among the steps of some work: they open there, over the line they belong to.
+                is ChatLogic.Place.Step -> { steps = StepsOpen(rows[p.row] as Row.Working, p.item); p.row }
+                // Opened first; then the rows are others and this runs again.
+                is ChatLogic.Place.Fold -> { expanded = expanded + p.key; return@LaunchedEffect }
+                is ChatLogic.Place.Version -> { older = p.of to p.n; olderAt = want; focusEnv.focusDone(); return@LaunchedEffect }
+                // Everything is here and it is not: the chat opens as always, and nothing jumps later.
+                null -> { if (chat.attached && (a.head == null || parts.isNotEmpty())) focusEnv.focusDone(); return@LaunchedEffect }
+            }
             pinned = false; opened = true
-            list.scrollToItem(at); tinted = keys[at]
+            list.scrollToItem(at); if (rows[at] !is Row.Working) tinted = keys[at]
             focusEnv.focusDone()
         }
+        steps?.let { was ->
+            val group = StepsLogic.follow(was.group, rows)
+            // It is found again by what it held when it was last seen.
+            LaunchedEffect(group) { if (group == null) steps = null else if (group != was.group) steps = steps?.let { it.next(group) } }
+            val asks = rows.indexOfFirst { (it is Row.Approval && it.card.status == dev.dickey.hearth.model.ApprovalStatus.Pending) || it is Row.Ask }
+            if (group != null) StepsSheet(was, group, now, waits = if (asks < 0) null else ({ steps = null; pinned = false; scope.launch { list.scrollToItem(asks) } }), onSendText = a.onSendText, speaking = a.speaking, onSpeak = a.onSpeak) { steps = null }
+        }
         LaunchedEffect(tinted) { if (tinted != null) { delay(1600); tinted = null } }
-        // While at the bottom, follow the list's growing end as it grows (a little at a time, never a jump): reacts to layout, no polling.
+        // While at the bottom, glide with the list's growing end (see [Glide]): starts when something grows, stops when the end is reached.
         LaunchedEffect(opened) {
             if (!opened) return@LaunchedEffect
-            snapshotFlow { list.canScrollForward to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.size ?: 0) }
-                .collect { (more, _) -> if (more && pinned) { following = true; list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0), scrollOffset = 100_000); androidx.compose.runtime.withFrameNanos { }; following = false } }
+            fun more() = pinned && list.canScrollForward && !theirs()
+            snapshotFlow { more() }.collect {
+                while (more()) {
+                    if (Glide.far(list)) toBottom() else { following = true; try { Glide.run(list, calm) { pinned } } finally { following = false } }
+                    androidx.compose.runtime.withFrameNanos { }
+                }
+            }
         }
         // Sending always lands at the bottom, even if the person had scrolled up.
         LaunchedEffect(sentKey) { if (opened && sentKey != null && sentKey.startsWith("u:local:")) { pinned = true; toBottom() } }
@@ -237,8 +297,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (rows.isEmpty() && a.empty != null) a.empty.invoke()
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalStreamFresh provides opened) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
                 if (a.head != null && i == split) a.head.invoke()
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
@@ -249,26 +308,29 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.MoreEarlier -> EarlierRow("Show older topics", false, more = true) { a.onMoreEarlier() }
                     is Row.Live -> LiveDivider(r.minutes)
                     is Row.Note -> NoteLine(r.text)
-                    is Row.Working -> WorkingCard(r, now, chat.transcript.subagentStatuses, chat.approvals, onToggle = { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }, onApprove = { id, allow -> a.onApprove(id, allow) }, onSendText = a.onSendText, onRetry = a.onRetry, canRetry = !chat.transcript.running, speaking = a.speaking, onSpeak = { key, text -> a.onSpeak(key, text) })
-                    is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) })
+                    is Row.Working -> WorkLine(r, { steps = it }, a.onSendText)
+                    is Row.HomeChanged -> dev.dickey.hearth.feature.home.HomeChangedCard(r.change, if (a.canUndoHome(r.change)) ({ a.onUndoHome(r.change) }) else null)
+                    is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
+                    is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
-                        is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
-                        is StepItem -> {
-                            // A live subagent_status frame for this call swaps the plain row for the card; anything
-                            // missing keeps the legacy row (SubagentCardLogic.renderable + the reducer's own checks).
-                            val sub = chat.transcript.subagentStatuses[it.key.removePrefix("t:")]
-                            if (SubagentCardLogic.renderable(sub)) SubagentCardView(sub!!, onRetry = { a.onSendText(sub.description) }) else StepRowView(it, now)
+                        is UserItem -> if (it.automation != null) AutomationNote(it.automation) else {
+                            val can = i >= split && a.onAgain != null && AgainLogic.can(it, a.can, connection == null && !stale, chat.transcript.running || chat.compactingSince != null)
+                            UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
+                                onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == actions) chat.lastRun else null)
+                        // Always among the steps of a [Row.Working].
+                        is StepItem -> {}
                         is CompactItem -> CompactMarker(it)
                     }
                 }
                 }
             }
             if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }
-            if (a.tail != null && rows.isNotEmpty()) item(key = "project-card") { a.tail.invoke() }
-            }
+            } }
+            // Over the empty list, so that what stands on it can be tapped.
+            if (rows.isEmpty() && a.empty != null) a.empty.invoke()
             if (!pinned && opened && rows.isNotEmpty()) Box(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(c.raised).border(1.dp, c.hairline, CircleShape)
                     .clickable(onClickLabel = "Jump to latest") { scope.launch { pinned = true; toBottom() } }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -282,7 +344,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         LaunchedEffect(running) { if (running) runStart = System.currentTimeMillis() }
         // One timer: it counts from when the run began (the controller keeps that across reconnects), not from when this screen saw it.
         val since = chat.compactingSince ?: chat.runSince ?: runStart
-        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((maxOf(now, runStart) - since) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null && !stale, composer.quiet, status = chat.runStatus?.line())
+        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((maxOf(now, runStart) - since) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null && !stale, composer.quiet, status = chat.runStatus?.line(), recording = ChatLogic.recordingLine(composer.recordings))
         // The limit line goes by itself once its reset time passes (checked each minute while it shows).
         var limitTick by remember { mutableLongStateOf(0L) }
         val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
@@ -317,7 +379,9 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
         if (dict != null) { keyboard?.hide(); focusManager.clearFocus() }
         else if (s.edit) { runCatching { focus.requestFocus() }; keyboard?.show() }
     }
-    val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || (dict?.hasWords == true)
+    var written by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(s.writeSeq) { if (s.writeSeq != written) { written = s.writeSeq; runCatching { focus.requestFocus() }; keyboard?.show() } }
+    val hasContent = s.text.isNotBlank() || s.attachments.isNotEmpty() || s.files.isNotEmpty() || (dict?.hasWords == true)
     val micGrey = !s.dictationAvailable || offline || s.micDenied
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // 1.15: Claude's plan limit, only while it warns or refuses.
@@ -336,6 +400,11 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                     }
                 }
             }
+        }
+        s.files.forEach { f -> BoxFileRow(f, a) }
+        a.side?.let { q ->
+            Text(SideLogic.line(q), style = HearthType.label, color = if (q.running) c.textSecondary else c.accentText, modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { a.onShowSide(q.id) }
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp).wrapContentHeight().semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
         }
         // Issue #6: what the person sent while a run was busy. One quiet line with the way out; the bubbles stay in the transcript.
         if (queued > 0) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -357,10 +426,10 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                 }
             }
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerButton(HIcons.Plus, "Add photo", c.textSecondary, a.onAttach)
+                AddButton(a)
                 ContextRing(usage, compacting) { sheet = true }
                 if (a.modelName != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { ModelChip(a.modelName, a.onModel, a.modelFamily) } else Spacer(Modifier.weight(1f))
-                val listening = dict != null
+                val listening = dict != null && dict.status != dev.dickey.hearth.voice.SttModelLogic.WORKING
                 Box(
                     Modifier.size(46.dp).padding(3.dp).clip(CircleShape).then(if (listening) Modifier.background(c.accentMuted) else Modifier)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (listening) "Stop dictation" else "Dictate") { a.onDictate(tfv.selection.start) },
@@ -412,14 +481,13 @@ fun ContextRing(usage: ContextUsage?, compacting: Boolean, onClick: () -> Unit) 
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ContextSheet(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit, onDismiss: () -> Unit, now: Long = System.currentTimeMillis(), model: String? = null, onModel: () -> Unit = {}, modelFamily: dev.dickey.hearth.ui.components.ModelFamily = dev.dickey.hearth.ui.components.ModelFamily.Other, effort: String? = null, onEffort: () -> Unit = {}) {
     val c = Hearth.colors
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusManager.clearFocus(); keyboard?.hide() }   // 1.13.1: no keyboard over the sheet
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) {
+    HSheet(onDismiss) {
         ContextCard(usage, canCompact, onCompact, now, Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), model, onModel, modelFamily, effort, onEffort)
     }
 }
@@ -431,16 +499,18 @@ fun ContextCard(usage: ContextUsage?, canCompact: Boolean, onCompact: () -> Unit
     val pct = (usage?.percent ?: 0.0).coerceIn(0.0, 100.0).toFloat()
     val color = when (ChatLogic.ringLevel(usage)) { ChatLogic.Ring.Red -> c.error; ChatLogic.Ring.Amber -> c.warning; else -> c.accentText }
     val tick = (usage?.autoCompactPct ?: 80).coerceIn(1, 99)
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (model != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change model", onClick = onModel), verticalAlignment = Alignment.CenterVertically) {
             Text("Model", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
             if (model != null) dev.dickey.hearth.ui.components.FamilyLogo(modelFamily, c.accentText, 16.dp, Modifier.padding(end = 6.dp))
             Text(model, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+            Box(Modifier.padding(start = 4.dp)) { Chevron() }
         }
         // How hard the model thinks, one tap away: the same sheet /effort opens.
-        if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
+        if (effort != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Change effort", onClick = onEffort), verticalAlignment = Alignment.CenterVertically) {
             Text("Effort", style = HearthType.body, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f))
+            Text(effort, style = HearthType.body, color = c.accentText, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(2f, fill = false))
+            Box(Modifier.padding(start = 4.dp)) { Chevron() }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
@@ -507,8 +577,9 @@ private fun ComposerLineRow(line: ComposerLine, a: ChatActions) {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
-        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = 2)
-        if (line.action != null) dev.dickey.hearth.ui.components.TextAction(line.action, { if (line.kind == LineKind.Run) a.onStop() else a.onOpenMicSettings() })
+        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
+        if (line.action != null) dev.dickey.hearth.ui.components.PillButton(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } }, quiet = true)
+        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.PillButton("Delete", a.onDropRecording, quiet = true)
     }
 }
 
@@ -524,11 +595,12 @@ private fun DictatedText(d: DictView, a: ChatActions) {
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (d.text.isEmpty()) Text("Listening", style = HearthType.rowTitle, color = c.textMuted)
+        if (d.text.isEmpty()) Text(d.status, style = HearthType.rowTitle, color = c.textMuted)
         else Text(
             text, style = HearthType.rowTitle, color = c.text, onTextLayout = { layout = it },
             modifier = Modifier.fillMaxWidth().pointerInput(d.text) { detectTapGestures { p -> a.onEditDictation(layout?.getOffsetForPosition(p) ?: d.text.length) } },
         )
+        if (d.text.isNotEmpty() && d.status != "Listening") Text(d.status, style = HearthType.caption, color = c.textMuted)
         val k by androidx.compose.animation.core.animateFloatAsState((0.12f + d.level * 6f).coerceIn(0.12f, 1f), label = "level")
         Box(Modifier.fillMaxWidth().height(2.dp).background(c.track)) { Box(Modifier.fillMaxWidth(k).height(2.dp).background(c.accent)) }
     }

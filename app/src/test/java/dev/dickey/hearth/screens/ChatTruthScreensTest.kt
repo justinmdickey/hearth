@@ -42,7 +42,9 @@ import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.Transcript
 import dev.dickey.hearth.feature.chat.UserItem
 import dev.dickey.hearth.feature.chat.WorkState
-import dev.dickey.hearth.feature.chat.WorkingCard
+import dev.dickey.hearth.feature.chat.StepsContent
+import dev.dickey.hearth.feature.chat.StepsOpen
+import dev.dickey.hearth.feature.chat.WorkLine
 import dev.dickey.hearth.feature.profiles.ProfileItem
 import dev.dickey.hearth.feature.profiles.ProfileUi
 import dev.dickey.hearth.feature.settings.NotifyPrefs
@@ -56,6 +58,7 @@ import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthTheme
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,7 +66,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** A long chat that does not mislead: the saved-copy line, the Work card's states, the queue, Stopped. Invented data only: docs/screenshots/chat-truth. */
+/** A long chat that does not mislead: the saved-copy line, the line of work's states, the queue, Stopped. Invented data only: docs/screenshots/chat-truth. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -93,8 +96,7 @@ class ChatTruthScreensTest {
 
     @Test fun savedCopyConnecting() = shot("saved-copy-connecting", check = {
         rule.onNodeWithText("Saved copy from 1:51 PM · connecting…").assertExists()
-        rule.onNodeWithText("WORK").assertExists()
-        rule.onNodeWithText("WORK DONE").assertDoesNotExist()
+        rule.onNodeWithText("Ran 1 command, read 1 file").assertExists()   // the third is not known to have ended, and no time is told
         rule.onNodeWithText("Ended without a reply").assertDoesNotExist()
     }) {
         ChatContent(null, ChatState(attached = false, transcript = cutOff), 0L, ComposerState(dictationAvailable = true), ChatActions(header = header, modelName = "Opus", saved = SavedLine("Saved copy from 1:51 PM · connecting…")))
@@ -134,26 +136,26 @@ class ChatTruthScreensTest {
         ChatContent(null, ChatState(attached = true, transcript = t, runSince = 0L, runStatus = RunStatus("bash", subagents = 1)), 372_000L, ComposerState(dictationAvailable = true), ChatActions(header = header, modelName = "Opus"), runElapsedSec = 372)
     }
 
-    // ---- 4. the Work card ----
+    // ---- 4. the line of work and its steps ----
 
     @Test fun cardStates() = shot("work-card-states", height = 420, check = {
-        rule.onNodeWithText("WORKING").assertExists(); rule.onNodeWithText("WORK").assertExists(); rule.onAllNodesWithText("WORK DONE").assertCountEquals(2)
-        rule.onAllNodesWithText("2 steps").assertCountEquals(2)   // live: the thought is not a step, and the timer is above the field
-        rule.onNodeWithText("1 step · 4s").assertExists(); rule.onNodeWithText("3 steps · 1 error · 12s").assertExists()
+        rule.onNodeWithText("Running a command · step 2").assertExists()   // the thought is not a step, and the timer is above the field
+        rule.onNodeWithText("Ran 1 command").assertExists()
+        rule.onNodeWithText("Ran 1 command\u00a0· 4\u00a0s").assertExists(); rule.onNodeWithText("Ran 3 commands\u00a0· 12\u00a0s").assertExists(); rule.onNodeWithText("1 failed").assertExists()
     }) {
         val live = listOf<ChatItem>(StepItem("k:1", StepKind.Thought, "thinking", output = "Start with the list.", status = StepStatus.Done), tool(1), tool(2, status = StepStatus.Running))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WorkingCard(Row.Working("working:a", live, state = WorkState.Live), now = 14_000L)
-            WorkingCard(Row.Working("working:b", live, state = WorkState.Unknown), now = 14_000L)
-            WorkingCard(Row.Working("working:c", listOf(tool(1), tool(2), tool(3, status = StepStatus.Failed)), state = WorkState.Done), now = 14_000L)
-            WorkingCard(Row.Working("working:d", listOf(tool(1)), state = WorkState.Done), now = 14_000L)
+            WorkLine(Row.Working("working:a", live, state = WorkState.Live), {})
+            WorkLine(Row.Working("working:b", live, state = WorkState.Unknown), {})
+            WorkLine(Row.Working("working:c", listOf(tool(1), tool(2), tool(3, status = StepStatus.Failed)), state = WorkState.Done), {})
+            WorkLine(Row.Working("working:d", listOf(tool(1)), state = WorkState.Done), {})
         }
     }
 
     @Test fun cardOpened() = shot("work-card-opened", height = 520, check = {
         rule.onNodeWithText("2 earlier steps · details weren't saved").assertExists()
-        rule.onNodeWithText("Failed").assertExists()
-        rule.onNodeWithText("Used tool").assertDoesNotExist()
+        rule.onNodeWithText("Ran a command · failed").assertExists()
+        rule.onNodeWithText("Tool").assertDoesNotExist()
     }) {
         val items = listOf<ChatItem>(
             StepItem("t:o1", StepKind.Tool, "tool", output = "ok", status = StepStatus.Done), StepItem("t:o2", StepKind.Tool, "tool", output = "ok", status = StepStatus.Done),
@@ -161,16 +163,16 @@ class ChatTruthScreensTest {
             AssistantItem("a:n", "The list is in two files. Reading the second one."),
             tool(2, "read", """{"path":"garage-list.md"}"""), tool(3, status = StepStatus.Failed), tool(4),
         )
-        Box(Modifier.padding(16.dp)) { WorkingCard(Row.Working("working:o", items, expanded = true, state = WorkState.Done), now = 20_000L) }
+        val work = Row.Working("working:o", items, state = WorkState.Done); StepsContent(StepsOpen(work), work, 20_000L)
     }
 
     @Test fun cardLong() = shot("work-card-long", height = 760, check = {
-        rule.onNodeWithText("Show earlier steps").assertExists(); rule.onNodeWithText("160 more").assertExists()
+        rule.onNodeWithText("Ran 200 commands\u00a0· 13\u00a0min\u00a020\u00a0s").assertExists(); rule.onAllNodesWithText("Ran a command").fetchSemanticsNodes().size.let { assertTrue("$it drawn", it in 5..20) }
     }) {
-        Box(Modifier.padding(16.dp)) { WorkingCard(Row.Working("working:l", (1..200).map { tool(it) }, expanded = true, state = WorkState.Done), now = 0L) }
+        val work = Row.Working("working:l", (1..200).map { tool(it) }, state = WorkState.Done); StepsContent(StepsOpen(work), work, 0L)
     }
 
-    @Test fun stopped() = shot("stopped", check = { rule.onNodeWithText("Stopped").assertExists(); rule.onNodeWithText("WORK").assertExists(); rule.onNodeWithText("Ended without a reply").assertDoesNotExist() }) {
+    @Test fun stopped() = shot("stopped", check = { rule.onNodeWithText("Stopped").assertExists(); rule.onNodeWithText("Ran 2 commands").assertExists(); rule.onNodeWithText("Ended without a reply").assertDoesNotExist() }) {
         ChatContent(null, ChatState(attached = true, transcript = Transcript(items = listOf(question, tool(1), tool(2), AssistantItem("a:local:stop:1", "", stop = "aborted")))), 0L, ComposerState(dictationAvailable = true), ChatActions(header = header, modelName = "Opus"))
     }
 

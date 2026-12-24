@@ -154,7 +154,7 @@ fun FullScreen(title: String, onClose: () -> Unit, actions: @Composable () -> Un
 // ---------- code ----------
 
 @Composable
-fun CodeBlockView(b: MdBlock.Code) {
+fun CodeBlockView(b: MdBlock.Code, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val env = LocalReplyEnv.current
     val clip = LocalClipboardManager.current
@@ -165,7 +165,9 @@ fun CodeBlockView(b: MdBlock.Code) {
             IconTap(HIcons.Copy, "Copy code", c.textSecondary, { clip.setText(AnnotatedString(b.text)) })
             IconTap(HIcons.Expand, "Full screen", c.textSecondary, { env.openCode(b.lang, b.text) })
         }
-        Text(text, style = HearthType.code, color = c.text, modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+            SoftText(text, soft) { m, onLayout -> Text(text, style = HearthType.code, color = c.text, modifier = m, onTextLayout = onLayout) }
+        }
     }
 }
 
@@ -186,11 +188,18 @@ fun CodeFullScreen(lang: String, code: String, onClose: () -> Unit) {
     }
 }
 
+/** Set around what may only be looked at: a card on Home, written by the assistant. Nothing in it answers a tap. */
+val LocalStill = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+private fun Modifier.tapUnless(still: Boolean, label: String, onTap: () -> Unit): Modifier = if (still) this else clickable(onClickLabel = label, onClick = onTap)
+
 // ---------- table ----------
 
 @Composable
 fun TableView(b: MdBlock.Table, index: Int) {
     val c = Hearth.colors
+    val still = LocalStill.current
     val (sortState, setSort) = rememberUi(stateKey(index, "sort"), "")
     val sortCol = sortState.substringBefore(':', "").toIntOrNull()
     val asc = sortState.substringAfter(':', "") == "asc"
@@ -215,7 +224,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
             b.header.forEachIndexed { i, h ->
                 val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
                 Text(h.joinToString("") { it.text } + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
-                    modifier = Modifier.heightIn(min = 40.dp).clickable(onClickLabel = "Sort by ${h.joinToString("") { it.text }}") { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
+                    modifier = Modifier.heightIn(min = if (still) 0.dp else 40.dp).tapUnless(still, "Sort by ${h.joinToString("") { it.text }}") { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
             }
         }
         rows.forEach { r ->
@@ -226,7 +235,8 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     if (i == 0) LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(b.header[i].joinToString("") { it.text }, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(0.4f))
-                        LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
+                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.body, color = c.textMuted, modifier = Modifier.weight(0.6f))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
                     }
                 }
             }
@@ -242,7 +252,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
                         h.joinToString("") { it.text }.uppercase() + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
                         textAlign = if (i > 0 && (b.right.getOrNull(i) == true || rows.all { r -> Markdown.number(r.getOrNull(i)?.joinToString("") { it.text }.orEmpty()) != null || r.getOrNull(i).isNullOrEmpty() })) TextAlign.End else TextAlign.Start,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = cellMod(i).clickable(onClickLabel = "Sort by ${h.joinToString("") { it.text }}") {
+                        modifier = cellMod(i).tapUnless(still, "Sort by ${h.joinToString("") { it.text }}") {
                             setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" })
                         }.heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 12.dp),
                     )
@@ -254,7 +264,9 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     (0 until cols).forEach { i ->
                         val spans = r.getOrNull(i).orEmpty()
                         val numeric = i > 0 && Markdown.number(spans.joinToString("") { it.text }) != null
-                        LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        // On a card of Home nothing is a quiet dash.
+                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = if (b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
                     }
                 }
             }
@@ -266,7 +278,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
 // ---------- checklist ----------
 
 @Composable
-fun ChecklistView(b: MdBlock.Checklist, index: Int) {
+fun ChecklistView(b: MdBlock.Checklist, index: Int, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val env = LocalReplyEnv.current
     val msg = LocalMsg.current
@@ -282,6 +294,7 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
                 else -> item.checked
             }
             val label = item.spans.joinToString("") { it.text }
+            val from = if (soft == null) 0 else b.items.take(i).sumOf { SoftStream.of(it.spans) }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Checkbox) {
                     val next = !on
@@ -291,10 +304,11 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
-                    Modifier.size(24.dp).clip(CircleShape).then(if (on) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.track, CircleShape)),
+                    Modifier.softMark(soft, from).size(24.dp).clip(CircleShape).then(if (on) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.track, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) { if (on) HIcon(HIcons.Check, null, c.onAccent, size = 16.dp) }
-                LinkText(spansToAnnotated(item.spans, c), style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).semantics { contentDescription = label })
+                val words = spansToAnnotated(item.spans, c)
+                SoftText(words, soft, from) { m, onLayout -> LinkText(words, style = HearthType.rowTitle, color = if (on) c.textSecondary else c.text, modifier = Modifier.weight(1f).then(m).semantics { contentDescription = label }, onTextLayout = onLayout) }
             }
         }
     }
@@ -303,7 +317,7 @@ fun ChecklistView(b: MdBlock.Checklist, index: Int) {
 // ---------- callout ----------
 
 @Composable
-fun CalloutView(b: MdBlock.Callout) {
+fun CalloutView(b: MdBlock.Callout, soft: SoftRuns? = null) {
     val c = Hearth.colors
     val tone = when (b.kind) { CalloutKind.Note -> c.info; CalloutKind.Tip -> c.success; CalloutKind.Important -> c.accentText; CalloutKind.Warning -> c.warning; CalloutKind.Caution -> c.error }
     // Treatment D (issue #5): colour only at block level — a low-saturation tint, a 3px state-coloured
@@ -311,10 +325,11 @@ fun CalloutView(b: MdBlock.Callout) {
     // is the word, so no state is carried by colour alone.
     val tint = when (b.kind) { CalloutKind.Note -> c.infoTint; CalloutKind.Tip -> c.successTint; CalloutKind.Important -> c.accentMuted; CalloutKind.Warning -> c.warningTint; CalloutKind.Caution -> c.errorTint }
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(tint)) {
-        Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
+        Box(Modifier.softMark(soft).padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(b.kind.label, style = HearthType.label, color = c.text)
-            LinkText(spansToAnnotated(b.spans, c), style = HearthType.body, color = c.textSecondary)
+            val words = spansToAnnotated(b.spans, c)
+            SoftText(words, soft) { m, onLayout -> LinkText(words, style = HearthType.body, color = c.textSecondary, modifier = m, onTextLayout = onLayout) }
         }
     }
 }
@@ -449,6 +464,7 @@ private fun seriesColors(): List<Color> { val c = Hearth.colors; return listOf(c
 @Composable
 fun ChartView(b: MdBlock.Chart, index: Int) {
     val c = Hearth.colors
+    val still = LocalStill.current
     val (picked, setPicked) = rememberUi(stateKey(index, "pick"), "")
     val pick = picked.toIntOrNull()
     val colors = seriesColors()
@@ -459,7 +475,7 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
         if (b.kind == ChartKind.Bar && !b.stacked && b.series.size > 1) {
             groupedBars(b, colors, pick, setPicked)
         } else if (b.kind == ChartKind.Bar) {
-            val raw = maxOf(b.series.maxOf { s -> s.values.maxOf { abs(it) } }, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
+            val raw = maxOf(b.series.flatMap { it.values.toList() }.filter { !it.isNaN() }.maxOfOrNull { abs(it) } ?: 0.0, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
             val top = if (raw > 0) raw else 1.0
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val tm = androidx.compose.ui.text.rememberTextMeasurer()
@@ -480,11 +496,12 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                         @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             b.series.forEachIndexed { si, s ->
                                 val v = s.values[r]
-                                Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
+                                if (v.isNaN()) Spacer(Modifier.height(8.dp))   // a gap: no bar
+                                else Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
                             }
                         }
                         @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
-                        Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
+                        Column(Modifier.fillMaxWidth().tapUnless(still, "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
                             if (stackValues) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); value() }
                                 bars(Modifier.fillMaxWidth())
@@ -500,16 +517,16 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 }
             }
         } else {
-            val all = b.series.flatMap { it.values } + listOfNotNull(b.ref?.value)
+            val all = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
             val lo = minOf(0.0, all.min()); val hi = all.max().let { if (it == lo) lo + 1 else it }
             Canvas(
-                Modifier.fillMaxWidth().height(160.dp).pointerInput(b) {
+                Modifier.fillMaxWidth().height(160.dp).then(if (still) Modifier else Modifier.pointerInput(b) {
                     detectTapGestures { p ->
                         val n = b.labels.size; val w = size.width - 24.dp.toPx()
                         val i = if (n <= 1) 0 else (((p.x - 12.dp.toPx()) / w) * (n - 1)).let { Math.round(it).toInt().coerceIn(0, n - 1) }
                         setPicked(if (pick == i) "" else i.toString())
                     }
-                },
+                }),
             ) {
                 val padX = 12.dp.toPx(); val padY = 12.dp.toPx(); val w = size.width - 2 * padX; val h = size.height - 2 * padY
                 fun x(i: Int) = padX + if (b.labels.size <= 1) w / 2 else w * i / (b.labels.size - 1)
@@ -526,9 +543,9 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 b.series.forEachIndexed { si, s ->
                     val col = colors[si % colors.size]
                     val path = Path()
-                    s.values.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
+                    s.values.forEachIndexed { i, v -> if (v.isNaN()) Unit else if (i == 0 || s.values[i - 1].isNaN()) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
                     drawPath(path, col, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                    s.values.forEachIndexed { i, v -> drawCircle(col, if (pick == i) 5.dp.toPx() else 3.dp.toPx(), Offset(x(i), y(v))) }
+                    s.values.forEachIndexed { i, v -> if (!v.isNaN()) drawCircle(col, if (pick == i) 5.dp.toPx() else 3.dp.toPx(), Offset(x(i), y(v))) }
                 }
                 if (pick != null && pick < b.labels.size) drawLine(c.track, Offset(x(pick), padY), Offset(x(pick), padY + h), 1.dp.toPx())
             }
@@ -548,8 +565,9 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
 @Composable
 private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
     val c = Hearth.colors
+    val still = LocalStill.current
     val n = b.labels.size
-    val flat = b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)
+    val flat = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
     val lo = minOf(0.0, flat.min()); val hi = flat.max().let { if (it == lo) lo + 1 else it }
     // The axis says what the top and bottom of the scale mean, in the chart's unit ("40 GB", "40%").
     val topLabel = chartValue(hi, b.unit); val botLabel = chartValue(lo, b.unit)
@@ -564,13 +582,13 @@ private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPi
         }
         Column(Modifier.weight(1f)) {
             Canvas(
-                Modifier.fillMaxWidth().height(160.dp).pointerInput(b) {
+                Modifier.fillMaxWidth().height(160.dp).then(if (still) Modifier else Modifier.pointerInput(b) {
                     detectTapGestures { p ->
                         val pad = 4.dp.toPx(); val w = size.width - 2 * pad
                         val i = (((p.x - pad) / w) * n).toInt().coerceIn(0, n - 1)
                         setPicked(if (pick == i) "" else i.toString())
                     }
-                },
+                }),
             ) {
                 val padX = 4.dp.toPx(); val w = size.width - 2 * padX; val h = size.height
                 fun y(v: Double) = h - (h * ((v - lo) / (hi - lo))).toFloat()
