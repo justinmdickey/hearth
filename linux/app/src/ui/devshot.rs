@@ -17,6 +17,7 @@ mod edges;
 mod files;
 mod first;
 mod inbox;
+mod links;
 mod making;
 mod new_chat;
 mod page;
@@ -648,7 +649,7 @@ async fn walk(app: Rc<App>, dir: String) {
     // Search: Ctrl+K, words typed, the title and the messages that match; Enter opens the first.
     app.toggle_search();
     app.shell.search.set_text("lens");
-    until("search finds the title and messages", || app.shell.result_count() >= 2 && app.shell.first_result().as_deref() == Some("chat-lens")).await;
+    until("search finds the title and messages", || app.shell.result_count() >= 2 && app.shell.first_result().is_some_and(|(chat, _)| chat == "chat-lens")).await;
     shot(&app, &dir, "09f-search").await;
     app.shell.search.set_text("no such words anywhere");
     until("nothing found says so", || app.shell.result_count() == 0).await;
@@ -1341,6 +1342,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "links" => links::walk(app, dir).await,
             "chatmenu" => chat_menu::alone(app, dir).await,
             "newchat" => new_chat::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

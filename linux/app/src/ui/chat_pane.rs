@@ -17,6 +17,7 @@ use hearth_core::approval::Hold;
 use hearth_core::chat::{Answer, Chat, ChatView, Outgoing, Source};
 use hearth_core::connector::{self, Ask};
 use hearth_core::draft::{self, Draft, Drafts};
+use hearth_core::links;
 use hearth_core::rich_flow::timing::GLIDE_MS;
 use hearth_core::transcript::{Approval, Block, ItemRef};
 use hearth_core::work::{self, Now, Work};
@@ -73,12 +74,16 @@ struct Row {
 
 /// The conversation as rows, oldest first: steps in a row are one.
 fn page_rows(view: &ChatView) -> Vec<RowSpec> {
-    let now = Now { running: view.running, waiting: view.waiting_subagents > 0, saved: matches!(view.source, Source::SavedCopy { .. }) };
     let row = |r| match r {
         work::Row::Item(i) => RowSpec::Item(i),
         work::Row::Work(w) => RowSpec::Work(w),
     };
-    work::rows(&view.items, now).into_iter().map(row).collect()
+    work_rows(view).into_iter().map(row).collect()
+}
+
+fn work_rows(view: &ChatView) -> Vec<work::Row> {
+    let now = Now { running: view.running, waiting: view.waiting_subagents > 0, saved: matches!(view.source, Source::SavedCopy { .. }) };
+    work::rows(&view.items, now)
 }
 
 /// A point in the text of the page and how far from the top of the page it lies.
@@ -95,6 +100,9 @@ const WINDOW: usize = 200;
 const MORE: usize = 200;
 /// The frames a page has to lie still after a change of size.
 const PLACE_STILL: u32 = 8;
+/// How far from the top of the page a message lands that was gone to, and how long it is marked.
+const LANDS_AT: f32 = 24.0;
+const MARKED_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
 /// Earlier rows are added when the page is within this many pixels of its top.
 const NEAR_TOP: f64 = 600.0;
 
@@ -127,7 +135,7 @@ pub struct ChatPane {
     title: gtk::Label,
     pub title_button: gtk::MenuButton,
     title_arrow: gtk::Image,
-    scroller: gtk::ScrolledWindow,
+    pub scroller: gtk::ScrolledWindow,
     page: gtk::Box,
     rows: RefCell<Vec<Row>>,
     status_row: gtk::Box,
@@ -221,6 +229,8 @@ pub struct ChatPane {
     place: RefCell<Option<Place>>,
     /// For how many frames it has stayed there.
     place_still: Cell<u32>,
+    /// The message to go to, once it is here.
+    aim: RefCell<Option<String>>,
     generation: Cell<u64>,
 }
 
@@ -443,6 +453,7 @@ impl ChatPane {
             gliding: Cell::new(false),
             place: RefCell::new(None),
             place_still: Cell::new(0),
+            aim: RefCell::default(),
             generation: Cell::new(0),
         });
         pane.composer.set_visible(false);
@@ -632,7 +643,7 @@ impl ChatPane {
                 let weak = Rc::downgrade(&pane);
                 glib::idle_add_local_once(move || {
                     if let Some(pane) = weak.upgrade() {
-                        pane.back_to_place();
+                        let _ = pane.back_to_place();
                     }
                 });
                 return;
@@ -716,13 +727,20 @@ impl ChatPane {
         if self.follow.get() {
             return;
         }
-        let holding = self.place.borrow().is_some();
+        if self.place.borrow().is_some() {
+            return self.place_still.set(0);
+        }
+        if let Some(place) = self.top_line() {
+            self.keep_at(place);
+        }
+    }
+
+    /// Keeps `place` where it says until the page has been still for some frames.
+    fn keep_at(self: &Rc<Self>, place: Place) {
         self.place_still.set(0);
-        if holding {
+        if self.place.replace(Some(place)).is_some() {
             return;
         }
-        let Some(place) = self.top_line() else { return };
-        self.place.replace(Some(place));
         // Let go once the new layout is there and has been still for some frames. While Settings
         // is open the page is not laid out, so nothing counts until it is back.
         let weak = Rc::downgrade(self);
@@ -738,13 +756,16 @@ impl ChatPane {
                     return glib::ControlFlow::Break;
                 }
                 Some(off) if off.abs() >= 1.0 => {
-                    pane.back_to_place();
-                    pane.place_still.set(0);
+                    // At an end of the page it goes no further.
+                    let still = if pane.back_to_place() { 0 } else { pane.place_still.get() + 1 };
+                    pane.place_still.set(still);
                 }
                 Some(_) => pane.place_still.set(pane.place_still.get() + 1),
             }
             if pane.place_still.get() >= PLACE_STILL {
                 pane.place.take();
+                let a = pane.scroller.vadjustment();
+                pane.follow.set(a.value() + a.page_size() >= a.upper() - 48.0);
                 return glib::ControlFlow::Break;
             }
             glib::ControlFlow::Continue
@@ -776,11 +797,57 @@ impl ChatPane {
         Some(label.compute_point(&self.scroller, &point)?.y() - place.at)
     }
 
-    fn back_to_place(&self) {
+    /// True when the page moved.
+    fn back_to_place(&self) -> bool {
         let off = self.place.borrow().as_ref().and_then(|p| self.strayed(p));
+        let a = self.scroller.vadjustment();
+        let was = a.value();
         if let Some(off) = off {
-            let a = self.scroller.vadjustment();
-            a.set_value(a.value() + f64::from(off));
+            a.set_value(was + f64::from(off));
+        }
+        (a.value() - was).abs() >= 0.5
+    }
+
+    /// Goes to a message of the chat that was just opened, now or when the chat is here, and
+    /// marks it for a moment. One that is not in it changes nothing.
+    pub fn go_to(self: &Rc<Self>, message: &str) {
+        self.aim.replace(Some(message.to_owned()));
+        self.take_aim();
+    }
+
+    fn take_aim(self: &Rc<Self>) {
+        let (Some(want), Some(view)) = (self.aim.borrow().clone(), self.view.borrow().clone()) else { return };
+        let (at, steps) = match links::place(&want, &work_rows(&view), &view.versions) {
+            Some(links::Place::Row(at)) => (at, false),
+            Some(links::Place::Step(at)) => (at, true),
+            Some(links::Place::Older { message, n }) => {
+                self.aim.take();
+                return super::again::older(self, &message, Some(n));
+            }
+            None => {
+                // All of it is here and the message is not: nothing jumps later.
+                if view.source == Source::Server {
+                    self.aim.take();
+                }
+                return;
+            }
+        };
+        self.aim.take();
+        if at < self.hidden.get() {
+            self.build_from(at.saturating_sub(MORE / 4));
+            // The message is what stays in its place, not what was on the page.
+            self.anchor.take();
+        }
+        let row = self.rows.borrow().get(at.wrapping_sub(self.hidden.get())).map(|r| (r.holder.clone(), r.work.clone()));
+        let Some((holder, work)) = row else { return };
+        self.follow.set(false);
+        self.keep_at(Place { label: holder.upcast_ref::<gtk::Widget>().downgrade(), into: 0.0, at: LANDS_AT });
+        match work.filter(|_| steps) {
+            Some(work) => self.steps.open(&work.work()),
+            None => {
+                holder.add_css_class("found");
+                glib::timeout_add_local_once(MARKED_FOR, move || holder.remove_css_class("found"));
+            }
         }
     }
 
@@ -936,6 +1003,8 @@ impl ChatPane {
             old.close();
         }
         self.clear_rows();
+        self.aim.take();
+        self.place.take();
         self.view.replace(None);
         self.own_notice.replace(None);
         self.allowed.replace(None);
@@ -1749,13 +1818,18 @@ impl ChatPane {
         if hidden == 0 || self.anchor.get().is_some() {
             return;
         }
+        self.build_from(hidden.saturating_sub(MORE));
+    }
+
+    /// Builds the rows from `from` to the first one that is there.
+    fn build_from(self: &Rc<Self>, from: usize) {
+        let hidden = self.hidden.get();
         let Some(view) = self.view.borrow().clone() else { return };
         // The hidden rows are the oldest blocks of the conversation.
         let all = page_rows(&view);
         if hidden > all.len() {
             return;
         }
-        let from = hidden.saturating_sub(MORE);
         self.anchor.set(Some(self.scroller.vadjustment().upper()));
         let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r, false)).collect();
         for row in earlier.iter().rev() {
@@ -1980,6 +2054,7 @@ impl ChatPane {
         let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
         self.view.replace(Some(view));
         self.redo.drawn(self);
+        self.take_aim();
         self.draw_status();
         if picker_changed {
             self.draw_picker();

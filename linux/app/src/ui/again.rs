@@ -105,7 +105,7 @@ impl Redo {
             b.add_css_class(c);
         }
         let (pane, entry) = (Rc::downgrade(pane), entry.to_owned());
-        b.connect_clicked(move |_| pane.upgrade().iter().for_each(|p| older(p, &entry)));
+        b.connect_clicked(move |_| pane.upgrade().iter().for_each(|p| older(p, &entry, None)));
         Some(b.upcast())
     }
 
@@ -324,8 +324,9 @@ fn question(pane: &Rc<ChatPane>, o: &Open) -> gtk::Widget {
     out.upcast()
 }
 
-/// The versions of a message before the one in the chat, in the panel at the right.
-fn older(pane: &Rc<ChatPane>, entry: &str) {
+/// The versions of a message before the one in the chat, in the panel at the right: the last of
+/// them, or the one that is asked for.
+pub(super) fn older(pane: &Rc<ChatPane>, entry: &str, which: Option<usize>) {
     let all = pane.latest_versions().older(entry);
     let (Some(panel), false) = (panel::get(), all.is_empty()) else { return };
     let total = all.len() + 1;
@@ -341,7 +342,7 @@ fn older(pane: &Rc<ChatPane>, entry: &str) {
     root.append(&head);
     root.append(&scroller);
     let env = pane.rich.still();
-    let at = Rc::new(Cell::new(all.len() - 1));
+    let at = Rc::new(Cell::new(which.unwrap_or(all.len() - 1).min(all.len() - 1)));
     let show = {
         let (at, back, on) = (at.clone(), back.downgrade(), on.downgrade());
         Rc::new(move || {

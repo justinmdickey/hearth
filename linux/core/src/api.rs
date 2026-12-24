@@ -256,6 +256,8 @@ pub fn effort_label(level: &str) -> String {
 pub struct SearchHit {
     pub chat_id: String,
     pub chat_title: String,
+    /// The message, when it is one and not the title.
+    pub message: Option<String>,
     /// A line of the message (or the title) around the match.
     pub snippet: String,
     /// The matched parts of `snippet`, as start and end in UTF-16 units (what the server counts in).
@@ -280,6 +282,7 @@ impl SearchHit {
         Some(SearchHit {
             chat_id: v.str_at("chatId")?.to_owned(),
             chat_title: v.str_at("chatTitle").unwrap_or("").to_owned(),
+            message: v.str_at("messageId").filter(|m| !m.is_empty()).map(str::to_owned),
             snippet: v.str_at("snippet").unwrap_or("").to_owned(),
             ranges,
             at: v.i64_at("ts").unwrap_or(0),
@@ -467,6 +470,15 @@ impl Api {
         }
         let v = self.get("/api/chats", &query).await?;
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
+    }
+
+    /// One chat. `None`: it is not there, or it was deleted.
+    pub async fn chat(&self, id: &str) -> Result<Option<ChatSummary>, ApiError> {
+        match self.get(&format!("/api/chats/{}", seg(id)), &[]).await {
+            Ok(v) => Ok(v.get("chat").filter(|c| c.i64_at("deletedAt").is_none()).and_then(ChatSummary::from_json)),
+            Err(ApiError::Server { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// The deleted chats of `profile` that can still be restored, the last deleted first.

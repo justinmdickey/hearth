@@ -24,6 +24,7 @@ mod files;
 mod group;
 mod icons;
 mod inbox;
+mod links;
 mod new_project;
 mod notes;
 mod panel;
@@ -350,6 +351,7 @@ pub fn activate(application: &adw::Application) {
         held_serial: Cell::new(0),
     });
     notes::wire(&app, application);
+    links::wire(&app);
     app.wire_questions();
     app.wire_project_pick();
     app.wire_chat_menu();

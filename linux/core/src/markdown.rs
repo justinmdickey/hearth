@@ -1,7 +1,7 @@
 //! Assistant text (markdown) cut into blocks the screen can draw natively.
 //!
 //! No HTML is ever rendered: text becomes Pango markup made here from escaped text, code and
-//! tables become their own blocks. Only `http`, `https` and `mailto` links become links.
+//! tables become their own blocks. Only `http`, `https` and `mailto` links and those to a chat (`links`) become links.
 //! The parser is forgiving on purpose: it runs on half-finished text many times a second
 //! while an answer streams, so an unclosed `**` or code fence must still read well.
 
@@ -42,6 +42,9 @@ pub fn escape(s: &str) -> String {
 }
 
 fn safe_link(url: &str) -> bool {
+    if crate::links::chat_link(url).is_some() {
+        return true;
+    }
     let u = url.trim().to_ascii_lowercase();
     (u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")) && !u.chars().any(|c| c.is_whitespace() || c.is_control())
 }
@@ -315,6 +318,12 @@ pub fn parse(text: &str) -> Vec<MdBlock> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn only_an_address_of_a_chat_is_a_link_of_the_app() {
+        assert!(safe_link("hearth://chat/c1/m1"));
+        assert!(!safe_link("hearth://app/x") && !safe_link("hearth://chat/") && !safe_link("hearth:settings"));
+    }
 
     #[test]
     fn text_is_escaped_so_markup_from_the_server_is_never_live() {

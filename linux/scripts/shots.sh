@@ -128,6 +128,12 @@ run() {
     # A chat of 600 stored messages and a long answer: it opens in a window of rows and keeps its
     # place when earlier rows come. The times are for reading, not a gate.
     long-chat)
+      # Links to older chats land on a message far up in it, and beside it when there is room.
+      for size in "dark 1280x800" "light 420x760"; do
+        read -r theme what <<<"$size"
+        host 5 HEARTH_FAKE_LONG=300
+        app "links-$theme-$what" "$theme" "$what" 240 env HEARTH_WALK=links || true
+      done
       mkdir -p "$OUT/long-chat"
       "$HERE/bench.sh" "$BIN" 600 2>&1 | tee "$OUT/long-chat/times.txt" || status=1
       ;;

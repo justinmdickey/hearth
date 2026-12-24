@@ -119,6 +119,10 @@ impl Env {
 
     /// Opens a web or mail address with the person's own program for it.
     pub fn open_link(&self, from: &impl IsA<gtk::Widget>, url: &str) {
+        if hearth_core::links::chat_link(url).is_some() {
+            let _ = from.activate_action(super::links::OPEN, Some(&url.to_variant()));
+            return;
+        }
         if !link_allowed(url) {
             return;
         }
@@ -351,7 +355,8 @@ pub fn with_targets(markup: &str) -> String {
         let Some(end) = rest[from..].find('"') else { break };
         let url = &rest[from..from + end];
         out.push_str(&rest[..from + end + 1]);
-        out.push_str(&format!(" title=\"{url}\""));
+        let says = if hearth_core::links::chat_link(url).is_some() { "Open the chat" } else { url };
+        out.push_str(&format!(" title=\"{says}\""));
         rest = &rest[from + end + 1..];
     }
     out + rest

@@ -87,6 +87,8 @@ pub enum Row {
     Brain,
     Controls,
     Chat(String),
+    /// A message that a search found: its chat, and the message.
+    Message(String, Option<String>),
     Project(String),
     AllProjects,
     NewProject,
@@ -596,17 +598,18 @@ impl Shell {
             .iter()
             .filter_map(|row| match row {
                 Row::Project(id) => Some(format!("project:{id}")),
-                Row::Chat(id) => Some(format!("chat:{id}")),
+                Row::Chat(id) | Row::Message(id, _) => Some(format!("chat:{id}")),
                 Row::AllProjects => Some("archived".to_owned()),
                 _ => None,
             })
             .collect()
     }
 
-    /// The chat of the first result.
-    pub fn first_result(&self) -> Option<String> {
+    /// The chat of the first result, and the message in it when that was found.
+    pub fn first_result(&self) -> Option<(String, Option<String>)> {
         self.ids.borrow().iter().find_map(|row| match row {
-            Row::Chat(id) => Some(id.clone()),
+            Row::Chat(id) => Some((id.clone(), None)),
+            Row::Message(id, message) => Some((id.clone(), message.clone())),
             _ => None,
         })
     }
@@ -663,7 +666,7 @@ impl Shell {
             words.add_css_class("dim");
             cell.append(&words);
             self.list.append(&gtk::ListBoxRow::builder().child(&cell).build());
-            ids.push(Row::Chat(hit.chat_id.clone()));
+            ids.push(Row::Message(hit.chat_id.clone(), hit.message.clone()));
         }
         if !found.archived.is_empty() {
             cap("Archived", &mut ids);
@@ -780,6 +783,7 @@ pub fn wire(app: &Rc<App>) {
             Some(Row::Controls) => app2.show_controls(),
             Some(Row::Inbox) => app2.show_inbox(),
             Some(Row::Chat(id)) => app2.open_chat(&id, true),
+            Some(Row::Message(id, message)) => app2.open_chat_at(&id, None, message.as_deref()),
             Some(Row::Project(id)) => app2.open_project(&id),
             Some(Row::AllProjects) => app2.show_all_projects(false),
             Some(Row::NewProject) => app2.show_all_projects(true),
@@ -802,8 +806,8 @@ pub fn wire(app: &Rc<App>) {
     shell.search.connect_search_changed(move |entry| app2.search_for(entry.text().as_str()));
     let app2 = app.clone();
     shell.search.connect_activate(move |_| {
-        if let Some(id) = app2.shell.first_result() {
-            app2.open_chat(&id, true);
+        if let Some((id, message)) = app2.shell.first_result() {
+            app2.open_chat_at(&id, None, message.as_deref());
         }
     });
     let app2 = app.clone();

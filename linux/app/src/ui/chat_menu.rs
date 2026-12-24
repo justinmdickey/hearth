@@ -325,7 +325,7 @@ impl App {
     }
 
     /// A line at the bottom of the window for a moment.
-    fn say_at_bottom(self: &Rc<Self>, text: &str, undo: bool) {
+    pub(super) fn say_at_bottom(self: &Rc<Self>, text: &str, undo: bool) {
         let bar = &self.chat_gone;
         bar.text.set_label(text);
         bar.undo.set_visible(undo);

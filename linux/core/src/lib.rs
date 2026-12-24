@@ -38,6 +38,7 @@ pub mod ids;
 pub mod inbox;
 pub mod json;
 pub mod link;
+pub mod links;
 pub mod markdown;
 pub mod new_chat;
 pub mod new_project;

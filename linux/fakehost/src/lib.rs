@@ -1254,7 +1254,9 @@ fn reply_for(text: &str) -> String {
         return reply.to_owned();
     }
     let low = text.to_lowercase();
-    if low.contains("table") {
+    if low.contains("old chats") {
+        "Two of them say it: [the long one](hearth://chat/chat-long/chat-long-e42), and [Bike service checklist](hearth://chat/chat-bike) in its title. [This one](hearth://chat/chat-none/x) was deleted, and [Quarterly plan](hearth://chat/chat-work/chat-work-e2) is about work.".to_owned()
+    } else if low.contains("table") {
         "Here it is as a table.\n\n| Ingredient | 2 servings | 6 servings |\n|---|---|---|\n| Flour | 1 ½ cups | 4 ½ cups |\n| Butter | 2 tbsp | 6 tbsp |\n| Salt | a pinch | a pinch |\n\nA pinch stays a pinch.".to_owned()
     } else if low.contains("code") {
         "The rule lives in one place:\n\n```kotlin\nfun Amount.scale(from: Int, to: Int): Amount =\n    if (unit == Unit.PINCH) this\n    else copy(qty = qty * to / from)\n```\n\nNothing else needs to change.".to_owned()
