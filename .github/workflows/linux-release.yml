@@ -55,7 +55,7 @@ jobs:
       - name: Dependencies
         run: |
           for i in 1 2 3; do
-            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita libsecret desktop-file-utils && break
+            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita webkitgtk-6.0 libsecret desktop-file-utils && break
             sleep 10
           done
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

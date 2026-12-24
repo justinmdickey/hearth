@@ -23,7 +23,7 @@ use hearth_core::rich_ui;
 use super::chat_pane::ChatPane;
 use super::rich_draw::{Columns, Lane, Sideways};
 use super::rich_pick::Whole;
-use super::{blocks, rich_act, rich_chart, rich_layout, rich_media};
+use super::{blocks, rich_act, rich_chart, rich_layout, rich_media, rich_page};
 use crate::rt;
 
 /// What the blocks of the open chat work with.
@@ -475,7 +475,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
         Block::Checklist { index, items } => checklist(ctx, *index, items, at),
         Block::Callout(kind, markup) => callout(env, *kind, markup),
         Block::Math(tex) => math_block(tex),
-        Block::Mermaid(source) => blocks::code_block("mermaid", source),
+        Block::Mermaid(source) => rich_page::diagram(env, source),
         Block::Picture { alt, path } => rich_media::picture(env, alt, path),
         Block::File { name, path } => rich_media::file(env, name, path),
         Block::Chart(c) => rich_chart::chart(c),
@@ -485,7 +485,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
             p.upcast()
         }
         Block::Calc(c) => rich_act::calc(ctx, c, at),
-        Block::Artifact { title, html, .. } => rich_media::page(title, html),
+        Block::Artifact { title, html, .. } => rich_page::page(env, title, html, at),
         Block::Choices { block, .. } => rich_act::choices(ctx, block),
         Block::Form { index, block } => rich_act::form(ctx, block, *index, 0),
         Block::Map(m) => rich_media::map(env, m),

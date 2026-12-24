@@ -93,3 +93,11 @@ popover.copy-menu > contents { padding: calc(4px * {{scale}}); border-radius: 12
 /* GTK adds the marks of a selection to a label's own markup for good when no style of the label
    makes attributes. Kerning is on anyway; asking for it makes one. */
 label { font-kerning: normal; }
+
+/* a page the assistant wrote */
+.page-head { padding: 8px 8px 8px 16px; min-height: 36px; }
+.page { background: {{bg}}; border-radius: 0 0 14px 14px; }
+.page-card { border: 1px solid {{hairline}}; }
+.ask-link { margin: 12px; background: {{raised}}; box-shadow: 0 0 0 1px {{hairline}}; }
+.big-host { font-size: 20px; font-weight: 600; }
+.warning-text { color: {{warning}}; }

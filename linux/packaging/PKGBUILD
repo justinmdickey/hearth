@@ -9,7 +9,8 @@ pkgdesc="Hearth for the Linux desktop: a native client for your own Hearth serve
 arch=('x86_64')
 url="https://github.com/justinmdickey/hearth"
 license=('MIT')
-depends=('gtk4' 'libadwaita' 'gcc-libs' 'glibc')
+# webkitgtk-6.0 draws the pages and diagrams in a reply; it brings bubblewrap and xdg-dbus-proxy, its sandbox.
+depends=('gtk4' 'libadwaita' 'webkitgtk-6.0' 'bubblewrap' 'xdg-dbus-proxy' 'gcc-libs' 'glibc')
 optdepends=('gnome-keyring: keeps the server token (any Secret Service provider works)'
             'polkit: the in-app update asks for the password through pkexec')
 makedepends=('rust' 'pkgconf')
@@ -41,4 +42,6 @@ package() {
   install -Dm644 dev.dickey.Hearth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.dickey.Hearth.svg"
   install -Dm644 dev.dickey.Hearth-symbolic.svg "$pkgdir/usr/share/icons/hicolor/symbolic/apps/dev.dickey.Hearth-symbolic.svg"
   install -Dm644 ../../LICENSE "$pkgdir/usr/share/licenses/hearth/LICENSE"
+  # Mermaid 11.17.2, which is inside the program.
+  install -Dm644 ../../app/src/main/assets/mermaid/LICENSE.txt "$pkgdir/usr/share/licenses/hearth/LICENSE.mermaid"
 }

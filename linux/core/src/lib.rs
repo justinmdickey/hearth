@@ -41,6 +41,7 @@ pub mod rich_copy;
 pub mod rich_flow;
 pub mod rich_json;
 pub mod rich_net;
+pub mod rich_page;
 pub mod rich_store;
 pub mod rich_sub;
 pub mod rich_tex;

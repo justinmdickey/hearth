@@ -22,6 +22,7 @@ mod rich_chart;
 mod rich_draw;
 mod rich_layout;
 mod rich_media;
+mod rich_page;
 mod rich_pick;
 mod rich_soft;
 mod rubber;
@@ -81,6 +82,7 @@ fn apply_theme(settings: &Settings) {
     scale::set(settings.size);
     STYLE.with(|p| p.load_from_string(&style::css(dark, &settings.accent, scale::factor())));
     rich_draw::recolor(dark, &settings.accent);
+    rich_page::recolor(dark, &settings.accent);
 }
 
 fn current_settings() -> Settings {

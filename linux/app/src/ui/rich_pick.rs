@@ -117,6 +117,8 @@ fn is_control(w: &gtk::Widget) -> bool {
         || w.is::<gtk::ToggleButton>()
         || w.is::<gtk::Scrollbar>()
         || w.is::<gtk::Native>()
+        // A page has a mouse and a selection of its own.
+        || w.is::<super::rich_page::Sharp>()
 }
 
 fn parts_in(w: &gtk::Widget, mark: &mut Option<(String, usize)>, out: &mut Vec<Part>) {

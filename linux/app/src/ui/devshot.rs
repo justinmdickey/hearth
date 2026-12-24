@@ -9,6 +9,7 @@ mod auto;
 mod edges;
 mod inbox;
 mod making;
+mod pages;
 mod pick;
 mod rich;
 mod sizes;
@@ -1281,6 +1282,9 @@ pub fn start(app: &Rc<App>) -> bool {
             "rich" => rich::walk(app, dir).await,
             "rich-again" => rich::again(app, dir).await,
             "stream" => stream::walk(app, dir).await,
+            "pages" => pages::walk(app, dir).await,
+            "pages-unsafe" => pages::unsafe_walk(app, dir).await,
+            "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             _ => walk(app, dir).await,

@@ -14,7 +14,7 @@ packaging/  the Arch package: PKGBUILD, desktop file, icon
 
 ## Build and test
 
-Needs Rust 1.95 or newer, gtk4 and libadwaita (Arch: `pacman -S rust gtk4 libadwaita libsecret`).
+Needs Rust 1.95 or newer, gtk4, libadwaita and WebKitGTK 6 (Arch: `pacman -S rust gtk4 libadwaita webkitgtk-6.0 libsecret`).
 
 ```sh
 cargo test --workspace          # no server, no display needed
@@ -61,6 +61,20 @@ Everything in the chat shares one left and right edge: `rich::in_column` (up to 
 `rich_draw::Columns`, which fills its rows evenly. `devshot/edges.rs` measures all of it.
 
 `rubber::band(&scroller)` gives a page the spring at its ends. It moves only what is drawn.
+
+## Pages and diagrams
+
+A page the assistant wrote is drawn in WebKitGTK (`rich_page.rs`, rules in `core/src/rich_page.rs`) and
+treated as hostile. It loads nothing but itself and `data:`: its policy says so, the engine's filter
+says so again, and behind both is a proxy that leads nowhere. No storage, files, devices, windows,
+downloads, dialogs or clipboard, and no message channel into the app. A link opens only after a press
+and a question, https only. The engine's sandbox (bubblewrap) is tried first; without it no page is
+drawn and the card says so. At most three run at once, near what is seen, and one that stops says so.
+
+Mermaid is the phone's own copy (`app/src/main/assets/mermaid`), built into the program. A hidden view
+of the same kind makes a picture of a diagram; one that cannot be drawn shows its source.
+
+`HEARTH_WALK=pages` lets a page try all of it against a server that counts who calls.
 
 ## Selecting and copying
 

@@ -152,7 +152,7 @@ pub fn all<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
 }
 
 /// A button by the name a screen reader hears, or by the words in it.
-fn button(root: &gtk::Widget, words: &str) -> gtk::Button {
+pub fn button(root: &gtk::Widget, words: &str) -> gtk::Button {
     let has = |b: &gtk::Button| b.label().as_deref() == Some(words) || all::<gtk::Label>(b.upcast_ref()).iter().any(|l| l.text() == words) || b.tooltip_text().as_deref() == Some(words);
     all::<gtk::Button>(root).into_iter().find(has).unwrap_or_else(|| fail(&format!("no button \"{words}\"")))
 }

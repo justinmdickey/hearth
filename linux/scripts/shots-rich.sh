@@ -52,4 +52,22 @@ for size in ${HEARTH_RICH_SIZES:-$sizes}; do
     wait "$HOST" 2>/dev/null || true
   done
 done
+# Pages the assistant wrote, with the web engine and its sandbox, which want a session bus: one of
+# their own. The second is the same app with the sandbox switched off: it must not draw a page.
+if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then
+  "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
+  PIDS+=("$!")
+  sleep 0.5
+  for walk in "pages dark" "pages light" "pages-unsafe dark"; do
+    theme=${walk#* }
+    [ "${walk% *}" = pages-unsafe ] && unsafe=1 || unsafe=0
+    mkdir -p "$OUT/rich-$theme-pages"
+    if ! dbus-run-session -- env "${screen[@]}" GSK_RENDERER=cairo WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=$unsafe HEARTH_WALK="${walk% *}" \
+      HEARTH_SHOTS="$OUT/rich-$theme-pages" HEARTH_THEME="$theme" HEARTH_WINDOW=1024x720 \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 240 "$BIN/hearth"; then
+      echo "walk failed: $walk"
+      status=1
+    fi
+  done
+fi
 exit $status

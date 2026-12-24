@@ -15,7 +15,7 @@ use hearth_core::rich_net::{on_step, Control, DeviceError, DeviceState, FileErro
 use super::picture::{unpack, Unpacked};
 use super::rich::{action, column, pair, pill, plate, row, words, Env};
 use super::rich_draw::Canvas;
-use super::{blocks, rich_act, scale};
+use super::{rich_act, scale};
 use crate::rt;
 
 impl rt::Lost for FileError {
@@ -81,7 +81,16 @@ pub fn picture(env: &Rc<Env>, alt: &str, path: &str) -> gtk::Widget {
 }
 
 fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk::Widget {
-    let (w, h) = (f64::from(t.width().max(1)), f64::from(t.height().max(1)));
+    sized_picture(env, alt, path, t, 1.0)
+}
+
+/// A picture this app drew itself, three times as large as it is shown.
+pub fn drawn(env: &Rc<Env>, name: &str, t: &gdk::Texture) -> gtk::Widget {
+    sized_picture(env, name, "", t, 3.0)
+}
+
+fn sized_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture, dense: f64) -> gtk::Widget {
+    let (w, h) = (f64::from(t.width().max(1)) / dense, f64::from(t.height().max(1)) / dense);
     let name = if alt.trim().is_empty() { "Picture" } else { alt };
     let natural = w.min(PICTURE_TALL * w / h);
     let picture = t.clone();
@@ -106,14 +115,21 @@ fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk:
 /// The picture in a window of its own, with Save.
 fn open_picture(env: &Rc<Env>, from: &gtk::Button, name: &str, path: &str, t: &gdk::Texture) {
     let bar = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new(name, "")).build();
-    let save = action("Save");
-    saves(env, &save, path, path.rsplit('/').next().unwrap_or(name), None);
-    bar.pack_start(&save);
+    if !path.is_empty() {
+        let save = action("Save");
+        saves(env, &save, path, path.rsplit('/').next().unwrap_or(name), None);
+        bar.pack_start(&save);
+    }
     let page = adw::ToolbarView::new();
     page.add_top_bar(&bar);
     page.set_content(Some(&gtk::Picture::builder().paintable(t).content_fit(gtk::ContentFit::ScaleDown).alternative_text(name).build()));
     let w = adw::Window::builder().title(name).default_width(1000).default_height(760).content(&scale::scaled(&page)).build();
     w.set_transient_for(from.root().and_downcast::<gtk::Window>().as_ref());
+    escape_closes(&w);
+    w.present();
+}
+
+pub fn escape_closes(w: &adw::Window) {
     let keys = gtk::EventControllerKey::new();
     let weak = w.downgrade();
     keys.connect_key_pressed(move |_, key, _, _| {
@@ -125,7 +141,6 @@ fn open_picture(env: &Rc<Env>, from: &gtk::Button, name: &str, path: &str, t: &g
         glib::Propagation::Proceed
     });
     w.add_controller(keys);
-    w.present();
 }
 
 /// Pressing `b` saves the file under the person's downloads and says so, in `line` when there
@@ -179,36 +194,6 @@ pub fn file(env: &Rc<Env>, name: &str, path: &str) -> gtk::Widget {
     b.update_property(&[gtk::accessible::Property::Label(&format!("Save {name}"))]);
     saves(env, &b, path, name, Some(&said));
     b.upcast()
-}
-
-/// A page the assistant wrote. This app has no locked-down web view, so it shows the source.
-pub fn page(title: &str, html: &str) -> gtk::Widget {
-    let p = plate(8);
-    let line = row(12);
-    let col = column(0);
-    col.set_hexpand(true);
-    col.append(&words(title, &["plate-title"]));
-    col.append(&words("Page", &["small", "muted"]));
-    line.append(&col);
-    let show = action("Show source");
-    line.append(&show);
-    p.append(&line);
-    let (html, open) = (html.to_owned(), RefCell::new(None::<gtk::Widget>));
-    let weak = p.downgrade();
-    show.connect_clicked(move |b| {
-        let Some(p) = weak.upgrade() else { return };
-        let was = open.take();
-        b.set_label(if was.is_some() { "Show source" } else { "Hide source" });
-        match was {
-            Some(w) => p.remove(&w),
-            None => {
-                let w = blocks::code_block("html", &html);
-                p.append(&w);
-                open.replace(Some(w));
-            }
-        }
-    });
-    p.upcast()
 }
 
 // ---- map ----

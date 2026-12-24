@@ -92,6 +92,21 @@ pub fn palette(dark: bool) -> &'static Palette {
     }
 }
 
+/// The accent's form for text and links in a theme.
+pub fn accent_text(dark: bool, accent: &str) -> &'static str {
+    // Gold is the palette's own.
+    match ACCENTS.iter().skip(1).find(|a| a.0 == accent) {
+        Some(&(_, fill, light_text)) => {
+            if dark {
+                fill
+            } else {
+                light_text
+            }
+        }
+        None => palette(dark).accent_text,
+    }
+}
+
 /// The stylesheet for a theme and an accent. `scale` sizes the few things GTK draws outside
 /// the scaled window: tooltips and the menus of text fields.
 pub fn css(dark: bool, accent: &str, scale: f64) -> String {
