@@ -1,4 +1,4 @@
-# Push a tag like v1.3.0 -> tests, signed APK, GitHub release with the APK, its .sha256 and latest.json.
+# Push a tag like v1.3.0 -> tests (unless ci.yml passed for the same commit), signed APK, GitHub release with the APK, its .sha256 and latest.json.
 # Secrets (set in the repo settings, never in git): HEARTH_KEYSTORE_B64, HEARTH_STORE_PASS, HEARTH_KEY_ALIAS, HEARTH_KEY_PASS.
 # The tag must equal versionName in app/build.gradle.kts; versionCode is read from the same file, so bump both before tagging.
 # Actions are pinned to a commit (the tag is in the comment). The release notes are the annotated tag's message.
@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -43,7 +44,18 @@ jobs:
           echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
       - name: Android SDK pieces the project needs
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" > /dev/null || [ $? -eq 141 ]
-      - name: Unit tests
+      - name: Did ci.yml pass for exactly this commit?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # Only runs started by a push to this repo count, not a pull request's.
+          SHA=$(git rev-parse HEAD)
+          N=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" -q .total_count || echo 0)
+          echo "$SHA: $N green runs"
+          echo "TESTED=$([ "$N" -ge 1 ] 2>/dev/null && echo yes || echo no)" >> "$GITHUB_ENV"
+      - name: Unit tests (only when ci.yml has not passed for this commit)
+        if: env.TESTED != 'yes'
         run: ./gradlew --max-workers=4 --console=plain testDebugUnitTest
       - name: Build the signed release APK
         env:
@@ -56,7 +68,7 @@ jobs:
           set +x
           KS="$RUNNER_TEMP/release.jks"
           printf '%s' "$HEARTH_KEYSTORE_B64" | base64 -d > "$KS"
-          ANDROID_KEYSTORE_FILE="$KS" ./gradlew --max-workers=4 --console=plain assembleRelease
+          ANDROID_KEYSTORE_FILE="$KS" ./gradlew --max-workers=4 --console=plain "-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8" assembleRelease
           rm -f "$KS"
       - name: Verify the signature and package the assets
         run: |

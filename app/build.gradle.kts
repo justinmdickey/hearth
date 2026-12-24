@@ -66,7 +66,7 @@ android {
             isReturnDefaultValues = true       // android.util.Log in plain JVM tests must not throw
             all {
                 it.maxHeapSize = "1g"
-                it.maxParallelForks = 1        // 4 GB CI containers cannot hold two Robolectric JVMs
+                it.maxParallelForks = System.getenv("HEARTH_TEST_FORKS")?.toIntOrNull() ?: 1   // 4 GB containers cannot hold two Robolectric JVMs; ci.yml has room for more
             }
         }
     }
