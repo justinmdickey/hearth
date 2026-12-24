@@ -1179,3 +1179,23 @@ beside the texts in `steering` and `followUp`. A given-back file goes by its id 
 - Pictures go as before, inside the message. Offline, a message with files stays in the box.
 - Share to Hearth (`feature/share/`): text, links, pictures and files from other apps. The person picks the profile and a chat; the box
   is filled and nothing is sent. Only `content://` addresses of other apps are read, never the app's own.
+
+## Reminders
+
+Things that happen once, at a time. Present when `GET /api/server-info` has `features.reminders: 1`.
+
+A reminder that comes is written into a chat, and that chat is sent with `chats.changed`, once:
+`"inbox": {"state": "needs_you", "reason": "reminder"}, "reminder": {"text", "at", "due", "late"}` (epoch ms). `reminder` is `null` when none
+waits, and the newest one otherwise. It waits until the chat is read or settled; a snooze puts it away and brings it back.
+
+Automations have `once` (local time, or `null`), `action` (`remind` or `task`) and `done`. `whenText` says when, or `Done · …`.
+
+### In the app
+
+- `RemindersRepository` holds what waits in every profile, from `chats.changed` and, after each connection, from `GET /api/inbox` of each profile.
+- A reminder is told apart by chat and `at`, and is said once, also over a restart. When it was snoozed it is said again as it comes back.
+- The notification has the whole text and a reply. It goes away when the reminder was read, settled or snoozed anywhere. It follows
+  the switch for automations. It makes its sound in quiet hours too, because the person asked for that time; not when the
+  profile's notifications are off.
+- In the Inbox a reminder can be settled and snoozed. One that is late says when it was due.
+- An automation with `once` shows `whenText`; its time is not edited here and not sent back.

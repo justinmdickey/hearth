@@ -62,6 +62,7 @@ import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.HSwitch
 import dev.dickey.hearth.ui.components.HeaderAction
+import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.ListRow
 import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.PickerDialog
@@ -257,7 +258,8 @@ fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (Stri
         if (items.isEmpty()) StateBlock("No automations yet")
         else LazyColumn(Modifier.fillMaxSize()) {
             items(items, key = { it.id }) { a ->
-                SwitchRow(a.name, if (a.failed) "Failed · ${a.whenText.substringAfter("· ", a.whenText)}" else a.whenText, a.enabled, !a.enabled, { editId = a.id }, { onSave(a.copy(enabled = it)) },
+                if (a.done) ListRow(a.name, second = AnnotatedString(a.whenText), titleColor = c.textMuted, onClick = { editId = a.id })
+                else SwitchRow(a.name, if (a.failed) "Failed · ${a.whenText.substringAfter("· ", a.whenText)}" else a.whenText, a.enabled, !a.enabled, { editId = a.id }, { onSave(a.copy(enabled = it)) },
                     secondColor = if (a.failed) c.error else null)
             }
         }
@@ -274,12 +276,13 @@ private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automat
         AppHeader(a.name, onBack = onBack)
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SettingsSection(null) {
-                ToggleRow("On", a.enabled, { onSave(a.copy(enabled = it)) })
+                if (!a.done) ToggleRow("On", a.enabled, { onSave(a.copy(enabled = it)) })
                 TextRow("Name", a.name) { dlg = "name" }
-                TextRow("When", Schedule.parse(a.schedule)?.describe() ?: a.whenText.ifBlank { "Not set" }) { dlg = "when" }
-                ChoiceRow("Tell me", a.tell.label) { dlg = "tell" }
+                // Once: the server says when, and there are no days to choose.
+                if (a.once) InfoRow("When", a.whenText) else TextRow("When", Schedule.parse(a.schedule)?.describe() ?: a.whenText.ifBlank { "Not set" }) { dlg = "when" }
+                if (!a.remind) ChoiceRow("Tell me", a.tell.label) { dlg = "tell" }
             }
-            SettingsSection(null) { TextRow("What", a.prompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Not set") { dlg = "what" } }
+            SettingsSection(null) { TextRow(if (a.remind) "Says" else "What", a.prompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(60) ?: "Not set") { dlg = "what" } }
             if (onRun != null || onOpenChat != null) SettingsSection(null) {
                 if (onRun != null) ActionRow("Run now", onRun, second = note)
                 if (onOpenChat != null) ActionRow("Open chat", { a.chatId?.let(onOpenChat) }, second = if (a.chatId == null) "It has no chat until its first run" else null)
@@ -290,7 +293,7 @@ private fun AutomationEditor(a: Automation, onBack: () -> Unit, onSave: (Automat
     when (dlg) {
         "name" -> EditDialog("Name", a.name, { if (it.isNotBlank()) onSave(a.copy(name = it)) }, { dlg = "" })
         "when" -> SchedulePicker(Schedule.parse(a.schedule) ?: Schedule.DEFAULT, { onSave(a.copy(schedule = it.toCron())) }) { dlg = "" }
-        "what" -> EditDialog("What", a.prompt, { onSave(a.copy(prompt = it)) }, { dlg = "" }, singleLine = false)
+        "what" -> EditDialog(if (a.remind) "Says" else "What", a.prompt, { onSave(a.copy(prompt = it)) }, { dlg = "" }, singleLine = false)
         "tell" -> PickerDialog("Tell me", Tell.entries.map { it to it.label }, a.tell, { onSave(a.copy(tell = it)) }) { dlg = "" }
     }
     if (confirm) ConfirmDialog("Remove ${a.name}?", "The automation is deleted.", "Remove", { onRemove(a); onBack() }, { confirm = false })

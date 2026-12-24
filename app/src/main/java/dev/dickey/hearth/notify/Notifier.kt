@@ -120,6 +120,10 @@ interface Alerts {
     fun clearQuestion(questionId: String) {}
     /** An answer given here came too late: [line] says what was answered. */
     fun questionSettled(project: String, a: dev.dickey.hearth.model.Asked, line: String) {}
+    /** A reminder came. The newest of a chat takes the place of the one before. */
+    fun reminder(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean = false) {}
+    /** Seen, settled or put off, wherever that was. */
+    fun clearReminder(chat: String) {}
     /** What became of a reply typed in the notification [to]: [line] takes its place. [sent]: it goes away by itself soon. */
     fun replyState(to: ReplyTo, line: String, sent: Boolean) {}
     /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
@@ -269,6 +273,20 @@ class Notifier(private val ctx: Context) : Alerts {
             .setContentTitle(NotifyLogic.questionTitle(project)).setContentText(line).setStyle(NotificationCompat.BigTextStyle().bigText(line)).setAutoCancel(true).setSilent(true).setContentIntent(open(a.q.chatId)).setSubText(profileOf(a.q.chatId)).build()
         NotificationManagerCompat.from(ctx).notify("question-settled:${a.q.id}".hashCode(), n)
     }
+
+    override fun reminder(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean) {
+        if (canPost()) NotificationManagerCompat.from(ctx).notify(reminderId(w.chat.id), reminderNotification(w, silent))
+    }
+    /** The reminder's own words, whole. A reply goes into its chat: "again on Monday". */
+    fun reminderNotification(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean = false, now: Long = System.currentTimeMillis()): Notification {
+        val text = dev.dickey.hearth.feature.inbox.InboxLogic.reminderText(w.reminder, now)
+        return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle("Reminder").setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setWhen(w.reminder.at).setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER).setAutoCancel(true).setSilent(silent).setContentIntent(open(w.chat.id)).setSubText(profileOf(w.chat.id))
+            .reply(w.chat.id, "Reminder", reminderId(w.chat.id)).build()
+    }
+    override fun clearReminder(chat: String) { NotificationManagerCompat.from(ctx).cancel(reminderId(chat)) }
+    private fun reminderId(chat: String) = "reminder:$chat".hashCode()
 
     private fun questionId(id: String) = "question:$id".hashCode()
 

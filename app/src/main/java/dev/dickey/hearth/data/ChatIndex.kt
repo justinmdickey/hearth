@@ -33,6 +33,8 @@ data class ChatSummary(
     val projectId: String? = null, val engine: String? = null, val sessionId: String = id, val engineSwitches: Int = 0,
     /** Inbox: what the server says this chat wants from the person. Null = it said nothing (an older server). */
     val inbox: InboxMark? = null,
+    /** A one-time reminder that came and was not seen yet. */
+    val reminder: Reminder? = null,
 )
 
 /**

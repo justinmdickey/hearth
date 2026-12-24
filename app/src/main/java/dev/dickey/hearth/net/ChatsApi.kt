@@ -177,6 +177,7 @@ object ChatParse {
             titleSource = o.str("titleSource").orEmpty(),
             projectId = o.str("projectId"), engine = o.str("engine"), sessionId = o.str("sessionId")?.takeIf { it.isNotBlank() } ?: id, engineSwitches = o.long("engineSwitches")?.toInt() ?: 0,
             inbox = o.obj("inbox")?.let { i -> InboxMark(i.str("state"), i.str("reason"), i.long("since"), i.long("snoozedUntil")) },
+            reminder = o.obj("reminder")?.let { r -> val at = r.long("at"); val text = r.str("text"); if (at == null || text.isNullOrBlank()) null else dev.dickey.hearth.data.Reminder(text, at, r.long("due") ?: at, r.bool("late") == true) },
         )
     }
     fun kind(s: String?) = when (s) { "auto" -> ChatKind.Auto; "live" -> ChatKind.Live; else -> ChatKind.Chat }

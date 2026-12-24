@@ -20,7 +20,7 @@ import java.time.temporal.TemporalAdjusters
 enum class InboxSection(val label: String) { Needs("Needs you"), Working("Working"), Done("Done"), Snoozed("Snoozed") }
 
 /** [NotSent] = a message of the person's waits in the chat, on this phone only. [Unknown] = the server says the chat needs the person for a reason this app does not know: the title and Open, nothing else. */
-enum class RowKind { Approval, NotSent, Question, Failed, Unknown, Working, Done, Snoozed }
+enum class RowKind { Approval, NotSent, Question, Reminder, Failed, Unknown, Working, Done, Snoozed }
 
 /** What a swipe does. There is no swipe that answers an approval. */
 enum class Swipe(val label: String) { Settle("Settle"), Snooze("Snooze"), Wake("Wake") }
@@ -35,8 +35,8 @@ data class InboxRow(
     /** The approval ran out or was answered elsewhere: no buttons, until the next list. */
     val expired: Boolean = false,
 ) {
-    val swipeRight: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Snoozed -> Swipe.Settle; else -> null }
-    val swipeLeft: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Working, RowKind.Question -> Swipe.Snooze; RowKind.Snoozed -> Swipe.Wake; else -> null }
+    val swipeRight: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Reminder, RowKind.Done, RowKind.Snoozed -> Swipe.Settle; else -> null }
+    val swipeLeft: Swipe? get() = when (kind) { RowKind.Failed, RowKind.Done, RowKind.Working, RowKind.Question, RowKind.Reminder -> Swipe.Snooze; RowKind.Snoozed -> Swipe.Wake; else -> null }
     /** Unread things are drawn heavier; work in progress and snoozed chats are quiet. */
     val strong: Boolean get() = section == InboxSection.Needs || section == InboxSection.Done
 }
@@ -72,7 +72,7 @@ object InboxLogic {
 
     fun kind(item: InboxItem): RowKind? = when (section(item)) {
         null -> null
-        InboxSection.Needs -> if (item.approval != null) RowKind.Approval else if (item.question != null) RowKind.Question else if (item.chat.inbox?.reason == "failed") RowKind.Failed else RowKind.Unknown
+        InboxSection.Needs -> if (item.approval != null) RowKind.Approval else if (item.question != null) RowKind.Question else if (item.chat.inbox?.reason == "reminder" && item.chat.reminder != null) RowKind.Reminder else if (item.chat.inbox?.reason == "failed") RowKind.Failed else RowKind.Unknown
         InboxSection.Working -> RowKind.Working
         InboxSection.Done -> RowKind.Done
         InboxSection.Snoozed -> RowKind.Snoozed
@@ -106,6 +106,7 @@ object InboxLogic {
                 RowKind.Approval -> approvalLine(a!!)
                 RowKind.NotSent -> "Not sent"
                 RowKind.Question -> ApprovalText.visible(item.question!!.question)
+                RowKind.Reminder -> reminderText(item.chat.reminder!!, now, zone)
                 RowKind.Failed -> "Failed"
                 RowKind.Unknown -> ""
                 RowKind.Working -> workingFor(mark?.since, now)
@@ -213,6 +214,17 @@ object InboxLogic {
         out += SnoozeChoice("Tomorrow", clock(tomorrow), ms(tomorrow))
         if (monday != tomorrow) out += SnoozeChoice("Next week", "Mon " + clock(monday), ms(monday))
         return out
+    }
+
+    /** The reminder's words, and first when it was due if it comes late. Hidden characters are written out. */
+    fun reminderText(r: dev.dickey.hearth.data.Reminder, now: Long, zone: ZoneId = ZoneId.systemDefault()): String = listOfNotNull(if (r.late) "Was due " + dueLabel(r.due, now, zone) else null, ApprovalText.visible(r.text)).joinToString("\n")
+    /** "9 AM", "yesterday, 9 AM", "Jan 4, 9 AM". */
+    private fun dueLabel(due: Long, now: Long, zone: ZoneId): String {
+        val z = Instant.ofEpochMilli(due).atZone(zone)
+        return when (ChronoUnit.DAYS.between(z.toLocalDate(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())) {
+            0L -> clock(z); 1L -> "yesterday, " + clock(z)
+            else -> z.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) + " " + z.dayOfMonth + ", " + clock(z)
+        }
     }
 
     /** What the bar says after a settle or snooze. */

@@ -177,6 +177,13 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         profiles = { openProfiles().ifEmpty { profiles.refresh(); openProfiles() } },
         frames = client.frames, connected = client.connected, scope = scope,
     )
+    /** Reminders that came and were not seen, of every profile. On a server that does not announce them nothing is asked. */
+    val reminders = dev.dickey.hearth.data.RemindersRepository(
+        chatsApi,
+        hasReminders = { try { profilesApi.serverInfo().features.reminders } catch (e: dev.dickey.hearth.net.ProfileException) { if (e.status == 404) false else throw e } },
+        profiles = { openProfiles().ifEmpty { profiles.refresh(); openProfiles() } },
+        frames = client.frames, connected = client.connected, scope = scope,
+    )
     /** The chat whose message box should be ready to type in when it opens ("Something else" on a question in the Inbox). */
     val writeIn = MutableStateFlow<String?>(null)
     /** An answer tapped in the Inbox. What went wrong is said at the bottom of the screen: the row may be gone by then. */
@@ -303,10 +310,16 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The project a chat belongs to, as far as this phone knows (the profile on screen). */
     private fun projectOf(sid: String) = chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) }
     fun projectName(chat: String): String? = projectOf(chat)?.name
+    /** The person is looking at [chat] now. `open` is the session a chat runs in now. */
+    private fun chatOnScreen(chat: String) = visible.value && sessions.open.value?.let { it == chat || it == sessionOf(chat) } == true
+    /** The person asked for this very time: quiet hours do not take a reminder's sound. A profile whose notifications are off does. */
+    fun remindsSilently(profile: String?): Boolean = profiles.state.value.profiles.firstOrNull { it.id == profile }?.notifications?.enabled == false
+    val reminderWatcher by lazy { dev.dickey.hearth.notify.ReminderWatcher(reminders.state, notifier, dev.dickey.hearth.notify.NotedQuestions(File(app.filesDir, "inbox/reminders-noted")),
+        wanted = { settings.notifyAutomation.first() }, onScreen = ::chatOnScreen,
+        silent = ::remindsSilently, scope = scope) }
     val questionWatcher by lazy { dev.dickey.hearth.notify.QuestionWatcher(questions.state, notifier, dev.dickey.hearth.notify.NotedQuestions(File(app.filesDir, "inbox/questions-noted")),
         wanted = { settings.notifyApproval.first() },
-        // `open` is the session a chat runs in now.
-        onScreen = { chat -> visible.value && sessions.open.value?.let { it == chat || it == sessionOf(chat) } == true },
+        onScreen = ::chatOnScreen,
         project = ::projectName, title = { chat -> chatIndex.chats.value.firstOrNull { it.id == chat }?.title },
         silent = { p -> profiles.state.value.profiles.firstOrNull { it.id == p }?.notifications?.silentAt(java.time.LocalTime.now()) == true }, scope = scope) }
     val runWatcher by lazy { RunWatcher(app, client, sessions, settings, transcripts, notifier, visible, scope, files, widgets = widgetBridge,
@@ -429,6 +442,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         projectWatcher.start()
         questionWatcher.start()
         recordingKeeper.start()
+        reminderWatcher.start()
         // Messages waiting in chats nobody has open go out when the connection is back.
         sendHub.start()
         // 1.29.1 kept offline queues beside the typed text: all of them move to the kept messages now, then go like the rest.

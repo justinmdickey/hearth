@@ -126,7 +126,7 @@ fun InfoRow(title: String, value: String) {
     val c = Hearth.colors
     RowShell {
         Text(title, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f), maxLines = 1)
-        Text(value, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+        Text(value, style = HearthType.body, color = c.text, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
     }
 }
 

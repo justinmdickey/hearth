@@ -301,7 +301,7 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a
     ) {
         Box(Modifier.padding(top = 4.dp).size(16.dp), contentAlignment = Alignment.Center) {
             when (row.kind) {
-                RowKind.Approval, RowKind.NotSent, RowKind.Question, RowKind.Unknown -> Dot(c.warning)
+                RowKind.Approval, RowKind.NotSent, RowKind.Question, RowKind.Reminder, RowKind.Unknown -> Dot(c.warning)
                 RowKind.Failed -> Dot(c.error)
                 RowKind.Working -> CircularProgressIndicator(Modifier.size(12.dp), color = c.accentText, trackColor = c.track, strokeWidth = 2.dp)
                 RowKind.Done -> Dot(c.accentText)
@@ -313,7 +313,7 @@ private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a
                 Text(row.title, style = HearthType.rowTitle.copy(fontWeight = if (row.strong) FontWeight.SemiBold else FontWeight.Normal), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
             }
-            if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else if (row.kind == RowKind.Question) c.text else c.textSecondary, maxLines = if (row.kind == RowKind.Question) 8 else 1, overflow = TextOverflow.Ellipsis)
+            if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else if (row.kind == RowKind.Question || row.kind == RowKind.Reminder) c.text else c.textSecondary, maxLines = if (row.kind == RowKind.Question || row.kind == RowKind.Reminder) 8 else 1, overflow = TextOverflow.Ellipsis)
             if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, taps, a)
             if (row.kind == RowKind.Question) QuestionPart(row, online, busy, taps, a)
             if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }

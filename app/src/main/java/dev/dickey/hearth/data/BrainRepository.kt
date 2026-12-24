@@ -102,7 +102,8 @@ object BrainCodecs {
 
     val automations = Codec<Automation>("automations", { o ->
         val st = o.str("lastStatus")
-        Automation(o.str("id") ?: return@Codec null, o.s("name"), o.s("whenText"), o.s("schedule"), o.s("prompt"), Tell.fromWire(o.str("tell")), o.bool("enabled") == true, st != null && st.startsWith("error"), o.str("chatId"))
+        Automation(o.str("id") ?: return@Codec null, o.s("name"), o.s("whenText"), o.s("schedule"), o.s("prompt"), Tell.fromWire(o.str("tell")), o.bool("enabled") == true, st != null && st.startsWith("error"), o.str("chatId"),
+            once = !o.str("once").isNullOrBlank(), done = o["done"].let { it != null && it !is kotlinx.serialization.json.JsonNull && (it as? kotlinx.serialization.json.JsonPrimitive)?.content != "false" }, remind = o.str("action") == "remind")
     }, { a ->
         buildJsonObject {
             put("name", a.name); put("prompt", a.prompt); put("enabled", a.enabled); put("tell", a.tell.wire)

@@ -155,7 +155,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
             }
             SettingsSection("Notifications") {
                 ToggleRow("Notify for this profile", p.notifications.enabled, { v -> patch { put("notifications", buildJsonObject { put("enabled", v) }) } })
-                ChoiceRow("Quiet hours", p.notifications.quiet?.let { "${it.from} to ${it.to}" } ?: "Off") { dlg = "quiet" }
+                OpenRow("Quiet hours", p.notifications.quiet?.let { "${it.from} to ${it.to}" } ?: "Off", second = "Reminders still make a sound".takeIf { feats.features.reminders && p.notifications.quiet != null }) { dlg = "quiet" }
             }
             if (p.template != "personal" && p.id != "personal") SettingsSection(null) { ActionRow("Delete profile", { dlg = "delete" }, destructive = true) }
             st.error?.let { Text(it, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }

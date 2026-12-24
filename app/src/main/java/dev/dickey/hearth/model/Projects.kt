@@ -38,6 +38,8 @@ data class ServerFeatures(
     val attachments: Boolean = false, val fileMax: Long = 50_000_000, val filesPerMessage: Int = 10,
     /** A finished recording can be sent to a provider's model (PROTOCOL.md "Speech to text models"). */
     val voiceTranscribe: Boolean = false,
+    /** Things that happen once, at a time (PROTOCOL.md "Reminders"). */
+    val reminders: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
@@ -47,7 +49,7 @@ data class ServerFeatures(
             val files = info?.obj("attachments")
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
             return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"),
-                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"))
+                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"), on("reminders"))
         }
     }
 }

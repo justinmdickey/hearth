@@ -25,6 +25,12 @@ data class Automation(
     val failed: Boolean = false,
     /** The automation's own chat; null until its first run. */
     val chatId: String? = null,
+    /** Happens once, at a time: [schedule] is empty and [whenText] says when, or that it is done. */
+    val once: Boolean = false,
+    /** It has happened. */
+    val done: Boolean = false,
+    /** Only a reminder: [prompt] is what it says, and nothing runs. */
+    val remind: Boolean = false,
 ) : BrainItem
 
 /** A plain markdown note: the server's Knowledge. */
