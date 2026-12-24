@@ -55,8 +55,9 @@ fn is_step(i: &ItemRef) -> bool {
     matches!(i.block, Block::Step(_) | Block::Subagent(_))
 }
 
+/// A turn begins here.
 fn is_user(i: &ItemRef) -> bool {
-    matches!(i.block, Block::User { .. })
+    matches!(i.block, Block::User { .. } | Block::Automation(_))
 }
 
 fn at_work(i: &ItemRef) -> bool {

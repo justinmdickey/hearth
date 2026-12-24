@@ -52,6 +52,8 @@ app() {
     timeout "$4" "${@:5}" "$BIN/hearth" 2>&1 | tee "$state/log" || good=
   # An app that just goes away has not passed.
   grep -qE '^(walk (done|ok)|the walk is done)' "$state/log" || good=
+  # Sizes that GTK cannot use: something is drawn wrong, or will be.
+  ! grep -E 'reported min|adjusted size|Trying to measure' "$state/log" || good=
   [ -n "$good" ] || status=1
   echo "$([ -n "$good" ] && echo "walk passed" || echo "walk failed"): $1 in $((SECONDS - from)) s"
   [ -n "$good" ]
@@ -108,11 +110,11 @@ run() {
       done
       ;;
     # Files on a message, a message changed and tried again, the connectors of a profile, dictation, read aloud,
-    # the commands, how full a chat is. Each
+    # the commands, how full a chat is, the way back to the end. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage layout handoff mend profiles; do
-        local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)")
+      for what in attach again connectors dictate aloud commands usage latest long layout handoff mend profiles; do
+        local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)" HEARTH_FAKE_MIXED="$([ "$what" != long ] || echo 500)")
         host 5 "${fake[@]}"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
         host 5 "${fake[@]}"

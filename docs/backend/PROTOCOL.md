@@ -777,14 +777,14 @@ App: after a profile's engine changes, the list is read again. Rows with `availa
 ### `GET /api/panels/:name?profile=<id>[&chat=<chatId>]&tz=<zone>`, name `usage`
 
 ```json
-{ "title": "Usage", "text": "Session (5 h): 37% · resets Thu 9:00\n...", "ui": { "type": "stack", "children": [ ... ] } }
+{ "title": "Usage", "text": "Session (5 h): 37% · resets Thu 9:00 AM\n...", "ui": { "type": "stack", "children": [ ... ] } }
 ```
 
 - `tz` is the phone's time zone id (`TimeZone.getDefault().id`, e.g. `Europe/Lisbon`) so reset times read in local time; an older server ignores it.
 
 - `text` is always present (plain fallback, at most 2000 characters). `ui` is a `ui` block tree built only from primitives the server's validator accepts (`section`, `stat`, `meter`, `pairs`, `notice`, ...); omitted when it does not validate.
 - `usage`, Claude Code: plan limits from the latest rate-limit event (5-hour and 7-day utilization as 0..100 meters, reset times, status, overage), this chat's cost (`total_cost_usd`, labelled "est.") and tokens; with no data yet a notice "No usage data yet; it appears after the next reply". Durable: this chat's tokens and cost, no plan limits.
-- `usage` ui, Claude Code: a `stack` of `section` "Plan limits" (a `notice` when close to or at a limit, a `meter` per window labelled "Session (5 h) · resets Thu 9:00" / "Weekly (7 d) · resets ...", `pairs` Status and Extra usage) and a `text` "As of 12 min ago" (how old the figures are: "just now", minutes, else the clock time), then `section` "This chat" (`pairs` Cost (est.), Context, Tokens). A window whose reset time has passed shows as `pairs` "Reset since the last reply" instead of a meter, and its warning is dropped. See `panel-usage.json`.
+- `usage` ui, Claude Code: a `stack` of `section` "Plan limits" (a `notice` when close to or at a limit, a `meter` per window labelled "Session (5 h) · resets Thu 9:00 AM" / "Weekly (7 d) · resets ...", `pairs` Status and Extra usage) and a `text` "As of 12 min ago" (how old the figures are: "just now", minutes, else the clock time), then `section` "This chat" (`pairs` Cost (est.), Context, Tokens). A window whose reset time has passed shows as `pairs` "Reset since the last reply" instead of a meter, and its warning is dropped. See `panel-usage.json`.
 - Unknown name, profile or chat: 404 `not_found`.
 - App: a bottom sheet drawing `ui` with the same renderer as reply `ui` blocks, else `text`. A 404 without an error code (an older server without the route) reads "This server has no usage panel"; a 404 `not_found` reads "Usage isn't available for this chat". An answer that arrives after its sheet was closed or replaced by another panel is dropped.
 

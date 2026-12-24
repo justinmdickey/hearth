@@ -38,7 +38,7 @@ fn column() -> gtk::Box {
     gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build()
 }
 
-fn buttons(main: &gtk::Button, other: &gtk::Button) -> gtk::Box {
+pub(super) fn buttons(main: &gtk::Button, other: &gtk::Button) -> gtk::Box {
     let line = gtk::Box::builder().spacing(8).homogeneous(true).build();
     line.append(other);
     line.append(main);

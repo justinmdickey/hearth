@@ -632,7 +632,7 @@ impl Task {
             effort: self.effort.clone(),
             context: self.context.clone(),
             limit: self.limit.clone(),
-            last_run: self.meter.last,
+            last_run: self.meter.last.filter(|_| !self.transcript.ends_with_the_server()),
         };
         self.view.send_if_modified(|current| {
             if **current == view {

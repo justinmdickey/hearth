@@ -37,9 +37,22 @@ fn now() -> i64 {
 }
 
 /// The words "Near the limit" bring the warning, for walks that cannot call into the server.
+/// "While I am out" has an automation run in this chat.
 pub(crate) fn said(g: &mut Inner, chat: &str, text: &str) {
     if text == "Near the limit" {
         limit(g, chat, json!({"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.92, "resetsAt": now() / 1000 + 26 * 3600}));
+    }
+    if text == "While I am out" {
+        let mut asked = g.add_entry(chat, "user", "Look at the garden forecast and say what to do.", None);
+        asked["message"]["automation"] = json!("Morning check");
+        if let Some(last) = g.sessions.get_mut(chat).and_then(|s| s.entries.last_mut()) {
+            *last = asked.clone();
+        }
+        g.event(chat, json!({"type": "entry_appended", "entry": asked}));
+        for words in ["Rain from 2 PM, up to 8 mm.", "**Cover the seedlings** before lunch, and leave the watering for today."] {
+            let said = g.add_entry(chat, "assistant", words, Some("stop"));
+            g.event(chat, json!({"type": "entry_appended", "entry": said}));
+        }
     }
 }
 

@@ -20,8 +20,10 @@ mod files;
 mod first;
 mod handoff;
 mod inbox;
+mod latest;
 mod layouts;
 mod links;
+mod long;
 mod making;
 mod mend;
 mod new_chat;
@@ -1238,7 +1240,7 @@ async fn bench(app: Rc<App>) {
     let began = std::time::Instant::now();
     app.open_chat("chat-long", true);
     for _ in 0..6000 {
-        if app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 1000) {
+        if app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 500) {
             break;
         }
         pause(5).await;
@@ -1318,6 +1320,10 @@ pub fn start(app: &Rc<App>) -> bool {
                 stream::bench(app).await;
                 return;
             }
+            if which == "mixed" {
+                long::bench(app).await;
+                return;
+            }
             bench(app).await;
         });
         return true;
@@ -1351,6 +1357,8 @@ pub fn start(app: &Rc<App>) -> bool {
             "aloud" => aloud::walk(app, dir).await,
             "commands" => commands::walk(app, dir).await,
             "usage" => usage::walk(app, dir).await,
+            "latest" => latest::walk(app, dir).await,
+            "long" => long::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

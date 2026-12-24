@@ -148,8 +148,8 @@ class Screens115Test {
         shot("usage-panel", 900) { PanelContent(PanelUi("usage", panel.title, panel)) }
         rule.onNodeWithText("Usage").assertIsDisplayed()
         rule.onNodeWithText("Plan limits").assertIsDisplayed()
-        rule.onNodeWithText("Weekly limit nearly reached; resets Mon 6:00").assertIsDisplayed()
-        rule.onNodeWithText("Weekly (7 d) · resets Mon 6:00").assertIsDisplayed()
+        rule.onNodeWithText("Weekly limit nearly reached; resets Mon 6:00 AM").assertIsDisplayed()
+        rule.onNodeWithText("Weekly (7 d) · resets Mon 6:00 AM").assertIsDisplayed()
         rule.onNodeWithText("Close to the limit").assertIsDisplayed()
         rule.onNodeWithText("This chat").assertIsDisplayed()
         rule.onNodeWithText("As of 12 min ago").assertIsDisplayed()

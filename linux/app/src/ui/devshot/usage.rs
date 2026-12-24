@@ -48,7 +48,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pane.send();
     until("the context page", || panel.shown().as_deref() == Some(CONTEXT)).await;
     let root: gtk::Widget = panel.root.clone().upcast();
-    until("what fills it", || has_text(&root, "System 9.4K") && has_text(&root, "auto-compacts at 70%") && has_text(&root, "Last compacted: Never")).await;
+    until("what fills it", || has_text(&root, "System 9.4K") && has_text(&root, "auto-compacts at 70%") && has_text(&root, "Last compacted") && has_text(&root, "Never")).await;
     pause(500).await;
     shot(&app, &dir, "usage-context").await;
     button(&root, "Model").emit_clicked();
@@ -60,16 +60,28 @@ pub async fn walk(app: Rc<App>, dir: String) {
     button(&root, "Compact now").emit_clicked();
     until("the page follows", || has_text(&root, "Compacting")).await;
     shot(&app, &dir, "usage-compacting").await;
-    until("it was shrunk", || idle(&app) && has_text(&root, "Last compacted: ") && !has_text(&root, "Never") && has_text(&root, "Not known yet")).await;
+    until("it was shrunk", || idle(&app) && has_text(&root, "Last compacted") && !has_text(&root, "Never") && has_text(&root, "Not known yet")).await;
     // The ring puts the page away again.
     meters.ring.emit_clicked();
     until("the page is away", || !panel.is_open()).await;
 
     // ---- the usage page ----
     meters.limit.emit_clicked();
-    until("the usage page", || panel.shown().as_deref() == Some(USAGE) && has_text(&root, "Plan limits") && has_text(&root, "$0.42")).await;
+    until("the usage page", || panel.shown().as_deref() == Some(USAGE) && has_text(&root, "Plan limits") && has_text(&root, "$0.42") && has_text(&root, "Weekly (7 d) · resets Mon 6:00 AM")).await;
     pause(500).await;
     shot(&app, &dir, "usage-panel").await;
+    panel.close(USAGE);
+
+    // ---- an automation wrote in the chat: its name once, and not its prompt ----
+    let labels = || super::rich::all::<gtk::Label>(&page).into_iter().filter(|l| l.is_mapped() && l.text() == "AUTOMATION · MORNING CHECK").count();
+    pane.set_text("While I am out");
+    pane.send();
+    until("what it wrote", || idle(&app) && labels() == 1 && has_text(&page, "Rain from 2 PM") && has_text(&page, "Cover the seedlings")).await;
+    if has_text(&page, "Look at the garden forecast") {
+        fail("the automation's prompt looks like the person's words");
+    }
+    pause(500).await;
+    shot(&app, &dir, "automation").await;
     app.open_chat("chat-week", true);
     until("another chat, without its pages", || idle(&app) && !panel.is_open() && !meters.limit.is_visible()).await;
     println!("walk ok: usage");

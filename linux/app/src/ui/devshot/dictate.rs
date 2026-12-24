@@ -141,6 +141,22 @@ pub async fn walk(app: Rc<App>, dir: String) {
     app.open_chat("chat-week", true);
     until("it waits in its chat", || d.waits().is_some() && idle(&app)).await;
 
+    // ---- Delete asks first, and Cancel keeps it ----
+    d.delete.emit_clicked();
+    // The question itself: a search from the button would find the button.
+    let at = d.delete.last_child().unwrap();
+    if d.waits().is_none() || button(&at, "Delete").is_sensitive() {
+        fail("one press deletes it, or two in a row");
+    }
+    until("it asks", || has_text(&at, "Delete this recording?") && has_text(&at, "You can’t undo this.")).await;
+    pause(300).await;
+    save_widget(&app, &at, &dir, "dictate-delete");
+    button(&at, "Cancel").emit_clicked();
+    until("the question is away", || !has_text(&at, "Delete this recording?")).await;
+    if d.waits().is_none() {
+        fail("Cancel deleted it");
+    }
+
     // ---- the box goes to another chat, as when a project is chosen: all of it goes along ----
     pane.carry_box_to("chat-shopping");
     app.open_chat("chat-shopping", true);

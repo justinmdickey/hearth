@@ -13,6 +13,7 @@ use hearth_core::rich_store;
 use hearth_core::rich_ui::{Level, Node, Ui};
 use serde_json::Value;
 
+use super::group::{self, Group};
 use super::rich::{self as draw, column, edge, pair, pill, plate, row, words, Ctx};
 use super::rich_draw::{Columns, Pen};
 use super::rich_pick::Whole;
@@ -88,6 +89,40 @@ pub fn layout(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> gtk::Widget {
         glib::ControlFlow::Break
     });
     out.connect_unrealize(move |_| once());
+    out.upcast()
+}
+
+/// A panel's layout: each section is a group with lines between its parts, as on the app's own
+/// pages. One without sections is drawn like any other.
+pub fn groups(ctx: &Rc<Ctx>, ui: &Ui, at: &str) -> gtk::Widget {
+    let kids = &ui.root.kids;
+    if ui.root.kind != "stack" || !kids.iter().any(|k| k.kind == "section") {
+        return layout(ctx, ui, 0, at);
+    }
+    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index: 0, at: at.to_owned() };
+    let out = column(16);
+    for k in &l.ui.root.kids {
+        if k.kind != "section" {
+            out.append(&node(&l, k));
+            continue;
+        }
+        let g = Group::new(&k.s("title").unwrap_or_default());
+        for inner in &k.kids {
+            if inner.kind == "pairs" {
+                for (label, value, _) in inner.pairs() {
+                    let line = pair(&label, &value, &[], &["dim", "nums"]);
+                    line.add_css_class("setting");
+                    g.body.append(&line);
+                }
+            } else {
+                let p = group::part();
+                p.append(&node(&l, inner));
+                g.body.append(&p);
+            }
+        }
+        out.append(&g.root);
+    }
+    ui.missing.iter().for_each(|why| out.append(&words(why, &["small", "muted"])));
     out.upcast()
 }
 

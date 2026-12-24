@@ -113,7 +113,25 @@ pub async fn walk(app: Rc<App>, dir: String) {
     // ---- it is taken away ----
     app.open_settings();
     until("it is still connected", || has_text(&root, "kokoro") && has_text(&root, "Saved")).await;
-    button(&root, "Remove").emit_clicked();
+    let remove = button(&root, "Remove…");
+    remove.emit_clicked();
+    // The question itself: a search from the button would find the button.
+    let at = remove.last_child().unwrap();
+    until("it asks", || has_text(&at, "Remove this address?") && has_text(&at, "Its key is removed too.")).await;
+    if !current_settings().aloud.is_set() {
+        fail("one press takes it away");
+    }
+    pause(300).await;
+    save_widget(&app, &at, &dir, "aloud-remove");
+    button(&at, "Cancel").emit_clicked();
+    until("the question is away", || !has_text(&at, "Remove this address?")).await;
+    if !current_settings().aloud.is_set() {
+        fail("Cancel took it away");
+    }
+    remove.emit_clicked();
+    let at = remove.last_child().unwrap();
+    until("it can be pressed", || has_text(&at, "Remove this address?") && button(&at, "Remove").is_sensitive()).await;
+    button(&at, "Remove").emit_clicked();
     until("nothing is set", || has_text(&root, "Not set") && page.address.text().is_empty()).await;
     if current_settings().aloud.is_set() || app.settings.aloud.key.placeholder_text().as_deref() != Some("Optional") {
         fail("the address or its key stayed");

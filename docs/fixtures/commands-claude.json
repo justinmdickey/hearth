@@ -38,7 +38,7 @@
     {
       "name": "compact",
       "aliases": [],
-      "description": "Summarise the conversation to free up context",
+      "description": "Summarize the conversation to free up context",
       "argumentHint": "[instructions]",
       "source": "hearth",
       "run": "client",

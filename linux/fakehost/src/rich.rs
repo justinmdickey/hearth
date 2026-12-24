@@ -59,6 +59,16 @@ pub(crate) fn reply(text: &str) -> Option<&'static str> {
     REPLIES.iter().find(|r| r.0 == name).map(|r| r.1)
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let n = part.iter().chain([0, 0].iter()).take(3).fold(0usize, |n, b| n << 8 | usize::from(*b));
+        (0..4).for_each(|i| out.push(if i <= part.len() { SIGNS[n >> (18 - 6 * i) & 63] as char } else { '=' }));
+    }
+    out
+}
+
 impl FakeHost {
     /// Adds the chat `chat-rich`: every reply of [`REPLIES`], each after its question.
     pub fn add_rich_chat(&self) {
@@ -68,6 +78,35 @@ impl FakeHost {
         for (name, text) in REPLIES {
             g.add_entry("chat-rich", "user", &format!("Show {name}"), None);
             g.add_entry("chat-rich", "assistant", text, Some("stop"));
+        }
+    }
+
+    /// Adds the chat `chat-long` with this many stored messages of every kind: cards, code, lists,
+    /// pictures (sent and shown) and plain words.
+    pub fn add_mixed_chat(&self, entries: usize) {
+        let photo = base64(&garden(640, 360));
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-long".to_owned(), Sess { title: "A long chat".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-long".to_owned());
+        for n in 0..entries {
+            let turn = n / 2;
+            if n % 2 == 0 {
+                g.add_entry("chat-long", "user", &format!("Question {turn}: what comes next, and how long does it take?"), None);
+                if turn % 12 == 5 {
+                    let s = g.sessions.get_mut("chat-long").unwrap();
+                    let content = s.entries.last_mut().unwrap()["message"]["content"].as_array_mut().unwrap();
+                    content.push(json!({"type": "image", "data": photo, "mimeType": "image/png"}));
+                }
+                continue;
+            }
+            let code: String = (0..30).map(|l| format!("    let step_{l} = plan.step({l}).unwrap_or_default(); // number {l}\n")).collect();
+            let text = match turn % 4 {
+                0 => REPLIES[turn / 4 % REPLIES.len()].1.to_owned(),
+                1 => format!("Answer {turn}. Put this in `plan.rs`:\n\n```rust\nfn plan() {{\n{code}}}\n```\n\nRun it once."),
+                2 => format!("Answer {turn}, as a list:\n\n1. First do **this**\n2. Then that\n3. Then wait\n\nThat is all of it."),
+                _ => format!("Answer {turn}. {}", "It takes about **two hours**, give or take, and the `timer` tells you when. ".repeat(6)),
+            };
+            g.add_entry("chat-long", "assistant", &text, Some("stop"));
         }
     }
 
