@@ -79,6 +79,15 @@ pub(super) async fn one_column(app: &App, at: &str, names: &[&str]) {
             }
         }
     }
+    // The line above the box: its words begin at the edge, and those of Stop and OK end there.
+    if let Some(row) = find(root, &|w| w.is_mapped() && w.has_css_class("status-row")) {
+        let words = super::rich::all::<gtk::Label>(&row);
+        let ends: Vec<(f32, f32)> = words.iter().filter(|l| l.is_mapped()).filter_map(|l| span(l.upcast_ref(), root)).collect();
+        let (l, r) = ends.iter().fold((f32::MAX, 0.0_f32), |(l, r), e| (l.min(e.0), r.max(e.1)));
+        if (l - edge.0).abs() > 1.5 || (r - edge.1).abs() > 1.5 {
+            wrong.push(format!("the line above the box goes from {l:.0} to {r:.0}"));
+        }
+    }
     let (page, width) = (app.shell.pane.page().width() as f32, edge.1 - edge.0);
     println!("column: {at}: {:.0} to {:.0}, {width:.0} wide on a page of {page:.0}", edge.0, edge.1);
     if !wrong.is_empty() {

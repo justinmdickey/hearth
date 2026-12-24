@@ -1357,6 +1357,18 @@ impl App {
 
     /// Puts the open chat on another model. The pill shows it at once and goes back if the
     /// server refuses.
+    /// Lets a connector's tool run without a question in this profile, or ask again.
+    pub fn always(self: &Rc<Self>, a: chat_pane::Always) {
+        let Some((api, profile, _)) = self.place() else { return (a.then)(false) };
+        let (app, generation) = (self.clone(), self.generation());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.set_always(&profile, &a.tool, a.allow).await }).await;
+            if app.generation() == generation {
+                (a.then)(done.is_ok());
+            }
+        });
+    }
+
     pub fn pick_model(self: &Rc<Self>, model: ModelInfo) {
         let Some((api, id)) = self.session.borrow().as_ref().and_then(|s| Some((s.api.clone(), s.open_id.clone()?))) else { return };
         let wanted = model.model_ref();

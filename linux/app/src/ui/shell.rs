@@ -730,6 +730,8 @@ pub fn wire(app: &Rc<App>) {
     let app2 = app.clone();
     shell.pane.connect_model_picked(move |model| app2.pick_model(model));
     let app2 = app.clone();
+    shell.pane.connect_always(move |a| app2.always(a));
+    let app2 = app.clone();
     shell.new_button.connect_clicked(move |_| app2.new_chat());
     let app2 = app.clone();
     shell.pane.menu_button.connect_clicked(move |_| app2.shell.root.set_show_sidebar(true));

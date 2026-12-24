@@ -178,6 +178,8 @@ pub struct Approval {
     pub detail_length: Option<usize>,
     /// The tool that asks (`bash` for a shell command), when the server said.
     pub tool: Option<String>,
+    /// The connector and the tool of it, when one of those asks.
+    pub connector: Option<crate::connector::Ask>,
     /// The choices of a `select`.
     pub options: Vec<String>,
 }
@@ -196,6 +198,7 @@ impl Approval {
             truncated: method == "confirm" && crate::approval::cut(v.bool_at("truncated"), v.str_at("message").unwrap_or("")),
             detail_length: v.i64_at("detailLength").filter(|n| *n >= 0).map(|n| n as usize),
             tool: v.str_at("tool").map(str::to_owned),
+            connector: crate::connector::Ask::from_json(v),
             options: v.arr_at("options").iter().filter_map(|o| o.as_str().map(str::to_owned).or_else(|| o.str_at("label").map(str::to_owned))).collect(),
         })
     }

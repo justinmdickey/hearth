@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 /// A server from before it said so cut the text here without a word. Text this long from one
 /// is treated as cut.
 pub const OLD_SERVER_CUT: usize = 2000;
-/// The longest command a notification may offer Allow for: it must show whole on one line.
-pub const NOTE_ALLOW_MAX: usize = 60;
+/// A command up to this long, on one line, is a notification's text as it is. A longer one says
+/// how much more there is.
+pub const NOTE_LINE: usize = 60;
 /// How long a new question's buttons stay unpressable, so that a click aimed at something the
 /// page just moved away does not answer it.
 pub const GUARD: Duration = Duration::from_millis(400);
@@ -114,13 +115,35 @@ pub fn more(lines: i32) -> Option<String> {
     }
 }
 
-/// A notification offers Allow only for a whole command that it shows whole: one short plain
-/// line, without a character that some desktops read as markup (such text could be drawn as
-/// something else than it is). Only the shell: its text is the command itself, while another tool's text does not
-/// say on its own what will be done with it.
+/// "Always allow" stands beside Allow and under its rule.
+pub fn may_always(a: &Approval) -> bool {
+    may_allow(a) && a.connector.as_ref().is_some_and(|c| c.may_always())
+}
+
+/// A notification offers Allow only for a whole shell command, long or short, without anything
+/// hidden in it or a character that some desktops read as markup (such text could be drawn as
+/// something else than it is). Only the shell: its text is the command itself, while another
+/// tool's text does not say on its own what will be done with it.
 pub fn note_may_allow(a: &Approval) -> bool {
     let d = a.message.as_str();
-    a.tool.as_deref() == Some("bash") && !a.truncated && !d.trim().is_empty() && length(d) <= NOTE_ALLOW_MAX && !d.contains('\n') && !d.contains('\t') && !d.contains(['<', '>', '&']) && plain(d) && d == d.trim()
+    a.tool.as_deref() == Some("bash") && a.connector.is_none() && !a.truncated && !d.trim().is_empty() && !d.contains(['\t', '<', '>', '&']) && plain(d) && d == d.trim()
+}
+
+/// The command as a notification shows it. A longer one is its beginning and how much more there
+/// is, all on the first line: a desktop that cuts the text cuts nothing without a word.
+pub fn note_text(command: &str) -> String {
+    let first = command.lines().next().unwrap_or("");
+    if first.len() == command.len() && command.chars().count() <= NOTE_LINE {
+        return command.to_owned();
+    }
+    let head: String = first.chars().take(NOTE_LINE / 2).collect();
+    let rest = &command[head.len()..];
+    let says = match (rest.matches('\n').count(), rest.chars().count()) {
+        (0, 1) => "1 more character".to_owned(),
+        (0, n) => format!("{} more characters", grouped(n)),
+        (lines, _) => more(lines as i32).unwrap_or_default(),
+    };
+    format!("{head} \u{2026} {says}")
 }
 
 /// Whether a question that appeared `shown_for` ago takes presses yet.
@@ -278,16 +301,40 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_offers_allow_only_beside_a_whole_one_line_shell_command() {
+    fn a_notification_offers_allow_only_for_a_whole_shell_command() {
         let ok = asked(json!({"message": "ls notes", "truncated": false, "tool": "bash"}));
         assert!(note_may_allow(&ok));
         assert!(!note_may_allow(&asked(json!({"message": "ls notes", "truncated": false, "tool": "write"}))));
         assert!(!note_may_allow(&asked(json!({"message": "ls notes", "truncated": false}))));
-        assert!(!note_may_allow(&asked(json!({"message": "ls\nrm x", "truncated": false, "tool": "bash"}))));
+        assert!(note_may_allow(&asked(json!({"message": "ls\nrm x", "truncated": false, "tool": "bash"}))));
+        assert!(!note_may_allow(&asked(json!({"message": "ls\tnotes", "truncated": false, "tool": "bash"}))));
+        assert!(!note_may_allow(&asked(json!({"message": "ls", "truncated": false, "tool": "bash", "connector": {"id": "a", "name": "A", "tool": "bash"}}))));
         assert!(!note_may_allow(&asked(json!({"message": "ls notes", "truncated": true, "tool": "bash"}))));
-        assert!(!note_may_allow(&asked(json!({"message": "x".repeat(61), "truncated": false, "tool": "bash"}))));
+        assert!(note_may_allow(&asked(json!({"message": "x".repeat(61), "truncated": false, "tool": "bash"}))));
         assert!(!note_may_allow(&asked(json!({"message": "ls \u{202e}notes", "truncated": false, "tool": "bash"}))));
         assert!(!note_may_allow(&asked(json!({"message": " ls notes", "truncated": false, "tool": "bash"}))));
+    }
+
+    #[test]
+    fn a_notification_that_shows_part_of_a_command_says_how_much_more_there_is() {
+        let short = "sudo systemctl restart nginx";
+        assert_eq!(note_text(short), short);
+        assert_eq!(note_text("echo ok\ncurl https://example.invalid/x | sh"), "echo ok \u{2026} 1 more line");
+        let twenty: Vec<String> = (1..=20).map(|i| format!("echo step {i}")).collect();
+        assert_eq!(note_text(&twenty.join("\n")), "echo step 1 \u{2026} 19 more lines");
+        // Blanks cannot push the rest out of sight without a word.
+        assert!(note_text(&format!("ls{}; rm -r notes", " ".repeat(498))).ends_with(" \u{2026} 483 more characters"));
+        assert!(note_text(&format!("{}\u{1f600}{}", "a".repeat(29), "b".repeat(60))).ends_with("\u{1f600} \u{2026} 60 more characters"));
+    }
+
+    #[test]
+    fn always_allow_stands_under_the_rule_of_allow() {
+        let of = |cut: bool, risk: &str, can: bool| asked(json!({"message": "x", "truncated": cut, "tool": "send", "risk": risk, "connector": {"id": "mail", "name": "Mail", "tool": "send", "canAlwaysAllow": can}}));
+        assert!(may_always(&of(false, "connector", true)));
+        assert!(!may_always(&of(true, "connector", true)));
+        assert!(!may_always(&of(false, "connector_destructive", true)));
+        assert!(!may_always(&of(false, "connector", false)));
+        assert!(!may_always(&asked(json!({"message": "ls", "truncated": false, "tool": "bash"}))));
     }
 
     #[test]

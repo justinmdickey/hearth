@@ -14,7 +14,8 @@ use gtk::{gdk, glib};
 
 use hearth_core::api::{self, ModelInfo, ModelRef};
 use hearth_core::approval::Hold;
-use hearth_core::chat::{Chat, ChatView, Outgoing, Source};
+use hearth_core::chat::{Answer, Chat, ChatView, Outgoing, Source};
+use hearth_core::connector::{self, Ask};
 use hearth_core::draft::{self, Draft, Drafts};
 use hearth_core::rich_flow::timing::GLIDE_MS;
 use hearth_core::transcript::{Approval, Block, ItemRef};
@@ -23,6 +24,7 @@ use hearth_core::work::{self, Now, Work};
 use hearth_core::pictures::Picture;
 
 use super::blocks;
+use super::icons;
 use super::picture;
 use super::rich::COLUMN;
 use super::rich_soft;
@@ -90,6 +92,13 @@ const PLACE_STILL: u32 = 8;
 /// Earlier rows are added when the page is within this many pixels of its top.
 const NEAR_TOP: f64 = 600.0;
 
+/// "Always allow", or its Undo, for whoever talks to the server; `then` hears whether it worked.
+pub struct Always {
+    pub tool: Ask,
+    pub allow: bool,
+    pub then: Box<dyn Fn(bool)>,
+}
+
 pub struct ChatPane {
     /// What the cards in the answers work with.
     pub rich: Rc<super::rich::Env>,
@@ -134,6 +143,9 @@ pub struct ChatPane {
     /// What the picker last drew, so a stream of words does not rebuild it.
     picker_key: RefCell<String>,
     on_model: super::Callback<ModelInfo>,
+    on_always: super::Callback<Always>,
+    /// "Always allowed: send message", with Undo, until something else is said.
+    allowed: RefCell<Option<Ask>>,
     /// Pictures picked for the next message, and the strip that shows them above the text.
     pending: RefCell<Vec<Picture>>,
     strip: gtk::Box,
@@ -187,14 +199,14 @@ pub struct ChatPane {
 
 impl ChatPane {
     pub fn new() -> Rc<ChatPane> {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
-        let make_button = gtk::Button::builder().icon_name("folder-new-symbolic").tooltip_text("Make this a project").visible(false).build();
-        make_button.add_css_class("icon");
+        let make_button = icons::button("folder", "Make this a project");
+        make_button.set_visible(false);
         header.pack_end(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
@@ -208,7 +220,8 @@ impl ChatPane {
         stop_button.add_css_class("stop");
         let dismiss_button = gtk::Button::builder().label("OK").visible(false).build();
         dismiss_button.add_css_class("quiet");
-        let status_row = gtk::Box::builder().spacing(8).margin_start(20).margin_end(20).visible(false).build();
+        let status_row = gtk::Box::builder().spacing(8).visible(false).build();
+        status_row.add_css_class("status-row");
         status_row.append(&status);
         status_row.append(&dismiss_button);
         status_row.append(&stop_button);
@@ -226,7 +239,7 @@ impl ChatPane {
             let row = gtk::Box::builder().spacing(4).build();
             row.append(label);
             if icon {
-                let down = gtk::Image::from_icon_name("pan-down-symbolic");
+                let down = icons::image("chevron-down");
                 down.add_css_class("pill-arrow");
                 row.append(&down);
             }
@@ -253,7 +266,7 @@ impl ChatPane {
         let effort_button = gtk::Button::builder().child(&pill(&effort_label, true)).tooltip_text("Effort").visible(false).build();
         effort_button.add_css_class("tool");
         let tools = gtk::Box::builder().spacing(2).build();
-        let attach_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Attach pictures").build();
+        let attach_button = gtk::Button::builder().child(&icons::image("plus")).tooltip_text("Attach pictures").build();
         attach_button.add_css_class("tool");
         attach_button.add_css_class("round");
         tools.append(&attach_button);
@@ -328,6 +341,8 @@ impl ChatPane {
             pending_model: RefCell::new(None),
             picker_key: RefCell::new(String::new()),
             on_model: RefCell::new(None),
+            on_always: RefCell::new(None),
+            allowed: RefCell::new(None),
             pending: RefCell::new(Vec::new()),
             strip,
             attach_button,
@@ -419,6 +434,11 @@ impl ChatPane {
         let weak = Rc::downgrade(&pane);
         pane.dismiss_button.connect_clicked(move |_| {
             if let Some(pane) = weak.upgrade() {
+                let undo = if pane.notice().is_none() { pane.allowed.take() } else { None };
+                if let Some(tool) = undo {
+                    pane.undo_always(tool);
+                    return pane.draw_status();
+                }
                 pane.own_notice.replace(None);
                 if let Some(chat) = pane.chat.borrow().as_ref() {
                     chat.dismiss_notice();
@@ -747,6 +767,7 @@ impl ChatPane {
         self.clear_rows();
         self.view.replace(None);
         self.own_notice.replace(None);
+        self.allowed.replace(None);
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
@@ -787,6 +808,60 @@ impl ChatPane {
     /// What to do when the person picks a model.
     pub fn connect_model_picked(&self, f: impl Fn(ModelInfo) + 'static) {
         self.on_model.replace(Some(Box::new(f)));
+    }
+
+    /// What tells the server that a connector's tool may always run, or not any more.
+    pub fn connect_always(&self, f: impl Fn(Always) + 'static) {
+        self.on_always.replace(Some(Box::new(f)));
+    }
+
+    /// Tells the server first, then answers. When the first fails nothing is answered.
+    pub fn always_allow(self: &Rc<Self>, row: &gtk::Box, id: &str, tool: &Ask) {
+        self.approval_answered(row);
+        let (weak, generation, row, id, asked) = (Rc::downgrade(self), self.generation.get(), row.downgrade(), id.to_owned(), tool.clone());
+        let then = Box::new(move |ok: bool| {
+            // Another chat is open by now: its question stays, and can be answered there.
+            let Some(pane) = weak.upgrade().filter(|p| p.generation.get() == generation) else { return };
+            if ok {
+                pane.with_chat(|chat| chat.answer(&id, Answer::Confirm(true)));
+                pane.own_notice.replace(None);
+                pane.allowed.replace(Some(asked.clone()));
+                let (weak, asked) = (weak.clone(), asked.clone());
+                glib::timeout_add_local_once(hearth_core::inbox::HOLD, move || {
+                    let Some(pane) = weak.upgrade() else { return };
+                    let ours = pane.allowed.borrow().as_ref() == Some(&asked);
+                    if ours {
+                        pane.allowed.replace(None);
+                        pane.draw_status();
+                    }
+                });
+                return pane.draw_status();
+            }
+            for (r, hold) in pane.approval_rows.borrow_mut().iter_mut() {
+                if r.upgrade().is_some() && r.upgrade() == row.upgrade() {
+                    hold.failed();
+                }
+            }
+            pane.wake_rows();
+            pane.show_notice(connector::NOT_ALWAYS);
+        });
+        self.tell_always(Always { tool: tool.clone(), allow: true, then });
+    }
+
+    fn undo_always(self: &Rc<Self>, tool: Ask) {
+        let weak = Rc::downgrade(self);
+        let then = Box::new(move |ok: bool| {
+            if let (false, Some(pane)) = (ok, weak.upgrade()) {
+                pane.show_notice(connector::STILL_ALWAYS);
+            }
+        });
+        self.tell_always(Always { tool, allow: false, then });
+    }
+
+    fn tell_always(&self, always: Always) {
+        if let Some(f) = self.on_always.borrow().as_ref() {
+            f(always);
+        }
     }
 
     /// The models this chat's profile may use.
@@ -914,7 +989,7 @@ impl ChatPane {
             let line = gtk::Box::builder().spacing(8).build();
             line.append(&text);
             if current.as_ref().is_some_and(|c| m.model_ref().same(c)) {
-                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                let check = icons::image("check");
                 check.add_css_class("accent-text");
                 line.append(&check);
             }
@@ -1005,7 +1080,7 @@ impl ChatPane {
         }
         let pending = self.pending.borrow();
         for p in pending.iter() {
-            let remove = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Remove").halign(gtk::Align::End).valign(gtk::Align::Start).build();
+            let remove = gtk::Button::builder().child(&icons::image("close")).tooltip_text("Remove").halign(gtk::Align::End).valign(gtk::Align::Start).build();
             remove.add_css_class("thumb-remove");
             let (weak, data) = (Rc::downgrade(self), p.data.clone());
             remove.connect_clicked(move |_| {
@@ -1549,10 +1624,14 @@ impl ChatPane {
         }
     }
 
+    fn notice(&self) -> Option<String> {
+        self.own_notice.borrow().clone().or_else(|| self.view.borrow().as_ref().and_then(|v| v.notice.clone()))
+    }
+
     /// The one line above the box: what went wrong, or what is going on, with Stop while a run goes.
     fn draw_status(&self) {
         let view = self.view.borrow();
-        let notice = self.own_notice.borrow().clone().or_else(|| view.as_ref().and_then(|v| v.notice.clone()));
+        let notice = self.notice();
         let running = view.as_ref().map(|v| v.running).unwrap_or(false);
         let mut text = String::new();
         if let Some(v) = view.as_ref() {
@@ -1567,7 +1646,10 @@ impl ChatPane {
             }
         }
         let is_notice = notice.is_some();
-        if let Some(n) = notice {
+        let allowed = self.allowed.borrow().as_ref().filter(|_| !is_notice).map(Ask::always_said);
+        self.dismiss_button.set_label(if allowed.is_some() { "Undo" } else { "OK" });
+        self.dismiss_button.set_visible(is_notice || allowed.is_some());
+        if let Some(n) = notice.or(allowed) {
             text = n;
         }
         if is_notice {
@@ -1576,7 +1658,6 @@ impl ChatPane {
             self.status.remove_css_class("error-text");
         }
         self.status.set_label(&text);
-        self.dismiss_button.set_visible(is_notice);
         self.stop_button.set_visible(running);
         self.status_row.set_visible(!text.is_empty() || running);
     }

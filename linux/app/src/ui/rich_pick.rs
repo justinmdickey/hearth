@@ -19,6 +19,7 @@ use gtk::{gdk, glib, graphene, pango};
 
 use hearth_core::rich_copy::{self as copy, Gap, Piece, Spot};
 
+use super::icons;
 use super::rich_draw::{colors, faded};
 use super::scale::scaled;
 
@@ -667,14 +668,15 @@ fn paint(w: &gtk::Widget, on: Option<()>, r: &Range<usize>) {
 
 /// The quiet button at the end of an answer that copies all of it.
 pub fn copy_button(text: impl Fn() -> String + 'static) -> gtk::Button {
-    let b = gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy answer").halign(gtk::Align::Start).build();
+    let sign = icons::image("copy");
+    let b = gtk::Button::builder().child(&sign).tooltip_text("Copy answer").halign(gtk::Align::Start).build();
     b.add_css_class("copy-answer");
     b.update_property(&[gtk::accessible::Property::Label("Copy answer")]);
     b.connect_clicked(move |b| {
         b.clipboard().set_text(&text());
-        b.set_icon_name("object-select-symbolic");
-        let b = b.downgrade();
-        glib::timeout_add_local_once(Duration::from_millis(1500), move || b.upgrade().iter().for_each(|b| b.set_icon_name("edit-copy-symbolic")));
+        icons::set(&sign, "check");
+        let sign = sign.downgrade();
+        glib::timeout_add_local_once(Duration::from_millis(1500), move || sign.upgrade().iter().for_each(|i| icons::set(i, "copy")));
     });
     b
 }

@@ -73,8 +73,12 @@ struct Plan {
     label: f32,
     value: f32,
     above: bool,
+    /// How much of the room it takes: the values stand right beside bars that end earlier.
+    wide: f32,
 }
 
+/// The longest a horizontal bar gets. A longer one is no easier to read.
+const BAR: f32 = 640.0;
 const ROW: f32 = 30.0;
 const ROW_ABOVE: f32 = 46.0;
 
@@ -82,7 +86,12 @@ fn plan(on: &Canvas, c: &Chart, width: f32) -> Plan {
     let widest = |all: &mut dyn Iterator<Item = String>| all.map(|t| on.width_of(&t, TEXT)).fold(0.0, f32::max).ceil();
     let label = widest(&mut c.labels.iter().cloned());
     let value = widest(&mut (0..c.labels.len()).map(|r| values_of(c, r)));
-    Plan { label: label.min(width * 0.45), value, above: label > width * 0.45 || value > width * 0.4 }
+    let above = label > width * 0.45 || value > width * 0.4;
+    Plan { label: label.min(width * 0.45), value, above, wide: taken(width, label, value, above) }
+}
+
+fn taken(width: f32, label: f32, value: f32, above: bool) -> f32 {
+    width.min(if above { BAR } else { label + 12.0 + BAR + 12.0 + value })
 }
 
 fn sideways(c: &Chart) -> bool {
@@ -105,15 +114,15 @@ fn draw_sideways(pen: &Pen, c: &Chart, pick: Option<usize>) {
     let total = |r: usize| c.series.iter().filter_map(|s| s.values[r]).map(f64::abs).sum::<f64>();
     let top = (0..c.labels.len()).map(total).chain(c.reference.iter().map(|r| r.0.abs())).fold(0.0, f64::max);
     let top = if top > 0.0 { top } else { 1.0 };
-    let (x0, x1) = if p.above { (0.0, pen.w) } else { (p.label + 12.0, pen.w - p.value - 12.0) };
+    let (x0, x1) = if p.above { (0.0, p.wide) } else { (p.label + 12.0, p.wide - p.value - 12.0) };
     let (room, row) = ((x1 - x0).max(10.0), if p.above { ROW_ABOVE } else { ROW });
     for (r, label) in c.labels.iter().enumerate() {
         let dim = pick.is_some_and(|n| n != r);
         let y = r as f32 * row;
         let (text_y, bar_y) = if p.above { (y + 12.0, y + 32.0) } else { (y + row / 2.0, y + row / 2.0) };
-        let most = if p.above { pen.w - p.value - 12.0 } else { p.label + 1.0 };
+        let most = if p.above { p.wide - p.value - 12.0 } else { p.label + 1.0 };
         pen.text(label, 0.0, text_y, TEXT, false, At::Left, Some(most), if dim { &pen.c.muted } else { &pen.c.text2 });
-        pen.text(&values_of(c, r), pen.w, text_y, TEXT, false, At::Right, None, if dim { &pen.c.muted } else { &pen.c.text });
+        pen.text(&values_of(c, r), p.wide, text_y, TEXT, false, At::Right, None, if dim { &pen.c.muted } else { &pen.c.text });
         let mut x = x0;
         let shown = c.series.iter().enumerate().filter_map(|(i, s)| Some((i, s.values[r]?)));
         for (i, v) in shown {
@@ -411,6 +420,13 @@ mod tests {
     fn made(kind: ChartKind, all: &[(&str, &[Option<f64>])], unit: &str, reference: Option<(f64, String)>) -> Chart {
         let labels = (0..all[0].1.len()).map(|i| format!("L{i}")).collect();
         Chart { kind, labels, series: all.iter().map(|(n, v)| Series { name: (*n).to_owned(), values: v.to_vec() }).collect(), unit: unit.to_owned(), stacked: false, reference }
+    }
+
+    #[test]
+    fn a_bar_keeps_a_readable_length_with_its_value_beside_it() {
+        assert_eq!(taken(1100.0, 90.0, 40.0, false), 90.0 + 12.0 + 640.0 + 12.0 + 40.0);
+        assert_eq!(taken(1100.0, 700.0, 40.0, true), 640.0);
+        assert_eq!(taken(380.0, 90.0, 40.0, false), 380.0);
     }
 
     #[test]

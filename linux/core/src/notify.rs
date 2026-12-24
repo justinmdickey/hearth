@@ -1,9 +1,8 @@
 //! What the desktop says while a chat is not being looked at. No GTK: the rules are here so
 //! they can be tested, the app only hands the result to the desktop.
 //!
-//! An approval's notification offers Open and Deny. Allow is there only beside a whole
-//! one-line shell command, by [`crate::approval::note_may_allow`], the same rule as the
-//! phone's. Anything else is opened in the chat, where the exact text can be read.
+//! An approval's notification offers Open and Deny. Allow is there only for a whole shell
+//! command, by [`crate::approval::note_may_allow`], the phone's rule and one of the desktop's. Anything else is opened in the chat, where the exact text can be read.
 
 use std::collections::HashSet;
 
@@ -49,11 +48,14 @@ pub fn approval_title(project: Option<&str>) -> String {
 /// a choice or a text box is answered in the chat.
 pub fn approval_note(profile: &str, chat: &ChatSummary, session: &str, project: Option<&str>, a: &Approval) -> Note {
     let allow = a.method == "confirm" && approval::note_may_allow(a);
-    let headline = approval::visible(&approval::headline(&a.title)).replace('\n', " ");
+    let headline = match a.connector.as_ref().and_then(|c| c.title()) {
+        Some(tool) => format!("Use a connector: {tool}"),
+        None => approval::visible(&approval::headline(&a.title)).replace('\n', " "),
+    };
     Note {
         key: format!("approval:{session}:{}", a.id),
         title: approval_title(project),
-        body: if allow { a.message.clone() } else { headline },
+        body: if allow { approval::note_text(&a.message) } else { headline },
         allow,
         profile: profile.to_owned(),
         chat: chat.id.clone(),
@@ -381,7 +383,7 @@ mod tests {
     use super::*;
 
     fn ask(tool: Option<&str>, message: &str, truncated: bool) -> Approval {
-        Approval { id: "q1".into(), method: "confirm".into(), title: "Hearth wants to: run a command".into(), message: message.into(), truncated, detail_length: None, tool: tool.map(str::to_owned), options: Vec::new() }
+        Approval { id: "q1".into(), method: "confirm".into(), title: "Hearth wants to: run a command".into(), message: message.into(), truncated, detail_length: None, tool: tool.map(str::to_owned), connector: None, options: Vec::new() }
     }
 
     fn chat() -> ChatSummary {
@@ -389,21 +391,15 @@ mod tests {
     }
 
     #[test]
-    fn allow_is_offered_only_beside_a_whole_one_line_shell_command() {
+    fn allow_is_offered_only_for_a_whole_shell_command() {
         let n = approval_note("personal", &chat(), "s1", None, &ask(Some("bash"), "ls -la notes", false));
         assert!(n.allow);
         assert_eq!(n.body, "ls -la notes", "the notification shows the command itself");
         assert_eq!(n.title, "Hearth needs your OK");
+        let n = approval_note("personal", &chat(), "s1", None, &ask(Some("bash"), "ls\nrm -r notes", false));
+        assert!(n.allow && n.body == "ls \u{2026} 1 more line", "a longer one says how much more there is");
         // Everything else gets Open and Deny, and the headline instead of the text.
-        for (tool, message, cut) in [
-            (Some("write"), "notes.txt", false),
-            (None, "ls -la notes", false),
-            (Some("bash"), "ls\nrm -r notes", false),
-            (Some("bash"), "ls -la notes", true),
-            (Some("bash"), "ls \u{202e}seton", false),
-            (Some("bash"), &*"x".repeat(approval::NOTE_ALLOW_MAX + 1), false),
-            (Some("bash"), "", false),
-        ] {
+        for (tool, message, cut) in [(Some("write"), "notes.txt", false), (None, "ls -la notes", false), (Some("bash"), "ls -la notes", true), (Some("bash"), "ls \u{202e}seton", false), (Some("bash"), "", false)] {
             let n = approval_note("personal", &chat(), "s1", None, &ask(tool, message, cut));
             assert!(!n.allow, "{tool:?} {message:?} {cut}");
             assert_eq!(n.body, "run a command");

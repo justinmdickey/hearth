@@ -211,6 +211,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
     };
     wrong("100%");
     super::edges::one_column(&app, "100%", &NAMES).await;
+    app.shell.pane.show_notice("The picture is too large");
+    super::edges::one_column(&app, "with a notice", &NAMES).await;
+    button(app.shell.pane.root.upcast_ref(), "OK").emit_clicked();
     // The side list out of the way: the column takes the room, up to its most, in the middle.
     if !app.shell.root.is_collapsed() {
         let beside = app.shell.pane.root.width();
@@ -429,6 +432,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     if has_text(root, "Ran a command") || has_text(root, "date +%A") {
         fail("finished steps stand in the page while another runs");
     }
+    super::edges::one_column(&app, "while it runs", &[]).await;
     shot(&app, &dir, "window-steps-running").await;
     until("finished steps are one line", || idle(&app) && has_text(root, "Work done") && has_text(root, "5 steps") && has_text(root, "1 error") && !has_text(root, "a command")).await;
     shot(&app, &dir, "window-steps-folded").await;
