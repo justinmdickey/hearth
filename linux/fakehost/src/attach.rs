@@ -28,6 +28,7 @@ struct Doc {
 #[derive(Default)]
 pub(crate) struct Attachments {
     docs: Vec<Doc>,
+    made: usize,
     /// The next parts of which only half is kept before the connection breaks.
     breaks: u32,
     /// Parts are taken and not counted, as a server that is stuck.
@@ -96,7 +97,9 @@ pub(crate) async fn start(State((st, _)): State<AppState>, headers: HeaderMap, Q
     if size as usize > MAX_BYTES {
         return no(413, json!({"error": "too_large"}), "That file is too large");
     }
-    let doc = Doc { id: format!("att_{}", a.docs.len() + 1), upload: upload.to_owned(), profile: profile.clone(), name: name.to_owned(), size: size as usize, bytes: Vec::new(), chat: None };
+    // Never one that a deleted file had.
+    a.made += 1;
+    let doc = Doc { id: format!("att_{}", a.made), upload: upload.to_owned(), profile: profile.clone(), name: name.to_owned(), size: size as usize, bytes: Vec::new(), chat: None };
     let wire = doc.wire();
     a.docs.push(doc);
     Json(json!({"attachment": wire})).into_response()
