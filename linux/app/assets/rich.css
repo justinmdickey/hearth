@@ -163,7 +163,8 @@ list.commands > row:selected { background: {{track}}; color: {{text}}; }
 .command { font-weight: 600; }
 
 /* what a run did, under its answer; the rows of the context page */
-.run-line { margin: -8px 4px -6px 0; }
+/* Less than the line is high: else GTK gets a height below zero. */
+.run-line { margin: -7px 4px -5px 0; }
 /* With a least height a box makes its words as narrow as that height allows. */
 .group .c-pair.setting { min-height: 0; }
 button.row.lined + button.row.lined { border-top: 1px solid {{track}}; }

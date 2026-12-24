@@ -52,6 +52,8 @@ app() {
     timeout "$4" "${@:5}" "$BIN/hearth" 2>&1 | tee "$state/log" || good=
   # An app that just goes away has not passed.
   grep -qE '^(walk (done|ok)|the walk is done)' "$state/log" || good=
+  # Sizes that GTK cannot use: something is drawn wrong, or will be.
+  ! grep -E 'reported min|adjusted size|Trying to measure' "$state/log" || good=
   [ -n "$good" ] || status=1
   echo "$([ -n "$good" ] && echo "walk passed" || echo "walk failed"): $1 in $((SECONDS - from)) s"
   [ -n "$good" ]

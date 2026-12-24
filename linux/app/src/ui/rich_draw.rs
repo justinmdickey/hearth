@@ -171,9 +171,14 @@ mod imp {
             if orientation == gtk::Orientation::Horizontal {
                 return (least, natural.max(least), -1, -1);
             }
-            let width = if for_size < 0 { natural.max(least) } else { for_size };
-            let h = self.height.borrow().as_ref().map_or(0, |f| f(&self.obj(), width));
-            (h, h, -1, -1)
+            let at = |width: i32| self.height.borrow().as_ref().map_or(0, |f| f(&self.obj(), width));
+            if for_size >= 0 {
+                let h = at(for_size);
+                return (h, h, -1, -1);
+            }
+            // At no width in particular: a picture is lower where it is narrower.
+            let h = at(natural.max(least));
+            (h.min(at(least)), h, -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {

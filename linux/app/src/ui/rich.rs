@@ -548,7 +548,6 @@ pub fn failed(source: &str) -> gtk::Widget {
     let show = action("Show source");
     show.set_halign(gtk::Align::Start);
     show.add_css_class("lead");
-    show.set_margin_start(-8);
     p.append(&show);
     let src = text(source, &["mono", "muted"]);
     src.set_visible(false);
