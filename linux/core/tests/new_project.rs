@@ -157,8 +157,22 @@ async fn a_project_turns_back_into_plain_chats() {
 #[test]
 fn a_model_that_cannot_answer_says_why() {
     let model = |code: &str, reason: &str| hearth_core::api::ModelInfo::from_json(&serde_json::json!({"provider":"claude-code","id":"m","usable":false,"reasonCode":code,"reason":reason})).unwrap();
-    let said = |code: &str, reason: &str| hearth_core::api::chat_blocked(&model(code, reason), "Personal");
+    let said = |code: &str, reason: &str| hearth_core::api::chat_blocked(&model(code, reason), None, "Personal");
     assert_eq!(said("off_for_profile", "").unwrap(), "Claude is switched off for Personal. Pick another model to carry on.");
     assert_eq!(said("limit", "This week’s limit is used up").unwrap(), "This week’s limit is used up. Pick another model to carry on.");
     assert_eq!(said("unreachable", "x"), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_gets_a_default_model_and_the_models_are_read_again() {
+    let host = FakeHost::start().await;
+    let api = api(&host);
+    assert_eq!(api.profiles().await.unwrap().0[0].model, None);
+    let wanted = ModelRef { provider: "example".into(), id: "ember-small".into(), name: String::new() };
+    api.set_profile_model("personal", &wanted).await.unwrap();
+    api.refresh_models().await.unwrap();
+    assert_eq!(host.default_model("personal"), (serde_json::json!({"provider": "example", "modelId": "ember-small"}), 1));
+    let all = api.profiles().await.unwrap().0;
+    assert!(all[0].model.as_ref().unwrap().same(&wanted) && all[1].model.is_none());
+    assert_eq!(api.provider_names().await.unwrap()["example"], "Example AI");
 }

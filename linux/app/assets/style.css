@@ -256,3 +256,4 @@ button.tool.listening, button.tool.listening:hover { background: alpha({{accent}
 progressbar.mic-level, progressbar.mic-level > trough, progressbar.mic-level > trough > progress { min-height: 2px; border: none; box-shadow: none; border-radius: 1px; }
 progressbar.mic-level > trough { background: {{track}}; min-width: 40px; }
 progressbar.mic-level > trough > progress { background: {{accent}}; min-width: 0; }
+list.models > row.head, list.models > row.head:hover { background: transparent; padding: 10px 8px 2px; }

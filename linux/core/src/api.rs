@@ -155,6 +155,7 @@ pub struct ModelInfo {
     pub version_name: String,
     /// A few words about it.
     pub description: String,
+    pub images: bool,
     /// The effort levels it takes, in order. Empty when it does not think or the server did not say.
     pub thinking_levels: Vec<String>,
     /// False when this profile cannot use it now; `reason` says why in one sentence.
@@ -166,18 +167,19 @@ pub struct ModelInfo {
 
 /// Why the chat's own model cannot answer, for the line over the message box. `None` when it can,
 /// or when the server still lets a message through.
-pub fn chat_blocked(m: &ModelInfo, profile: &str) -> Option<String> {
+pub fn chat_blocked(m: &ModelInfo, provider: Option<&str>, profile: &str) -> Option<String> {
     if m.usable {
         return None;
     }
-    let provider = if m.provider == "claude-code" { "Claude" } else { "This model" };
+    let provider = if m.provider == "claude-code" { Some("Claude") } else { provider };
+    let named = provider.unwrap_or("This model");
     let why = match m.reason_code.as_str() {
-        "off_for_profile" => format!("{provider} is switched off for {profile}."),
-        "no_key" => "This model’s provider has no key saved.".to_owned(),
+        "off_for_profile" => format!("{named} is switched off for {profile}."),
+        "no_key" => format!("{} has no key saved.", provider.unwrap_or("This model’s provider")),
         "not_signed_in" => "Claude isn’t signed in on the server.".to_owned(),
         "unreachable" => return None,
         _ if !m.reason.trim().is_empty() => m.reason.trim().to_owned(),
-        _ => format!("{provider} can’t be used right now."),
+        _ => format!("{named} can’t be used right now."),
     };
     let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
     Some(format!("{why}{stop} Pick another model to carry on."))
@@ -193,6 +195,7 @@ impl ModelInfo {
             name: v.str_at("name").unwrap_or(&id).to_owned(),
             version_name: v.str_at("versionName").unwrap_or("").to_owned(),
             description: v.str_at("description").unwrap_or("").to_owned(),
+            images: v.bool_at("images") == Some(true),
             thinking_levels: if reasoning && levels.len() > 1 { levels } else { Vec::new() },
             usable: v.bool_at("usable") != Some(false) && v.bool_at("available") != Some(false),
             reason: v.str_at("reason").unwrap_or("").to_owned(),
@@ -364,6 +367,8 @@ pub struct Profile {
     pub template: String,
     /// How full a chat is, in percent, when it shrinks itself.
     pub autocompact: Option<u8>,
+    /// What its new chats start with. `None`: the server's own default.
+    pub model: Option<ModelRef>,
     /// Whether "finished" notices are on, and its quiet hours.
     pub notes: crate::notify::ProfileNotes,
 }
@@ -1029,6 +1034,23 @@ impl Api {
         Ok(v.arr_at("models").iter().filter_map(ModelInfo::from_json).collect())
     }
 
+    /// Asks every provider for its models again.
+    pub async fn refresh_models(&self) -> Result<(), ApiError> {
+        self.post_slow("/api/models/refresh", json!({}), 60).await.map(|_| ())
+    }
+
+    /// The providers' names, by id.
+    pub async fn provider_names(&self) -> Result<std::collections::HashMap<String, String>, ApiError> {
+        let v = self.get("/api/providers", &[]).await?;
+        Ok(v.arr_at("providers").iter().filter_map(|p| Some((p.str_at("id")?.to_owned(), p.str_at("name").filter(|n| !n.trim().is_empty())?.to_owned()))).collect())
+    }
+
+    /// The model a profile's new chats start with.
+    pub async fn set_profile_model(&self, profile: &str, model: &ModelRef) -> Result<(), ApiError> {
+        let body = json!({"model": {"provider": model.provider, "modelId": model.id}});
+        self.send(self.http.patch(self.server.rest(&format!("/api/profiles/{}", seg(profile)))).json(&body)).await.map(|_| ())
+    }
+
     /// Puts a chat on another model. The answer is the chat as it is now, and whether it moved
     /// to a new session (then the conversation goes on in `chat.session_id`).
     pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<Switch, ApiError> {
@@ -1057,6 +1079,7 @@ impl Api {
                     icon: p.str_at("icon").unwrap_or("").to_owned(),
                     template: p.str_at("template").unwrap_or("custom").to_owned(),
                     autocompact: p.i64_at("autocompactPercent").filter(|n| (1..100).contains(n)).map(|n| n as u8),
+                    model: p.get("model").and_then(ModelRef::from_json),
                     notes: crate::notify::ProfileNotes::from_json(p),
                 })
             })

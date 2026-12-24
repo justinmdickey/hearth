@@ -168,6 +168,8 @@ pub struct Session {
     pub view: View,
     /// The chats the open project's page came with; the chat list keeps them fresh.
     page_chats: Vec<ChatSummary>,
+    /// The model providers' names, by id.
+    pub providers: HashMap<String, String>,
     /// The archived projects of this profile, once read.
     pub archived: Option<Vec<hearth_core::projects::Project>>,
     /// The projects the side list showed when it was last drawn: the open one keeps its row.
@@ -372,6 +374,7 @@ pub fn activate(application: &adw::Application) {
     links::wire(&app);
     app.wire_layouts();
     app.wire_handoff();
+    app.wire_picker();
     app.wire_questions();
     app.wire_project_pick();
     app.wire_chat_menu();
@@ -736,6 +739,7 @@ impl App {
             view: View::Chat,
             page_chats: Vec::new(),
             archived: None,
+            providers: HashMap::new(),
             side_shown: Vec::new(),
             inbox: Default::default(),
             questions: Default::default(),
@@ -999,6 +1003,7 @@ impl App {
             s.open_id.is_none()
         };
         self.layouts_of(&on, layout);
+        self.read_providers();
         self.show_chats();
         self.follow_move();
         self.tell_model();
@@ -1532,6 +1537,83 @@ impl App {
     }
 
     /// Fetches the models the open chat may use, for the picker.
+    /// Tells the picker about the profile: its name, its default, and the models used last.
+    fn model_around(&self) {
+        let s = self.session.borrow();
+        let Some(s) = s.as_ref() else { return };
+        let shown = s.profiles.iter().find(|p| p.id == s.profile);
+        let name = shown.map(|p| p.name.clone()).unwrap_or_default();
+        self.shell.pane.blocked.profile.replace(if name.is_empty() { "this profile".to_owned() } else { name.clone() });
+        let recent = current_settings().recent.get(&s.profile).cloned().unwrap_or_default();
+        self.shell.pane.set_around(chat_pane::Around { names: s.providers.clone(), recent, profile: name, default: shown.and_then(|p| p.model.clone()) });
+    }
+
+    /// The buttons of the model picker: read the models again, and make this one the default.
+    fn wire_picker(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.shell.pane.model_refresh.connect_clicked(move |b| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some((api, id)) = app.session.borrow().as_ref().and_then(|s| Some((s.api.clone(), s.open_id.clone()?))) else { return };
+            b.set_sensitive(false);
+            let generation = app.generation.get();
+            glib::spawn_future_local(async move {
+                let done = rt::net(async move { api.refresh_models().await }).await;
+                app.shell.pane.model_refresh.set_sensitive(true);
+                if app.generation.get() != generation {
+                    return;
+                }
+                if let Err(e) = done {
+                    app.shell.pane.show_notice(&format!("Couldn’t read the models again. {}", e.plain()));
+                }
+                if app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(id.as_str())) {
+                    app.load_models(&id);
+                }
+            });
+        });
+        let weak = Rc::downgrade(self);
+        self.shell.pane.default_button().connect_clicked(move |b| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(model) = app.shell.pane.shown_model() else { return };
+            let Some((api, profile)) = app.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
+            b.set_sensitive(false);
+            let generation = app.generation.get();
+            glib::spawn_future_local(async move {
+                let (of, wanted) = (profile.clone(), model.clone());
+                let done = rt::net(async move { api.set_profile_model(&of, &wanted).await }).await;
+                if app.generation.get() != generation {
+                    return;
+                }
+                match done {
+                    Ok(()) => {
+                        if let Some(p) = app.session.borrow_mut().as_mut().and_then(|s| s.profiles.iter_mut().find(|p| p.id == profile)) {
+                            p.model = Some(model);
+                        }
+                    }
+                    Err(e) => {
+                        app.shell.pane.default_button().set_sensitive(true);
+                        app.shell.pane.show_notice(&format!("Couldn’t change the default. {}", e.plain()));
+                    }
+                }
+                app.model_around();
+            });
+        });
+    }
+
+    /// The providers' names, for the picker's groups. Without them the groups have the ids.
+    fn read_providers(self: &Rc<Self>) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        let (app, generation) = (self.clone(), self.generation.get());
+        glib::spawn_future_local(async move {
+            let names = rt::net(async move { api.provider_names().await }).await;
+            if let (Ok(names), true) = (names, app.generation.get() == generation) {
+                if let Some(s) = app.session.borrow_mut().as_mut() {
+                    s.providers = names;
+                }
+                app.model_around();
+            }
+        });
+    }
+
     fn load_models(self: &Rc<Self>, id: &str) {
         let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
         let (app, id, generation) = (self.clone(), id.to_owned(), self.generation.get());
@@ -1540,9 +1622,9 @@ impl App {
             let models = rt::net(async move { api.models_for_chat(&chat).await }).await;
             let still_open = app.session.borrow().as_ref().is_some_and(|s| s.open_id.as_deref() == Some(id.as_str()));
             if app.generation.get() == generation && still_open {
-                let name = app.session.borrow().as_ref().and_then(|s| s.profiles.iter().find(|p| p.id == s.profile).map(|p| p.name.clone()));
-                app.shell.pane.blocked.profile.replace(name.unwrap_or_else(|| "this profile".to_owned()));
+                app.model_around();
                 app.shell.pane.set_models(models.unwrap_or_default());
+                app.shell.pane.model_refresh.set_sensitive(true);
             }
         });
     }
@@ -1582,6 +1664,12 @@ impl App {
                         app.handed_off(&id, h);
                     }
                     let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
+                    let on = app.session.borrow().as_ref().map(|s| s.profile.clone()).unwrap_or_default();
+                    app.change_settings(|s| {
+                        let last = s.recent.entry(on).or_default();
+                        *last = hearth_core::models::used(last, &model.model_ref());
+                    });
+                    app.model_around();
                     if let Some(s) = app.session.borrow_mut().as_mut() {
                         if let Some(f) = s.fresh.as_mut().filter(|f| f.chat.id == id) {
                             (f.model, f.chat) = (Some(known.clone()), summary.clone());

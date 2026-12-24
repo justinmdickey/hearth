@@ -30,8 +30,8 @@ impl Blocked {
         self.root.get_visible()
     }
 
-    pub fn show(&self, model: Option<&ModelInfo>) {
-        let why = model.and_then(|m| chat_blocked(m, &self.profile.borrow()));
+    pub fn show(&self, model: Option<&ModelInfo>, provider: Option<&str>) {
+        let why = model.and_then(|m| chat_blocked(m, provider, &self.profile.borrow()));
         self.root.set_visible(why.is_some());
         self.words.set_label(&why.unwrap_or_default());
     }

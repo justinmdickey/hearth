@@ -13,7 +13,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     let pane = app.shell.pane.clone();
     let root: gtk::Widget = app.shell.root.clone().upcast();
     app.open_chat("chat-bike", true);
-    until("the line says why", || pane.blocked.on() && has_text(&root, "is switched off for Personal. Pick another model to carry on.")).await;
+    until("the line says why", || pane.blocked.on() && has_text(&root, "Example AI is switched off for Personal. Pick another model to carry on.")).await;
     pane.set_text("Go on");
     pane.send();
     until("nothing is sent, and the words stay", || pane.status_text() == "Not sent. Pick another model first." && pane.text() == "Go on").await;
@@ -21,9 +21,25 @@ pub async fn walk(app: Rc<App>, dir: String) {
     shot(&app, &dir, "blocked").await;
     click(&root, "Pick a model");
     until("the picker opens", || pane.picker_open()).await;
+    let menu = pane.picker_widget().unwrap_or_else(|| fail("no picker"));
+    until("its providers have names", || has_text(&menu, "Claude") && has_text(&menu, "Example AI") && !has_text(&menu, "Recent") && !has_text(&menu, "Ember Large")).await;
     until("another one is picked", || pane.pick_listed("ember-medium")).await;
     until("the line is gone", || !pane.blocked.on() && pane.picker_labels().0 == "Ember Medium").await;
+    pane.open_picker();
+    until("it stands under Recent", || has_text(&menu, "Recent")).await;
+    click(&menu, "Read the models again");
+    click(&menu, "Make default for Personal");
+    until("it is the default now", || has_text(&menu, "Default for Personal ✓")).await;
+    pause(300).await;
+    if !save_widget(&app, &menu, &dir, "models") {
+        fail("no picture of the picker");
+    }
+    pane.close_picker();
     pane.send();
+    pane.open_picker();
+    until("nothing can be picked while it writes", || pane.is_running() && has_text(&menu, "You can switch when this run ends.") && !pane.pick_listed("ember-small")).await;
+    until("and after it everything can", || !pane.is_running() && !has_text(&menu, "You can switch when this run ends.")).await;
+    pane.close_picker();
     until("it goes on", || pane.text().is_empty() && idle(&app) && last_answer(&app).is_some_and(|(t, _, _)| t.contains("Go on"))).await;
 
     let page = &app.shell.project_page;
