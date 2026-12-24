@@ -168,11 +168,11 @@ class GroupsTest {
         fun height(n: androidx.compose.ui.test.SemanticsNodeInteraction): Float = with(rule.density) { n.fetchSemanticsNode().boundsInRoot.height.toDp().value }
         fun words() = height(rule.onNodeWithText("Delete", useUnmergedTree = true))
         val usual = words(); rule.onNodeWithTag("b").assertHeightIsEqualTo(48.dp)
-        // At the largest size the pill is taller than 48 dp, so its target is the pill itself.
+        // 14 dp around the pill, and 14 above and 14 below the words inside it.
         big = 2f; rule.waitForIdle()
         assertTrue("the words are ${words()} dp high, they were $usual", words() > usual * 1.6f)
         val room = height(rule.onNodeWithTag("b")) - words()
-        assertTrue("only $room dp above and below large words", room >= 26f)
+        assertTrue("only $room dp above and below large words", room >= 40f)
     }
 
     // ---- the pages no other test draws, at the size of a common phone, and narrow with large type
