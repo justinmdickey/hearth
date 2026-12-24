@@ -187,6 +187,7 @@ class AttachTest {
     }
 
     @Test fun `the server's limits - the number of files, and a chat that takes none`() {
+        assertEquals("Up to 1 file on a message", dev.dickey.hearth.data.FileLogic.tooMany(1)); assertEquals("Up to 2 files on a message", dev.dickey.hearth.data.FileLogic.tooMany(2))
         open(); connect(); val vm = chatVm()
         vm.addFiles((1..4).map { doc("d$it", "Page $it.pdf", 10) }, app.contentResolver)
         until("three of them") { vm.box().files.count { it.ready } == 3 && vm.box().notice == "Up to 3 files on a message" }
