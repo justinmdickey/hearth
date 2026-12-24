@@ -950,6 +950,9 @@ impl WorkPanel {
 /// The first choice of the model list: no model of the project's own.
 pub const OWN_MODEL: &str = "The profile’s own";
 
+/// A chat's row as it was drawn: its id, title, day and dot.
+type ChatDrawn = (String, String, String, Mark);
+
 /// One project: its state, its chats, and its work.
 pub struct ProjectPage {
     pub root: adw::ToolbarView,
@@ -962,7 +965,7 @@ pub struct ProjectPage {
     chats: Group,
     new_chat: gtk::Button,
     /// What the chats were drawn from: other news leaves them alone, and the keyboard in them.
-    chats_drawn: RefCell<Option<Vec<(String, String, String, Mark)>>>,
+    chats_drawn: RefCell<Option<Vec<ChatDrawn>>>,
     has_files: Cell<bool>,
     /// The rows here stay, so the open list of models is not closed by a push.
     settings: Group,

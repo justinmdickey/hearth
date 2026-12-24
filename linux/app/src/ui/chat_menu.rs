@@ -45,13 +45,16 @@ fn buttons(main: &gtk::Button, other: &gtk::Button) -> gtk::Box {
     line
 }
 
+/// What a row of the menu does.
+type Press = Box<dyn Fn(&Rc<App>)>;
+
 /// Fills `at` with the menu of `chat`. `close` closes what it is in.
 fn fill(app: &Rc<App>, at: &gtk::Box, chat: &ChatSummary, close: &Rc<dyn Fn()>) {
     clear(at);
     let inside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    let on = |b: &gtk::Button, f: Box<dyn Fn(&Rc<App>)>| {
+    let on = |b: &gtk::Button, f: Press| {
         let weak = Rc::downgrade(app);
-        b.connect_clicked(move |_| weak.upgrade().iter().for_each(|app| f(app)));
+        b.connect_clicked(move |_| weak.upgrade().iter().for_each(&f));
     };
     let pin = menu_row(if chat.pinned { "Unpin" } else { "Pin" }, Some("pin"));
     let (c, done) = (chat.clone(), close.clone());
