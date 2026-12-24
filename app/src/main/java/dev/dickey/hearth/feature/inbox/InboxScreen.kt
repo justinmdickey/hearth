@@ -356,8 +356,8 @@ private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Ta
                 if (offer == Offer.Whole) { val t = taps.target(row.item, asked, command = command, act = a.onAllow); Pill("Allow", filled = true, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("allow-" + row.key).then(t.modifier)) }
                 else { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)) }
             }
-            // For every later use too, so only beside a request that is on the row to its last line; else the chat has it.
-            if (!row.expired && below == 0 && InboxLogic.mayAlways(approval)) Buttons {
+            // The card's rule: a longer request says how many more lines there are and holds nothing up.
+            if (!row.expired && InboxLogic.mayAlways(approval)) Buttons {
                 val asked = remember(row.item.chat.id, approval.id, approval.detail, approval.connector) { listOf(row.item.chat.id, approval.id, approval.detail, approval.connector) }
                 val t = taps.target(row.item, asked, command = command, act = a.onAlways)
                 Pill("Always allow", filled = false, enabled = online && !busy && inView, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("always-" + row.key).then(t.modifier))

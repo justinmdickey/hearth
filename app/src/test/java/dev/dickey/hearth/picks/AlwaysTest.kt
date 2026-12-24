@@ -120,14 +120,14 @@ class AlwaysTest {
 
     // ---- the row
 
-    @Test fun `the row offers it beside a request it shows whole, else the chat has it`() {
+    @Test fun `the row offers it however long the request is, under the rule of the card`() {
         val always = mutableListOf<String>(); var up = 0L
         rule.setContent { HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(360.dp, 800.dp).background(Hearth.colors.background)) {
             InboxScreen(state(item(1, letter(9)), item(2, letter(10))), true, emptyList(), now, InboxActions(onAlways = { always += it.id }), uptime = { up }, landed = { up })
         } } }
         rule.waitForIdle()
         rule.onNodeWithTag("allow-a1").assertExists(); rule.onNodeWithTag("allow-a2").assertExists()
-        rule.onNodeWithTag("always-a2").assertDoesNotExist(); assertFalse(InboxLogic.mayAlways(item(3, letter(1), ask.copy(canAlways = false)).approval!!))
+        rule.onNodeWithTag("always-a2").assertExists(); rule.onNodeWithText("1 more line").assertExists(); assertFalse(InboxLogic.mayAlways(item(3, letter(1), ask.copy(canAlways = false)).approval!!))
         rule.onNodeWithTag("always-a1").assertHeightIsAtLeast(48.dp).performClick(); assertEquals("only just there", emptyList<String>(), always)
         up += 500; rule.onNodeWithTag("always-a1").performClick(); assertEquals(listOf("a1"), always)
         shoot("inbox-always")

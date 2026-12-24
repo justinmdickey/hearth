@@ -1077,7 +1077,7 @@ The question ends with an answer, with Stop, with the run, or after 5 minutes; w
   tool does not delete. It calls `PUT .../always` first and answers the approval only when that was taken.
 - A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it has the
   whole `detail`, the detail names the connector and the tool, and the tool does not delete; "Always allow" too, under the
-  card's rule, when all of `detail` is on the row (12 lines). Else the chat has it.
+  card's rule. The row shows 12 lines then and says how many more there are.
 - On the connector's page each tool with `canAlwaysAllow` is "Ask" or "Always allow". One that deletes says that it always asks.
 - Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
 - Offline the last list shows and nothing can be changed.
