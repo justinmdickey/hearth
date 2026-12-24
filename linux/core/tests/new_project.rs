@@ -171,8 +171,41 @@ async fn a_profile_gets_a_default_model_and_the_models_are_read_again() {
     let wanted = ModelRef { provider: "example".into(), id: "ember-small".into(), name: String::new() };
     api.set_profile_model("personal", &wanted).await.unwrap();
     api.refresh_models().await.unwrap();
-    assert_eq!(host.default_model("personal"), (serde_json::json!({"provider": "example", "modelId": "ember-small"}), 1));
+    let (kept, refreshed) = host.profile("personal");
+    assert_eq!((&kept["model"]["modelId"], &kept["engine"], refreshed), (&serde_json::json!("ember-small"), &serde_json::json!("durable"), 1));
+    let claude = ModelRef { provider: "claude-code".into(), id: "kindle-code".into(), name: String::new() };
+    api.set_profile_model("work", &claude).await.unwrap();
+    assert_eq!(host.profile("work").0["engine"], "claude-code", "the engine follows the model");
+    api.change_profile("work", hearth_core::access::default_model(None)).await.unwrap();
     let all = api.profiles().await.unwrap().0;
     assert!(all[0].model.as_ref().unwrap().same(&wanted) && all[1].model.is_none());
     assert_eq!(api.provider_names().await.unwrap()["example"], "Example AI");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profiles_and_providers_are_made_changed_and_deleted() {
+    let host = FakeHost::start().await;
+    let api = api(&host);
+    api.create_profile("Side work", "work").await.unwrap();
+    api.change_profile("side-work", serde_json::json!({"permissionLevels": {"web": "ask"}, "notifications": {"quietHours": null}})).await.unwrap();
+    let all = api.profile_details().await.unwrap();
+    assert_eq!((all.len(), all[2].name.as_str(), all[2].levels["web"].as_str()), (3, "Side work", "ask"));
+    assert_eq!(all[0].quiet_line(), "10 PM to 7 AM", "as the server writes them");
+    api.delete_profile("side-work").await.unwrap();
+    assert_eq!(api.profile_details().await.unwrap().len(), 2);
+
+    let was = api.profile_access("personal", false).await.unwrap();
+    assert!(was.providers[0].claude && was.providers[0].account.week.as_ref().unwrap().used == Some(62) && was.logins.len() == 2);
+    let off = api.switch_provider("personal", "example", false).await.unwrap();
+    assert_eq!((off.providers[1].on, off.chats["example"]), (false, 2));
+    assert!(api.profile_access("work", false).await.unwrap().providers[1].on, "only in this profile");
+
+    assert_eq!(api.add_source("Attic", "https://attic.example.com/v1", "").await.unwrap(), None);
+    let why = api.add_source("Cellar", "https://cellar.example.com/v1", "bad").await.unwrap().unwrap();
+    assert!(why.starts_with("Cellar didn’t accept this key.") && why.ends_with("Nothing was added."), "{why}");
+    assert_eq!(host.sources(), ["Example AI", "Shed models", "Attic"], "one that was refused is taken away again");
+    api.change_source("attic", serde_json::json!({"enabled": false})).await.unwrap();
+    assert_eq!(api.sources().await.unwrap()[2].status_line(), "Off");
+    api.delete_source("attic").await.unwrap();
+    assert!(api.delete_source("example").await.is_err(), "one of the server's own stays");
 }

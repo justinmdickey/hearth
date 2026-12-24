@@ -195,7 +195,7 @@ impl ModelInfo {
             name: v.str_at("name").unwrap_or(&id).to_owned(),
             version_name: v.str_at("versionName").unwrap_or("").to_owned(),
             description: v.str_at("description").unwrap_or("").to_owned(),
-            images: v.bool_at("images") == Some(true),
+            images: crate::json::strings(v.arr_at("input")).iter().any(|i| i == "image"),
             thinking_levels: if reasoning && levels.len() > 1 { levels } else { Vec::new() },
             usable: v.bool_at("usable") != Some(false) && v.bool_at("available") != Some(false),
             reason: v.str_at("reason").unwrap_or("").to_owned(),
@@ -489,8 +489,24 @@ impl Api {
         self.send(self.http.put(self.server.rest(path)).json(&body)).await
     }
 
+    pub(crate) async fn patch(&self, path: &str, body: Value) -> Result<Value, ApiError> {
+        self.send(self.http.patch(self.server.rest(path)).json(&body)).await
+    }
+
+    /// Any success will do: the answer can be empty.
+    pub(crate) async fn delete(&self, path: &str) -> Result<(), ApiError> {
+        match self.exchange(self.http.delete(self.server.rest(path))).await? {
+            (200..=299, _) => Ok(()),
+            (status, json) => read_reply(status, json).map(|_| ()),
+        }
+    }
+
+    pub(crate) async fn put_slow(&self, path: &str, body: Value, seconds: u64) -> Result<Value, ApiError> {
+        self.send(self.http.put(self.server.rest(path)).timeout(Duration::from_secs(seconds)).json(&body)).await
+    }
+
     /// A call the server may take longer over: it reads a chat, or copies files.
-    async fn post_slow(&self, path: &str, body: Value, seconds: u64) -> Result<Value, ApiError> {
+    pub(crate) async fn post_slow(&self, path: &str, body: Value, seconds: u64) -> Result<Value, ApiError> {
         self.send(self.http.post(self.server.rest(path)).timeout(Duration::from_secs(seconds)).json(&body)).await
     }
 
@@ -1047,8 +1063,7 @@ impl Api {
 
     /// The model a profile's new chats start with.
     pub async fn set_profile_model(&self, profile: &str, model: &ModelRef) -> Result<(), ApiError> {
-        let body = json!({"model": {"provider": model.provider, "modelId": model.id}});
-        self.send(self.http.patch(self.server.rest(&format!("/api/profiles/{}", seg(profile)))).json(&body)).await.map(|_| ())
+        self.change_profile(profile, crate::access::default_model(Some(model))).await.map(|_| ())
     }
 
     /// Puts a chat on another model. The answer is the chat as it is now, and whether it moved

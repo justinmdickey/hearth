@@ -36,6 +36,7 @@ mod new_project;
 mod notes;
 mod panel;
 mod picture;
+mod profiles_page;
 mod project_pick;
 mod projects;
 mod questions;
@@ -1551,6 +1552,15 @@ impl App {
     /// The buttons of the model picker: read the models again, and make this one the default.
     fn wire_picker(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
+        self.shell.pane.model_logins.connect_clicked(move |_| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(profile) = app.session.borrow().as_ref().map(|s| s.profile.clone()) else { return };
+            app.shell.pane.close_picker();
+            app.open_settings();
+            app.settings.profiles.forget();
+            app.open_profiles(profiles_page::At::Profile(profile));
+        });
+        let weak = Rc::downgrade(self);
         self.shell.pane.model_refresh.connect_clicked(move |b| {
             let Some(app) = weak.upgrade() else { return };
             let Some((api, id)) = app.session.borrow().as_ref().and_then(|s| Some((s.api.clone(), s.open_id.clone()?))) else { return };
@@ -1729,7 +1739,17 @@ impl App {
     }
 
     /// One step back in Settings, and out of it from its first page.
-    pub fn settings_back(&self) {
+    pub fn settings_back(self: &Rc<Self>) {
+        if self.settings.page_is("profiles") {
+            let from = self.settings.profiles.at();
+            if !self.profiles_back() {
+                self.settings.show_page("settings");
+                self.settings.profile_rows.iter().filter(|(_, at)| Some(at) == from.as_ref()).for_each(|(row, _)| {
+                    row.grab_focus();
+                });
+            }
+            return;
+        }
         if self.settings.page_is("deleted") {
             self.settings.show_page("settings");
             self.settings.focus_deleted();
