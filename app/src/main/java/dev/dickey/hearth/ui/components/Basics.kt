@@ -108,18 +108,18 @@ fun Dot(color: Color, modifier: Modifier = Modifier, size: Int = 8) {
 
 /**
  * The app's button: a pill 34 dp tall in a target of 48. Filled with the accent for the one thing that acts; [quiet] = with a line
- * around it, for every other. [busy] shows a small wheel and holds further taps.
+ * around it, for every other. [danger] = filled in the danger color, for the last step of a delete. [busy] shows a small wheel and holds further taps.
  */
 @Composable
-fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, busy: Boolean = false, color: Color? = null) {
+fun PillButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, quiet: Boolean = false, busy: Boolean = false, color: Color? = null, danger: Boolean = false) {
     val c = Hearth.colors
     val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val shape = RoundedCornerShape(17.dp)
-    val ink = if (quiet) color ?: c.text else if (enabled) c.onAccent else c.textSecondary
+    val ink = if (quiet) color ?: c.text else if (!enabled) c.textSecondary else if (danger) c.background else c.onAccent
     Box(
         modifier.heightIn(min = 48.dp).clickable(source, null, enabled = enabled && !busy, role = Role.Button, onClick = onClick).semantics { if (busy) stateDescription = "Working" }
             .padding(vertical = 7.dp).alpha(if (quiet && !enabled) 0.5f else 1f).clip(shape)
-            .then(if (quiet) Modifier.buttonLine(shape) else Modifier.background(if (enabled) c.accent else c.track))
+            .then(if (quiet) Modifier.buttonLine(shape) else Modifier.background(if (!enabled) c.track else if (danger) c.error else c.accent))
             .indication(source, androidx.compose.foundation.LocalIndication.current).padding(horizontal = 16.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
