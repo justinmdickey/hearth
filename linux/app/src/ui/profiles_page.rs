@@ -32,6 +32,7 @@ pub enum At {
     Provider(String),
     AddProvider,
     Server,
+    Licenses,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -152,6 +153,22 @@ impl ProfilesPage {
     fn edits(&self, what: &str) -> bool {
         *self.editing.borrow() == what
     }
+}
+
+/// What the app is made of. The full texts of Hearth's and Mermaid's come with the package.
+fn draw_licenses(groups: &Columns) -> String {
+    let g = plain();
+    for (name, under, license) in [
+        ("Hearth", "", "MIT"),
+        ("GTK and libadwaita", "The window and everything in it", "LGPL 2.1 or later"),
+        ("WebKitGTK", "Pages the assistant wrote", "LGPL and BSD"),
+        ("Mermaid", "Diagrams", "MIT"),
+        ("Rust libraries", "A few are ISC, BSD, Unicode or MPL 2.0", "MIT or Apache 2.0"),
+    ] {
+        g.append(&says(name, under, license));
+    }
+    groups.append(&g);
+    "Licenses".to_owned()
 }
 
 impl App {
@@ -337,6 +354,7 @@ impl App {
             At::Provider(id) => self.draw_provider(&groups, id),
             At::AddProvider => self.draw_add_provider(&groups),
             At::Server => self.draw_server(&groups),
+            At::Licenses => draw_licenses(&groups),
         };
         page.title.set_label(&title);
         page.list.append(&groups);

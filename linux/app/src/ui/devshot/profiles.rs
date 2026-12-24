@@ -127,6 +127,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the server's details", || has_text(&root, "0.0.0-fake") && has_text(&root, "1 d 2 h") && has_text(&root, "The shed models did not answer")).await;
     pause(300).await;
     shot(&app, &dir, "server").await;
+    app.settings_back();
+    app.settings.profile_rows[3].0.emit_clicked();
+    until("the licenses", || has_text(&root, "Licenses") && has_text(&root, "Mermaid") && has_text(&root, "LGPL and BSD")).await;
+    pause(300).await;
+    shot(&app, &dir, "licenses").await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);

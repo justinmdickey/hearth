@@ -139,7 +139,7 @@ impl SettingsPage {
         line.append(&server);
         line.append(&disconnect);
         srv_card.append(&line);
-        let profile_rows: Vec<(gtk::Button, At)> = [("Profiles", At::Profiles), ("Providers", At::Providers), ("Server details", At::Server)]
+        let mut profile_rows: Vec<(gtk::Button, At)> = [("Profiles", At::Profiles), ("Providers", At::Providers), ("Server details", At::Server)]
             .into_iter()
             .map(|(name, at)| {
                 let b = gtk::Button::builder().child(&value_line(name, "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
@@ -183,6 +183,9 @@ impl SettingsPage {
             move |line| news.set_visible(!line.label().is_empty())
         ));
         update_card.append(&news);
+        let licenses = gtk::Button::builder().child(&value_line("Licenses", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
+        update_card.append(&licenses);
+        profile_rows.push((licenses, At::Licenses));
 
         // Server, Speech, Read aloud and Data beside Appearance and Notifications, and Update always last, under both.
         let column = Columns::new(4).below(6);
