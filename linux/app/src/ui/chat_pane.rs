@@ -1486,6 +1486,11 @@ impl ChatPane {
         (live || was.running || !was.outbox.is_empty()) && !was.items.iter().rev().any(|i| i.key == *key)
     }
 
+    /// The frames that bring answers in end here (dev walk).
+    pub fn drop_frames(&self) {
+        self.rows.borrow().iter().filter_map(|r| r.answer.as_ref()).for_each(|a| a.drop_frames());
+    }
+
     /// Words of an answer are still coming in.
     pub fn is_flowing(&self) -> bool {
         self.rows.borrow().iter().rev().take(20).any(|r| r.answer.as_ref().is_some_and(|a| a.is_moving()))

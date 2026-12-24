@@ -9,7 +9,7 @@ use gtk::gsk;
 use hearth_core::chat::ChatView;
 use hearth_core::transcript::{Item, ItemRef};
 
-use super::super::rich_answer::{DRAWS, HARD};
+use super::super::rich_answer::{DRAWS, HARD, STALLED};
 use super::super::rich_soft::softs;
 use super::rich::all;
 use super::*;
@@ -82,6 +82,62 @@ fn said(app: &App) -> Vec<String> {
 
 fn moving(app: &App) -> usize {
     app.shell.pane.answers().pop().map_or(0, |w| softs(&w).iter().filter(|s| s.is_moving()).count())
+}
+
+/// Whatever happens to an answer that ends, it is whole and still soon after.
+async fn ends_whole(app: &Rc<App>, base: &ChatView) {
+    use hearth_core::rich_flow::timing::SETTLED_MS;
+    let pane = &app.shell.pane;
+    let text = &SAMPLE[..SAMPLE.find("```").expect("code")];
+    let mut idle = base.clone();
+    idle.running = true;
+    pane.show_view(view(base, "whole", text, false));
+    let whole = said(app);
+    // What goes wrong, and how long before the end the first word came.
+    for (what, before) in
+        [("nothing", 150), ("another key at the end", 400), ("another row above", 400), ("out of sight", 400), ("no window", 400), ("no frames", 400), ("no frames in the middle of a fade", 400), ("no frames from the start", 0)]
+    {
+        pane.show_view(Arc::new(idle.clone()));
+        let key = format!("ends {what}");
+        STALLED.set(what == "no frames from the start");
+        pane.show_view(view(base, &key, &text[..120], true));
+        pause(before).await;
+        match what {
+            "out of sight" => app.stack.set_visible_child_name("settings"),
+            "no window" => app.window.set_visible(false),
+            "no frames" => STALLED.set(true),
+            _ => {}
+        }
+        if what == "no frames in the middle of a fade" {
+            pane.show_view(view(base, &key, &text[..300], true));
+            pause(60).await;
+            STALLED.set(true);
+        }
+        if STALLED.get() {
+            pane.drop_frames();
+        }
+        let ended = Instant::now();
+        match what {
+            "another key at the end" => pane.show_view(view(base, "ends otherwise", text, false)),
+            "another row above" => {
+                let mut b = base.clone();
+                b.items.push(ItemRef::from(Item { key: "note above".to_owned(), block: Block::Note("A note".to_owned()), live: false, entry: String::new() }));
+                pane.show_view(view(&b, &key, text, false));
+            }
+            _ => pane.show_view(view(base, &key, text, false)),
+        }
+        while said(app) != whole || moving(app) > 0 || pane.is_flowing() {
+            if ended.elapsed().as_secs_f64() * 1000.0 > SETTLED_MS + 150.0 {
+                fail(&format!("{what}: {} ms after the end the answer is not whole and still ({} moving): {:?}", ended.elapsed().as_millis(), moving(app), said(app)));
+            }
+            pause(10).await;
+        }
+        println!("check ok: ends whole, {what}: {} ms", ended.elapsed().as_millis());
+        STALLED.set(false);
+        app.stack.set_visible_child_name("shell");
+        app.window.set_visible(true);
+        frames(app, 3).await;
+    }
 }
 
 async fn open(app: &Rc<App>) -> ChatView {
@@ -218,6 +274,8 @@ pub async fn walk(app: Rc<App>, dir: String) {
     println!("check ok: what was there does not move, what comes does");
     pane.show_view(view(&base, "late", SAMPLE, false));
     settled(&app).await;
+
+    ends_whole(&app, &base).await;
 
     // With animations off the words are paced and simply appear.
     animations(false);
