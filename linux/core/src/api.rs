@@ -916,6 +916,15 @@ impl Api {
         Ok(v.arr_at("results").iter().filter_map(SearchHit::from_json).collect())
     }
 
+    /// The commands behind "/" in a chat. An older server has no list: then the two that always work.
+    pub async fn commands_for_chat(&self, profile: &str, chat: &str) -> Result<Vec<crate::commands::Entry>, ApiError> {
+        match self.get("/api/commands", &[("profile", profile), ("chat", chat)]).await {
+            Ok(v) => Ok(crate::commands::from_json(&v)),
+            Err(ApiError::Server { status: 404, .. }) => Ok(crate::commands::builtin()),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The models the chat's profile may use.
     pub async fn models_for_chat(&self, chat: &str) -> Result<Vec<ModelInfo>, ApiError> {
         let v = self.get("/api/models", &[("chat", chat), ("allowed", "1")]).await?;

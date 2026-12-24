@@ -26,6 +26,7 @@ pub mod brain;
 pub mod cache;
 pub mod chat;
 pub mod chat_list;
+pub mod commands;
 pub mod connector;
 pub mod connectors;
 pub mod controls;

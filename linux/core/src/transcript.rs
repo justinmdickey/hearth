@@ -101,6 +101,9 @@ pub enum Block {
     Subagent(crate::rich_sub::Subagent),
     /// A quiet one-line note (an error text, a summary marker).
     Note(String),
+    /// Here the earlier part of the chat was shrunk to `summary`. `before`: how many tokens it
+    /// was, 0 when unknown.
+    Compacted { summary: String, before: i64 },
 }
 
 /// A block with a key that stays the same while it streams, settles and is stored.
@@ -252,6 +255,8 @@ pub struct Transcript {
     tool_state: HashMap<String, (StepState, String)>,
     status: Status,
     running: bool,
+    /// The chat is being shrunk.
+    compacting: bool,
     queue: Vec<String>,
     approvals: Vec<Approval>,
     waiting_subagents: i64,
@@ -309,9 +314,14 @@ impl Transcript {
         self.status
     }
 
+    /// True while the chat is being shrunk.
+    pub fn compacting(&self) -> bool {
+        self.compacting
+    }
+
     /// True between the start of a run and its settling.
     pub fn running(&self) -> bool {
-        self.running || self.status == Status::Streaming || self.status == Status::NeedsInput
+        self.running || self.compacting || self.status == Status::Streaming || self.status == Status::NeedsInput
     }
 
     /// Messages waiting behind the current run, in order.
@@ -391,6 +401,7 @@ impl Transcript {
         self.queue = crate::json::strings(queue.arr_at("steering")).into_iter().chain(crate::json::strings(queue.arr_at("followUp"))).collect();
         self.status = Status::from_wire(snapshot.str_at("status").unwrap_or("idle"));
         self.running = matches!(self.status, Status::Streaming | Status::NeedsInput);
+        self.compacting = false;
         self.waiting_subagents = 0;
         effect
     }
@@ -434,7 +445,7 @@ impl Transcript {
         self.memo.rev += 1;
         self.status = Status::from_wire(status);
         if self.status == Status::Idle || self.status == Status::Error {
-            self.running = false;
+            (self.running, self.compacting) = (false, false);
         }
     }
 
@@ -454,6 +465,8 @@ impl Transcript {
                     self.status = Status::Streaming;
                 }
             }
+            "compaction_start" => self.compacting = true,
+            "compaction_end" => self.compacting = false,
             "subagent_status" => self.subagents.apply(event),
             "agent_settled" => {
                 self.running = false;
@@ -689,6 +702,10 @@ impl Transcript {
                     next = Some((id, data.i64_at("version").unwrap_or(2).max(2)));
                 }
             }
+            if e.str_at("type") == Some("compaction") && !id.is_empty() {
+                let block = Block::Compacted { summary: e.str_at("summary").unwrap_or("").trim().to_owned(), before: e.i64_at("tokensBefore").unwrap_or(0).max(0) };
+                out.push(Item { key: format!("compacted:{id}"), block, live: false, entry: id.to_owned() });
+            }
             let Some(m) = e.get("message") else { continue };
             if m.str_at("role") == Some("user") {
                 if let Some((marker, number)) = next.take() {
@@ -823,6 +840,7 @@ mod tests {
                 Block::Step(s) => format!("S:{}:{:?}", s.name, s.state),
                 Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
+                Block::Compacted { summary, before } => format!("C:{summary}:{before}"),
             })
             .collect()
     }

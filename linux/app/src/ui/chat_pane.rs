@@ -166,6 +166,7 @@ pub struct ChatPane {
     pub redo: super::again::Redo,
     pub aside: super::aside::Aside,
     pub dictate: super::dictate::Dictate,
+    pub slash: super::commands::Slash,
     /// The project of a new chat, over its box.
     pub pick: Rc<super::project_pick::ProjectPick>,
     /// The versions of the view that is being drawn: the rows ask for theirs.
@@ -410,6 +411,7 @@ impl ChatPane {
             redo: Default::default(),
             aside,
             dictate,
+            slash: super::commands::Slash::new(),
             pick,
             drawing: RefCell::default(),
             held: RefCell::default(),
@@ -453,6 +455,9 @@ impl ChatPane {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&pane);
         keys.connect_key_pressed(move |_, key, _, mods| {
+            if weak.upgrade().is_some_and(|p| p.slash.key(&p, key)) {
+                return glib::Propagation::Stop;
+            }
             let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter);
             if enter && !mods.contains(gdk::ModifierType::SHIFT_MASK) {
                 if let Some(pane) = weak.upgrade() {
@@ -499,6 +504,7 @@ impl ChatPane {
             placeholder.set_visible(empty);
             if let Some(pane) = weak.upgrade() {
                 pane.update_send();
+                pane.slash.typed(&pane);
                 pane.keep_soon();
             }
         });
@@ -799,6 +805,43 @@ impl ChatPane {
         self.held.replace(None);
         self.own_notice.replace(Some(text.to_owned()));
         self.draw_status();
+    }
+
+    pub fn composer(&self) -> &gtk::Box {
+        &self.composer
+    }
+
+    /// What was said here last has had its say.
+    pub fn clear_notice(&self) {
+        self.own_notice.replace(None);
+        self.with_chat(|c| c.dismiss_notice());
+        self.draw_status();
+    }
+
+    /// `/compact`: shrinks the chat, keeping what `keep` says.
+    pub fn compact(&self, keep: &str) {
+        if self.view.borrow().as_ref().is_some_and(|v| v.source == Source::Server && v.items.is_empty()) {
+            return self.show_notice("Nothing to compact yet");
+        }
+        self.with_chat(|c| c.compact(keep));
+    }
+
+    /// The model `/model <words>` means.
+    pub fn model_named(&self, words: &str) -> Option<ModelInfo> {
+        let provider = self.shown_model().map(|m| m.provider).unwrap_or_default();
+        hearth_core::commands::model_named(words, &self.models.borrow(), &provider)
+    }
+
+    /// `/effort <words>`.
+    pub fn effort_named(&self, words: &str) {
+        let levels = self.shown_model().and_then(|c| self.models.borrow().iter().find(|m| m.model_ref().same(&c)).map(|m| m.thinking_levels.clone())).unwrap_or_default();
+        if levels.is_empty() {
+            return self.show_notice("This model has no effort to set");
+        }
+        match hearth_core::commands::effort_named(words, &levels) {
+            Ok(level) => self.with_chat(|c| c.set_effort(&level)),
+            Err(why) => self.show_notice(&why),
+        }
     }
 
     /// Takes back what [`show_notice`](Self::show_notice) said, if it still says that.
@@ -1260,6 +1303,9 @@ impl ChatPane {
             self.held.replace(Some(why));
             return;
         }
+        // With something attached it is a message, whatever it starts with.
+        let alone = self.pending.borrow().is_empty() && self.tray.is_empty();
+        let Some(text) = (if alone { self.slash.on_send(self, text) } else { Some(text) }) else { return };
         let Some(chat) = self.chat.borrow().clone() else { return };
         // The chat is moving to another engine right now: the words stay in the box.
         let files: Vec<_> = self.tray.files().into_iter().filter_map(|f| f.sent).collect();
@@ -2012,6 +2058,8 @@ impl ChatPane {
                 text = "Waiting for subagents".to_owned();
             } else if !v.approvals.is_empty() {
                 text = "Waiting for your answer".to_owned();
+            } else if v.compacting {
+                text = "Compacting".to_owned();
             } else if running {
                 text = "Working".to_owned();
             }

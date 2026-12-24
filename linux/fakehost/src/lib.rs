@@ -24,6 +24,7 @@ mod again;
 pub mod aloud;
 mod attach;
 mod brain;
+mod commands;
 mod connectors;
 mod controls;
 mod files;
@@ -86,6 +87,8 @@ struct Sess {
 
 #[derive(Default)]
 struct Inner {
+    compacted: Vec<Option<String>>,
+    no_commands: bool,
     /// How many chats were made: an id is never used twice.
     chats_made: usize,
     /// The next new chat in a project is refused.
@@ -319,6 +322,7 @@ impl FakeHost {
             .route("/api/chats", get(chats).post(create_chat))
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
+            .route("/api/commands", get(commands::list))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
@@ -1220,6 +1224,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     ok(tx, &id, answer(Some(json!({"queueKept": kept}))));
                     wake.notify_waiters();
                 }
+                "compact" => commands::compact(&mut g, st, tx, &id, &sid, c),
                 "clear_queue" => {
                     let texts: Vec<String> = g.sessions.get_mut(&sid).map(|s| s.queue.drain(..).map(|(_, t)| t).collect()).unwrap_or_default();
                     ok(tx, &id, answer(Some(json!({"steering": texts, "followUp": []}))));

@@ -11,6 +11,7 @@ mod attach;
 mod auto;
 mod brain;
 mod chat_menu;
+mod commands;
 mod connectors;
 mod controls;
 mod dictate;
@@ -1338,6 +1339,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "attach" => attach::walk(app, dir).await,
             "connectors" => connectors::walk(app, dir).await,
             "aloud" => aloud::walk(app, dir).await,
+            "commands" => commands::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

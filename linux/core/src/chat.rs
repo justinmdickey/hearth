@@ -128,6 +128,8 @@ pub struct ChatView {
     pub status: Status,
     /// True while a run is going (Stop makes sense).
     pub running: bool,
+    /// The chat is being shrunk.
+    pub compacting: bool,
     /// Questions the server waits on.
     pub approvals: Vec<Approval>,
     /// The person's messages that are not stored yet, in the order sent.
@@ -161,6 +163,7 @@ impl ChatView {
             versions: Arc::default(),
             status: Status::Idle,
             running: false,
+            compacting: false,
             approvals: Vec::new(),
             outbox: Vec::new(),
             queued_elsewhere: Vec::new(),
@@ -213,6 +216,7 @@ enum Cmd {
     DismissNotice,
     Cancel(String),
     SetEffort(String),
+    Compact(String),
     KnowModel(ModelRef),
     TookBack(u64),
     CameBack(String, String),
@@ -229,6 +233,7 @@ enum Await {
     Abort { waiting: Vec<String> },
     Answer,
     Effort { before: String },
+    Compact,
 }
 
 enum Done {
@@ -237,6 +242,7 @@ enum Done {
     Abort { waiting: Vec<String>, result: Result<Value, WireError> },
     Answer(Result<Value, WireError>),
     Effort { before: String, result: Result<Value, WireError> },
+    Compact(Result<Value, WireError>),
 }
 
 /// A handle on an open chat. Dropping every handle closes it.
@@ -325,6 +331,12 @@ impl Chat {
     /// Sets the effort level. The view shows it at once and goes back if the server refuses.
     pub fn set_effort(&self, level: &str) {
         let _ = self.cmd.send(Cmd::SetEffort(level.to_owned()));
+    }
+
+    /// Shrinks the chat: the earlier part becomes a summary. `keep` says what it must keep, if
+    /// anything. What goes wrong is said as a notice.
+    pub fn compact(&self, keep: &str) {
+        let _ = self.cmd.send(Cmd::Compact(keep.trim().to_owned()));
     }
 
     /// Tells the chat which model it runs on (after a switch, or from the chat list).
@@ -584,6 +596,7 @@ impl Task {
             versions: self.transcript.versions(),
             status: self.transcript.status(),
             running: self.transcript.running(),
+            compacting: self.transcript.compacting(),
             approvals: self.transcript.approvals().to_vec(),
             outbox: self.outbox.clone(),
             queued_elsewhere,
@@ -657,6 +670,7 @@ impl Task {
             Await::Abort { waiting } => Done::Abort { waiting, result: command(result) },
             Await::Answer => Done::Answer(result),
             Await::Effort { before } => Done::Effort { before, result: command(result) },
+            Await::Compact => Done::Compact(command(result)),
         });
     }
 
@@ -873,6 +887,15 @@ impl Task {
                 let command = json!({"id": ids::command_id("effort"), "type": "set_thinking_level", "level": level});
                 self.command(command, Duration::from_secs(20), Await::Effort { before });
             }
+            Cmd::Compact(keep) => {
+                let mut command = json!({"id": ids::command_id("compact"), "type": "compact"});
+                if !keep.is_empty() {
+                    command["customInstructions"] = json!(keep);
+                }
+                // Claude Code reads the whole chat again to write its summary.
+                let wait = if self.on_claude() { 300 } else { 120 };
+                self.command(command, Duration::from_secs(wait), Await::Compact);
+            }
             Cmd::TookBack(serial) => self.returned.retain(|r| r.serial != serial),
             Cmd::CameBack(text, id) => {
                 self.unanswered.entry(text).or_insert(id);
@@ -891,6 +914,10 @@ impl Task {
             }
             Cmd::Close | Cmd::Watch | Cmd::Abandon => {}
         }
+    }
+
+    fn on_claude(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.provider == "claude-code")
     }
 
     /// Sends the oldest waiting message, when there is a connection and nothing else is on its
@@ -1046,6 +1073,13 @@ impl Task {
                 self.effort = before;
                 self.notice = Some(e.plain());
             }
+            // Claude Code says itself when there was nothing to do; its yes needs no summary.
+            Done::Compact(Ok(data)) => {
+                if data.str_at("summary").unwrap_or("").is_empty() && !self.on_claude() {
+                    self.notice = Some("Nothing to compact yet".to_owned());
+                }
+            }
+            Done::Compact(Err(e)) => self.notice = Some(e.plain()),
             Done::Answer(Ok(_)) => {}
             // Someone else answered first: the question goes with the next pending_ui.
             Done::Answer(Err(WireError::Refused { code, .. })) if code == "not_found" => {}

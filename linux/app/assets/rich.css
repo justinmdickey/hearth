@@ -156,3 +156,8 @@ button.aside-line { background: {{raised}}; border: 1px solid {{hairline}}; box-
 button.aside-line:hover { background: {{track}}; }
 .aside-line .line-icon { -gtk-icon-size: 14px; }
 .aside-list { margin: 0 -12px; }
+
+/* the commands behind "/" */
+list.commands > row { padding: 8px 10px; }
+list.commands > row:selected { background: {{track}}; color: {{text}}; }
+.command { font-weight: 600; }
