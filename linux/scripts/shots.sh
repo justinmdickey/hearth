@@ -73,6 +73,8 @@ run() {
     # the second start reads the token from. Then a system without a keyring.
     first)
       host 5
+      # What an earlier run of this walk left: the profile is to be clean.
+      for old in first-start first-no-keyring keyring; do [ ! -d "$OUT/.state/$old" ] || rm -r "${OUT:?}/.state/$old"; done
       mkdir -p "$OUT/.state/keyring"
       for what in first first-again; do
         app first-start dark 1024x720 120 dbus-run-session -- env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN XDG_DATA_HOME="$OUT/.state/keyring" \
