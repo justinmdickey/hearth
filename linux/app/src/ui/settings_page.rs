@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
 use super::update::UpState;
@@ -115,14 +116,21 @@ impl SettingsPage {
         update_button.add_css_class("chip");
         let changed_button = gtk::Button::builder().label("What changed").visible(false).build();
         changed_button.add_css_class("chip");
-        let buttons = gtk::Box::builder().spacing(6).build();
-        buttons.append(&changed_button);
-        buttons.append(&update_button);
-        update_card.append(&row(&version_text(&this_version()), &buttons));
-        let update_line = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
-        update_line.add_css_class("setting");
+        changed_button.set_valign(gtk::Align::Center);
+        update_card.append(&row(&version_text(&this_version()), &update_button));
+        // One button in each line: two beside the version are too wide for a narrow window.
+        let update_line = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
         update_line.add_css_class("dim");
-        update_card.append(&update_line);
+        let news = gtk::Box::builder().spacing(12).visible(false).build();
+        news.add_css_class("setting");
+        news.append(&update_line);
+        news.append(&changed_button);
+        update_line.connect_label_notify(glib::clone!(
+            #[weak]
+            news,
+            move |line| news.set_visible(!line.label().is_empty())
+        ));
+        update_card.append(&news);
 
         let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(16).margin_bottom(32).margin_start(16).margin_end(16).build();
         column.append(&srv);
@@ -175,7 +183,6 @@ impl SettingsPage {
             UpState::Failed(why) => (why.clone(), Some("Check for updates".to_owned()), false),
         };
         self.update_line.set_label(&line);
-        self.update_line.set_visible(!line.is_empty());
         set_class(&self.update_line, "error-text", matches!(state, UpState::Failed(_)));
         set_class(&self.update_line, "dim", !matches!(state, UpState::Failed(_)));
         self.update_button.set_visible(button.is_some());
