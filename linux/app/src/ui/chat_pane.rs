@@ -159,6 +159,8 @@ pub struct ChatPane {
     pub tray: Rc<Tray>,
     pub redo: super::again::Redo,
     pub aside: super::aside::Aside,
+    /// The project of a new chat, over its box.
+    pub pick: Rc<super::project_pick::ProjectPick>,
     /// The versions of the view that is being drawn: the rows ask for theirs.
     drawing: RefCell<Arc<hearth_core::again::Versions>>,
     /// The line that says which file the message waits for, while it is shown.
@@ -322,6 +324,8 @@ impl ChatPane {
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         body.append(&scroller);
         body.append(&bar_clamp);
+        let pick = super::project_pick::ProjectPick::new();
+        body.append(&pick.root);
         body.append(&bottom_clamp);
 
         let root = adw::ToolbarView::new();
@@ -379,6 +383,7 @@ impl ChatPane {
             tray,
             redo: Default::default(),
             aside,
+            pick,
             drawing: RefCell::default(),
             held: RefCell::default(),
             on_connectors: RefCell::default(),
@@ -826,6 +831,25 @@ impl ChatPane {
         }
     }
 
+    /// What is in the box goes to the chat `id`, which opens next in this one's place. Files belong
+    /// to the profile until they are sent, so they go along.
+    pub fn carry_box_to(self: &Rc<Self>, id: &str) {
+        let all = self.in_box();
+        self.pick.carried.replace((self.draft_key.borrow().clone(), id.to_owned()));
+        self.pending.take();
+        self.tray.show(Vec::new());
+        self.set_text("");
+        self.put_draft(id.to_owned(), all);
+    }
+
+    /// Why the box cannot go to another chat now.
+    pub fn cannot_move(&self) -> Option<&'static str> {
+        if self.preparing.get() > 0 || self.tray.files().iter().any(|f| f.going()) {
+            return Some("A file is on its way. Choose the project in a moment.");
+        }
+        self.pending_model.borrow().is_some().then_some("The chat is changing its model. Choose the project in a moment.")
+    }
+
     /// Shows `chat` (closing the one before), or nothing. `chat_id` names the chat whose draft
     /// the box holds from here on; what was in the box stays with the chat that is left.
     pub fn set_chat(self: &Rc<Self>, chat: Option<Chat>, title: &str, chat_id: &str) {
@@ -1145,6 +1169,9 @@ impl ChatPane {
         if (text.trim().is_empty() && self.pending.borrow().is_empty() && self.tray.is_empty()) || self.preparing.get() > 0 {
             return;
         }
+        if self.pick.moving.get() {
+            return self.show_notice("The chat is changing its project. Send again in a moment.");
+        }
         // A file that has not arrived cannot go: nothing is sent without it.
         if let Some(why) = self.tray.holds_up() {
             self.show_notice(&why);
@@ -1157,6 +1184,7 @@ impl ChatPane {
         if !chat.send_all(text.trim(), self.pending.borrow().clone(), files) {
             return self.show_notice("The chat is changing its model. Send again in a moment.");
         }
+        self.pick.used(&self.draft_key.borrow());
         self.pending.take();
         self.tray.show(Vec::new());
         self.came_back.borrow_mut().retain(|(words, _)| words != text.trim());
@@ -1185,6 +1213,7 @@ impl ChatPane {
     fn update_send(&self) {
         let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
+        self.pick.button.set_sensitive(self.cannot_move().is_none());
     }
 
     /// How many pictures are on the next message.
@@ -1226,6 +1255,9 @@ impl ChatPane {
         if key.is_empty() {
             return;
         }
+        // Picked just before the chat changed its project: after the rest of the box.
+        let went = self.pick.carried.borrow().clone();
+        let key = if went.0 == key { went.1.as_str() } else { key };
         if *self.draft_key.borrow() == key {
             return self.add_pictures(pictures);
         }
@@ -1750,6 +1782,9 @@ impl ChatPane {
     }
 
     fn draw_view(self: &Rc<Self>, view: Arc<ChatView>) {
+        if !view.items.is_empty() || !view.outbox.is_empty() || view.running {
+            self.pick.used(&self.draft_key.borrow());
+        }
         // An answer did not reach the server: the questions still open can be answered again.
         if view.answers_failed != self.seen_answers_failed.get() {
             self.seen_answers_failed.set(view.answers_failed);

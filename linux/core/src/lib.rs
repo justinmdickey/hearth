@@ -36,6 +36,7 @@ pub mod inbox;
 pub mod json;
 pub mod link;
 pub mod markdown;
+pub mod new_chat;
 pub mod new_project;
 pub mod notify;
 pub mod panel;

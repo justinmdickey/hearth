@@ -295,6 +295,11 @@ impl Project {
         !self.archived && self.has_files()
     }
 
+    /// When something last happened in it.
+    pub fn last_used(&self) -> i64 {
+        self.last_worked_at.unwrap_or(0).max(self.updated_at).max(self.created_at)
+    }
+
     fn shipping(&self) -> bool {
         self.ship.as_ref().is_some_and(ShipRun::running)
     }
@@ -425,8 +430,7 @@ pub fn order(projects: &mut [Project]) {
         State::Cloning => 3,
         State::Idle => 4,
     };
-    let latest = |p: &Project| p.last_worked_at.unwrap_or(0).max(p.updated_at).max(p.created_at);
-    projects.sort_by(|a, b| rank(a).cmp(&rank(b)).then(latest(b).cmp(&latest(a))).then(a.id.cmp(&b.id)));
+    projects.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.last_used().cmp(&a.last_used())).then(a.id.cmp(&b.id)));
 }
 
 /// The side list shows this many; the rest are behind "All projects".

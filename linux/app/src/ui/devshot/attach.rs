@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::rich::{all, button};
 use super::*;
 
-fn make(dir: &Path, name: &str, size: usize) -> PathBuf {
+pub(super) fn make(dir: &Path, name: &str, size: usize) -> PathBuf {
     let path = dir.join(name);
     let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
     std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("cannot write {name}: {e}")));
@@ -15,13 +15,13 @@ fn make(dir: &Path, name: &str, size: usize) -> PathBuf {
 }
 
 /// The files as the box says them: name and line.
-fn chips(app: &App) -> Vec<(String, String)> {
+pub(super) fn chips(app: &App) -> Vec<(String, String)> {
     let shown = all::<gtk::Box>(app.shell.pane.tray.root.upcast_ref());
     shown.iter().filter(|b| b.has_css_class("file-chip")).map(|b| all::<gtk::Label>(b.upcast_ref())).map(|l| (l[0].text().to_string(), l[1].text().to_string())).collect()
 }
 
 /// What a drop does with files: the same call.
-fn drop_on(app: &App, paths: &[&PathBuf]) {
+pub(super) fn drop_on(app: &App, paths: &[&PathBuf]) {
     let files: Vec<gtk::gio::File> = paths.iter().map(gtk::gio::File::for_path).collect();
     if !app.shell.pane.add_files(&gtk::gdk::FileList::from_array(&files)) {
         fail("the chat takes no files");

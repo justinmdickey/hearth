@@ -24,6 +24,7 @@ mod new_project;
 mod notes;
 mod panel;
 mod picture;
+mod project_pick;
 mod projects;
 mod questions;
 mod reminders;
@@ -134,6 +135,8 @@ pub struct Session {
     pub profiles: Vec<Profile>,
     pub chats: Vec<ChatSummary>,
     pub open_id: Option<String>,
+    /// The new chat made here last, while nothing was sent in it.
+    pub fresh: Option<hearth_core::new_chat::Fresh>,
     /// The session the open chat is attached to. A chat can move to another one.
     pub open_session: Option<String>,
     /// The chat tasks of this connection: they outlive the pane's interest in them while
@@ -233,6 +236,8 @@ pub struct App {
     inbox_ticks: Cell<bool>,
     /// Which chats are to be asked for questions, and the questions told of already.
     questions_due: RefCell<questions::Due>,
+    /// A new chat is being made on the server.
+    making_chat: Cell<bool>,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -322,6 +327,7 @@ pub fn activate(application: &adw::Application) {
         inbox_drawn: Cell::new(0),
         inbox_ticks: Cell::new(false),
         questions_due: Default::default(),
+        making_chat: Cell::new(false),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -331,6 +337,7 @@ pub fn activate(application: &adw::Application) {
     });
     notes::wire(&app, application);
     app.wire_questions();
+    app.wire_project_pick();
     connect::wire(&app);
     shell::wire(&app);
     panel::wire(&app);
@@ -659,6 +666,7 @@ impl App {
             open_session: None,
             hub,
             statuses: HashMap::new(),
+            fresh: None,
             features: Features::default(),
             projects: Projects::default(),
             view: View::Chat,
@@ -889,6 +897,7 @@ impl App {
                 s.profiles = profiles;
             }
             s.chats = chats;
+            s.keep_fresh();
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
@@ -989,6 +998,7 @@ impl App {
         let roomy = self.shell.roomy.get();
         self.shell.project_side.set(roomy && chat_project.is_some());
         self.shell.draw_side();
+        self.draw_pick();
         let (now, offset) = shell::clock();
         // Above the message box, in a narrow window: only a ship that is running, with Stop.
         // Where shipping is asked for in words, the work beside the chat has no Ship, so the line is
@@ -1281,36 +1291,6 @@ impl App {
         });
     }
 
-    /// Starts a chat in a project and opens it.
-    pub fn new_project_chat(self: &Rc<Self>, project: &str) {
-        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
-        let (app, generation, project) = (self.clone(), self.generation.get(), project.to_owned());
-        glib::spawn_future_local(async move {
-            let asked = profile.clone();
-            let made = rt::net(async move { api.create_chat_in(&profile, &project).await }).await;
-            if app.generation.get() != generation {
-                return;
-            }
-            match made {
-                Ok(chat) => {
-                    let id = chat.id.clone();
-                    {
-                        let mut session = app.session.borrow_mut();
-                        let Some(s) = session.as_mut() else { return };
-                        if s.profile != asked {
-                            return;
-                        }
-                        if !s.chats.iter().any(|c| c.id == id) {
-                            s.chats.insert(s.chats.iter().take_while(|c| c.pinned).count(), chat);
-                        }
-                    }
-                    app.open_chat(&id, true);
-                }
-                Err(e) => app.shell.pane.show_notice(&e.plain()),
-            }
-        });
-    }
-
     /// A ship run as the server just answered it, ahead of the push.
     pub fn ship_news(self: &Rc<Self>, project: &str, run: ShipRun) {
         if let Some(s) = self.session.borrow_mut().as_mut() {
@@ -1465,6 +1445,9 @@ impl App {
                 Ok((summary, moved)) => {
                     let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
                     if let Some(s) = app.session.borrow_mut().as_mut() {
+                        if let Some(f) = s.fresh.as_mut().filter(|f| f.chat.id == id) {
+                            (f.model, f.chat) = (Some(known.clone()), summary.clone());
+                        }
                         if let Some(c) = s.chats.iter_mut().find(|c| c.id == id) {
                             *c = summary;
                         }
@@ -1691,6 +1674,7 @@ impl App {
             s.archived = None;
             s.open_id = None;
             s.open_session = None;
+            s.fresh = None;
             // This profile's own count is on its row from here on, and the one left is asked for.
             let mut others = std::mem::take(&mut s.inbox.others);
             others.remove(id);
@@ -1712,42 +1696,6 @@ impl App {
         }
         let (app, generation) = (self.clone(), self.generation.get());
         glib::spawn_future_local(async move { app.refresh_chats(generation).await });
-    }
-
-    /// Starts a new chat and opens it.
-    pub fn new_chat(self: &Rc<Self>) {
-        let Some((api, profile)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone())) else { return };
-        if profile.is_empty() {
-            return;
-        }
-        let generation = self.generation.get();
-        let app = self.clone();
-        glib::spawn_future_local(async move {
-            let asked = profile.clone();
-            let made = rt::net(async move { api.create_chat(&profile).await }).await;
-            if app.generation.get() != generation {
-                return;
-            }
-            match made {
-                Ok(chat) => {
-                    let id = chat.id.clone();
-                    {
-                        let mut session = app.session.borrow_mut();
-                        let Some(s) = session.as_mut() else { return };
-                        // The profile was switched while the chat was being made: it belongs to
-                        // the one it was asked under and is found there, not shown here.
-                        if s.profile != asked || (!chat.profile.is_empty() && chat.profile != asked) {
-                            return;
-                        }
-                        if !s.chats.iter().any(|c| c.id == id) {
-                            s.chats.insert(s.chats.iter().take_while(|c| c.pinned).count(), chat);
-                        }
-                    }
-                    app.open_chat(&id, true);
-                }
-                Err(e) => app.shell.pane.show_notice(&e.plain()),
-            }
-        });
     }
 }
 

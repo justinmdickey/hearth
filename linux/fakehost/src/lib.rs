@@ -14,7 +14,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -82,6 +82,10 @@ struct Sess {
 
 #[derive(Default)]
 struct Inner {
+    /// How many chats were made: an id is never used twice.
+    chats_made: usize,
+    /// The next new chat in a project is refused.
+    refuse_chat: bool,
     conns: Vec<Conn>,
     sessions: HashMap<String, Sess>,
     order: Vec<String>,
@@ -228,6 +232,10 @@ impl Inner {
         s.updated = ts;
         entry
     }
+    fn draft(&self, id: &str) -> bool {
+        let s = &self.sessions[id];
+        s.title.is_empty() && s.entries.is_empty()
+    }
     fn chat_view(&self, id: &str) -> Value {
         let s = &self.sessions[id];
         let last = s.entries.last();
@@ -295,7 +303,7 @@ impl FakeHost {
             .route("/api/chats/search", get(search))
             .route("/api/models", get(models))
             .route("/api/chats/{id}/model", post(set_chat_model))
-            .route("/api/chats/{id}", patch(inbox::patch_chat))
+            .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/settle", post(inbox::settle))
             .route("/api/chats/{id}/snooze", post(inbox::snooze))
             .route("/api/inbox", get(inbox::list))
@@ -795,7 +803,8 @@ async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Qu
     let g = st.lock().unwrap();
     let mut ids: Vec<&String> = g.order.iter().filter(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true)).collect();
     ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
-    let list: Vec<Value> = ids.into_iter().map(|id| g.chat_view(id)).collect();
+    // As on a real server: a chat nobody said anything in is in no list.
+    let list: Vec<Value> = ids.into_iter().filter(|id| !g.draft(id)).map(|id| g.chat_view(id)).collect();
     Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
 }
 
@@ -840,22 +849,64 @@ async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(b
         return r;
     }
     let mut g = st.lock().unwrap();
-    let id = format!("chat-new-{}", g.order.len() + 1);
+    g.chats_made += 1;
+    let id = format!("chat-new-{}", g.chats_made);
     let ts = g.tick();
     let profile = body.get("profile").and_then(Value::as_str).unwrap_or("personal").to_owned();
     let project = body.get("project").and_then(Value::as_str).map(str::to_owned);
     if let Some(p) = &project {
+        if std::mem::take(&mut g.refuse_chat) {
+            return (StatusCode::CONFLICT, Json(json!({"error":"archived","message":"This project is archived"}))).into_response();
+        }
         match g.projects.get(p) {
             None => return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such project"}))).into_response(),
             Some(p) if p.state == "cloning" => return (StatusCode::CONFLICT, Json(json!({"error":"not_ready","message":"The project is still downloading"}))).into_response(),
             _ => {}
         }
     }
-    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), ..Sess::default() });
+    let model = body.pointer("/model/modelId").and_then(Value::as_str).map(str::to_owned);
+    if let Some(m) = &model {
+        // A real server refuses a model of another engine without this.
+        if body["perChatModel"] != json!(true) || !MODELS.iter().any(|known| known.0 == m && known.4) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"This model cannot be used here"}))).into_response();
+        }
+    }
+    let model = model.or_else(|| g.projects.get(project.as_ref()?)?.model.clone()).unwrap_or_default();
+    let effort = body["thinking"].as_str().unwrap_or("").to_owned();
+    g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), model, effort, ..Sess::default() });
     g.order.push(id.clone());
     let view = g.chat_view(&id);
     g.push_all(json!({"v":1,"type":"chats.changed","reason":"created","chat":view}));
     if let Some(p) = &project {
+        g.project_changed(p);
+    }
+    Json(json!({"chat": view})).into_response()
+}
+
+async fn chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    Json(json!({"chat": g.chat_view(&id), "draft": g.draft(&id)})).into_response()
+}
+
+async fn delete_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    let view = g.chat_view(&id);
+    g.order.retain(|c| *c != id);
+    let gone = g.sessions.remove(&id).unwrap();
+    g.push_all(json!({"v":1,"type":"chats.changed","reason":"deleted","chat":view}));
+    if let Some(p) = &gone.project {
         g.project_changed(p);
     }
     Json(json!({"chat": view})).into_response()
@@ -1441,6 +1492,8 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.remind("Water the seedlings", 26 * 3_600_000);
         } else if text == "refuse an answer" {
             g.asked.refuse = true;
+        } else if text == "refuse a chat" {
+            g.refuse_chat = true;
         } else if text == "somebody is first" {
             g.first_with("Peas");
         } else if text == "the inbox runs out" {

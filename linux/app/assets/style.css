@@ -127,6 +127,10 @@ button.pill { border-radius: 999px; min-height: 34px; padding: 0 18px; box-shado
 button.pill.outline { background: transparent; border: 1px solid {{track}}; color: {{text}}; }
 button.pill.outline:hover { background: {{raised}}; }
 
+/* the project of a new chat */
+.project-chip > button { background: {{surface}}; border: 1px solid {{track}}; box-shadow: none; border-radius: 999px; min-height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; }
+.project-chip > button:hover { background: {{raised}}; }
+
 /* status line and composer */
 .status { font-size: 13px; color: {{text2}}; }
 .status.error-text { color: {{error}}; }

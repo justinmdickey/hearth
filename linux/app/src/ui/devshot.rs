@@ -14,6 +14,7 @@ mod edges;
 mod files;
 mod inbox;
 mod making;
+mod new_chat;
 mod page;
 mod pages;
 mod pick;
@@ -675,6 +676,7 @@ async fn walk(app: Rc<App>, dir: String) {
     files::walk(&app, &dir).await;
     brain::walk(&app, &dir).await;
     controls::walk(&app, &dir).await;
+    new_chat::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1331,6 +1333,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "attach" => attach::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "newchat" => new_chat::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,
             "reminders" => reminders::alone(app, dir).await,
             "files" => files::alone(app, dir).await,

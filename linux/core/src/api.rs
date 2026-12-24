@@ -500,16 +500,32 @@ impl Api {
         self.send(self.http.put(self.server.rest(&path)).json(&json!({ "tool": ask.tool, "allow": allow }))).await.map(|_| ())
     }
 
-    /// Makes an empty chat in `profile`.
-    pub async fn create_chat(&self, profile: &str) -> Result<ChatSummary, ApiError> {
-        let v = self.send(self.http.post(self.server.rest("/api/chats")).json(&json!({ "profile": profile }))).await?;
+    /// Makes an empty chat in `profile`, in a project when one is given (it then runs in the
+    /// project's folder), with the model and the effort that were picked by hand.
+    pub async fn create_chat(&self, profile: &str, project: Option<&str>, model: Option<&ModelRef>, effort: Option<&str>) -> Result<ChatSummary, ApiError> {
+        let mut body = json!({ "profile": profile });
+        if let Some(p) = project {
+            body["project"] = json!(p);
+        }
+        if let Some(m) = model {
+            // Its engine comes with the model.
+            body["model"] = json!({ "provider": m.provider, "modelId": m.id });
+            body["perChatModel"] = json!(true);
+        }
+        if let Some(e) = effort {
+            body["thinking"] = json!(e);
+        }
+        let v = self.post("/api/chats", body).await?;
         v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
     }
 
-    /// Makes an empty chat in a project. It runs in the project's folder.
-    pub async fn create_chat_in(&self, profile: &str, project: &str) -> Result<ChatSummary, ApiError> {
-        let v = self.post("/api/chats", json!({ "profile": profile, "project": project })).await?;
-        v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)
+    /// Deletes a chat that never had a message. One that has is left alone.
+    pub async fn drop_empty_chat(&self, id: &str) -> Result<bool, ApiError> {
+        let path = format!("/api/chats/{}", seg(id));
+        if self.get(&path, &[]).await?.get("draft") != Some(&json!(true)) {
+            return Ok(false);
+        }
+        self.send(self.http.delete(self.server.rest(&path))).await.map(|_| true)
     }
 
     /// The projects of `profile`, as the server lists them (archived ones left out).

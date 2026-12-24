@@ -147,7 +147,7 @@ async fn the_rest_calls_list_chats_and_check_the_token() {
     assert_eq!(profiles.len(), 2);
     assert_eq!(active, "personal");
     assert_eq!(profiles.iter().map(|p| (p.template.as_str(), p.accent())).collect::<Vec<_>>(), [("personal", None), ("work", Some("Blue"))]);
-    let new = api.create_chat("work").await.unwrap();
+    let new = api.create_chat("work", None, None, None).await.unwrap();
     assert_eq!(new.profile, "work");
     assert_eq!(new.display_title(), "New chat");
 
