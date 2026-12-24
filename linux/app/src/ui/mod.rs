@@ -6,6 +6,8 @@
 
 mod again;
 mod agents_page;
+mod aloud;
+mod aloud_page;
 mod aside;
 mod attach;
 mod auto_ship;
@@ -374,6 +376,8 @@ pub fn activate(application: &adw::Application) {
         }
     });
     app.shell.pane.dictate.wire(&app);
+    aloud::get().wire(&app);
+    app.settings.aloud.wire(&app);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -1535,6 +1539,7 @@ impl App {
         self.settings.show(&current_settings(), &server);
         self.stack.set_visible_child_name("settings");
         self.settings.speech.open(self, false);
+        self.settings.aloud.open(self);
         // Opening Settings is an ask too, as on the phone.
         if self.update.auto {
             self.quiet_check();

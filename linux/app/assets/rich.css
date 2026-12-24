@@ -86,9 +86,10 @@ menubutton.pick-date > button:hover { background: {{raised}}; }
 .arrive { animation: arrive 250ms cubic-bezier(0.33, 1, 0.68, 1) 1; }
 
 /* copying: the button at the end of an answer, and the menu of a right press */
-.answer-row button.copy-answer { min-width: 24px; min-height: 24px; padding: 0; margin: -8px 0 -6px 0; border-radius: 8px; background: transparent; box-shadow: none; color: {{muted}}; opacity: 0; transition: opacity 120ms; }
-.answer-row:hover button.copy-answer:not(:disabled), .answer-row button.copy-answer:focus-visible { opacity: 1; }
-.answer-row button.copy-answer:hover { background: {{raised}}; color: {{text}}; }
+.answer-row button.answer-tool { min-width: 24px; min-height: 24px; padding: 0; margin: -8px 0 -6px 0; border-radius: 8px; background: transparent; box-shadow: none; color: {{muted}}; opacity: 0; transition: opacity 120ms; }
+.answer-row:hover button.answer-tool:not(:disabled), .answer-row button.answer-tool:focus-visible { opacity: 1; }
+.answer-row button.answer-tool.reading, .answer-row button.answer-tool.reading:hover { opacity: 1; color: {{accent_text}}; }
+.answer-row button.answer-tool:hover { background: {{raised}}; color: {{text}}; }
 popover.copy-menu > contents { padding: calc(4px * {{scale}}); border-radius: 12px; border: 1px solid {{hairline}}; }
 /* GTK adds the marks of a selection to a label's own markup for good when no style of the label
    makes attributes. Kerning is on anyway; asking for it makes one. */
@@ -106,7 +107,7 @@ label { font-kerning: normal; }
 .tick .line-icon { -gtk-icon-size: 13px; }
 .thumb-remove .line-icon { -gtk-icon-size: 12px; }
 .work-head .line-icon { -gtk-icon-size: 14px; }
-.copy-answer .line-icon { -gtk-icon-size: 16px; }
+.answer-tool .line-icon { -gtk-icon-size: 16px; }
 
 /* the panel at the right: its tabs, its edge, and the steps of a turn */
 button.work-head.on { background: {{surface}}; }

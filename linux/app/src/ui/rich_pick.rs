@@ -686,6 +686,7 @@ pub fn copy_button(text: impl Fn() -> String + 'static) -> gtk::Button {
     let sign = icons::image("copy");
     let b = gtk::Button::builder().child(&sign).tooltip_text("Copy answer").halign(gtk::Align::Start).build();
     b.add_css_class("copy-answer");
+    b.add_css_class("answer-tool");
     b.update_property(&[gtk::accessible::Property::Label("Copy answer")]);
     b.connect_clicked(move |b| {
         b.clipboard().set_text(&text());

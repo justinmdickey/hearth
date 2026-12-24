@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use hearth_core::aloud::Voice;
 use serde_json::{json, Value};
 
 /// The saved settings. Unknown or missing values read as their defaults.
@@ -24,6 +25,8 @@ pub struct Settings {
     pub files_sort: String,
     /// What each profile dictates with (`hearth_core::speech::Choice`).
     pub speech: BTreeMap<String, Value>,
+    /// What reads aloud. Its key is in the keyring.
+    pub aloud: Voice,
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -50,6 +53,7 @@ impl Settings {
             panel: number("panel"),
             files_sort: text("files_sort"),
             speech: v.get("speech").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default(),
+            aloud: v.get("aloud").map(Voice::from_json).unwrap_or_default(),
         }
     }
 
@@ -65,8 +69,11 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ =
-            std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech}).to_string());
+        let _ = std::fs::write(
+            path,
+            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "aloud": self.aloud.to_json()})
+                .to_string(),
+        );
     }
 
     /// The theme's name, with the default spelled out.
@@ -106,6 +113,7 @@ mod tests {
             panel: 520,
             files_sort: "Size".into(),
             speech: [("work".to_owned(), json!({"id": "example:quill"}))].into(),
+            aloud: Voice { address: "https://speech.example.com".into(), model: "kokoro".into(), voice: "Ada".into(), keyed: true },
         };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);

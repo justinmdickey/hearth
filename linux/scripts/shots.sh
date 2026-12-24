@@ -88,10 +88,10 @@ run() {
         [ "$what" != rich-dark-wide ] || app "$what" "$theme" "$(size_of "$size")" 420 env HEARTH_WALK=stream || true
       done
       ;;
-    # Files on a message, a message changed and tried again, the connectors of a profile, dictation. Each
+    # Files on a message, a message changed and tried again, the connectors of a profile, dictation, read aloud. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate; do
+      for what in attach again connectors dictate aloud; do
         host 5
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
         host 5

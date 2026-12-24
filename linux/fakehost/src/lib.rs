@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
 mod again;
+pub mod aloud;
 mod attach;
 mod brain;
 mod connectors;
@@ -151,6 +152,7 @@ struct Inner {
     again: again::Again,
     connectors: connectors::Connectors,
     voice: voice::Voice,
+    aloud: aloud::Aloud,
 }
 
 impl Inner {
@@ -320,6 +322,9 @@ impl FakeHost {
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
+            .route("/v1/models", get(aloud::models))
+            .route("/v1/audio/voices", get(aloud::voices))
+            .route("/v1/audio/speech", post(aloud::speech))
             .route("/api/voice/models", get(voice::list))
             .route("/api/voice/stt", get(voice::socket))
             .route("/api/voice/transcriptions", post(voice::write_down).layer(axum::extract::DefaultBodyLimit::max(20_000_000)))

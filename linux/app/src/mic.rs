@@ -1,9 +1,10 @@
-//! The microphone. It is asked for through PulseAudio's own library, which PipeWire answers too:
+//! The microphone and the speaker. The microphone is asked for through PulseAudio's own library, which PipeWire answers too:
 //! it follows the microphone that is chosen in the desktop, and hands out the sound the way the
 //! server wants it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use hearth_core::aloud::{Sample, Sound, Speaker};
 use hearth_core::dictation::Mic;
 use psimple::Simple;
 use pulse::def::BufferAttr;
@@ -31,6 +32,28 @@ impl Mic for Computer {
     }
 }
 
+impl Speaker for Computer {
+    fn play(&self, sound: &Sound, off: &dyn Fn() -> bool) -> Result<(), String> {
+        let (format, size) = match sound.sample {
+            Sample::S16 => (Format::S16le, 2),
+            Sample::F32 => (Format::F32le, 4),
+        };
+        let spec = Spec { format, channels: sound.channels, rate: sound.rate };
+        // A tenth of a second at a time, two of them ahead: it is quiet soon after Stop.
+        let piece = sound.rate as usize / 10 * usize::from(sound.channels) * size;
+        let buffer = BufferAttr { maxlength: u32::MAX, tlength: 2 * piece as u32, prebuf: u32::MAX, minreq: u32::MAX, fragsize: u32::MAX };
+        let to = Simple::new(None, "Hearth", Direction::Playback, None, "Read aloud", &spec, None, Some(&buffer)).map_err(|e| e.to_string().unwrap_or_default())?;
+        for p in sound.data.chunks(piece) {
+            if off() {
+                let _ = to.flush();
+                return Ok(());
+            }
+            to.write(p).map_err(|e| e.to_string().unwrap_or_default())?;
+        }
+        to.drain().map_err(|e| e.to_string().unwrap_or_default())
+    }
+}
+
 /// A quiet tone, for the pretend server: no test ever listens to a room.
 pub struct Tone;
 
@@ -43,5 +66,17 @@ impl Mic for Tone {
                 return Ok(());
             }
         }
+    }
+}
+
+/// It plays nothing, and takes as long as playing would.
+impl Speaker for Tone {
+    fn play(&self, sound: &Sound, off: &dyn Fn() -> bool) -> Result<(), String> {
+        let bytes = sound.rate as usize * usize::from(sound.channels) * if sound.sample == Sample::S16 { 2 } else { 4 };
+        let end = Instant::now() + Duration::from_secs_f64(sound.data.len() as f64 / bytes as f64);
+        while Instant::now() < end && !off() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
     }
 }

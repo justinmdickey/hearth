@@ -15,13 +15,13 @@ use hearth_core::rich_flow::timing::SETTLED_MS;
 use hearth_core::rich_flow::{Flow, Step};
 use hearth_core::transcript::{Block, Ending, Item};
 
-use super::blocks;
 use super::chat_pane::ChatPane;
 use super::rich::{self, column, Ctx, Env};
 use super::rich_draw::Lane;
 use super::rich_pick::copy_button;
 use super::rich_soft::{self, Soft};
 use super::text::calm;
+use super::{aloud, blocks};
 
 /// The page is looked after this often when no frame comes (a window that is not in sight).
 const UNSEEN: Duration = Duration::from_millis(100);
@@ -59,8 +59,8 @@ struct Inner {
     /// The words that are coming in.
     moving: Vec<Soft>,
     note: Option<gtk::Widget>,
-    /// Copies all of it; seen under the mouse once the answer is whole.
-    copy: gtk::Button,
+    /// Copies all of it, reads it aloud; seen under the mouse once the answer is whole.
+    tools: gtk::Box,
     ticking: bool,
     /// Counts the times frames were asked for: what an earlier time started ends by itself.
     turn: u64,
@@ -72,7 +72,7 @@ struct Inner {
 impl AnswerRow {
     /// `new` is an answer that began while its chat was open: it comes in from its first word.
     pub fn new(pane: &Rc<ChatPane>, item: &Item, new: bool) -> AnswerRow {
-        AnswerRow::with(Ctx::new(pane, &item.key), item, new)
+        AnswerRow::with(Ctx::new(pane, &item.key), item, new, true)
     }
 
     /// One to read only.
@@ -81,10 +81,10 @@ impl AnswerRow {
         if !later.is_empty() {
             ctx.set_later(later);
         }
-        AnswerRow::with(ctx, item, false)
+        AnswerRow::with(ctx, item, false, false)
     }
 
-    fn with(ctx: Rc<Ctx>, item: &Item, new: bool) -> AnswerRow {
+    fn with(ctx: Rc<Ctx>, item: &Item, new: bool, reads: bool) -> AnswerRow {
         let root = column(10);
         let Block::Text { text, .. } = &item.block else { unreachable!("an answer is text") };
         let flow = match (HARD.get(), new, item.live) {
@@ -96,8 +96,13 @@ impl AnswerRow {
         root.add_css_class("c-blocks");
         let arrived: Rc<RefCell<String>> = Rc::default();
         let all = arrived.clone();
-        let copy = copy_button(move || rich_copy::answer(&all.borrow()));
-        root.append(&rich::in_column(&copy));
+        let tools = gtk::Box::builder().spacing(4).halign(gtk::Align::Start).build();
+        tools.append(&copy_button(move || rich_copy::answer(&all.borrow())));
+        if reads {
+            let all = arrived.clone();
+            tools.append(&aloud::button(&item.key, move || all.borrow().clone()));
+        }
+        root.append(&rich::in_column(&tools));
         let inner = Inner {
             root: root.clone(),
             ctx: ctx.clone(),
@@ -109,7 +114,7 @@ impl AnswerRow {
             widgets: Vec::new(),
             moving: Vec::new(),
             note: None,
-            copy,
+            tools,
             ticking: false,
             turn: 0,
             ends: false,
@@ -271,8 +276,8 @@ impl Inner {
             self.root.remove(&note);
         }
         let whole = !self.live && self.flow.as_ref().is_none_or(Flow::is_out);
-        self.copy.parent().iter().for_each(|w| w.set_visible(!self.widgets.is_empty()));
-        self.copy.set_sensitive(whole);
+        self.tools.parent().iter().for_each(|w| w.set_visible(!self.widgets.is_empty()));
+        self.tools.set_sensitive(whole);
         if !whole {
             return;
         }

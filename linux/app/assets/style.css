@@ -192,6 +192,7 @@ button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 .group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
 .group-title { font-weight: 700; }
 .group-body > * { border-top: 1px solid {{track}}; }
+.group-body > .group-body { border-top: none; }
 .group-body:first-child > *:first-child { border-top: none; }
 .part { padding: 12px 16px 14px 16px; }
 .part.goes-on { padding-top: 0; }

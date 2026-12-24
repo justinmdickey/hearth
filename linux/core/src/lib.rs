@@ -16,6 +16,7 @@
 //! Nothing in here logs the token or prints server replies.
 
 pub mod again;
+pub mod aloud;
 pub mod api;
 pub mod approval;
 pub mod attach;

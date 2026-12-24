@@ -801,6 +801,14 @@ impl ChatPane {
         self.draw_status();
     }
 
+    /// Takes back what [`show_notice`](Self::show_notice) said, if it still says that.
+    pub fn drop_notice(&self, text: &str) {
+        if self.own_notice.borrow().as_deref() == Some(text) {
+            self.own_notice.replace(None);
+            self.draw_status();
+        }
+    }
+
     /// Where drafts are kept from here on: those of `server`, on disk when there is a `store`.
     /// Nothing is ever forgotten because a connection ended: a chat opened again has its draft.
     pub fn set_store(&self, server: &str, store: Option<Drafts>) {
@@ -925,6 +933,7 @@ impl ChatPane {
         let left = self.draft_key.replace(chat_id.to_owned());
         self.dictate.leave(self);
         if left != chat_id {
+            super::aloud::get().stop();
             // What is open beside a chat belongs to it.
             super::panel::get().iter().for_each(|p| p.close_all());
         }

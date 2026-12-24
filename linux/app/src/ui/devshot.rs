@@ -6,6 +6,7 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod again;
+mod aloud;
 mod attach;
 mod auto;
 mod brain;
@@ -1336,6 +1337,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "again" => again::walk(app, dir).await,
             "attach" => attach::walk(app, dir).await,
             "connectors" => connectors::walk(app, dir).await,
+            "aloud" => aloud::walk(app, dir).await,
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,

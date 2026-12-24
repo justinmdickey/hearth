@@ -7,8 +7,19 @@ use std::collections::HashMap;
 
 const APP_ID: &str = "dev.dickey.Hearth";
 
-fn attrs(server: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", APP_ID), ("kind", "pairing-token"), ("server", server)])
+/// What is kept: the token of a server, or the key of an address that speaks.
+#[derive(Clone, Copy)]
+enum Kind {
+    Token,
+    VoiceKey,
+}
+
+fn attrs(kind: Kind, server: &str) -> HashMap<&str, &str> {
+    let kind = match kind {
+        Kind::Token => "pairing-token",
+        Kind::VoiceKey => "voice-key",
+    };
+    HashMap::from([("application", APP_ID), ("kind", kind), ("server", server)])
 }
 
 /// Why the keyring gave or took nothing.
@@ -42,24 +53,51 @@ async fn open() -> Result<oo7::Keyring, KeyringProblem> {
     Ok(keyring)
 }
 
-/// Stores the token for `server`, replacing an earlier one.
-pub async fn store_token(server: &str, token: &str) -> Result<(), KeyringProblem> {
+async fn store(kind: Kind, label: &str, server: &str, secret: &str) -> Result<(), KeyringProblem> {
     let keyring = open().await?;
-    keyring.create_item(&format!("Hearth ({server})"), &attrs(server), token, true).await.map_err(|_| KeyringProblem::Unavailable)
+    keyring.create_item(label, &attrs(kind, server), secret, true).await.map_err(|_| KeyringProblem::Unavailable)
 }
 
-/// The stored token for `server`, if there is one.
-pub async fn load_token(server: &str) -> Result<Option<String>, KeyringProblem> {
+async fn load(kind: Kind, server: &str) -> Result<Option<String>, KeyringProblem> {
     let keyring = open().await?;
-    let items = keyring.search_items(&attrs(server)).await.map_err(|_| KeyringProblem::Unavailable)?;
+    let items = keyring.search_items(&attrs(kind, server)).await.map_err(|_| KeyringProblem::Unavailable)?;
     let Some(item) = items.first() else { return Ok(None) };
     let secret = item.secret().await.map_err(|_| KeyringProblem::Unavailable)?;
     Ok(secret.as_str().map(str::to_owned).filter(|t| !t.is_empty()))
 }
 
+async fn delete(kind: Kind, server: &str) {
+    if let Ok(keyring) = oo7::Keyring::new().await {
+        let _ = keyring.delete(&attrs(kind, server)).await;
+    }
+}
+
+/// Stores the token for `server`, replacing an earlier one.
+pub async fn store_token(server: &str, token: &str) -> Result<(), KeyringProblem> {
+    store(Kind::Token, &format!("Hearth ({server})"), server, token).await
+}
+
+/// The stored token for `server`, if there is one.
+pub async fn load_token(server: &str) -> Result<Option<String>, KeyringProblem> {
+    load(Kind::Token, server).await
+}
+
 /// Forgets the token for `server`.
 pub async fn delete_token(server: &str) {
-    if let Ok(keyring) = oo7::Keyring::new().await {
-        let _ = keyring.delete(&attrs(server)).await;
-    }
+    delete(Kind::Token, server).await;
+}
+
+/// Stores the key of the speech address `address`, replacing an earlier one.
+pub async fn store_voice_key(address: &str, key: &str) -> Result<(), KeyringProblem> {
+    store(Kind::VoiceKey, &format!("Hearth voice ({address})"), address, key).await
+}
+
+/// The stored key of the speech address `address`, if there is one.
+pub async fn load_voice_key(address: &str) -> Result<Option<String>, KeyringProblem> {
+    load(Kind::VoiceKey, address).await
+}
+
+/// Forgets the key of `address`.
+pub async fn delete_voice_key(address: &str) {
+    delete(Kind::VoiceKey, address).await;
 }
