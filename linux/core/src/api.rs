@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::auto_ship::{self, ReleaseFiles};
 use crate::brain;
 use crate::controls::{self, Access, Answered, Home};
+use crate::delete_chat::Gone;
 use crate::doc::{Doc, Saved};
 use crate::files::{Item, Kind, MAX_BYTES};
 use crate::json::JsonExt;
@@ -466,6 +467,25 @@ impl Api {
         }
         let v = self.get("/api/chats", &query).await?;
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
+    }
+
+    /// The deleted chats of `profile` that can still be restored, the last deleted first.
+    pub async fn deleted_chats(&self, profile: &str) -> Result<Vec<Gone>, ApiError> {
+        let (mut all, mut before) = (Vec::new(), String::new());
+        // In parts of 200. Nobody looks through more than a thousand.
+        for _ in 0..5 {
+            let mut query = vec![("deleted", "1"), ("limit", "200"), ("profile", profile)];
+            if !before.is_empty() {
+                query.push(("before", &before));
+            }
+            let v = self.get("/api/chats", &query).await?;
+            all.extend(v.arr_at("chats").iter().filter_map(Gone::from_json));
+            match v.str_at("nextBefore").filter(|n| *n != before) {
+                Some(next) => before = next.to_owned(),
+                None => break,
+            }
+        }
+        Ok(all)
     }
 
     /// Changes the title or the pin of a chat. What it answers has no project in it: the push has.

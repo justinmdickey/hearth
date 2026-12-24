@@ -159,6 +159,38 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     until("a chat that could not be deleted is back", || listed() && bar.root.is_visible() && bar.text.text().contains("The disk is full") && !bar.undo.is_visible()).await;
     bar.root.set_visible(false);
 
+    // "Deleted chats" in Settings has what was deleted, and brings it back.
+    let page = app.settings.root.clone();
+    let settings = || async {
+        app.open_settings();
+        until("Settings is open", || app.settings_open() && pressable(page.upcast_ref(), "Deleted chats")).await;
+        click(page.upcast_ref(), "Deleted chats");
+    };
+    settings().await;
+    until("nothing is deleted: that is said", || has_text(page.upcast_ref(), "No deleted chats")).await;
+    pause(300).await;
+    shot(app, dir, "21f-no-deleted-chats").await;
+    app.settings_back();
+    if app.settings.deleted_open() || !app.settings_open() {
+        fail("Back goes to Settings first");
+    }
+    app.settings_back();
+    delete().await;
+    settings().await;
+    until("the deleted chat is listed", || has_text(page.upcast_ref(), &before) && has_text(page.upcast_ref(), "Deleted today") && pressable(page.upcast_ref(), "Restore")).await;
+    pause(300).await;
+    for z in if alone { &[80, 200, 110][..] } else { &[110] } {
+        sized(app, *z).await;
+        pause(200).await;
+        shot(app, dir, &if *z == 110 { "21g-deleted-chats".to_owned() } else { format!("21g-deleted-chats-{z}") }).await;
+    }
+    click(page.upcast_ref(), "Restore");
+    until("Restore takes it off the page and puts it in the list", || has_text(page.upcast_ref(), "No deleted chats") && listed() && !bar.root.is_visible()).await;
+    app.settings_back();
+    pause(300).await;
+    shot(app, dir, "21h-settings-data").await;
+    app.close_settings();
+
     // The name over the page opens the same menu; a new chat has none.
     app.open_chat("chat-lens", true);
     until("the chat is open again", || app.shows(&View::Chat) && idle(app)).await;

@@ -74,6 +74,8 @@ struct Sess {
     model: String,
     effort: String,
     pinned: bool,
+    /// When it was deleted.
+    gone: Option<i64>,
     /// The session the chat lives in now, as named on the socket. Never the chat's own id;
     /// empty = its first session.
     session: String,
@@ -255,7 +257,7 @@ impl Inner {
         let preview = last.and_then(|e| e.pointer("/message/content/0/text")).and_then(Value::as_str).unwrap_or("");
         json!({
             "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": if id == "chat-week" { "auto" } else { "chat" },
-            "pinned": s.pinned, "unread": s.unread, "lastReadAt": null,
+            "pinned": s.pinned, "deletedAt": s.gone, "unread": s.unread, "lastReadAt": null,
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
@@ -829,8 +831,10 @@ async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Qu
         return r;
     }
     let g = st.lock().unwrap();
-    let mut ids: Vec<&String> = g.order.iter().filter(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true)).collect();
-    ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].updated));
+    let deleted = q.get("deleted").is_some_and(|d| d == "1");
+    let mut ids: Vec<&String> = if deleted { g.sessions.iter().filter(|(_, s)| s.gone.is_some()).map(|(id, _)| id).collect() } else { g.order.iter().collect() };
+    ids.retain(|id| q.get("profile").map(|p| &g.sessions[*id].profile == p).unwrap_or(true));
+    ids.sort_by_key(|id| std::cmp::Reverse(g.sessions[*id].gone.unwrap_or(g.sessions[*id].updated)));
     // As on a real server: a chat nobody said anything in is in no list.
     let list: Vec<Value> = ids.into_iter().filter(|id| !g.draft(id)).map(|id| g.chat_view(id)).collect();
     Json(json!({"chats": list, "nextBefore": null, "unreadCount": 0})).into_response()
@@ -933,8 +937,11 @@ async fn delete_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(i
     if std::mem::take(&mut g.refuse_delete) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"internal","message":"The disk is full."}))).into_response();
     }
-    // It is kept, and in no list.
+    // It is kept, and only in the list of deleted ones.
     g.order.retain(|c| *c != id);
+    if let Some(s) = g.sessions.get_mut(&id) {
+        s.gone.get_or_insert_with(connectors::now);
+    }
     let view = g.told_of(&id, "deleted");
     Json(json!({"chat": view})).into_response()
 }
@@ -949,6 +956,9 @@ async fn restore_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(
     }
     if !g.order.contains(&id) {
         g.order.push(id.clone());
+    }
+    if let Some(s) = g.sessions.get_mut(&id) {
+        s.gone = None;
     }
     let view = g.told_of(&id, "restored");
     Json(json!({"chat": view})).into_response()
