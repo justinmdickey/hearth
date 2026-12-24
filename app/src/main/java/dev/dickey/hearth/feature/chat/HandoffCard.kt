@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.feature.projects.Caption
 import dev.dickey.hearth.feature.projects.ProjectCard
+import dev.dickey.hearth.ui.components.FoldMark
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -36,14 +37,15 @@ fun HandoffCard(ui: HandoffUi, modifier: Modifier = Modifier) {
     val sent = ui.foot == null
     var open by rememberSaveable(ui.id) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        NoteLine(ui.line)
+        // One left edge with "Earlier" above it.
+        NoteLine(ui.line, Modifier.padding(horizontal = 16.dp))
         if (sent) Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide what was handed over" else "Show what was handed over") { open = !open }
-                .clearAndSetSemantics { contentDescription = ui.folded; stateDescription = if (open) "Open" else "Closed" },
-            verticalAlignment = Alignment.CenterVertically,
+                .clearAndSetSemantics { contentDescription = ui.folded; stateDescription = if (open) "Open" else "Closed" }.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(ui.folded, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.weight(1f))
-            Text(if (open) "Hide" else "Show", style = HearthType.caption, color = c.accentText)
+            FoldMark(open)
         }
         if (!sent || open) ProjectCard(Modifier.clearAndSetSemantics { contentDescription = ui.spoken }) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
