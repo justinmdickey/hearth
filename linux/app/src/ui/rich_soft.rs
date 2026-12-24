@@ -188,6 +188,13 @@ impl Soft {
         more
     }
 
+    /// All of its words are simply there.
+    pub fn still(&self) {
+        if !self.imp().marks.take().is_empty() {
+            self.queue_draw();
+        }
+    }
+
     /// Frames are needed.
     pub fn is_moving(&self) -> bool {
         !self.imp().marks.borrow().is_empty()

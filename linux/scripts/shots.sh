@@ -1,97 +1,126 @@
 #!/usr/bin/env bash
 # Walks the app against the pretend server, headless, and saves a picture of every step:
-#   scripts/shots.sh <folder with the built binaries> <output folder>
-# Six runs: dark and light, wide (1024x720), narrow (420x760) and, in Weston, 1600x900. Then two
-# over the sizes of the interface, 80 to 200%, wide and narrow. No window appears anywhere:
-# GTK draws into its Broadway backend, bound to this machine only. Fails if a check in the walk fails.
+#   scripts/shots.sh <folder with the built binaries> <output folder> [walk]
+#   scripts/shots.sh --list      the names of the walks, which CI runs beside each other
+# Without a name it does all of them, one after the other. No window appears anywhere: they draw
+# into a headless Weston. Fails if a check fails, or if a walk ends without having got to its end.
 set -euo pipefail
+WALKS="dark-wide dark-narrow dark-xwide light-wide light-narrow light-xwide sizes-wide sizes-narrow rich-dark rich-light chats pages long-chat"
+if [ "${1:-}" = --list ]; then
+  tr ' ' '\n' <<<"$WALKS"
+  exit
+fi
 BIN=${1:?folder with hearth and hearth-fakehost}
 OUT=${2:?output folder}
-DISPLAY_NO=${HEARTH_SHOTS_DISPLAY:-47}
+ONLY=${3:-}
+case " $WALKS " in
+  *" ${ONLY:-${WALKS%% *}} "*) ;;
+  *) echo "no walk is named $ONLY; there are: $WALKS"; exit 2 ;;
+esac
+command -v weston >/dev/null || { echo "the walks need weston"; exit 1; }
 PORT=${HEARTH_SHOTS_PORT:-18791}
-# The pretend releases are signed with a made-up key.
-KEY=$("$BIN/hearth-fakehost" key)
-
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-export XDG_CONFIG_HOME="$OUT/.config" XDG_CACHE_HOME="$OUT/.cache"
-gtk4-broadwayd --address 127.0.0.1 ":$DISPLAY_NO" >/dev/null 2>&1 &
-BROADWAY=$!
+export XDG_RUNTIME_DIR="$OUT/.run"
+# On no session bus: there this app would hand over to one that already runs.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$OUT/.run/none"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 HOST=
-cleanup() {
-  [ -n "$HOST" ] && kill "$HOST" 2>/dev/null || true
-  kill "$BROADWAY" 2>/dev/null || true
-}
-trap cleanup EXIT
-sleep 1
-
+WESTON=
+trap 'kill $HOST $WESTON 2>/dev/null || true' EXIT
+weston --backend=headless --width=1600 --height=900 --socket=hearth-shots --idle-time=0 >/dev/null 2>&1 &
+WESTON=$!
+for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/hearth-shots" ] && break; sleep 0.2; done
+[ -S "$XDG_RUNTIME_DIR/hearth-shots" ] || { echo "weston did not start"; exit 1; }
 status=0
-for theme in dark light; do
-  for size in wide:1024x720 narrow:420x760; do
-    name=${size%%:*}
-    "$BIN/hearth-fakehost" "$PORT" 150 >/dev/null 2>&1 &
-    HOST=$!
-    sleep 0.5
-    mkdir -p "$OUT/$theme-$name"
-    if ! GDK_BACKEND=broadway BROADWAY_DISPLAY=":$DISPLAY_NO" GSK_RENDERER=cairo \
-      HEARTH_SHOTS="$OUT/$theme-$name" HEARTH_THEME=$theme HEARTH_WINDOW=${size##*:} \
-      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 900 "$BIN/hearth"; then
-      echo "walk failed: $theme $name"
-      status=1
-    fi
-    kill "$HOST" 2>/dev/null || true
-    wait "$HOST" 2>/dev/null || true
-    HOST=
-  done
+
+# A pretend server of its own: host <milliseconds between words> [VAR=value]
+host() {
+  [ -n "$HOST" ] && { kill "$HOST" 2>/dev/null || true; wait "$HOST" 2>/dev/null || true; }
+  env "${@:2}" "$BIN/hearth-fakehost" "$PORT" "$1" >/dev/null 2>&1 &
+  HOST=$!
+  sleep 0.5
+}
+
+# One start of the app: app <folder> <theme> <width>x<height> <seconds it may take> [what goes before the app, and VAR=value]
+app() {
+  local out="$OUT/$1" state="$OUT/.state/$1" from=$SECONDS good=1
+  mkdir -p "$out" "$state"
+  XDG_CONFIG_HOME="$state/config" XDG_CACHE_HOME="$state/cache" GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo \
+    HEARTH_SHOTS="$out" HEARTH_THEME="$2" HEARTH_WINDOW="$3" HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
+    timeout "$4" "${@:5}" "$BIN/hearth" 2>&1 | tee "$state/log" || good=
+  # An app that just goes away has not passed.
+  grep -qE '^(walk (done|ok)|the walk is done)' "$state/log" || good=
+  [ -n "$good" ] || status=1
+  echo "$([ -n "$good" ] && echo "walk passed" || echo "walk failed"): $1 in $((SECONDS - from)) s"
+  [ -n "$good" ]
+}
+
+size_of() {
+  case $1 in wide) echo 1024x720 ;; narrow) echo 420x760 ;; xwide) echo 1600x900 ;; esac
+}
+
+run() {
+  local theme what size
+  case $1 in
+    # The whole app. The pretend releases are signed with a made-up key.
+    dark-* | light-*)
+      host 150
+      app "$1" "${1%-*}" "$(size_of "${1#*-}")" 900 env HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$("$BIN/hearth-fakehost" key)" || true
+      ;;
+    # The sizes of the interface, 80 to 200%. The settings say 150%: it has to start with that.
+    sizes-*)
+      mkdir -p "$OUT/.state/$1/config/hearth"
+      printf '{"size":150}' >"$OUT/.state/$1/config/hearth/config.json"
+      host 10
+      if [ "$1" = sizes-wide ]; then app "$1" dark 1600x900 900 env HEARTH_WALK=sizes || true; else app "$1" light 420x760 900 env HEARTH_WALK=sizes || true; fi
+      ;;
+    # Everything a reply can draw; then a second start, to see that what was answered still is.
+    rich-*)
+      theme=${1#*-}
+      for size in ${HEARTH_RICH_SIZES:-wide narrow xwide}; do
+        host 5 HEARTH_FAKE_RICH=1
+        what="rich-$theme-$size"
+        app "$what" "$theme" "$(size_of "$size")" 420 env HEARTH_WALK=rich || continue
+        app "$what" "$theme" "$(size_of "$size")" 240 env HEARTH_WALK=rich-again || continue
+        # How an answer arrives.
+        [ "$what" != rich-dark-wide ] || app "$what" "$theme" "$(size_of "$size")" 420 env HEARTH_WALK=stream || true
+      done
+      ;;
+    # Files on a message, a message changed and tried again, the connectors of a profile. Each with
+    # a server of its own: they change the chat.
+    chats)
+      for what in attach again connectors; do
+        host 5
+        app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
+        host 5
+        app "$what-light-420x760" light 420x760 240 env HEARTH_WALK=$what || true
+      done
+      ;;
+    # Pages the assistant wrote, with the web engine and its sandbox, which want a session bus: one
+    # of their own. With the sandbox switched off no page may be drawn. "side" is the panel at the
+    # right: beside the chat, over it, and as the whole window.
+    pages)
+      host 5
+      for size in "pages dark 1024x720" "pages light 1024x720" "pages-unsafe dark 1024x720" \
+        "side dark 1280x800" "side light 1024x720" "side dark 1600x900" "side dark 420x760"; do
+        read -r what theme size <<<"$size"
+        app "$what-$theme-$size" "$theme" "$size" 240 dbus-run-session -- env HEARTH_WALK="$what" \
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="$([ "$what" = pages-unsafe ] && echo 1 || echo 0)" || true
+      done
+      ;;
+    # A chat of 600 stored messages and a long answer: it opens in a window of rows and keeps its
+    # place when earlier rows come. The times are for reading, not a gate.
+    long-chat)
+      mkdir -p "$OUT/long-chat"
+      "$HERE/bench.sh" "$BIN" 600 2>&1 | tee "$OUT/long-chat/times.txt" || status=1
+      ;;
+  esac
+}
+
+for w in ${ONLY:-$WALKS}; do
+  echo "== $w"
+  run "$w"
 done
-# A window wider than the Broadway screen (1024): the same walk at 1600x900 inside a headless
-# Weston, which draws to memory only. Skipped where Weston is not installed.
-if command -v weston >/dev/null 2>&1; then
-  export XDG_RUNTIME_DIR="$OUT/.run"
-  mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-  weston --backend=headless --width=1600 --height=900 --socket=hearth-shots --idle-time=0 >/dev/null 2>&1 &
-  WESTON=$!
-  trap 'cleanup; kill "$WESTON" 2>/dev/null || true' EXIT
-  sleep 2
-  for theme in dark light; do
-    "$BIN/hearth-fakehost" "$PORT" 150 >/dev/null 2>&1 &
-    HOST=$!
-    sleep 0.5
-    mkdir -p "$OUT/$theme-xwide"
-    if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo \
-      HEARTH_SHOTS="$OUT/$theme-xwide" HEARTH_THEME=$theme HEARTH_WINDOW=1600x900 \
-      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES="http://127.0.0.1:$PORT" HEARTH_DEV_RELEASES_KEY="$KEY" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 900 "$BIN/hearth"; then
-      echo "walk failed: $theme xwide"
-      status=1
-    fi
-    kill "$HOST" 2>/dev/null || true
-    wait "$HOST" 2>/dev/null || true
-    HOST=
-  done
-  # The sizes of the interface. The settings file says 150%: the app has to start with that.
-  for size in wide:1600x900:dark narrow:420x760:light; do
-    IFS=: read -r name window theme <<<"$size"
-    "$BIN/hearth-fakehost" "$PORT" 10 >/dev/null 2>&1 &
-    HOST=$!
-    sleep 0.5
-    mkdir -p "$OUT/sizes-$name" "$OUT/.config-sizes/hearth"
-    printf '{"size":150}' >"$OUT/.config-sizes/hearth/config.json"
-    if ! GDK_BACKEND=wayland WAYLAND_DISPLAY=hearth-shots GSK_RENDERER=cairo XDG_CONFIG_HOME="$OUT/.config-sizes" \
-      HEARTH_WALK=sizes HEARTH_SHOTS="$OUT/sizes-$name" HEARTH_THEME=$theme HEARTH_WINDOW=$window \
-      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests \
-      timeout 900 "$BIN/hearth"; then
-      echo "walk failed: sizes $name"
-      status=1
-    fi
-    kill "$HOST" 2>/dev/null || true
-    wait "$HOST" 2>/dev/null || true
-    HOST=
-  done
-else
-  echo "no weston: the 1600 wide walk and the walks over the sizes were skipped"
-fi
-# Everything a reply can draw.
-"$(dirname "$0")/shots-rich.sh" "$BIN" "$OUT" || status=1
 exit $status

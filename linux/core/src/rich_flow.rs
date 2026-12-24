@@ -22,6 +22,9 @@ pub mod timing {
     pub const END_MS: f64 = 300.0;
     /// More than this many letters waiting are shown at once and do not move.
     pub const BACKLOG_CHARS: usize = 2000;
+    /// An answer that ended is whole and still this long after its end, whatever happened to the
+    /// frames that were to bring it in.
+    pub const SETTLED_MS: f64 = END_MS + FADE_MS + 500.0;
     /// After this long without a frame (the window was away) nothing is played back.
     pub const AWAY_MS: f64 = 700.0;
     /// How fast the page follows a line that was added: most of the way in this time.
@@ -197,6 +200,19 @@ impl Flow {
         if let Some(c) = self.cuts.drain(..n).next_back() {
             (self.shown, self.shown_code) = (c.end, c.code);
         }
+    }
+
+    /// All of a text that is complete is out now, without another frame. False when it was.
+    pub fn finish(&mut self) -> bool {
+        if !self.done || self.is_out() {
+            return false;
+        }
+        self.cuts.clear();
+        (self.scanned, self.shown) = (self.text.len(), self.text.len());
+        (self.code, self.shown_code) = (None, None);
+        self.hold = Some(Hold::Empty);
+        self.jump = false;
+        true
     }
 
     /// True while frames are needed.

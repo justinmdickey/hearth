@@ -15,6 +15,7 @@ mod chat_menu;
 mod chat_pane;
 mod columns;
 mod connect;
+mod connectors_page;
 mod controls;
 pub(crate) mod devshot;
 mod files;

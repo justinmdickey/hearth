@@ -221,3 +221,41 @@ fn any_place_to_cut_is_safe() {
         }
     }
 }
+
+/// Whatever an answer is made of and wherever it stands when it ends, frames that go on have all
+/// of it out in `END_MS`, and without any frame `finish` has.
+#[test]
+fn an_answer_that_ends_anywhere_is_whole_in_time() {
+    use hearth_core::rich_flow::timing::{END_MS, WORD_WAIT_MS};
+    const TEXT: &str = "## A *slow* day\n\nStart with **the ridge\n- [ ] one `cash\n- a [link](https://example.com\n\n| a | b |\n|---|---|\n| 1 | 2\n\n```python\nx = [1,\n```\n$$\na + b\n$$\n```ui\n{\"type\":\"stat\"\n```\n> [!note] Turn \\(x\n~~~\nlast ü";
+    for (cut, _) in TEXT.char_indices().chain([(TEXT.len(), ' ')]) {
+        // It ends as it stands, or with more; soon after the first word, or long after.
+        for (end, wait) in [(cut, 0.0), (cut, 150.0), (cut, WORD_WAIT_MS + 50.0), (TEXT.len(), 150.0)] {
+            let mut f = Flow::default();
+            f.arrive(&TEXT[..cut], false, 0.0);
+            let mut now = 0.0;
+            while now < wait {
+                now += 16.0;
+                f.step(now);
+            }
+            f.arrive(&TEXT[..end], true, now);
+            let mut still = f;
+            let ended = now;
+            while now < ended + END_MS + 32.0 {
+                now += 16.0;
+                still.step(now);
+            }
+            assert!(still.is_out() && !still.is_moving(), "cut at {cut}, ended at {end} after {wait} ms: {:?}", still.drawn());
+            assert_eq!(still.drawn(), TEXT[..end]);
+            assert!(!still.finish(), "nothing is left to finish");
+
+            let mut f = Flow::default();
+            f.arrive(&TEXT[..cut], false, 0.0);
+            f.step(16.0);
+            assert!(!f.finish(), "it has not ended");
+            f.arrive(&TEXT[..end], true, 32.0);
+            f.finish();
+            assert!(f.is_out() && !f.is_moving() && f.drawn() == TEXT[..end], "cut at {cut}");
+        }
+    }
+}

@@ -11,6 +11,7 @@ use gtk::glib;
 use hearth_core::markdown::MdBlock;
 use hearth_core::rich as read;
 use hearth_core::rich_copy;
+use hearth_core::rich_flow::timing::SETTLED_MS;
 use hearth_core::rich_flow::{Flow, Step};
 use hearth_core::transcript::{Block, Ending, Item};
 
@@ -28,6 +29,8 @@ const UNSEEN: Duration = Duration::from_millis(100);
 thread_local! {
     /// Draws what arrives at once, as before words were let out (measurements only).
     pub static HARD: Cell<bool> = const { Cell::new(false) };
+    /// No frame and no timer brings an answer in (the walk: what is left then is the last resort).
+    pub static STALLED: Cell<bool> = const { Cell::new(false) };
     /// How often and how long answers were drawn, and the longest (measurements only).
     pub static DRAWS: Cell<(u32, Duration, Duration)> = const { Cell::new((0, Duration::ZERO, Duration::ZERO)) };
 }
@@ -59,6 +62,10 @@ struct Inner {
     /// Copies all of it; seen under the mouse once the answer is whole.
     copy: gtk::Button,
     ticking: bool,
+    /// Counts the times frames were asked for: what an earlier time started ends by itself.
+    turn: u64,
+    /// Its end is known, and that it will be whole is seen to.
+    ends: bool,
     last: Instant,
 }
 
@@ -91,7 +98,23 @@ impl AnswerRow {
         let all = arrived.clone();
         let copy = copy_button(move || rich_copy::answer(&all.borrow()));
         root.append(&rich::in_column(&copy));
-        let inner = Inner { root: root.clone(), ctx: ctx.clone(), flow, arrived, live: false, ending: Ending::Open, blocks: Vec::new(), widgets: Vec::new(), moving: Vec::new(), note: None, copy, ticking: false, last: Instant::now() };
+        let inner = Inner {
+            root: root.clone(),
+            ctx: ctx.clone(),
+            flow,
+            arrived,
+            live: false,
+            ending: Ending::Open,
+            blocks: Vec::new(),
+            widgets: Vec::new(),
+            moving: Vec::new(),
+            note: None,
+            copy,
+            ticking: false,
+            turn: 0,
+            ends: false,
+            last: Instant::now(),
+        };
         let row = AnswerRow { root, ctx, inner: Rc::new(RefCell::new(inner)) };
         row.update(item);
         row
@@ -121,8 +144,19 @@ impl AnswerRow {
             }
         }
         me.end();
+        // Frames bring the rest in. Should they stay away, the answer is whole all the same.
+        let ends = !item.live && me.is_moving();
+        let known = std::mem::replace(&mut me.ends, ends);
         drop(me);
         self.run();
+        if ends && !known {
+            let weak = Rc::downgrade(&self.inner);
+            glib::timeout_add_local_once(Duration::from_millis(SETTLED_MS as u64), move || {
+                if let Some(me) = weak.upgrade() {
+                    me.borrow_mut().settle();
+                }
+            });
+        }
     }
 
     /// All of the answer that can be read, as it is copied.
@@ -137,19 +171,29 @@ impl AnswerRow {
         self.inner.borrow().is_moving()
     }
 
+    /// Its frames end here, whatever is still to come in (dev walk).
+    pub fn drop_frames(&self) {
+        self.inner.borrow_mut().turn += 1;
+    }
+
     /// Asks for frames while there is something to let out or to bring in.
     fn run(&self) {
         {
             let mut me = self.inner.borrow_mut();
-            if me.ticking || !me.is_moving() {
+            if me.ticking || !me.is_moving() || STALLED.get() {
                 return;
             }
             me.ticking = true;
+            me.turn += 1;
             me.last = Instant::now();
         }
+        let turn = self.inner.borrow().turn;
         let weak = Rc::downgrade(&self.inner);
         self.root.add_tick_callback(move |_, clock| {
             let Some(me) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if me.borrow().turn != turn {
+                return glib::ControlFlow::Break;
+            }
             let on = me.borrow_mut().frame(clock.frame_time() as f64 / 1000.0);
             if on {
                 glib::ControlFlow::Continue
@@ -162,6 +206,9 @@ impl AnswerRow {
         glib::timeout_add_local(UNSEEN, move || {
             let Some(me) = weak.upgrade() else { return glib::ControlFlow::Break };
             let mut me = me.borrow_mut();
+            if me.turn != turn {
+                return glib::ControlFlow::Break;
+            }
             if me.ticking && me.last.elapsed() >= UNSEEN {
                 me.step(clock());
                 me.end();
@@ -187,6 +234,23 @@ impl Inner {
         self.last = Instant::now();
         self.ticking = self.is_moving();
         self.ticking
+    }
+
+    /// The answer has ended a while ago: all of it is there and nothing moves.
+    fn settle(&mut self) {
+        // It went on after all.
+        if self.live || !std::mem::take(&mut self.ends) || !self.is_moving() {
+            return;
+        }
+        if self.flow.as_mut().is_some_and(Flow::finish) {
+            let text = self.arrived.borrow().clone();
+            self.draw(&text, Some(None));
+        }
+        self.moving.drain(..).for_each(|s| s.still());
+        self.widgets.iter().flat_map(rich_soft::softs).for_each(|s| s.still());
+        self.turn += 1;
+        self.ticking = false;
+        self.end();
     }
 
     /// Lets out what is due at `now`.

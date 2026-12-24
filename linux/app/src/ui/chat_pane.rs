@@ -105,6 +105,8 @@ pub struct Always {
     pub then: Box<dyn Fn(bool)>,
 }
 
+type Connectors = (Box<dyn Fn() -> bool>, Rc<dyn Fn()>);
+
 pub struct ChatPane {
     /// What the cards in the answers work with.
     pub rich: Rc<super::rich::Env>,
@@ -169,7 +171,7 @@ pub struct ChatPane {
     drawing: RefCell<Arc<hearth_core::again::Versions>>,
     /// The line that says which file the message waits for, while it is shown.
     held: RefCell<Option<String>>,
-    on_connectors: RefCell<Option<Rc<dyn Fn()>>>,
+    on_connectors: RefCell<Option<Connectors>>,
     attach_button: gtk::Button,
     /// Pictures still being read and shrunk.
     preparing: Cell<u32>,
@@ -1440,9 +1442,9 @@ impl ChatPane {
         if self.aside.offers(self) {
             rows.push(row("chat", hearth_core::side::ASK, |p| p.aside.begin(p)));
         }
-        if self.on_connectors.borrow().is_some() {
+        if self.on_connectors.borrow().as_ref().is_some_and(|(offers, _)| offers()) {
             rows.push(row("cloud", "Connectors", |p| {
-                let go = p.on_connectors.borrow().clone();
+                let go = p.on_connectors.borrow().as_ref().map(|(_, go)| go.clone());
                 if let Some(go) = go {
                     go();
                 }
@@ -1456,10 +1458,9 @@ impl ChatPane {
         Some(attach::menu(&self.attach_button, rows))
     }
 
-    /// Where the connectors of this profile are. Until it is set the + does not offer them.
-    #[allow(dead_code)]
-    pub fn connect_connectors(&self, f: impl Fn() + 'static) {
-        self.on_connectors.replace(Some(Rc::new(f)));
+    /// The connectors of this profile: whether this chat can have them, and where they are.
+    pub fn connect_connectors(&self, offers: impl Fn() -> bool + 'static, go: impl Fn() + 'static) {
+        self.on_connectors.replace(Some((Box::new(offers), Rc::new(go))));
     }
 
     fn pick_files(self: &Rc<Self>) {
@@ -1542,6 +1543,11 @@ impl ChatPane {
             _ => return false,
         };
         (live || was.running || !was.outbox.is_empty()) && !was.items.iter().rev().any(|i| i.key == *key)
+    }
+
+    /// The frames that bring answers in end here (dev walk).
+    pub fn drop_frames(&self) {
+        self.rows.borrow().iter().filter_map(|r| r.answer.as_ref()).for_each(|a| a.drop_frames());
     }
 
     /// Words of an answer are still coming in.

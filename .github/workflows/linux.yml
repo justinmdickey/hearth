@@ -23,20 +23,19 @@ env:
   HEARTH_TEST_BUILD: ${{ github.run_number }}
 
 jobs:
-  test:
+  # Builds once, checks, and hands the binaries on to the walks.
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 25
     # Arch: the app needs a newer GTK and libadwaita than Ubuntu ships, and Arch is the first target.
-    container:
-      image: archlinux:base-devel
-      # The web engine puts every page into a sandbox made of namespaces, which a container may not
-      # make by itself. The walk checks that the sandbox is there, so it has to be possible here.
-      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    container: archlinux:base-devel
+    outputs:
+      walks: ${{ steps.walks.outputs.names }}
     steps:
       - name: Dependencies
         run: |
           for i in 1 2 3; do
-            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita webkitgtk-6.0 bubblewrap xdg-dbus-proxy dbus libsecret inter-font ttf-jetbrains-mono adwaita-icon-theme weston && break
+            pacman -Syu --noconfirm --needed git rust pkgconf gtk4 libadwaita webkitgtk-6.0 dbus libsecret && break
             sleep 10
           done
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -51,6 +50,8 @@ jobs:
             linux/target
           key: cargo-test-${{ hashFiles('linux/Cargo.lock') }}
           restore-keys: cargo-test-
+      - name: Build
+        run: cd linux && cargo build --locked --workspace
       - name: Nothing private in linux/
         run: linux/scripts/privacy.sh
       - name: Format
@@ -59,34 +60,83 @@ jobs:
         run: cd linux && cargo test --locked --workspace
       - name: Clippy
         run: cd linux && cargo clippy --locked --workspace --all-targets -- -D warnings
-      # The app walks itself against the pretend server, headless, in dark and light, wide and
-      # narrow. The pictures are the review material; a failed check in the walk fails the job.
-      - name: Screens
+      # The walks are the script's own list, so none can be forgotten here.
+      - name: The names of the walks
+        id: walks
         run: |
-          cd linux
-          cargo build --locked --workspace
-          scripts/shots.sh target/debug "$GITHUB_WORKSPACE/shots"
-      # A chat of 600 stored messages and a long answer: it must open in a window of rows and
-      # keep its place when earlier rows come. The times it prints are for reading, not a gate.
-      - name: Long chat
-        run: cd linux && scripts/bench.sh target/debug 600
+          names=$(linux/scripts/shots.sh --list | sed 's/.*/"&"/' | paste -sd,)
+          test -n "$names"
+          echo "names=[$names]" | tee -a "$GITHUB_OUTPUT"
+      - name: The binaries, without what only a debugger reads
+        run: |
+          mkdir bin
+          strip --strip-debug -o bin/hearth linux/target/debug/hearth
+          strip --strip-debug -o bin/hearth-fakehost linux/target/debug/hearth-fakehost
+          ls -l bin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walk-binaries
+          path: bin
+          if-no-files-found: error
+          retention-days: 3
+
+  # The app walks itself against the pretend server, headless; one job for each walk. The pictures
+  # are the review material; a failed check in a walk fails its job.
+  walk:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(needs.build.outputs.walks) }}
+    container:
+      image: archlinux:base-devel
+      # The web engine puts every page into a sandbox made of namespaces, which a container may not
+      # make by itself. The walk checks that the sandbox is there, so it has to be possible here.
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    steps:
+      - name: Dependencies
+        run: |
+          for i in 1 2 3; do
+            pacman -Syu --noconfirm --needed git gtk4 libadwaita webkitgtk-6.0 bubblewrap xdg-dbus-proxy dbus libsecret inter-font ttf-jetbrains-mono adwaita-icon-theme weston && break
+            sleep 10
+          done
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-binaries
+          path: bin
+      - name: Walk
+        run: |
+          chmod +x bin/*
+          linux/scripts/shots.sh bin shots "${{ matrix.name }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: linux-screens
+          name: screens-${{ matrix.name }}
           path: |
-            shots/dark-wide
-            shots/dark-narrow
-            shots/sizes-wide
-            shots/sizes-narrow
-            shots/light-wide
-            shots/light-narrow
-            shots/dark-xwide
-            shots/light-xwide
-            shots/rich-*-*
-            !shots/rich-*-*/saved
-            !shots/rich-*-*/kept
-          if-no-files-found: warn
+            shots/*
+            !shots/*/saved
+            !shots/*/kept
+          if-no-files-found: error
+
+  # One answer for all of it. A job that was skipped or cut off is not one that passed.
+  test:
+    if: always()
+    needs: [build, walk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The checks and every walk passed
+        env:
+          BUILD: ${{ needs.build.result }}
+          WALKS: ${{ needs.walk.result }}
+        run: |
+          echo "build: $BUILD, walks: $WALKS"
+          [ "$BUILD" = success ] && [ "$WALKS" = success ]
 
   # The same build the release job does (linux-release.yml), without a release: the package is
   # made, its files are listed, and it is kept as an artifact. Nothing is installed or published.

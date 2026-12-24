@@ -14,6 +14,7 @@ use hearth_core::controls::{Controls, Home, Plan, Tool};
 
 use super::brain::{named, scrolled, text_box, READS};
 use super::columns::{Columns, WIDEST};
+use super::connectors_page::ConnectorsPage;
 use super::group::{self, Group};
 use super::icons;
 use super::new_project::buttons;
@@ -33,6 +34,9 @@ pub enum Part {
     /// The address and token of Home Assistant.
     Home,
     Approvals,
+    /// The connectors of the Claude account, and one of them.
+    Connectors,
+    Connector(String),
     /// An automation by id; empty for a new one.
     Automation(String),
 }
@@ -111,6 +115,7 @@ pub struct ControlsPage {
     /// What the open part was drawn from.
     drawn: RefCell<Option<(Part, Controls, Waiting)>>,
     app: RefCell<Weak<App>>,
+    pub connectors: Rc<ConnectorsPage>,
 }
 
 impl ControlsPage {
@@ -157,11 +162,13 @@ impl ControlsPage {
             busy: Cell::new(false),
             drawn: RefCell::default(),
             app: RefCell::new(Weak::new()),
+            connectors: ConnectorsPage::new(),
         })
     }
 
     pub fn wire(self: &Rc<Self>, app: &Rc<App>) {
         self.app.replace(Rc::downgrade(app));
+        self.connectors.wire(app);
         self.press(&self.menu_button, |_, app| app.shell.root.set_show_sidebar(true));
         self.press(&self.back, |me, _| {
             me.leave();
@@ -184,6 +191,7 @@ impl ControlsPage {
     }
 
     pub fn open(self: &Rc<Self>, app: &Rc<App>, part: Part) {
+        self.connectors.opened(app, &part);
         self.part.replace(part);
         self.drawn.replace(None);
         app.draw_controls();
@@ -200,7 +208,17 @@ impl ControlsPage {
         self.editor.replace(None);
         let app = self.app.borrow().upgrade();
         if let Some(app) = app {
-            self.open(&app, if was == Part::Home { Part::Tool(Tool::Home) } else { Part::List });
+            let to = match was {
+                Part::Home => Part::Tool(Tool::Home),
+                Part::Connector(_) => Part::Connectors,
+                Part::Connectors if self.connectors.leads_to_chat() => {
+                    self.part.replace(Part::List);
+                    app.back_to_chat();
+                    return true;
+                }
+                _ => Part::List,
+            };
+            self.open(&app, to);
         }
         true
     }
@@ -211,6 +229,11 @@ impl ControlsPage {
         self.stack.set_visible_child_name(if part == Part::List { "list" } else { "one" });
         self.note.set_visible(state.note.is_some());
         self.note.set_label(state.note.as_deref().unwrap_or(""));
+        if matches!(part, Part::Connectors | Part::Connector(_)) {
+            self.title.set_label(&self.connectors.show(app, &part, &self.one));
+            self.drawn.replace(None);
+            return;
+        }
         let of = (part.clone(), Controls { note: None, ..state.clone() }, waiting);
         if self.drawn.borrow().as_ref() == Some(&of) {
             return;
@@ -223,6 +246,7 @@ impl ControlsPage {
             Part::Home => "Home Assistant".to_owned(),
             Part::Approvals => "Approvals".to_owned(),
             Part::Automation(id) if id.is_empty() => "New automation".to_owned(),
+            Part::Connectors | Part::Connector(_) => String::new(),
             Part::Automation(id) => state.find(id).map_or("Automation".to_owned(), |a| a.name.clone()),
         };
         self.title.set_label(&title);
@@ -234,6 +258,7 @@ impl ControlsPage {
             Part::Approvals => self.draw_approvals(state, &of.2),
             Part::Automation(_) if same_part && self.editor.borrow().is_some() => self.draw_plan(),
             Part::Automation(id) => self.draw_editor(state, id),
+            Part::Connectors | Part::Connector(_) => {}
         }
         if let (Part::Automation(id), Some(e)) = (&part, self.editor.borrow().as_ref()) {
             let ran = state.find(id).is_some_and(|a| a.chat.is_some());
@@ -282,7 +307,11 @@ impl ControlsPage {
         self.list.append(&tools.root);
         let access = Group::new("Access");
         let line = hearth_core::controls::needs_you(waiting);
-        self.rows(app, &access, vec![(value("Approvals", &line), Part::Approvals)]);
+        let mut rows = vec![(value("Approvals", &line), Part::Approvals)];
+        if app.features().connectors {
+            rows.push((value("Connectors", ""), Part::Connectors));
+        }
+        self.rows(app, &access, rows);
         self.list.append(&access.root);
 
         let own = Group::new("Automations");
@@ -779,6 +808,8 @@ impl App {
         // "Controls" is the list, also from inside one of its parts.
         let page = &self.shell.controls;
         page.editor.replace(None);
+        page.connectors.forget();
+        page.connectors.leads_to_chat();
         page.open(self, Part::List);
         page.list.child_focus(gtk::DirectionType::TabForward);
         self.request_controls();
@@ -798,6 +829,7 @@ impl App {
     pub(super) fn forget_controls(&self) {
         let page = &self.shell.controls;
         page.part.replace(Part::List);
+        page.connectors.forget();
         page.plans.borrow_mut().clear();
         page.editor.replace(None);
         page.drawn.replace(None);
@@ -823,6 +855,7 @@ impl App {
     }
 
     pub(super) fn request_controls(self: &Rc<Self>) {
+        self.shell.controls.connectors.read(self, &self.shell.controls.part());
         self.ask_controls(
             |api, profile| async move { tokio::try_join!(api.access(), api.automations(&profile), api.answered(&profile)) },
             |app, got| {
@@ -849,7 +882,7 @@ impl App {
     }
 
     /// One short line, for a moment.
-    fn controls_say(self: &Rc<Self>, what: &str) {
+    pub(super) fn controls_say(self: &Rc<Self>, what: &str) {
         self.with_controls(|c| c.note = Some(what.to_owned()));
         self.draw_controls();
         let (weak, what) = (Rc::downgrade(self), what.to_owned());
