@@ -141,6 +141,7 @@ pub async fn walk(app: &Rc<App>, dir: &str) {
     until("what is typed can be saved or discarded", || pressable(&agents_root, "Save") && pressable(&agents_root, "Discard")).await;
     click(&agents_root, "Discard");
     until("Discard asks first", || has_text(&agents_root, "Discard what you typed?")).await;
+    until("Discard it is awake", || pressable(&agents_root, "Discard it")).await;
     click(&agents_root, "Discard it");
     until("the saved text is back", || agents.edit().text.contains("Amounts are in grams")).await;
     put("# Recipe box\n\nMine.\n");

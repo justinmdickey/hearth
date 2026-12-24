@@ -436,7 +436,9 @@ pub(crate) async fn diff(State((st, _)): State<AppState>, headers: HeaderMap, Pa
         let mut d = format!("--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n", f.3 + 1, f.2 + 1);
         (0..f.3).for_each(|i| d.push_str(&format!("-old line {}\n", i + 1)));
         (0..f.2).for_each(|i| d.push_str(&format!("+new line {}\n", i + 1)));
-        d.push_str(" the line after\n");
+        if f.1 != "deleted" {
+            d.push_str(" the line after\n");
+        }
         d
     };
     Json(json!({"path": path, "status": f.1, "binary": f.4, "truncated": false, "diff": text})).into_response()

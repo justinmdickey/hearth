@@ -831,9 +831,7 @@ pub fn opens(name: &str, status: &str, binary: bool, pieces: &[DiffPiece]) -> Op
             about: if lines == 1 { "This file is gone. Its 1 line is folded.".to_owned() } else { format!("This file is gone. Its {} lines are folded.", num(lines as i64)) },
             button: "Show what was removed",
         },
-        _ if !is_new && changed > BIG_FILE => {
-            Opens::Folded { title: "A very large change", about: format!("{} lines changed in this file. It is folded so the others stay quick to read.", num(changed as i64)), button: "Show the changes" }
-        }
+        _ if !is_new && changed > BIG_FILE => Opens::Folded { title: "A very large change", about: format!("{} lines changed in this file. It is folded so the others stay quick to read.", num(changed as i64)), button: "Show the changes" },
         _ => Opens::Lines,
     }
 }

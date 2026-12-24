@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::columns::{Columns, WIDEST};
 use super::connectors_page::choices;
-use super::group::{plain, value_line, Group};
+use super::group::{plain, standing, value_line, Group};
 use super::projects::{asleep_at_first, clear, label, pill};
 use super::shell::clock;
 use super::{icons, rt, App};
@@ -370,7 +370,10 @@ impl App {
         let problem = label("", &["error-text"]);
         problem.set_widget_name("problem");
         problem.set_visible(false);
-        page.list.append(&problem);
+        let over = standing();
+        over.append(&problem);
+        problem.bind_property("visible", &over, "visible").sync_create().build();
+        page.list.append(&over);
         self.say_problem();
         let left = match &at {
             At::Profile(id) => 2 + usize::from(page.data.borrow().access.get(id).is_some_and(|a| !a.logins.is_empty())),
@@ -692,11 +695,21 @@ impl App {
         let under = label(&words, &["small", if wrong { "accent-text" } else { "muted" }]);
         inside.first_child().and_downcast::<gtk::Box>().iter().for_each(|b| b.append(&under));
         let to = if one.claude { At::Claude(p.id.clone()) } else { At::Provider(one.id.clone()) };
+        // The mark is at the end of the row, behind the switch, as in the other lists.
+        let mark = inside.last_child();
+        mark.iter().for_each(|m| inside.remove(m));
         let open = gtk::Button::builder().name(format!("open-{}", one.id)).child(&inside).hexpand(true).css_classes(["row"]).build();
         open.connect_clicked(self.goes(to));
         let line = gtk::Box::builder().spacing(4).css_classes(["with-switch"]).build();
         line.append(&open);
         line.append(&self.provider_switch(p, one));
+        if let Some(mark) = mark {
+            mark.set_margin_end(12);
+            let press = gtk::GestureClick::new();
+            press.connect_released(move |_, _, _, _| open.emit_clicked());
+            mark.add_controller(press);
+            line.append(&mark);
+        }
         line
     }
 
@@ -704,7 +717,7 @@ impl App {
         let s = super::controls::named_switch(&format!("Use {} in {}", one.name, p.name), one.on);
         s.set_widget_name(&format!("switch-{}", one.id));
         s.set_valign(gtk::Align::Center);
-        s.set_margin_end(16);
+        s.set_margin_end(8);
         s.set_sensitive(one.can_switch());
         let (app, id, name, profile) = (Rc::downgrade(self), one.id.clone(), one.name.clone(), p.clone());
         s.connect_active_notify(move |s| {

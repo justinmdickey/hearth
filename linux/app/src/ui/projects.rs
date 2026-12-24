@@ -86,10 +86,6 @@ fn exact(text: &str) -> gtk::Box {
     b
 }
 
-pub fn section(text: &str) -> gtk::Label {
-    label(&text.to_uppercase(), &["section"])
-}
-
 /// Puts a button that starts something to sleep for a moment, as with an approval: a press
 /// aimed at whatever was drawn there before does not start it.
 pub(super) fn asleep_at_first(button: &gtk::Button) {
@@ -133,6 +129,7 @@ pub struct WorkPanel {
     diff_counts: gtk::Label,
     diff_view: gtk::TextView,
     diff_note: gtk::Label,
+    diff_scroll: gtk::ScrolledWindow,
     /// A deleted file or a very large change: what it is, and the button that opens it.
     diff_fold: gtk::Box,
     beside: gtk::CenterBox,
@@ -183,10 +180,10 @@ impl WorkPanel {
         diff_head.append(&back);
         diff_head.append(&diff_title);
         diff_head.append(&diff_counts);
-        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::None).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
+        let diff_view = gtk::TextView::builder().editable(false).cursor_visible(false).wrap_mode(gtk::WrapMode::WordChar).indent(-32).left_margin(12).right_margin(12).top_margin(8).bottom_margin(8).build();
         diff_view.add_css_class("mono");
         diff_view.add_css_class("diff");
-        let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).vscrollbar_policy(gtk::PolicyType::Never).build();
+        let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::Never).build();
         diff_scroll.add_css_class("approval-box");
         let diff_note = label("", &["small", "muted"]);
         let diff_fold = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).visible(false).build();
@@ -220,6 +217,7 @@ impl WorkPanel {
             diff_counts,
             diff_view,
             diff_note,
+            diff_scroll,
             diff_fold,
             beside,
             titled,
@@ -495,6 +493,7 @@ impl WorkPanel {
         self.diff_view.buffer().set_text("");
         self.draw_beside(path);
         self.diff_fold.set_visible(false);
+        self.diff_scroll.set_visible(false);
         self.diff_note.set_label("Reading the file");
         self.diff_note.set_visible(true);
         self.show_tab("diff");
@@ -588,6 +587,7 @@ impl WorkPanel {
                 self.diff_note.set_label("The rest of this file is too long to show here. The numbers at the top count all of it.");
                 self.diff_note.set_visible(diff.truncated);
                 self.write_diff(pieces);
+                self.diff_scroll.set_visible(true);
             }
         }
     }
@@ -605,20 +605,21 @@ impl WorkPanel {
         let del = buffer.create_tag(Some("del"), &[("paragraph-background-rgba", &wash(pal.error))]);
         let place = buffer.create_tag(Some("place"), &[("foreground-rgba", &muted), ("pixels-above-lines", &8i32)]);
         let mut end = buffer.end_iter();
-            for piece in pieces {
-                let (text, tag) = match piece {
-                    DiffPiece::Place(p) => (p, place.as_ref()),
-                    DiffPiece::Gap(n) => (if n == 1 { "1 line the same".to_owned() } else { format!("{} lines the same", projects::num(n)) }, place.as_ref()),
-                    DiffPiece::Line('+', t) => (format!("+ {}", rules::visible(&t)), add.as_ref()),
-                    DiffPiece::Line('-', t) => (format!("\u{2212} {}", rules::visible(&t)), del.as_ref()),
-                    DiffPiece::Line(_, t) => (format!("  {}", rules::visible(&t)), None),
-                };
-                let line = format!("{text}\n");
-                match tag {
-                    Some(tag) => buffer.insert_with_tags(&mut end, &line, &[tag]),
-                    None => buffer.insert(&mut end, &line),
-                }
+        for (i, piece) in pieces.into_iter().enumerate() {
+            let (text, tag) = match piece {
+                DiffPiece::Place(p) => (p, place.as_ref()),
+                DiffPiece::Gap(n) => (if n == 1 { "1 line the same".to_owned() } else { format!("{} lines the same", projects::num(n)) }, place.as_ref()),
+                DiffPiece::Line('+', t) => (format!("+ {}", rules::visible(&t)), add.as_ref()),
+                DiffPiece::Line('-', t) => (format!("\u{2212} {}", rules::visible(&t)), del.as_ref()),
+                DiffPiece::Line(_, t) => (format!("  {}", rules::visible(&t)), None),
+            };
+            // A line ends the one before it, so that nothing empty is under the last one.
+            let line = if i == 0 { text } else { format!("\n{text}") };
+            match tag {
+                Some(tag) => buffer.insert_with_tags(&mut end, &line, &[tag]),
+                None => buffer.insert(&mut end, &line),
             }
+        }
         self.diff_view.set_buffer(Some(&buffer));
     }
 

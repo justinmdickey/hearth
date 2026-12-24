@@ -181,7 +181,7 @@ impl BrainPage {
         body.append(&about_part);
         body.append(&named("Text", &text));
         fields.append(&body);
-        let (top, theirs) = (column(8), column(12));
+        let (top, theirs) = (group::standing(), column(12));
         let page = column(12);
         page.append(&top);
         page.append(&fields);
@@ -198,7 +198,7 @@ impl BrainPage {
         }
         let one = column(0);
         one.append(&scrolled(&page, READS));
-        one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).child(&row).build());
+        one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).tightening_threshold(READS).child(&row).build());
 
         let stack = gtk::Stack::builder().vexpand(true).hhomogeneous(false).vhomogeneous(false).build();
         stack.add_named(&over, Some("list"));

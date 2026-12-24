@@ -51,6 +51,14 @@ pub fn part() -> gtk::Box {
     b
 }
 
+/// A question or a problem over the groups of a page, on a ground of its own like them.
+pub fn standing() -> gtk::Box {
+    let b = part();
+    b.set_spacing(8);
+    b.add_css_class("group");
+    b
+}
+
 /// Tab stops at one row and then leaves the list; the arrow keys go from row to row. Only for a
 /// list whose rows take the focus. Before GTK 4.18 Tab stops at every row.
 pub fn one_stop(list: &gtk::ListBox) {

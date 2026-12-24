@@ -13,8 +13,9 @@ use hearth_core::doc::{aside_key, draft_key, to_draft, Edit, Kept};
 use hearth_core::draft::{Draft, Drafts};
 use hearth_core::new_project;
 
+use super::group::{plain, standing, Group};
 use super::new_project::{buttons, page, waiting};
-use super::projects::{clear, label, pill, section};
+use super::projects::{asleep_at_first, clear, label, pill};
 use super::{App, View};
 use crate::rt;
 
@@ -65,7 +66,7 @@ fn text_view(editable: bool) -> gtk::TextView {
 
 fn boxed(v: &gtk::TextView) -> gtk::Box {
     let b = gtk::Box::builder().build();
-    b.add_css_class("card");
+    b.add_css_class("group");
     v.set_hexpand(true);
     b.append(v);
     b
@@ -88,11 +89,11 @@ impl AgentsPage {
         let row = buttons();
         row.set_margin_top(8);
         row.set_margin_bottom(12);
-        row.set_margin_start(20);
-        row.set_margin_end(20);
+        row.set_margin_start(16);
+        row.set_margin_end(16);
         row.append(&save);
         row.append(&discard);
-        root.add_bottom_bar(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&row).build());
+        root.add_bottom_bar(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&row).build());
         AgentsPage {
             root,
             title,
@@ -277,10 +278,12 @@ impl AgentsPage {
 
     fn ask_discard(&self, app: &Rc<App>) {
         clear(&self.top);
-        self.top.append(&label("Discard what you typed?", &["strong"]));
-        self.top.append(&label("The saved text comes back.", &["dim"]));
+        let over = standing();
+        over.append(&label("Discard what you typed?", &["strong"]));
+        over.append(&label("The saved text comes back.", &["dim"]));
         let row = buttons();
         let (yes, no) = (pill("Discard it", false), pill("Keep it", false));
+        asleep_at_first(&yes);
         let weak = Rc::downgrade(app);
         yes.connect_clicked(move |_| {
             if let Some(app) = weak.upgrade() {
@@ -297,14 +300,17 @@ impl AgentsPage {
         });
         row.append(&yes);
         row.append(&no);
-        self.top.append(&row);
+        over.append(&row);
+        self.top.append(&over);
         self.discard.set_sensitive(false);
-        yes.grab_focus();
+        no.grab_focus();
     }
 
     /// A line with buttons, above the text.
     fn say(&self, app: &Rc<App>, text: &str, classes: &[&str], acts: &[Act]) {
-        self.top.append(&label(text, classes));
+        let over = standing();
+        over.append(&label(text, classes));
+        self.top.append(&over);
         if acts.is_empty() {
             return;
         }
@@ -319,7 +325,7 @@ impl AgentsPage {
             });
             row.append(&b);
         }
-        self.top.append(&row);
+        over.append(&row);
     }
 
     pub fn draw(&self, app: &Rc<App>) {
@@ -416,12 +422,13 @@ impl AgentsPage {
     fn draw_versions(&self, app: &Rc<App>, e: &Edit) {
         self.save.set_visible(false);
         self.discard.set_visible(false);
-        self.top.append(&label("Two versions", &["strong"]));
-        self.top.append(&label("The one you don’t keep is set aside, not deleted.", &["dim"]));
+        let over = standing();
+        self.top.append(&over);
+        over.append(&label("Two versions", &["strong"]));
+        over.append(&label("The one you don’t keep is set aside, not deleted.", &["dim"]));
         let theirs = e.theirs.as_ref().map(|t| t.text.as_str()).unwrap_or("");
         for (head, text, keep, mine) in [("Yours", e.text.as_str(), "Keep mine", true), ("Saved", theirs, "Keep the saved one", false)] {
             let button = pill(keep, false);
-            button.set_halign(gtk::Align::Start);
             let weak = Rc::downgrade(app);
             button.connect_clicked(move |_| {
                 let Some(app) = weak.upgrade() else { return };
@@ -434,16 +441,18 @@ impl AgentsPage {
                 page.keep();
                 page.draw(&app);
             });
-            self.versions.append(&section(head));
-            self.versions.append(&button);
-            self.versions.append(&read_only(text));
+            let version = Group::new(head);
+            version.at_end(&button);
+            version.body.append(&read_only(text));
+            self.versions.append(&version.root);
         }
     }
 
     fn draw_aside(&self, app: &Rc<App>, text: &str) {
         self.save.set_visible(false);
         self.discard.set_visible(false);
-        self.top.append(&label("The version that was set aside", &["strong"]));
+        let over = standing();
+        over.append(&label("The version that was set aside", &["strong"]));
         let row = buttons();
         let (close, delete) = (pill("Back to the text", false), pill("Delete it", false));
         let weak = Rc::downgrade(app);
@@ -466,8 +475,11 @@ impl AgentsPage {
         });
         row.append(&close);
         row.append(&delete);
-        self.top.append(&row);
-        self.versions.append(&read_only(text));
+        over.append(&row);
+        self.top.append(&over);
+        let version = plain();
+        version.append(&read_only(text));
+        self.versions.append(&version);
     }
 
     /// Puts a text in the box as if it had been typed: nothing is saved.
@@ -507,10 +519,10 @@ impl AgentsPage {
     }
 }
 
-fn read_only(text: &str) -> gtk::Box {
+fn read_only(text: &str) -> gtk::TextView {
     let v = text_view(false);
     v.buffer().set_text(text);
-    boxed(&v)
+    v
 }
 
 impl App {

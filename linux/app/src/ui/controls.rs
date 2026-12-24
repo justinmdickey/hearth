@@ -503,6 +503,7 @@ impl ControlsPage {
             let list = group::rows();
             for (_, first, second) in &rows {
                 let words = column(2);
+                words.set_valign(gtk::Align::Center);
                 words.append(&gtk::Label::builder().label(hearth_core::approval::visible(first)).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build());
                 if !second.is_empty() {
                     words.append(&label(second, &["small", "dim"]));
@@ -557,7 +558,7 @@ impl ControlsPage {
             }
         }
         let body = self.body();
-        let top = column(8);
+        let top = group::standing();
         body.append(&top);
         let g = group::plain();
         let inside = column(0);
@@ -644,7 +645,7 @@ impl ControlsPage {
         for side in [gtk::Widget::set_margin_start, gtk::Widget::set_margin_end, gtk::Widget::set_margin_top, gtk::Widget::set_margin_bottom] {
             side(row.upcast_ref(), 16);
         }
-        self.one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).child(&row).build());
+        self.one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).tightening_threshold(READS).child(&row).build());
 
         let change = |f: fn(&mut Plan)| {
             let me = Rc::downgrade(self);

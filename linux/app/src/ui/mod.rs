@@ -947,7 +947,13 @@ impl App {
             let profile = hearth_core::api::profile_to_list(&known, server.as_ref(), &last)?;
             // A server from before projects has no such list, and none is asked for.
             let has_projects = features.as_ref().map_or(before, |f| f.projects);
-            let projects = async { if has_projects { api.projects(&profile).await.ok() } else { Some(Vec::new()) } };
+            let projects = async {
+                if has_projects {
+                    api.projects(&profile).await.ok()
+                } else {
+                    Some(Vec::new())
+                }
+            };
             let (chats, projects) = tokio::join!(api.chats(&profile), projects);
             let chats = chats.ok()?;
             Some((server.map(|s| s.0).unwrap_or_default(), profile, chats, features, projects))

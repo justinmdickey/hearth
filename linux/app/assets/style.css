@@ -34,6 +34,8 @@ popover.menu modelbutton { min-height: calc(30px * {{scale}}); }
 .muted { color: {{muted}}; }
 .dim { color: {{text2}}; }
 .small { font-size: 13px; }
+/* AdwClamp gives its child the class "small" whenever there is less room than its widest: that is no wish for small words. */
+clamp > .small { font-size: 15px; }
 .accent-text { color: {{accent_text}}; }
 .error-text { color: {{error}}; }
 
