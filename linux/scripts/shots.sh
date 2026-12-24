@@ -28,7 +28,8 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$OUT/.run/none"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 HOST=
 WESTON=
-trap 'kill $HOST $WESTON 2>/dev/null || true' EXIT
+SEAT=
+trap 'kill $HOST $WESTON $SEAT 2>/dev/null || true' EXIT
 weston --backend=headless --width=1600 --height=900 --socket=hearth-shots --idle-time=0 >/dev/null 2>&1 &
 WESTON=$!
 for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/hearth-shots" ] && break; sleep 0.2; done
@@ -119,6 +120,14 @@ run() {
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
         host 5 "${fake[@]}"
         app "$what-light-420x760" light 420x760 240 env HEARTH_WALK=$what || true
+      done
+      # Tab and the arrow keys want an active window, and that a display with a seat.
+      weston --backend=headless --fake-seat --width=1600 --height=900 --socket=hearth-seat --idle-time=0 >/dev/null 2>&1 &
+      SEAT=$!
+      for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/hearth-seat" ] && break; sleep 0.2; done
+      host 5
+      for size in 1280x800 420x760; do
+        app "tab-dark-$size" dark "$size" 60 env WAYLAND_DISPLAY=hearth-seat HEARTH_WALK=tab || true
       done
       ;;
     # Pages the assistant wrote, with the web engine and its sandbox, which want a session bus: one

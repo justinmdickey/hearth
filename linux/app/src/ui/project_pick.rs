@@ -60,6 +60,7 @@ impl ProjectPick {
 
     fn list(self: &Rc<Self>) -> gtk::Popover {
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        super::group::one_stop(&list);
         list.add_css_class("models");
         let shown = self.shown.borrow().clone();
         let rows: Vec<(Option<String>, String)> = std::iter::once((None, NO_PROJECT.to_owned())).chain(shown.choices.into_iter().map(|(id, name)| (Some(id), name))).collect();

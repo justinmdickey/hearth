@@ -378,6 +378,7 @@ impl ChatPane {
         let effort_label = gtk::Label::new(None);
         let model_search = gtk::SearchEntry::builder().placeholder_text("Search models").build();
         let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        super::group::one_stop(&model_list);
         model_list.add_css_class("models");
         let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
         let effort_title = gtk::Label::builder().label("Effort").xalign(0.0).margin_top(6).build();

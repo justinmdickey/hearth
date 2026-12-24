@@ -38,6 +38,7 @@ mod side;
 mod sizes;
 mod stream;
 mod switches;
+mod tab;
 mod usage;
 
 use std::cell::Cell;
@@ -1364,6 +1365,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "inbox" => inbox::alone(app, dir).await,
             "handoff" => handoff::walk(app, dir).await,
             "profiles" => profiles::walk(app, dir).await,
+            "tab" => tab::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,
             "links" => links::walk(app, dir).await,

@@ -262,6 +262,7 @@ impl AddRepo {
                 }
                 let (now, offset) = clock();
                 let view = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+                super::group::one_stop(&view);
                 view.add_css_class("rows");
                 for r in &rows {
                     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();

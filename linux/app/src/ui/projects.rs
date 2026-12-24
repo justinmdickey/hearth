@@ -1165,6 +1165,7 @@ impl ProjectPage {
 
         let model_name = gtk::Label::new(None);
         let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).width_request(280).build();
+        super::group::one_stop(&model_list);
         model_list.add_css_class("models");
         let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
         let model_pop = gtk::Popover::builder().child(&scaled(&model_scroll)).has_arrow(false).halign(gtk::Align::End).build();

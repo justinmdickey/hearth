@@ -345,6 +345,7 @@ impl InboxPage {
         b.set_create_popup_func(move |b| {
             let choices = inbox::snooze_choices(super::shell::clock().0, &offset_at);
             let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+            super::group::one_stop(&list);
             list.add_css_class("models");
             for c in &choices {
                 let line = gtk::Box::builder().spacing(24).width_request(200).build();

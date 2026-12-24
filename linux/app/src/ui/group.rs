@@ -51,9 +51,18 @@ pub fn part() -> gtk::Box {
     b
 }
 
+/// Tab stops at one row and then leaves the list; the arrow keys go from row to row. Only for a
+/// list whose rows take the focus. Before GTK 4.18 Tab stops at every row.
+pub fn one_stop(list: &gtk::ListBox) {
+    if list.has_property("tab-behavior") {
+        list.set_property("tab-behavior", gtk::ListTabBehavior::Item);
+    }
+}
+
 /// A list of rows that open something.
 pub fn rows() -> gtk::ListBox {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    one_stop(&list);
     list.add_css_class("rows");
     list
 }

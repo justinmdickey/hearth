@@ -214,6 +214,7 @@ impl Shell {
         profile_row.append(&profile_dot);
         profile_row.append(&profile_arrow);
         let profile_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        super::group::one_stop(&profile_list);
         profile_list.add_css_class("models");
         let profile_pop = gtk::Popover::builder().child(&scaled(&profile_list)).has_arrow(false).build();
         profile_pop.add_css_class("picker");
@@ -229,6 +230,7 @@ impl Shell {
         icons::search(&search);
 
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
+        super::group::one_stop(&list);
         list.add_css_class("chats");
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
         super::rubber::band(&scroller);
