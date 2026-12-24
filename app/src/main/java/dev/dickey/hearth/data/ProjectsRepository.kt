@@ -146,8 +146,10 @@ class ProjectsRepository(
                 val list = api.list(p)
                 // A push arrived while the list was on its way: the list may be older than the push. Ask again.
                 if (pushes != before && attempt < 2) continue
-                _state.update { ProjectsState(available = true, features = feats, profile = p, projects = list.filter { !it.archived }, archived = if (it.profile == p) it.archived else null, loaded = true) }
+                _state.update { ProjectsState(available = true, features = feats, profile = p, projects = list.filter { !it.archived }.map { n -> n.told(it.byId(n.id)) }, archived = if (it.profile == p) it.archived else null, loaded = true) }
                 cache?.save(p, feats, list)
+                // Steps that went by while nobody was connected were not pushed to this phone.
+                _state.value.projects.forEach { if (it.ship?.running == true || lacksSteps(it)) askSteps(it.id) }
                 p?.let { cache?.setLast(it) }
                 return true
             } catch (e: ProjectsException) {
@@ -180,15 +182,31 @@ class ProjectsRepository(
 
     /** Put [p] in the lists. An object older than the one held (by `updatedAt`) is dropped: a late answer never undoes a newer state. */
     fun apply(p: Project) {
+        val before = _state.value.byId(p.id)?.ship
         _state.update { s ->
             val held = s.byId(p.id)
             if (held != null && p.updatedAt != 0L && held.updatedAt > p.updatedAt) return@update s
             // A push may not carry the ship run in full; the one held is kept when it is the same run.
-            val q = if (p.ship == null && held?.ship != null && p.state == dev.dickey.hearth.model.ProjectState.Working && held.ship.running) p.copy(ship = held.ship) else p
+            val q = if (p.ship == null && held?.ship != null && p.state == dev.dickey.hearth.model.ProjectState.Working && held.ship.running) p.copy(ship = held.ship) else p.told(held)
             if (q.archived) s.copy(projects = s.projects.filter { it.id != q.id }, archived = s.archived?.let { a -> listOf(q) + a.filter { it.id != q.id } })
             else s.copy(projects = if (s.projects.any { it.id == q.id }) s.projects.map { if (it.id == q.id) q else it } else listOf(q) + s.projects, archived = s.archived?.filter { it.id != q.id })
         }
         save()
+        val now = _state.value.projects.firstOrNull { it.id == p.id } ?: return
+        // Its end was told by the project, and the push with the last steps may have been missed.
+        if (lacksSteps(now) || before?.running == true && now.ship?.id == before.id && !now.ship.running) askSteps(p.id)
+    }
+
+    /** A project carries its ship without the steps: those held for the same run stay. */
+    private fun Project.told(held: Project?): Project = held?.ship?.let { copy(ship = it.told(ship)) } ?: this
+    /** A ship that is on screen (it runs, or its end waits for the person) and came without its steps. */
+    private fun lacksSteps(p: Project) = p.ship?.let { it.brief && (it.running || !it.done && p.state == dev.dickey.hearth.model.ProjectState.NeedsYou) } == true
+    private val asking = HashSet<String>()
+    private fun askSteps(id: String) {
+        if (!_state.value.features.ship || !synchronized(asking) { asking.add(id) }) return
+        scope.launch {
+            try { api.ship(id)?.let { applyShip(id, it) } } catch (_: ProjectsException) { } finally { synchronized(asking) { asking.remove(id) } }
+        }
     }
 
     private fun onShip(raw: JsonObject) {
@@ -204,6 +222,8 @@ class ProjectsRepository(
                 if (p.id != projectId) p else {
                     val held = p.ship
                     if (held != null && held.id == run.id && !held.running && run.running) p
+                    // An answer that was asked for before the last push.
+                    else if (held != null && held.id == run.id && held.running && run.running && run.over < held.over) p
                     else if (held != null && held.id != run.id && (held.startedAt ?: 0L) > (run.startedAt ?: 0L)) p
                     else p.copy(ship = run)
                 }

@@ -98,7 +98,7 @@ class FakeProjects(private val token: String = "test-token") {
         put("lastShipped", shipped?.let { buildJsonObject { put("version", it); put("at", 1_797_000_000_000) } } ?: JsonNull)
         put("ship", ship ?: JsonNull)
         put("agents", buildJsonObject { put("exists", agentsLines > 0); put("version", if (agentsLines > 0) "v1" else "none"); put("lines", agentsLines) })
-    }.also { projects[id] = it }
+    }.also { projects[id] = it; if (ship != null) ships[id] = ship }
 
     /** Auto ship on project [id] as the server writes it. [version] is what the release files are now; the PATCH refuses a yes to another one. */
     fun autoShip(id: String, on: Boolean = false, version: String = "rf1", changed: List<String> = emptyList()): JsonObject {
@@ -157,7 +157,10 @@ class FakeProjects(private val token: String = "test-token") {
     }.also { c -> chats.removeAll { it.str("id") == id }; chats.add(c) }
 
     private fun prim(v: Any?): kotlinx.serialization.json.JsonElement = when (v) { null -> JsonNull; is String -> JsonPrimitive(v); is Number -> JsonPrimitive(v); is Boolean -> JsonPrimitive(v); else -> JsonPrimitive(v.toString()) }
-    private fun json(code: Int, o: JsonObject) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(o.toString()).build()
+    private fun json(code: Int, o: JsonObject) = MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(asSent(o).toString()).build()
+    /** A project says of its ship only which run and how it stands, in answers and in pushes; the steps are at GET ../ship and in `projects.ship`. */
+    fun brief(p: JsonObject): JsonObject = p.obj("ship")?.let { s -> JsonObject(p + ("ship" to JsonObject(s.filterKeys { it in setOf("id", "status", "version", "startedAt", "finishedAt") }))) } ?: p
+    private fun asSent(o: JsonObject): JsonObject = JsonObject(o.mapValues { (k, v) -> if (k == "project" && v is JsonObject) brief(v) else if (k == "projects" && v is JsonArray) JsonArray(v.map { (it as? JsonObject)?.let(::brief) ?: it }) else v })
     private fun ok(o: JsonObject) = json(200, o)
     private fun err(code: Int, e: String, m: String, extra: JsonObject? = null) = json(code, buildJsonObject { put("error", e); put("message", m); extra?.forEach { (k, v) -> put(k, v) } })
     private fun gone() = err(404, "not_found", "That project is no longer on the server.")
