@@ -43,7 +43,7 @@ jobs:
       - name: Unit tests
         # roborazzi record switch: without it captureRoboImage writes nothing and the review artifact has no screenshots (AGENTS.md).
         env:
-          HEARTH_TEST_FORKS: "3"
+          HEARTH_TEST_FORKS: "4"
         run: eval ./gradlew $FAST testDebugUnitTest -Proborazzi.test.record=true
       - name: Screenshots for review (agent branches)
         if: always() && startsWith(github.ref, 'refs/heads/agent/')
