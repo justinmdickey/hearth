@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::auto_ship::{self, ReleaseFiles};
+use crate::brain;
 use crate::doc::{Doc, Saved};
 use crate::files::{Item, Kind, MAX_BYTES};
 use crate::json::JsonExt;
@@ -595,6 +596,80 @@ impl Api {
     /// Makes the private GitHub repo a project has not got yet.
     pub async fn create_repo(&self, id: &str) -> Result<Project, ApiError> {
         read_project(&self.post_slow(&format!("/api/projects/{}/repo", seg(id)), json!({}), 60).await?)
+    }
+
+    fn brain_path(kind: &str, id: &str) -> String {
+        format!("/api/brain/{kind}/{}", seg(id))
+    }
+
+    fn in_profile(&self, path: &str, profile: &str) -> Result<url::Url, ApiError> {
+        url::Url::parse_with_params(&self.server.rest(path), [("profile", profile)]).map_err(|_| ApiError::Unreachable)
+    }
+
+    /// Everything of one kind that a profile keeps.
+    pub async fn brain(&self, profile: &str, kind: brain::Kind) -> Result<Vec<brain::Item>, ApiError> {
+        let v = self.get(&format!("/api/brain/{}", kind.wire()), &[("profile", profile)]).await?;
+        Ok(v.arr_at("items").iter().filter_map(|i| brain::Item::from_json(kind, i)).collect())
+    }
+
+    /// One of them as it is now, with the version of its text.
+    pub async fn brain_item(&self, profile: &str, kind: brain::Kind, id: &str) -> Result<(brain::Item, String), ApiError> {
+        let v = self.get(&Api::brain_path(kind.wire(), id), &[("profile", profile)]).await?;
+        Ok((brain::Item::from_json(kind, &v).ok_or(ApiError::NotHearth)?, v.str_at("version").unwrap_or("").to_owned()))
+    }
+
+    /// Saves one: a new one when `was` is `None`. With `base`, the version its text was read
+    /// at, a text somebody else changed since is not overwritten: it comes back instead.
+    pub async fn save_brain_item(&self, profile: &str, kind: brain::Kind, item: &brain::Item, was: Option<&brain::Item>, base: Option<&str>) -> Result<brain::Saved, ApiError> {
+        let mut body = item.to_json(kind, was);
+        let request = if item.id.is_empty() {
+            self.http.post(self.in_profile(&format!("/api/brain/{}", kind.wire()), profile)?)
+        } else {
+            if let Some(base) = base {
+                body["baseVersion"] = json!(base);
+            }
+            self.http.put(self.in_profile(&Api::brain_path(kind.wire(), &item.id), profile)?)
+        };
+        let (status, json) = self.exchange(request.json(&body)).await?;
+        if let Some(now) = json.as_ref().filter(|_| status == 409).and_then(|j| j.get("current")).filter(|c| c.is_object()) {
+            return Ok(brain::Saved::Changed { text: now.str_at("text").unwrap_or("").to_owned(), version: now.str_at("version").unwrap_or("").to_owned() });
+        }
+        brain::Item::from_json(kind, &read_reply(status, json)?).map(brain::Saved::Done).ok_or(ApiError::NotHearth)
+    }
+
+    /// Deletes a memory, note, skill or automation (`kind` as in the address). One that is
+    /// gone already counts as deleted.
+    pub async fn delete_from_brain(&self, profile: &str, kind: &str, id: &str) -> Result<(), ApiError> {
+        match self.send(self.http.delete(self.in_profile(&Api::brain_path(kind, id), profile)?)).await {
+            Err(ApiError::Server { status: 404, .. }) => Ok(()),
+            done => done.map(|_| ()),
+        }
+    }
+
+    /// What a profile does on its own.
+    pub async fn automations(&self, profile: &str) -> Result<Vec<brain::Automation>, ApiError> {
+        let v = self.get("/api/brain/automations", &[("profile", profile)]).await?;
+        Ok(v.arr_at("items").iter().filter_map(brain::Automation::from_json).collect())
+    }
+
+    /// Makes one. It is off until it is switched on.
+    pub async fn create_automation(&self, profile: &str, a: &brain::Automation) -> Result<brain::Automation, ApiError> {
+        let tell = if a.only_problems { "problems" } else { "always" };
+        let body = json!({ "name": a.name.trim(), "prompt": a.prompt, "schedule": a.schedule, "tell": tell, "enabled": a.on });
+        brain::Automation::from_json(&self.send(self.http.post(self.in_profile("/api/brain/automations", profile)?).json(&body)).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Sends what is different from `was`, and nothing else.
+    pub async fn change_automation(&self, profile: &str, a: &brain::Automation, was: &brain::Automation) -> Result<brain::Automation, ApiError> {
+        let url = self.in_profile(&Api::brain_path("automations", &a.id), profile)?;
+        brain::Automation::from_json(&self.send(self.http.put(url).json(&a.changes(was))).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Runs it now. Returns its chat.
+    pub async fn run_automation(&self, profile: &str, id: &str) -> Result<Option<String>, ApiError> {
+        let url = self.in_profile(&format!("{}/run", Api::brain_path("automations", id)), profile)?;
+        let v = self.send(self.http.post(url).timeout(Duration::from_secs(60)).json(&json!({}))).await?;
+        Ok(v.str_at("chatId").or(v.str_at("sessionId")).map(str::to_owned))
     }
 
     fn agents_path(id: &str) -> String {

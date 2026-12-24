@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod brain;
 mod files;
 mod inbox;
 mod make;
@@ -125,6 +126,7 @@ struct Inner {
     fail_always: bool,
     releases: releases::Releases,
     library: files::Library,
+    brain: brain::Brain,
     rich: rich::Rich,
 }
 
@@ -266,6 +268,7 @@ impl FakeHost {
         let mut inner = Inner { chunk_ms: 5, clock: 1_768_000_000_000, ..Inner::default() };
         seed(&mut inner);
         inner.fill_library();
+        inner.fill_brain();
         let inner: Shared = Arc::new(Mutex::new(inner));
         let wake = Arc::new(Notify::new());
         let app = Router::new()
@@ -300,6 +303,9 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
+            .route("/api/brain/{kind}", get(brain::list).post(brain::create))
+            .route("/api/brain/{kind}/{id}", get(brain::one).put(brain::put).delete(brain::delete))
+            .route("/api/brain/automations/{id}/run", post(brain::run))
             .route("/api/artifacts", get(files::pages))
             .route("/api/artifacts/{id}", get(files::page).patch(files::change_page).delete(files::delete_page))
             .route("/api/files", get(files::files))
@@ -361,6 +367,7 @@ impl FakeHost {
         let moved = now_ms - g.clock;
         g.clock = now_ms;
         g.fill_library();
+        g.fill_brain();
         for p in g.projects.values_mut() {
             (p.created, p.updated, p.since) = (p.created + moved, p.updated + moved, p.since + moved);
             p.worked = p.worked.map(|w| w + moved);
@@ -1354,6 +1361,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         // A run in a project's chat that was asked to change a file leaves one changed.
         if text == "refuse a file change" {
             g.refuse_file_changes(1);
+        } else if text == "refuse a brain change" {
+            g.refuse_brain_changes(1);
+        } else if text == "move the tools" {
+            g.move_the_tools();
         } else if text == "fill the inbox" {
             g.fill_inbox();
         } else if text == "a connector asks" {

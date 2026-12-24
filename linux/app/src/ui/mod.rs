@@ -7,6 +7,7 @@
 mod agents_page;
 mod auto_ship;
 mod blocks;
+mod brain;
 mod chat_pane;
 mod connect;
 pub(crate) mod devshot;
@@ -142,6 +143,7 @@ pub struct Session {
     side_shown: Vec<String>,
     pub inbox: hearth_core::inbox::Inbox,
     pub files: hearth_core::files::Files,
+    pub brain: hearth_core::brain::Brain,
     /// Chats of this profile with a message that was not sent: id and title.
     pub not_sent: Vec<(String, String)>,
     /// The questions a notification was shown for.
@@ -155,6 +157,7 @@ pub enum View {
     Chat,
     Inbox,
     Files,
+    Brain,
     Project(String),
     AllProjects,
     /// Looking for a repo to make a project of.
@@ -435,10 +438,11 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
             gdk::Key::k if ctrl => app2.toggle_search(),
             gdk::Key::i if ctrl => app2.show_inbox(),
-            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete()) => {}
+            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Files) && app2.shell.files.leave_item() => {}
+                Esc::Leave if !app2.in_popover() && app2.shows(&View::Brain) && app2.shell.brain.leave() => {}
                 Esc::Leave => return glib::Propagation::Proceed,
                 Esc::EndSearch => app2.end_search(),
                 Esc::Stop => app2.shell.pane.stop(),
@@ -600,6 +604,7 @@ impl App {
             side_shown: Vec::new(),
             inbox: Default::default(),
             files: Default::default(),
+            brain: Default::default(),
             not_sent: Vec::new(),
             said: Default::default(),
         });
@@ -719,6 +724,7 @@ impl App {
         self.flush_inbox_last(false);
         self.flush_files_last(false);
         self.forget_files();
+        self.forget_brain();
         self.generation.set(self.generation.get() + 1);
         self.search_serial.set(self.search_serial.get() + 1);
         self.shell.close_search();
@@ -818,6 +824,9 @@ impl App {
             if s.files.profile != s.profile {
                 s.files = files::fresh(&s.profile);
             }
+            if s.brain.profile != s.profile {
+                s.brain = hearth_core::brain::Brain::of(&s.profile);
+            }
             self.shell.set_profiles(&s.profiles, &s.profile, &s.inbox.others);
             // Messages kept on disk for chats nobody has open go out now, each to the session
             // its chat lives in today.
@@ -833,6 +842,9 @@ impl App {
         self.read_open();
         self.request_inbox();
         self.files_news();
+        if self.shows(&View::Brain) {
+            self.request_brain();
+        }
         self.ask_other_inboxes();
         // A wide window opens on the newest chat; a narrow one stays on the list it shows.
         if nothing_open {
@@ -855,7 +867,7 @@ impl App {
             let marked = match &s.view {
                 View::Chat => chat_project.as_ref().map(|p| p.id.clone()),
                 View::Project(id) | View::Agents(id) => Some(id.clone()),
-                View::Inbox | View::Files | View::AllProjects | View::AddRepo | View::MakeProject => None,
+                View::Inbox | View::Files | View::Brain | View::AllProjects | View::AddRepo | View::MakeProject => None,
             };
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
@@ -863,7 +875,18 @@ impl App {
             let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref() };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
             let inbox = s.features.inbox.then(|| shell::SideInbox { needs: s.inbox.needs_you(&s.not_sent), open: s.view == View::Inbox });
-            self.shell.set_chats(&plain, chat_shown, &s.statuses, inbox.as_ref(), Some(s.view == View::Files), on.then_some(&side));
+            self.shell.set_chats(
+                &plain,
+                chat_shown,
+                &s.statuses,
+                inbox.as_ref(),
+                Some(match s.view {
+                    View::Files => Some(shell::Row::Files),
+                    View::Brain => Some(shell::Row::Brain),
+                    _ => None,
+                }),
+                on.then_some(&side),
+            );
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
@@ -906,6 +929,7 @@ impl App {
             },
             View::Inbox => self.draw_inbox(),
             View::Files => self.draw_files(),
+            View::Brain => self.draw_brain(),
             View::Chat | View::AddRepo | View::MakeProject => {}
         }
     }
@@ -932,6 +956,7 @@ impl App {
             View::Chat => "chat",
             View::Inbox => "inbox",
             View::Files => "files",
+            View::Brain => "brain",
             View::Project(_) => "project",
             View::AllProjects => "projects",
             View::AddRepo => "add-repo",
@@ -1546,6 +1571,7 @@ impl App {
         }
         self.flush_files();
         self.forget_files();
+        self.forget_brain();
         {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -1565,6 +1591,7 @@ impl App {
             s.inbox = hearth_core::inbox::Inbox::of(id);
             s.inbox.others = others;
             s.files = files::fresh(id);
+            s.brain = hearth_core::brain::Brain::of(id);
             s.not_sent.clear();
             self.shell.set_profiles(&s.profiles, id, &s.inbox.others);
         }

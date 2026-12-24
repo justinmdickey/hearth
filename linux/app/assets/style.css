@@ -189,6 +189,7 @@ list.rows > row:active, button.row:active, menubutton.row > button:active, menub
 .inbox-part button.pill.outline:hover, .group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
 
 button.menu-row.deletes, button.menu-row.deletes .side-icon { color: {{error}}; }
+button.pill.outline.deletes { color: {{error}}; }
 
 /* projects */
 .good-text { color: {{success}}; }
@@ -219,6 +220,8 @@ button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
 .doc { line-height: 1.45; }
 textview.doc, textview.doc text { background: transparent; color: {{text}}; }
+textview.well { background: {{bg}}; border: 1px solid {{track}}; border-radius: 10px; }
+textview.well:focus-within { border-color: {{accent}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }
 /* No glow at the end of a page: it gives a little instead (rubber.rs). */
 overshoot.top, overshoot.bottom, overshoot.left, overshoot.right, undershoot.top, undershoot.bottom, undershoot.left, undershoot.right { background: none; box-shadow: none; }

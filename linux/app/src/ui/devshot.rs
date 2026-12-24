@@ -6,6 +6,7 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod auto;
+mod brain;
 mod edges;
 mod files;
 mod inbox;
@@ -650,6 +651,7 @@ async fn walk(app: Rc<App>, dir: String) {
     making::walk(&app, &dir).await;
     inbox::walk(&app, &dir).await;
     files::walk(&app, &dir).await;
+    brain::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1304,6 +1306,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "files" => files::alone(app, dir).await,
+            "brain" => brain::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }

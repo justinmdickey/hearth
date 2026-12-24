@@ -19,6 +19,7 @@ pub mod api;
 pub mod approval;
 pub mod auto_ship;
 pub mod backoff;
+pub mod brain;
 pub mod cache;
 pub mod chat;
 pub mod chat_list;
