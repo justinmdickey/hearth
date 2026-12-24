@@ -8,8 +8,8 @@ use adw::prelude::*;
 use gtk::pango;
 
 use hearth_core::approval as rules;
-use hearth_core::connector;
 use hearth_core::chat::{Answer, OutState, Outgoing};
+use hearth_core::connector;
 use hearth_core::markdown::MdBlock;
 use hearth_core::transcript::{Approval, Block, Item};
 

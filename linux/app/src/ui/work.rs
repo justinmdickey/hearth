@@ -12,8 +12,8 @@ use hearth_core::transcript::{ItemRef, Step, StepState};
 use hearth_core::work::{Work, PAGE};
 
 use super::blocks;
-use super::icons;
 use super::chat_pane::{ChatPane, RowSpec};
+use super::icons;
 use super::rich::{column, words};
 use super::text;
 
