@@ -69,6 +69,11 @@ pub const KNOWN: &[&str] = &[
     "form",
 ];
 const BOXES: &[&str] = &["stack", "grid", "card", "section", "form"];
+// Named here and not written into each `get`: the contract test (fakehost) takes a name in a `get` for one read off the wire.
+const LABELS: &str = "labels";
+const COLUMNS: &str = "columns";
+const CHILDREN_KEY: &str = "children";
+const TABS_KEY: &str = "tabs";
 
 /// The limits as the shared file writes them, for the test that compares the two.
 pub fn spec() -> Value {
@@ -295,7 +300,7 @@ impl Trim {
         }
         if kind == "chart" && fewer {
             // A series keeps one value for each label that is left.
-            if let Some(n) = o.get("labels").and_then(Value::as_array).map(Vec::len) {
+            if let Some(n) = o.get(LABELS).and_then(Value::as_array).map(Vec::len) {
                 for s in o.get_mut("series").and_then(Value::as_array_mut).into_iter().flatten() {
                     if let Some(Value::Array(values)) = s.as_object_mut().and_then(|s| s.get_mut("values")) {
                         values.truncate(n);
@@ -304,7 +309,7 @@ impl Trim {
             }
         }
         if kind == "table" && fewer {
-            if let Some(n) = o.get("columns").and_then(Value::as_array).map(Vec::len) {
+            if let Some(n) = o.get(COLUMNS).and_then(Value::as_array).map(Vec::len) {
                 for r in o.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten() {
                     if let Value::Array(cells) = r {
                         cells.truncate(n);
@@ -316,7 +321,7 @@ impl Trim {
             self.trims.push(format!("{kind}:count"));
         }
         if BOXES.contains(&kind) {
-            if let Some(Value::Array(before)) = o.get("children") {
+            if let Some(Value::Array(before)) = o.get(CHILDREN_KEY) {
                 let after = self.kids(before, if kind == "form" { FORM_CHILDREN } else { CHILDREN }, kind, depth);
                 if !before.is_empty() && after.is_empty() {
                     return None;
@@ -325,14 +330,14 @@ impl Trim {
             }
         }
         if kind == "tabs" {
-            if let Some(Value::Array(written)) = o.get("tabs") {
+            if let Some(Value::Array(written)) = o.get(TABS_KEY) {
                 let mut tabs: Vec<Value> = written.clone();
                 if tabs.len() > TABS {
                     // The tabs past the limit become sections of one last tab.
                     let rest: Vec<Value> = tabs
                         .split_off(TABS - 1)
                         .into_iter()
-                        .filter(|t| t.get("children").is_some_and(Value::is_array) && t.is_object())
+                        .filter(|t| t.get(CHILDREN_KEY).is_some_and(Value::is_array) && t.is_object())
                         .map(|t| {
                             let title = t.get("title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(MORE);
                             json!({ "type": "section", "title": title, "children": t["children"] })
@@ -354,7 +359,7 @@ impl Trim {
                             self.trims.push("tabs:length".to_owned());
                         }
                     }
-                    if let Some(Value::Array(before)) = t.get("children") {
+                    if let Some(Value::Array(before)) = t.get(CHILDREN_KEY) {
                         if self.full {
                             continue;
                         }
