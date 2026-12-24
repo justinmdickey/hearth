@@ -100,7 +100,7 @@ pub fn value_line(name: &str, note: &str, value: &gtk::Label, down: bool) -> gtk
 }
 
 /// Every row of the lists in `page`, over its groups.
-fn all_rows(page: &gtk::Box) -> Vec<gtk::ListBoxRow> {
+fn all_rows(page: &impl IsA<gtk::Widget>) -> Vec<gtk::ListBoxRow> {
     fn look(w: &gtk::Widget, found: &mut Vec<gtk::ListBoxRow>) {
         if let Some(row) = w.downcast_ref::<gtk::ListBoxRow>() {
             return found.push(row.clone());
@@ -117,12 +117,12 @@ fn all_rows(page: &gtk::Box) -> Vec<gtk::ListBoxRow> {
 }
 
 /// The place of the row the keyboard is on, to give it back after the page was drawn again.
-pub fn focused(page: &gtk::Box) -> Option<usize> {
+pub fn focused(page: &impl IsA<gtk::Widget>) -> Option<usize> {
     all_rows(page).iter().position(|r| r.has_focus() || r.focus_child().is_some())
 }
 
 /// Puts the keyboard on the row in this place, or on the last one.
-pub fn focus(page: &gtk::Box, place: usize) {
+pub fn focus(page: &impl IsA<gtk::Widget>, place: usize) {
     let rows = all_rows(page);
     if let Some(row) = rows.get(place.min(rows.len().saturating_sub(1))) {
         row.grab_focus();

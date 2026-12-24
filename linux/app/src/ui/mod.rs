@@ -9,6 +9,7 @@ mod auto_ship;
 mod blocks;
 mod brain;
 mod chat_pane;
+mod columns;
 mod connect;
 mod controls;
 pub(crate) mod devshot;

@@ -145,7 +145,7 @@ impl BrainPage {
         inside.append(&tab_box);
         inside.append(&offline);
         inside.append(&parts);
-        let list = scrolled(&inside);
+        let list = scrolled(&inside, super::columns::WIDEST);
         let quiet = gtk::Label::builder().wrap(true).css_classes(["dim"]).build();
         let retry = pill("Try again", false);
         retry.set_halign(gtk::Align::Center);
@@ -197,8 +197,8 @@ impl BrainPage {
             side(row.upcast_ref(), 16);
         }
         let one = column(0);
-        one.append(&scrolled(&page));
-        one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(840).child(&row).build());
+        one.append(&scrolled(&page, READS));
+        one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).child(&row).build());
 
         let stack = gtk::Stack::builder().vexpand(true).hhomogeneous(false).vhomogeneous(false).build();
         stack.add_named(&over, Some("list"));
@@ -700,13 +700,16 @@ impl BrainPage {
     }
 }
 
-/// `inside` with room around it, not wider than reads well.
-pub(super) fn scrolled(inside: &gtk::Box) -> gtk::ScrolledWindow {
+/// As wide as text and fields read well.
+pub(super) const READS: i32 = 840;
+
+/// `inside` with room around it, up to `widest`.
+pub(super) fn scrolled(inside: &impl IsA<gtk::Widget>, widest: i32) -> gtk::ScrolledWindow {
     for side in [gtk::Widget::set_margin_top, gtk::Widget::set_margin_start, gtk::Widget::set_margin_end] {
-        side(inside.upcast_ref(), 16);
+        side(inside.as_ref(), 16);
     }
-    inside.set_margin_bottom(24);
-    let page = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(840).child(inside).build();
+    inside.as_ref().set_margin_bottom(24);
+    let page = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(widest).tightening_threshold(widest).child(inside).build();
     let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
     super::rubber::band(&scroller);
     scroller

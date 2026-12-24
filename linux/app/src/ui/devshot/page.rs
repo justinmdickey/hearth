@@ -37,8 +37,28 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     app.show_inbox();
     pause(600).await;
     shot(&app, &dir, "inbox").await;
+    app.show_files();
+    until("the files", || has_text(app.shell.files.root.upcast_ref(), "Seed table")).await;
+    shot(&app, &dir, "files").await;
+    app.show_brain();
+    until("the memories", || has_text(app.shell.brain.root.upcast_ref(), "Preferences")).await;
+    shot(&app, &dir, "brain").await;
+    app.show_controls();
+    until("the automations", || has_text(app.shell.controls.root.upcast_ref(), "Week plan") && has_text(app.shell.controls.root.upcast_ref(), "Not connected")).await;
+    shot(&app, &dir, "controls").await;
     app.open_settings();
     shot(&app, &dir, "settings").await;
+    // The whole width: two columns where there is room for two, with Update last.
+    let root: gtk::Widget = app.settings.root.clone().upcast();
+    let at = |words: &str| {
+        find(&root, &|w| w.has_css_class("group-title") && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.label() == words)).and_then(|w| w.compute_point(&root, &gtk::graphene::Point::zero())).unwrap_or_else(|| fail("a group is missing"))
+    };
+    let (first, last) = (at("Appearance"), at("Update"));
+    let beside = last.x() > first.x() + 300.0;
+    if beside != (root.width() >= 848) || !(beside || last.y() > first.y()) {
+        fail("the settings are not in their columns");
+    }
+    println!("check ok: the settings are in their columns");
     println!("walk done");
     app.end_session();
     std::process::exit(0);

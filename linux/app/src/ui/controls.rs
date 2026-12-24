@@ -12,7 +12,8 @@ use hearth_core::brain::{self, Automation, DAYS, EVERY_DAY, WEEKDAYS};
 use hearth_core::chat_list::{mark, Mark};
 use hearth_core::controls::{Controls, Home, Plan, Tool};
 
-use super::brain::{named, scrolled, text_box};
+use super::brain::{named, scrolled, text_box, READS};
+use super::columns::{Columns, WIDEST};
 use super::group::{self, Group};
 use super::icons;
 use super::new_project::buttons;
@@ -95,9 +96,10 @@ pub struct ControlsPage {
     back: gtk::Button,
     title: gtk::Label,
     stack: gtk::Stack,
-    list: gtk::Box,
+    list: Columns,
     one: gtk::Box,
     note: gtk::Label,
+    offline: gtk::Label,
     part: RefCell<Part>,
     /// What is typed and not saved, by automation, for as long as the app runs.
     plans: RefCell<HashMap<String, Plan>>,
@@ -120,13 +122,19 @@ impl ControlsPage {
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
         header.pack_start(&back);
-        let list = column(16);
+        // Tools and Access, and beside them the automations.
+        let list = Columns::new(2);
         let one = column(0);
         let stack = gtk::Stack::builder().vexpand(true).hhomogeneous(false).vhomogeneous(false).build();
-        stack.add_named(&scrolled(&list), Some("list"));
+        stack.add_named(&scrolled(&list, WIDEST), Some("list"));
         stack.add_named(&one, Some("one"));
         let note = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).margin_start(12).margin_end(12).margin_top(8).margin_bottom(12).css_classes(["undo-bar"]).build();
+        let offline = label("Can’t reach the server", &["small", "error-text"]);
+        offline.set_margin_start(16);
+        offline.set_margin_top(12);
+        offline.set_visible(false);
         let all = column(0);
+        all.append(&offline);
         all.append(&stack);
         all.append(&note);
         let root = adw::ToolbarView::new();
@@ -141,6 +149,7 @@ impl ControlsPage {
             list,
             one,
             note,
+            offline,
             part: RefCell::default(),
             plans: RefCell::default(),
             editor: RefCell::default(),
@@ -238,7 +247,7 @@ impl ControlsPage {
     fn body(&self) -> gtk::Box {
         clear(&self.one);
         let body = column(16);
-        self.one.append(&scrolled(&body));
+        self.one.append(&scrolled(&body, READS));
         body
     }
 
@@ -258,10 +267,8 @@ impl ControlsPage {
     fn draw_list(self: &Rc<Self>, app: &Rc<App>, state: &Controls, waiting: usize) {
         // The keyboard stays on the row it is on.
         let at = super::group::focused(&self.list);
-        clear(&self.list);
-        if state.offline {
-            self.list.append(&label("Can’t reach the server", &["small", "error-text"]));
-        }
+        self.list.clear();
+        self.offline.set_visible(state.offline);
         let value = |name: &str, value: &str| {
             let line = gtk::Box::builder().spacing(12).build();
             let l = label(name, &[]);
@@ -575,7 +582,7 @@ impl ControlsPage {
         for side in [gtk::Widget::set_margin_start, gtk::Widget::set_margin_end, gtk::Widget::set_margin_top, gtk::Widget::set_margin_bottom] {
             side(row.upcast_ref(), 16);
         }
-        self.one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(840).child(&row).build());
+        self.one.append(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(READS).child(&row).build());
 
         let change = |f: fn(&mut Plan)| {
             let me = Rc::downgrade(self);
@@ -783,7 +790,7 @@ impl App {
         page.editor.replace(None);
         page.drawn.replace(None);
         page.busy.set(false);
-        clear(&page.list);
+        page.list.clear();
         clear(&page.one);
     }
 
