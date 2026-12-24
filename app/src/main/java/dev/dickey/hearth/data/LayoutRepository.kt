@@ -20,8 +20,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -143,7 +141,8 @@ class LayoutRepository(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { connected.collect { known = null; scope.launch { refresh() } } }
-        frames.onEach { if (it.type == "layout.changed") onEvent(it.raw) }.launchIn(scope)
+        // Listening before this returns, or a change that comes right now is missed.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { frames.collect { if (it.type == "layout.changed") onEvent(it.raw) } }
     }
 
     private fun onEvent(raw: JsonObject) {
