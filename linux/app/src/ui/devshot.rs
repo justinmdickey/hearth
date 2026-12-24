@@ -7,6 +7,7 @@
 
 mod auto;
 mod edges;
+mod files;
 mod inbox;
 mod making;
 mod page;
@@ -648,6 +649,7 @@ async fn walk(app: Rc<App>, dir: String) {
     projects_walk(&app, &dir).await;
     making::walk(&app, &dir).await;
     inbox::walk(&app, &dir).await;
+    files::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1301,6 +1303,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "files" => files::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }

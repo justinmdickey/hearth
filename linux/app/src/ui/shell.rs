@@ -14,6 +14,7 @@ use hearth_core::projects::Project;
 
 use super::agents_page::AgentsPage;
 use super::chat_pane::ChatPane;
+use super::files::FilesPage;
 use super::icons;
 use super::inbox::InboxPage;
 use super::new_project::{AddRepo, MakeProject};
@@ -45,6 +46,7 @@ pub struct Shell {
     pub make_project: MakeProject,
     pub agents: AgentsPage,
     pub inbox: Rc<InboxPage>,
+    pub files: Rc<FilesPage>,
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
     list: gtk::ListBox,
@@ -76,6 +78,7 @@ pub enum Row {
     /// A heading or a note.
     Nothing,
     Inbox,
+    Files,
     Chat(String),
     Project(String),
     AllProjects,
@@ -250,6 +253,8 @@ impl Shell {
         content.add_named(&agents.root, Some("agents"));
         let inbox = InboxPage::new();
         content.add_named(&inbox.root, Some("inbox"));
+        let files = FilesPage::new();
+        content.add_named(&files.root, Some("files"));
 
         let root = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
@@ -259,6 +264,7 @@ impl Shell {
         narrow.add_setter(&root, "show-sidebar", Some(&false.to_value()));
         narrow.add_setter(&pane.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&project_page.menu_button, "visible", Some(&true.to_value()));
+        narrow.add_setter(&files.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&inbox.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
         bin.add_breakpoint(narrow);
@@ -280,6 +286,7 @@ impl Shell {
             make_project,
             agents,
             inbox,
+            files,
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
@@ -302,7 +309,7 @@ impl Shell {
 
     /// Redraws the list. `open` is the chat shown in the conversation pane; `statuses` is the
     /// newest status heard for each chat.
-    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, inbox: Option<&SideInbox>, projects: Option<&SideProjects>) {
+    pub fn set_chats(&self, chats: &[ChatSummary], open: Option<&str>, statuses: &HashMap<String, String>, inbox: Option<&SideInbox>, files: Option<bool>, projects: Option<&SideProjects>) {
         // While searching, the list belongs to the results.
         if self.searching() {
             return;
@@ -335,6 +342,17 @@ impl Shell {
                 self.list.select_row(Some(&row));
             }
             ids.push(Row::Inbox);
+        }
+        if let Some(open) = files {
+            let line = gtk::Box::builder().spacing(10).build();
+            line.append(&icons::in_column(Some("file")));
+            line.append(&gtk::Label::builder().label("Files").xalign(0.0).build());
+            let row = gtk::ListBoxRow::builder().child(&line).build();
+            self.list.append(&row);
+            if open {
+                self.list.select_row(Some(&row));
+            }
+            ids.push(Row::Files);
         }
         if let Some(side) = projects {
             self.list.append(&heading("Projects"));
@@ -660,6 +678,7 @@ pub fn wire(app: &Rc<App>) {
     shell.list.connect_row_activated(move |_, row| {
         let picked = app2.shell.ids.borrow().get(row.index().max(0) as usize).cloned();
         match picked {
+            Some(Row::Files) => app2.show_files(),
             Some(Row::Inbox) => app2.show_inbox(),
             Some(Row::Chat(id)) => app2.open_chat(&id, true),
             Some(Row::Project(id)) => app2.open_project(&id),
@@ -729,6 +748,7 @@ pub fn wire(app: &Rc<App>) {
     shell.make_project.wire(app);
     shell.agents.wire(app);
     shell.inbox.wire(app);
+    shell.files.wire(app);
     let app2 = app.clone();
     shell.pane.make_button.connect_clicked(move |_| app2.open_make_project());
     let weak = Rc::downgrade(app);

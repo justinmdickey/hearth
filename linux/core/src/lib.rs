@@ -25,6 +25,7 @@ pub mod chat_list;
 pub mod connector;
 pub mod doc;
 pub mod draft;
+pub mod files;
 pub mod hub;
 pub mod ids;
 pub mod inbox;

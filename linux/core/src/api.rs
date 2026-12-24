@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::auto_ship::{self, ReleaseFiles};
 use crate::doc::{Doc, Saved};
+use crate::files::{Item, Kind, MAX_BYTES};
 use crate::json::JsonExt;
 use crate::new_project::{Made, MakeWish, ProjectDraft, RepoList};
 use crate::projects::{self, Project};
@@ -355,6 +356,18 @@ pub(crate) fn seg(id: &str) -> String {
     url::form_urlencoded::byte_serialize(id.as_bytes()).collect()
 }
 
+/// A file's path in the server's folder, each part on its own: a space stays a space.
+fn file_path(path: &str) -> String {
+    path.split('/').map(|s| seg(s).replace('+', "%20")).collect::<Vec<_>>().join("/")
+}
+
+fn item_path(item: &Item) -> String {
+    match item.kind {
+        Kind::Page => format!("/api/artifacts/{}", seg(&item.key)),
+        Kind::File => format!("/api/files/{}", file_path(&item.key)),
+    }
+}
+
 fn read_project(v: &Value) -> Result<Project, ApiError> {
     v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
 }
@@ -662,6 +675,80 @@ impl Api {
     /// Stops a ship between steps.
     pub async fn ship_stop(&self, id: &str) -> Result<(), ApiError> {
         self.post(&format!("/api/projects/{}/ship/stop", seg(id)), json!({})).await.map(|_| ())
+    }
+
+    /// Every page or every file of a profile. The server gives them in parts.
+    pub async fn library(&self, profile: &str, kind: Kind) -> Result<Vec<Item>, ApiError> {
+        let path = if kind == Kind::Page { "/api/artifacts" } else { "/api/files" };
+        let (mut items, mut cursor) = (Vec::new(), None::<String>);
+        // The phone stops after as many parts.
+        for _ in 0..30 {
+            let mut query = vec![("profile", profile), ("sort", "newest"), ("limit", "200")];
+            query.extend(cursor.as_deref().map(|c| ("cursor", c)));
+            let part = self.get(path, &query).await?;
+            items.extend(part.arr_at("items").iter().filter_map(|v| Item::from_json(kind, v)));
+            cursor = part.str_at("next").filter(|n| !n.is_empty()).map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    /// A new name, or pinned or not. Returns the item as it is now: a file with a new name has a new path.
+    pub async fn change_item(&self, item: &Item, name: Option<&str>, pinned: Option<bool>) -> Result<Item, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            body.insert(if item.kind == Kind::Page { "title" } else { "name" }.to_owned(), json!(name));
+        }
+        if let Some(pinned) = pinned {
+            body.insert("pinned".to_owned(), json!(pinned));
+        }
+        let now = self.send(self.http.patch(self.server.rest(&item_path(item))).json(&body)).await?;
+        Item::from_json(item.kind, &now).ok_or(ApiError::NotHearth)
+    }
+
+    /// Deletes it. One that is gone already counts as deleted.
+    pub async fn delete_item(&self, item: &Item) -> Result<(), ApiError> {
+        match self.send(self.http.delete(self.server.rest(&item_path(item)))).await {
+            Err(ApiError::Server { status: 404 | 410, .. }) => Ok(()),
+            done => done.map(|_| ()),
+        }
+    }
+
+    /// What is in a page or a file, whole. More than [`MAX_BYTES`] is refused while it arrives.
+    pub async fn item_bytes(&self, item: &Item) -> Result<Vec<u8>, ApiError> {
+        self.bytes(&item_path(item), 300).await
+    }
+
+    /// A small picture of a picture; `None` when the server makes none of it.
+    pub async fn item_thumb(&self, item: &Item, side: u32) -> Result<Option<Vec<u8>>, ApiError> {
+        match self.bytes(&format!("{}?thumb={side}", item_path(item)), 30).await {
+            Err(ApiError::Server { status: 415, .. }) => Ok(None),
+            got => got.map(Some),
+        }
+    }
+
+    async fn bytes(&self, path: &str, seconds: u64) -> Result<Vec<u8>, ApiError> {
+        let too_big = || ApiError::Server { status: 413, message: String::new(), code: "too_large".to_owned() };
+        let request = self.http.get(self.server.rest(path)).timeout(Duration::from_secs(seconds)).bearer_auth(&self.token);
+        let mut response = request.send().await.map_err(|_| ApiError::Unreachable)?;
+        let status = response.status().as_u16();
+        if !(200..=299).contains(&status) {
+            let body = response.text().await.unwrap_or_default();
+            return Err(read_reply(status, crate::json::parse_object(&body)).err().unwrap_or(ApiError::NotHearth));
+        }
+        if response.content_length().is_some_and(|n| n > MAX_BYTES) {
+            return Err(too_big());
+        }
+        let mut got = Vec::new();
+        while let Some(part) = response.chunk().await.map_err(|_| ApiError::Unreachable)? {
+            if (got.len() + part.len()) as u64 > MAX_BYTES {
+                return Err(too_big());
+            }
+            got.extend_from_slice(&part);
+        }
+        Ok(got)
     }
 
     /// Searches the titles and messages of `profile`'s chats.

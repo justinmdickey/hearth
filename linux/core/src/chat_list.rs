@@ -5,7 +5,7 @@
 use crate::api::ChatSummary;
 
 const DAY_MS: i64 = 86_400_000;
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(crate) const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
 
 /// Servers have sent seconds and milliseconds; this is always milliseconds.

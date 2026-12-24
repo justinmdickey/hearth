@@ -261,6 +261,14 @@ pub async fn walk(app: Rc<App>, dir: String) {
         page(&app, &dir, &format!("inbox-{z}")).await;
         app.open_chat("chat-lens", true);
     }
+    for z in AT {
+        sized(&app, z).await;
+        app.show_files();
+        until("the files are listed", || app.shell.files.drawn().len() == 8).await;
+        page(&app, &dir, &format!("files-{z}")).await;
+        app.shell.files.open_named("labels.pdf");
+        page(&app, &dir, &format!("file-{z}")).await;
+    }
     println!("walk done");
     app.end_session();
     std::process::exit(0);

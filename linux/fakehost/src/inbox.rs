@@ -23,7 +23,7 @@ pub(crate) struct Kept {
     runs_since: Option<i64>,
 }
 
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     let (day, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
@@ -192,7 +192,7 @@ impl FakeHost {
     }
 }
 
-fn no(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn no(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": code, "message": message}))).into_response()
 }
 
