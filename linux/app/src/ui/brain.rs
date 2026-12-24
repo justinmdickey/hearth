@@ -267,7 +267,11 @@ impl BrainPage {
         press(&self.back, |me, _| {
             me.leave();
         });
-        press(&self.retry, |_, app| app.request_brain());
+        press(&self.retry, |_, app| {
+            app.with_brain(|b| b.offline = false);
+            app.draw_brain();
+            app.request_brain();
+        });
         press(&self.undo, |_, app| {
             app.undo_forget();
         });

@@ -23,6 +23,7 @@ mod inbox;
 mod latest;
 mod layouts;
 mod links;
+mod listed;
 mod long;
 mod making;
 mod mend;
@@ -1365,6 +1366,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "inbox" => inbox::alone(app, dir).await,
             "handoff" => handoff::walk(app, dir).await,
             "profiles" => profiles::walk(app, dir).await,
+            "listed" => listed::walk(app, dir).await,
             "tab" => tab::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,

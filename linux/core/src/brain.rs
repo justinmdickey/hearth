@@ -32,6 +32,11 @@ impl Kind {
         ["Nothing remembered yet", "No notes yet", "No skills yet"][self as usize]
     }
 
+    /// Its list did not come.
+    pub fn failed(self) -> &'static str {
+        ["Couldn’t load the memory", "Couldn’t load the notes", "Couldn’t load the skills"][self as usize]
+    }
+
     /// What one of them is called where a new one is made.
     pub fn new_one(self) -> &'static str {
         ["Remember", "New note", "New skill"][self as usize]
@@ -303,7 +308,7 @@ impl Brain {
     /// What stands in place of the list when there are no rows.
     pub fn quiet(&self) -> Option<&'static str> {
         if !self.loaded {
-            return self.offline.then_some("Can’t reach the server");
+            return self.offline.then_some(self.tab.failed());
         }
         self.parts().is_empty().then(|| if self.count(self.tab) == 0 { self.tab.none_yet() } else { "No results" })
     }
@@ -538,7 +543,7 @@ mod tests {
         let mut b = Brain::of("personal");
         assert_eq!(b.quiet(), None, "nothing is said before the answer");
         b.offline = true;
-        assert_eq!(b.quiet(), Some("Can’t reach the server"));
+        assert_eq!(b.quiet(), Some("Couldn’t load the memory"));
         b.read([vec![memory("a", "fact", "The shed key hangs left"), memory("b", "recipe", "Rye, 70%"), memory("c", "preference", "Metric units"), memory("d", "fact", "Two bikes")], Vec::new(), Vec::new()]);
         let shown = |b: &Brain| b.parts().iter().map(|p| (p.0.clone(), p.1.iter().map(|i| i.id.clone()).collect::<String>())).collect::<Vec<_>>();
         assert_eq!(shown(&b), [("Preferences".into(), "c".into()), ("Facts".into(), "ad".into()), ("Recipe".into(), "b".to_owned())]);

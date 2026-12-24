@@ -5,6 +5,7 @@
 //! lays them out. Text that will run on the server (a check command, a ship step) is shown
 //! exactly, with hidden characters written out, as approvals are.
 
+use hearth_core::listed::{Listed, Lists};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -1465,7 +1466,7 @@ impl ProjectPage {
         self.settings.root.set_visible(!diff && self.has_files.get());
     }
 
-    pub fn show(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
+    pub fn show(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary], listed: Listed) {
         self.title.set_label(&p.name);
         let another = self.shown.borrow().as_ref().map(|(id, _)| id.as_str()) != Some(p.id.as_str());
         self.shown.replace(Some((p.id.clone(), p.name.clone())));
@@ -1505,7 +1506,7 @@ impl ProjectPage {
             self.news.append(&again);
         }
         self.news.set_visible(self.news.first_child().is_some());
-        self.draw_chats(app, p, chats);
+        self.draw_chats(app, p, chats, listed);
         self.new_chat.set_sensitive(p.can_new_chat());
         self.auto.show(app, p);
         self.own_model.replace(p.model.clone());
@@ -1520,22 +1521,21 @@ impl ProjectPage {
 }
 
 impl ProjectPage {
-    fn draw_chats(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
+    fn draw_chats(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary], listed: Listed) {
         let heard = app.session.borrow().as_ref().map(|s| s.statuses.clone()).unwrap_or_default();
         let (now, offset) = clock();
-        let quiet = if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." };
+        let none = if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." };
+        let failed = "Couldn’t load the chats";
         let mut wanted: Vec<_> = chats.iter().map(|c| (c.id.clone(), c.display_title().to_owned(), chat_list::when_label(c.updated_at, now, offset), chat_list::mark_of(c, &heard))).collect();
         if wanted.is_empty() {
-            wanted.push((String::new(), quiet.to_owned(), String::new(), Mark::None));
+            wanted.push((String::new(), listed.line(none, failed).to_owned(), String::new(), Mark::None));
         }
         if self.chats_drawn.borrow().as_ref() == Some(&wanted) {
             return;
         }
         clear(&self.chats.body);
         if chats.is_empty() {
-            let part = group::part();
-            part.append(&label(quiet, &["dim"]));
-            self.chats.body.append(&part);
+            self.chats.body.append(&again_on(app, listed, none, failed));
         } else {
             let list = group::rows();
             for (_, title, when, mark) in &wanted {
@@ -1557,6 +1557,12 @@ impl ProjectPage {
         }
         self.chats_drawn.replace(Some(wanted));
     }
+}
+
+/// The place of the rows in a list of this profile without any.
+fn again_on(app: &Rc<App>, now: Listed, none: &str, failed: &str) -> gtk::Box {
+    let weak = Rc::downgrade(app);
+    super::listed::no_rows(now, none, failed, move || weak.upgrade().iter().for_each(|app| app.retry_lists()))
 }
 
 /// Every project of the profile, and the place to make one.
@@ -1595,8 +1601,7 @@ impl AllProjects {
         let problem = label("", &["small", "error-text"]);
         problem.set_visible(false);
         let list = group::rows();
-        let empty = group::part();
-        empty.append(&label("No projects yet", &["dim"]));
+        let empty = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(12).margin_bottom(24).margin_start(16).margin_end(16).build();
         let new = Group::new("New project");
         let named = group::part();
@@ -1626,7 +1631,7 @@ impl AllProjects {
         AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_group: archived.root, old: archived.body, asking: RefCell::default() }
     }
 
-    pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
+    pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project], listed: Lists) {
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
@@ -1652,12 +1657,21 @@ impl AllProjects {
             }
             self.old.append(&item);
         }
-        self.old_group.set_visible(!archived.is_empty());
+        // Archived ones are not missed while they load, or when there are none.
+        let lost = listed.archived == Listed::Failed && archived.is_empty();
+        if lost {
+            self.old.append(&again_on(app, listed.archived, "", "Couldn’t load the archived projects"));
+        }
+        self.old_group.set_visible(lost || !archived.is_empty());
         let (now, offset) = clock();
         for p in all {
             self.list.append(&group::row(&project_row(p, now, offset)));
         }
         *self.ids.borrow_mut() = all.iter().map(|p| p.id.clone()).collect();
+        clear(&self.empty);
+        if all.is_empty() {
+            self.empty.append(&again_on(app, listed.projects, "No projects yet", "Couldn’t load the projects"));
+        }
         self.empty.set_visible(all.is_empty());
         self.list.set_visible(!all.is_empty());
     }

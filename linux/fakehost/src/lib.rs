@@ -132,6 +132,8 @@ struct Inner {
     /// Prompts are taken and run, but their answer never arrives.
     mute_answers: bool,
     paused: bool,
+    /// What starts with one of these is answered with an error.
+    broken: Vec<String>,
     chunk_ms: u64,
     clock: i64,
     hello_count: u32,
@@ -459,7 +461,10 @@ impl FakeHost {
             .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
             .route("/repos/{owner}/{repo}/releases", get(releases::list))
             .route("/releases/download/{name}", get(releases::download))
+            .layer(axum::middleware::from_fn_with_state((inner.clone(), wake.clone()), broken))
             .layer(axum::middleware::from_fn(contract::watch))
+            // Not one of the server's addresses, so it is not held against them.
+            .route("/pretend/broken", post(break_paths))
             .with_state((inner.clone(), wake.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
@@ -849,6 +854,20 @@ fn model_json(id: &str) -> Value {
 }
 
 type AppState = (Shared, Arc<Notify>);
+
+/// `POST /pretend/broken` with paths, one a line: whatever begins with one of them fails from now on.
+async fn break_paths(State((st, _)): State<AppState>, paths: String) -> StatusCode {
+    st.lock().unwrap().broken = paths.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect();
+    StatusCode::NO_CONTENT
+}
+
+async fn broken(State((st, _)): State<AppState>, ask: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let hit = st.lock().unwrap().broken.iter().any(|b| ask.uri().path().starts_with(b.as_str()));
+    if hit {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"internal","message":"Something went wrong"}))).into_response();
+    }
+    next.run(ask).await
+}
 
 fn authed(headers: &HeaderMap) -> bool {
     headers.get("authorization").and_then(|v| v.to_str().ok()).map(|v| v == format!("Bearer {TOKEN}")).unwrap_or(false)

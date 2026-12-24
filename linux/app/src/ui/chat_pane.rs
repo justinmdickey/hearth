@@ -192,6 +192,8 @@ pub struct ChatPane {
     page: gtk::Box,
     /// What an empty chat shows with a layout, in the place of the conversation.
     pub home: super::home::Home,
+    /// Over the conversation: said of a chat that is empty on the server.
+    pub no_messages: gtk::Label,
     /// Over the conversation: the parts the chat left when it changed engine.
     pub parts: super::handoff::PartsView,
     /// Called when the chat is found to be empty, or no longer.
@@ -458,6 +460,8 @@ impl ChatPane {
         latest_button.add_css_class("jump");
         let page_over = gtk::Overlay::builder().child(&scroller).build();
         page_over.add_overlay(&latest_button);
+        let no_messages = gtk::Label::builder().label("No messages yet").halign(gtk::Align::Center).valign(gtk::Align::Center).can_target(false).visible(false).css_classes(["dim"]).build();
+        page_over.add_overlay(&no_messages);
         // Home stands in the place of the page.
         scroller.bind_property("visible", &page_over, "visible").sync_create().build();
         body.append(&page_over);
@@ -499,6 +503,7 @@ impl ChatPane {
             scroller,
             parts,
             home,
+            no_messages,
             on_blank: super::Callback::default(),
             blank: Cell::new(false),
             layout_now: RefCell::default(),

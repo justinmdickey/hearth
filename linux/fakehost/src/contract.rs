@@ -248,7 +248,7 @@ pub(crate) fn must(what: Result<(), String>) {
 
 /// True for an address that is not Hearth's: the speech server and the releases page.
 fn foreign(path: &str) -> bool {
-    path == "/ws" || path == "/api/voice/stt" || path.starts_with("/v1/") || path.starts_with("/repos/") || path.starts_with("/releases/")
+    path == "/ws" || path == "/api/voice/stt" || path.starts_with("/v1/") || path.starts_with("/repos/") || path.starts_with("/releases/") || path.starts_with("/pretend/")
 }
 
 const MOST: usize = 64_000_000;

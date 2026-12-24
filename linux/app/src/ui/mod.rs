@@ -33,6 +33,7 @@ mod icons;
 mod inbox;
 mod layouts;
 mod links;
+mod listed;
 mod new_project;
 mod notes;
 mod panel;
@@ -78,6 +79,7 @@ use hearth_core::draft::Drafts;
 use hearth_core::hub::Hub;
 use hearth_core::json::JsonExt;
 use hearth_core::link::{Link, LinkOptions, LinkState, StopReason};
+use hearth_core::listed::Listed;
 use hearth_core::projects::{Features, Projects, Pushed, ShipRun};
 use hearth_core::rich_store::RichStore;
 use hearth_core::secrets::{self, KeyringProblem};
@@ -170,6 +172,8 @@ pub struct Session {
     pub view: View,
     /// The chats the open project's page came with; the chat list keeps them fresh.
     page_chats: Vec<ChatSummary>,
+    /// Which of the lists are here: an empty one says nothing before that.
+    pub listed: hearth_core::listed::Lists,
     /// The model providers' names, by id.
     pub providers: HashMap<String, String>,
     /// The archived projects of this profile, once read.
@@ -742,6 +746,7 @@ impl App {
             projects: Projects::default(),
             view: View::Chat,
             page_chats: Vec::new(),
+            listed: Default::default(),
             archived: None,
             providers: HashMap::new(),
             side_shown: Vec::new(),
@@ -770,6 +775,7 @@ impl App {
                 app.shell.set_link_state(&state);
                 app.inbox_link(&state);
                 app.files_link(&state);
+                app.lists_link(&state);
                 match state {
                     LinkState::Online(_) => {
                         if let Some(s) = app.session.borrow_mut().as_mut() {
@@ -928,7 +934,8 @@ impl App {
 
     async fn refresh_chats(self: &Rc<Self>, generation: u64) {
         let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
-        let known = self.session.borrow().as_ref().map(|s| s.profile.clone()).unwrap_or_default();
+        let (known, before) = self.session.borrow().as_ref().map(|s| (s.profile.clone(), s.features.projects)).unwrap_or_default();
+        let asked = known.clone();
         // The profile used last is remembered; a pretend server (dev) starts from the server's own.
         let last = if self.dev.is_some() { String::new() } else { Settings::load().profile };
         let result = rt::net(async move {
@@ -938,7 +945,7 @@ impl App {
             let chats = api.chats(&profile).await.ok()?;
             // A server from before projects has no such list, and none is asked for.
             let features = api.check().await.map(|f| Features::from_json(&f)).ok();
-            let projects = if features.as_ref().is_some_and(|f| f.projects) { api.projects(&profile).await.unwrap_or_default() } else { Vec::new() };
+            let projects = if features.as_ref().map_or(before, |f| f.projects) { api.projects(&profile).await.ok() } else { Some(Vec::new()) };
             Some((server.map(|s| s.0).unwrap_or_default(), profile, chats, features, projects))
         })
         .await;
@@ -947,12 +954,21 @@ impl App {
         }
         let Some((profiles, profile, chats, features, projects)) = result else {
             // Tried again shortly while nothing is shown and the connection is up.
-            let waiting = self.session.borrow().as_ref().is_some_and(|s| s.profile.is_empty() && s.link.state().borrow().is_online());
+            let nothing_yet = |s: &Session| s.profile == asked && s.listed.chats != Listed::Ready;
+            let waiting = match self.session.borrow_mut().as_mut() {
+                Some(s) if nothing_yet(s) => {
+                    s.listed.chats.lost();
+                    s.listed.projects.lost();
+                    s.link.state().borrow().is_online()
+                }
+                _ => return,
+            };
+            self.show_chats();
             if waiting {
                 let app = self.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
                     glib::spawn_future_local(async move {
-                        let still = app.session.borrow().as_ref().is_some_and(|s| s.profile.is_empty());
+                        let still = app.session.borrow().as_ref().is_some_and(|s| s.profile == asked && s.listed.chats != Listed::Ready);
                         if still && app.generation.get() == generation {
                             app.refresh_chats(generation).await;
                         }
@@ -963,9 +979,11 @@ impl App {
         };
         // Not told is not the same as told that there are none.
         let layout = features.as_ref().map(|f| f.layout);
-        let (features, on) = (features.unwrap_or_default(), profile.clone());
+        let on = profile.clone();
+        let features = features.or_else(|| self.session.borrow().as_ref().map(|s| s.features.clone())).unwrap_or_default();
         // A project's chats are found under their project, not in the list.
         let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
+        let mut shipping = Vec::new();
         let nothing_open = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
@@ -981,7 +999,17 @@ impl App {
             s.keep_fresh();
             s.deleted.iter().for_each(|d| d.hide(&mut s.chats));
             s.statuses.clear();
-            s.projects = Projects::new(&s.profile, projects);
+            s.listed.chats.came();
+            // Projects that could not be read are not projects that are gone.
+            match projects {
+                Some(list) => {
+                    let (now, ask) = Projects::after(&s.projects, &s.profile, list);
+                    s.projects = now;
+                    shipping = ask;
+                    s.listed.projects.came();
+                }
+                None => s.listed.projects.lost(),
+            }
             s.features = features;
             self.shell.pane.tray.know(s.features.files);
             self.shell.pane.connected();
@@ -1007,6 +1035,7 @@ impl App {
             s.open_id.is_none()
         };
         self.layouts_of(&on, layout);
+        self.read_ships(shipping);
         self.read_providers();
         self.show_chats();
         self.follow_move();
@@ -1033,6 +1062,62 @@ impl App {
         }
     }
 
+    /// Asks how the ships of these projects went on: their steps came by while nobody listened.
+    fn read_ships(self: &Rc<Self>, projects: Vec<String>) {
+        let Some(api) = self.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        for project in projects {
+            let (app, api, generation) = (self.clone(), api.clone(), self.generation.get());
+            glib::spawn_future_local(async move {
+                let id = project.clone();
+                let got = rt::net(async move { api.ship(&id).await }).await;
+                if let (Ok(Some(run)), true) = (got, app.generation.get() == generation) {
+                    app.ship_news(&project, run);
+                }
+            });
+        }
+    }
+
+    /// The connection is gone: a list that never came is not on its way any more.
+    fn lists_link(self: &Rc<Self>, state: &LinkState) {
+        if !matches!(state, LinkState::Offline | LinkState::Stopped(_)) {
+            return;
+        }
+        let changed = self.session.borrow_mut().as_mut().is_some_and(|s| {
+            let was = s.listed;
+            s.listed.all().into_iter().for_each(Listed::lost);
+            was != s.listed
+        });
+        if changed {
+            self.show_chats();
+        }
+    }
+
+    /// "Try again" on a list: connects if the connection is gone (the lists are read then), else
+    /// reads them again.
+    pub fn retry_lists(self: &Rc<Self>) {
+        let online = match self.session.borrow_mut().as_mut() {
+            Some(s) => {
+                s.listed.all().into_iter().for_each(Listed::again);
+                let online = s.link.state().borrow().is_online();
+                if !online {
+                    s.link.retry();
+                }
+                online
+            }
+            None => return,
+        };
+        self.show_chats();
+        if online {
+            self.request_refresh(self.generation.get());
+        }
+        let view = self.session.borrow().as_ref().map(|s| s.view.clone());
+        match view {
+            Some(View::Project(id)) => self.open_project(&id),
+            Some(View::AllProjects) => self.read_archived(),
+            _ => {}
+        }
+    }
+
     fn show_chats(self: &Rc<Self>) {
         // What to draw is worked out first: drawing can start requests that look at the session.
         let shown: Vec<String>;
@@ -1051,7 +1136,7 @@ impl App {
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
             shown = rows.iter().map(|p| p.id.clone()).collect();
-            let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref() };
+            let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref(), listed: s.listed.projects };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
             let inbox = s.features.inbox.then(|| shell::SideInbox { needs: s.inbox.needs_you(&s.not_sent), open: s.view == View::Inbox });
             let page = match s.view {
@@ -1061,7 +1146,7 @@ impl App {
                 _ => None,
             };
             let menu = self.layouts.borrow().shown().and_then(|l| l.menu.clone());
-            self.shell.set_chats(&plain, chat_shown, &s.statuses, inbox.as_ref(), Some(&shell::SideParts { page, menu }), on.then_some(&side));
+            self.shell.set_chats(&plain, chat_shown, &s.statuses, inbox.as_ref(), Some(&shell::SideParts { page, menu, listed: s.listed.chats }), on.then_some(&side));
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
@@ -1077,13 +1162,13 @@ impl App {
                 View::Project(id) | View::Agents(id) => s.projects.by_id(id).map(|p| (p.clone(), hearth_core::projects::page_chats(&s.page_chats, &s.chats, id, &s.statuses))),
                 _ => None,
             };
-            (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default())
+            (s.view.clone(), chat_project, page, s.projects.list.clone(), s.archived.clone().unwrap_or_default(), s.listed)
         };
         if let Some(s) = self.session.borrow_mut().as_mut() {
             s.side_shown = shown;
         }
         self.draw_home();
-        let (view, chat_project, page, all, archived) = drawn;
+        let (view, chat_project, page, all, archived, listed) = drawn;
         let roomy = self.shell.roomy.get();
         self.shell.project_side.set(roomy && chat_project.is_some());
         self.shell.draw_side();
@@ -1098,11 +1183,11 @@ impl App {
         self.shell.chat_work.set_project(chat_project);
         match view {
             View::Project(_) => match page {
-                Some((project, chats)) => self.shell.project_page.show(self, &project, &chats),
+                Some((project, chats)) => self.shell.project_page.show(self, &project, &chats, listed.page),
                 // The project is gone (removed elsewhere): back to the list of them.
                 None => self.show_all_projects(false),
             },
-            View::AllProjects => self.shell.all_projects.show(self, &all, &archived),
+            View::AllProjects => self.shell.all_projects.show(self, &all, &archived, listed),
             View::Agents(_) => match page {
                 Some((project, _)) => {
                     if let Some((_, version)) = &project.agents {
@@ -1158,6 +1243,7 @@ impl App {
         if let Some(s) = self.session.borrow_mut().as_mut() {
             if s.view != view {
                 s.page_chats.clear();
+                s.listed.page = Listed::Loading;
             }
             s.view = view;
         }
@@ -1178,19 +1264,22 @@ impl App {
             if app.generation.get() != generation {
                 return;
             }
-            if let Ok(detail) = got {
-                {
-                    let mut session = app.session.borrow_mut();
-                    let Some(s) = session.as_mut() else { return };
-                    if s.view != View::Project(id) {
-                        return;
-                    }
+            {
+                let mut session = app.session.borrow_mut();
+                let Some(s) = session.as_mut() else { return };
+                if s.view != View::Project(id) {
+                    return;
+                }
+                if let Ok(detail) = got {
+                    s.listed.page.came();
                     s.page_chats = detail.chats;
                     s.deleted.iter().for_each(|d| d.hide(&mut s.page_chats));
                     s.projects.apply(detail.project);
+                } else {
+                    s.listed.page.lost();
                 }
-                app.show_chats();
             }
+            app.show_chats();
         });
     }
 
@@ -1216,15 +1305,25 @@ impl App {
         let (app, generation) = (self.clone(), self.generation.get());
         glib::spawn_future_local(async move {
             let asked = profile.clone();
-            let Ok(list) = rt::net(async move { api.archived_projects(&asked).await }).await else { return };
+            let got = rt::net(async move { api.archived_projects(&asked).await }).await;
             if app.generation.get() != generation {
                 return;
             }
             let changed = match app.session.borrow_mut().as_mut() {
                 Some(s) if s.profile == profile => {
-                    let changed = s.archived.as_ref() != Some(&list);
-                    s.archived = Some(list);
-                    changed
+                    let was = s.listed.archived;
+                    match got {
+                        Ok(list) => {
+                            let changed = s.archived.as_ref() != Some(&list);
+                            s.archived = Some(list);
+                            s.listed.archived.came();
+                            changed || was != s.listed.archived
+                        }
+                        Err(_) => {
+                            s.listed.archived.lost();
+                            was != s.listed.archived
+                        }
+                    }
                 }
                 _ => false,
             };
@@ -1899,15 +1998,20 @@ impl App {
         }
         let Some((api, profile, on, need_archived)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.profile.clone(), s.features.projects, s.archived.is_none())) else { return };
         // Names and titles are known here: they are listed at once. Messages come from the server.
-        let local = move |app: &App, query: &str, messages: Vec<hearth_core::api::SearchHit>| {
+        let local = move |app: &App, query: &str, messages: Vec<hearth_core::api::SearchHit>, listed: Listed| {
             let session = app.session.borrow();
             let Some(s) = session.as_ref() else { return shell::Found::default() };
             let (projects, archived) = if on { hearth_core::projects::search(query, &s.projects.list, s.archived.as_deref().unwrap_or(&[])) } else { Default::default() };
             let q = query.to_lowercase();
             let chats = s.chats.iter().filter(|c| c.title.to_lowercase().contains(&q)).cloned().collect();
-            shell::Found { projects, chats, messages, archived }
+            shell::Found { projects, chats, messages, archived, listed }
         };
-        self.shell.set_results(&local(self, &query, Vec::new()), &query);
+        let short = query.chars().count() < 2;
+        self.shell.set_results(&local(self, &query, Vec::new(), if short { Listed::Ready } else { Listed::Loading }), &query);
+        // One letter is in nearly every message.
+        if short {
+            return;
+        }
         let app = self.clone();
         glib::spawn_future_local(async move {
             let (asked, api2, profile2) = (query.clone(), api.clone(), profile.clone());
@@ -1927,11 +2031,8 @@ impl App {
             }
             match found {
                 // A title match is listed from the chats held here, project chats too.
-                Ok(hits) => app.shell.set_results(&local(&app, &query, hits.into_iter().filter(|h| !h.title_match).collect()), &query),
-                Err(e) => {
-                    app.shell.set_results(&local(&app, &query, Vec::new()), &query);
-                    app.shell.pane.show_notice(&e.plain());
-                }
+                Ok(hits) => app.shell.set_results(&local(&app, &query, hits.into_iter().filter(|h| !h.title_match).collect(), Listed::Ready), &query),
+                Err(_) => app.shell.set_results(&local(&app, &query, Vec::new(), Listed::Failed), &query),
             }
         });
     }
@@ -1958,6 +2059,7 @@ impl App {
             s.statuses.clear();
             s.projects = Projects::new(id, Vec::new());
             s.archived = None;
+            s.listed = Default::default();
             s.open_id = None;
             s.open_session = None;
             s.fresh = None;

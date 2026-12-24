@@ -1,6 +1,7 @@
 //! Controls: what Hearth can reach, what it was allowed to do, and what it does on its own. The
 //! rules are in `hearth_core::controls`.
 
+use hearth_core::listed::Listed;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -300,7 +301,7 @@ impl ControlsPage {
         // The keyboard stays on the row it is on.
         let at = super::group::focused(&self.list);
         self.list.clear();
-        self.offline.set_visible(state.offline);
+        self.offline.set_visible(state.offline && state.automations.is_some());
         let value = |name: &str, value: &str| {
             let line = gtk::Box::builder().spacing(12).build();
             let l = label(name, &[]);
@@ -334,7 +335,7 @@ impl ControlsPage {
                 own.body.append(&part);
             }
             (_, false) => self.rows(app, &own, rows),
-            _ => {}
+            _ => own.body.append(&self.again(if state.offline { Listed::Failed } else { Listed::Loading }, "", "Couldn’t load the automations")),
         }
         self.list.append(&own.root);
         if let Some(at) = at {
@@ -401,10 +402,21 @@ impl ControlsPage {
         }
     }
 
+    /// The place of a list that is not here; "Try again" reads the page again.
+    fn again(self: &Rc<Self>, now: Listed, none: &str, failed: &str) -> gtk::Box {
+        let me = Rc::downgrade(self);
+        super::listed::no_rows(now, none, failed, move || {
+            let Some(app) = me.upgrade().and_then(|me| me.app.borrow().upgrade()) else { return };
+            app.with_controls(|c| (c.offline, c.answered_lost) = (false, false));
+            app.draw_controls();
+            app.request_controls();
+        })
+    }
+
     fn draw_home(self: &Rc<Self>, state: &Controls) {
         let body = self.body();
         let Some(home) = state.home.clone() else {
-            body.append(&label(if state.offline { "Can’t reach the server" } else { "Loading" }, &["dim"]));
+            body.append(&self.again(if state.offline { Listed::Failed } else { Listed::Loading }, "", "Can’t reach the server"));
             return;
         };
         let g = Group::new(&home.line());
@@ -506,15 +518,14 @@ impl ControlsPage {
             g.body.append(&list);
             body.append(&g.root);
         }
-        if body.first_child().is_none() {
-            let quiet = if state.answered.is_some() {
-                "Nothing yet"
-            } else if state.offline {
-                "Can’t reach the server"
-            } else {
-                "Loading"
-            };
-            body.append(&label(quiet, &["dim"]));
+        let now = match &state.answered {
+            Some(_) => Listed::Ready,
+            None if state.answered_lost => Listed::Failed,
+            None => Listed::Loading,
+        };
+        // Beside what waits it is only said when the past answers are missing.
+        if body.first_child().is_none() || now == Listed::Failed {
+            body.append(&self.again(now, "Nothing yet", "Couldn’t load the past approvals"));
         }
     }
 
@@ -864,14 +875,16 @@ impl App {
     pub(super) fn request_controls(self: &Rc<Self>) {
         self.shell.controls.connectors.read(self, &self.shell.controls.part());
         self.ask_controls(
-            |api, profile| async move { tokio::try_join!(api.access(), api.automations(&profile), api.answered(&profile)) },
+            |api, profile| async move { Ok(tokio::join!(async { tokio::try_join!(api.access(), api.automations(&profile)) }, api.answered(&profile))) },
             |app, got| {
-                app.with_controls(|c| match got {
-                    Ok((access, automations, answered)) => {
-                        (c.access, c.automations, c.answered) = (Some(access), Some(automations), Some(answered));
-                        c.offline = false;
+                let Ok((page, answered)) = got else { return };
+                app.with_controls(|c| {
+                    c.offline = page.is_err();
+                    if let Ok((access, automations)) = page {
+                        (c.access, c.automations) = (Some(access), Some(automations));
                     }
-                    Err(_) => c.offline = true,
+                    c.answered_lost = answered.is_err();
+                    c.answered = answered.ok().or(c.answered.take());
                 });
                 app.draw_controls();
             },

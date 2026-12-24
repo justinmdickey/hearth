@@ -201,6 +201,21 @@ pub struct ShipRun {
 }
 
 impl ShipRun {
+    /// This is the short form of a run whose steps are held in `had`: they stay. A run that ended
+    /// never runs again.
+    fn keep_steps(&mut self, had: &ShipRun) {
+        if self.id != had.id || !self.steps.is_empty() {
+            return;
+        }
+        if had.ended() && self.running() {
+            *self = had.clone();
+        } else {
+            self.steps.clone_from(&had.steps);
+            self.stop_requested |= had.stop_requested;
+            self.message = self.message.take().or_else(|| had.message.clone());
+        }
+    }
+
     pub fn from_json(v: Option<&Value>) -> Option<ShipRun> {
         let v = v?;
         Some(ShipRun {
@@ -969,6 +984,24 @@ impl Projects {
         Projects { profile: profile.to_owned(), list }
     }
 
+    /// The list as the server gave it now, after `held`: it tells how a ship stands and not its
+    /// steps, so those held stay. The second part: the projects whose steps are to be asked for,
+    /// because some may have gone by unheard.
+    pub fn after(held: &Projects, profile: &str, list: Vec<Project>) -> (Projects, Vec<String>) {
+        let mut now = Projects::new(profile, list);
+        let mut ask = Vec::new();
+        for p in &mut now.list {
+            let had = if held.profile == profile { held.by_id(&p.id).and_then(|h| h.ship.as_ref()) } else { None };
+            if had.is_some_and(ShipRun::running) || p.ship.as_ref().is_some_and(ShipRun::running) {
+                ask.push(p.id.clone());
+            }
+            if let (Some(new), Some(had)) = (p.ship.as_mut(), had) {
+                new.keep_steps(had);
+            }
+        }
+        (now, ask)
+    }
+
     pub fn by_id(&self, id: &str) -> Option<&Project> {
         self.list.iter().find(|p| p.id == id)
     }
@@ -1026,15 +1059,7 @@ impl Projects {
             }
             // A project says how its ship stands and nothing of the steps; those come on their own.
             if let (Some(new), Some(had)) = (p.ship.as_mut(), h.ship.as_ref()) {
-                if new.id == had.id && new.steps.is_empty() {
-                    if had.ended() && new.running() {
-                        *new = had.clone();
-                    } else {
-                        new.steps.clone_from(&had.steps);
-                        new.stop_requested |= had.stop_requested;
-                        new.message = new.message.take().or_else(|| had.message.clone());
-                    }
-                }
+                new.keep_steps(had);
             }
             if *h == p {
                 return false;
@@ -1055,7 +1080,9 @@ impl Projects {
     pub fn apply_ship(&mut self, project: &str, run: ShipRun) -> bool {
         let Some(p) = self.list.iter_mut().find(|p| p.id == project) else { return false };
         if let Some(held) = &p.ship {
-            if held.id == run.id && held.ended() && run.running() {
+            let over = |r: &ShipRun| r.steps.iter().filter(|s| matches!(s.status.as_str(), "done" | "failed" | "skipped")).count();
+            // An answer asked for before the last push is older than what is held.
+            if held.id == run.id && run.running() && (held.ended() || over(&run) < over(held)) {
                 return false;
             }
             if *held == run {
@@ -1413,5 +1440,20 @@ mod tests {
     fn the_servers_word_for_a_reason_is_not_shown() {
         assert!(checks_reason("not_set_up").unwrap().contains("No checks are set up"));
         assert_eq!(checks_reason("some_new_word"), None);
+    }
+
+    #[test]
+    fn the_steps_of_a_ship_stay_when_the_list_is_read_again() {
+        let ship = |status: &str, steps: Value| json!({ "id": "r1", "status": status, "steps": steps });
+        let one = |ship: Value| Project::from_json(&json!({ "id": "a", "name": "A", "state": "working", "ship": ship })).unwrap();
+        let held = Projects::new("home", vec![one(ship("running", json!([{ "id": "s1", "label": "Build", "status": "running" }])))]);
+        // The connection was gone while it ended.
+        let (now, ask) = Projects::after(&held, "home", vec![one(ship("done", json!([])))]);
+        let run = now.list[0].ship.clone().unwrap();
+        assert_eq!((run.status.as_str(), run.steps.len()), ("done", 1), "the news, and the steps held");
+        assert_eq!(ask, ["a"], "what went by unheard is asked for");
+        let (again, ask) = Projects::after(&now, "home", vec![one(ship("done", json!([])))]);
+        assert_eq!((again.list[0].ship.as_ref().unwrap().steps.len(), ask.len()), (1, 0), "a run that is over is not asked for each time");
+        assert!(Projects::after(&held, "work", vec![one(ship("done", json!([])))]).0.list[0].ship.as_ref().unwrap().steps.is_empty(), "another profile's are not");
     }
 }

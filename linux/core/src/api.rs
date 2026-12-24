@@ -867,7 +867,11 @@ impl Api {
 
     /// The newest answers to approvals in a profile.
     pub async fn answered(&self, profile: &str) -> Result<Vec<Answered>, ApiError> {
-        let v = self.get("/api/approvals/log", &[("profile", profile), ("limit", "50")]).await?;
+        let v = match self.get("/api/approvals/log", &[("profile", profile), ("limit", "50")]).await {
+            // A server from before the log keeps none.
+            Err(ApiError::Server { status: 404, .. }) => return Ok(Vec::new()),
+            got => got?,
+        };
         Ok(v.arr_at("entries").iter().filter_map(Answered::from_json).collect())
     }
 

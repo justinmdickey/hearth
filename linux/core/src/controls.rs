@@ -116,6 +116,8 @@ pub struct Controls {
     pub home: Option<Home>,
     pub automations: Option<Vec<Automation>>,
     pub answered: Option<Vec<Answered>>,
+    /// The answers could not be read; the rest of the page can still be there.
+    pub answered_lost: bool,
     pub offline: bool,
     /// One line about what went wrong or was done, for a moment.
     pub note: Option<String>,

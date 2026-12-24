@@ -292,10 +292,27 @@ fn without_links(markup: &str) -> String {
 
 impl App {
     /// Draws Home where it belongs: in an empty chat of no project, with a layout to show.
+    /// A chat that is empty on the server says so, a little later: a chat just opened is empty for
+    /// a moment too. A new one made here says nothing, it waits for the first message.
+    fn say_no_messages(self: &Rc<Self>) {
+        let empty = |app: &App| {
+            let new = app.session.borrow().as_ref().is_some_and(|s| s.fresh.as_ref().is_some_and(|f| Some(&f.chat.id) == s.open_id.as_ref()));
+            app.shell.pane.is_blank() && !new
+        };
+        if !empty(self) {
+            return self.shell.pane.no_messages.set_visible(false);
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            weak.upgrade().iter().for_each(|app| app.shell.pane.no_messages.set_visible(empty(app)));
+        });
+    }
+
     pub(super) fn draw_home(self: &Rc<Self>) {
         let pane = &self.shell.pane;
         let pieces = if pane.is_blank() { self.home_pieces() } else { Vec::new() };
         if pieces.is_empty() {
+            self.say_no_messages();
             if pane.home.root.is_visible() {
                 pane.home.clear();
                 pane.scroller.set_visible(true);

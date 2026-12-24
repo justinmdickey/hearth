@@ -43,6 +43,7 @@ pub mod json;
 pub mod layout;
 pub mod link;
 pub mod links;
+pub mod listed;
 pub mod markdown;
 pub mod models;
 pub mod new_chat;

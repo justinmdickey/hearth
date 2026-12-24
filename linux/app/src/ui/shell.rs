@@ -1,5 +1,7 @@
 //! The shell: the chat list beside the conversation. Under 720 wide the list becomes a drawer.
 
+use super::listed;
+use hearth_core::listed::Listed;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -54,7 +56,7 @@ pub struct Shell {
     pub controls: Rc<ControlsPage>,
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
-    list: gtk::ListBox,
+    pub list: gtk::ListBox,
     pub side_body: gtk::Box,
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Row>>,
@@ -102,6 +104,8 @@ pub enum Row {
 pub struct SideParts {
     pub page: Option<Row>,
     pub menu: Option<Menu>,
+    /// Whether the chats are here.
+    pub listed: Listed,
 }
 
 /// What a search found, in the order it is listed (the phone's): projects by name, chats by
@@ -112,6 +116,8 @@ pub struct Found {
     pub chats: Vec<ChatSummary>,
     pub messages: Vec<SearchHit>,
     pub archived: Vec<Project>,
+    /// How far the search in the messages is.
+    pub listed: Listed,
 }
 
 /// The Inbox on top of the side list.
@@ -130,6 +136,8 @@ pub struct SideProjects<'a> {
     pub open: Option<&'a str>,
     /// Why project chats cannot run yet, when the server says so.
     pub note: Option<&'a str>,
+    /// Whether they are here.
+    pub listed: Listed,
 }
 
 /// Now, and how far local time is from UTC, for the list's sections and times.
@@ -432,6 +440,10 @@ impl Shell {
                             self.list.append(&row);
                             ids.push(Row::Nothing);
                         }
+                        if side.list.is_empty() && (side.listed != Listed::Ready) {
+                            self.list.append(&listed::side_row(side.listed, "", "Couldn’t load the projects", "side.again"));
+                            ids.push(Row::Nothing);
+                        }
                         for p in side.rows.iter() {
                             let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
                             self.list.append(&row);
@@ -463,6 +475,11 @@ impl Shell {
                     after_list = true;
                 }
                 Part::Chats => {
+                    if let Some(now) = parts.map(|p| p.listed).filter(|_| chats.is_empty()) {
+                        self.list.append(&heading("Chats"));
+                        self.list.append(&listed::side_row(now, "No chats", "Couldn’t load the chats", "side.again"));
+                        ids.extend([Row::Nothing, Row::Nothing]);
+                    }
                     for section in chat_list::sections(chats, now, offset) {
                         self.list.append(&heading(&section.label));
                         ids.push(Row::Nothing);
@@ -724,11 +741,14 @@ impl Shell {
             ids.push(Row::AllProjects);
         }
         let count = found.projects.len() + found.chats.len() + found.messages.len() + found.archived.len();
-        if count == 0 {
-            let line = gtk::Label::builder().label(if query.trim().is_empty() { "Projects, chats and messages of this profile" } else { "Nothing found" }).xalign(0.0).wrap(true).build();
-            line.add_css_class("small");
-            line.add_css_class("dim");
-            let row = gtk::ListBoxRow::builder().child(&line).selectable(false).activatable(false).can_focus(false).build();
+        // That the messages could not be searched is said under what was found, too.
+        if count == 0 || found.listed == Listed::Failed {
+            let row = match (query.trim().chars().count(), found.listed) {
+                (0, _) => listed::side_row(Listed::Ready, "Projects, chats and messages of this profile", "", ""),
+                (1, _) => listed::side_row(Listed::Ready, "Type two letters", "", ""),
+                (_, Listed::Loading) => listed::side_row(Listed::Ready, "Searching", "", ""),
+                (_, now) => listed::side_row(now, "No matches", "Couldn’t search the messages", "side.search"),
+            };
             self.list.append(&row);
             ids.push(Row::Nothing);
         }
@@ -785,6 +805,12 @@ fn wire_row_menus(app: &Rc<App>) {
     });
     let actions = gio::SimpleActionGroup::new();
     actions.add_action(&action);
+    let again: [(&str, fn(&Rc<App>)); 2] = [("again", |app| app.retry_lists()), ("search", |app| app.search_for(app.shell.search.text().as_str()))];
+    for (name, does) in again {
+        let (action, weak) = (gio::SimpleAction::new(name, None), Rc::downgrade(app));
+        action.connect_activate(move |_, _| weak.upgrade().iter().for_each(does));
+        actions.add_action(&action);
+    }
     list.insert_action_group("side", Some(&actions));
     let right = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
     let weak = Rc::downgrade(app);
