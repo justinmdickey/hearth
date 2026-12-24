@@ -431,3 +431,30 @@ async fn a_message_that_came_back_keeps_its_id_through_a_restart() {
     eventually("it to run", || host.prompts_run().len() == 1).await;
     assert_eq!(host.prompts_run()[0].1, back.id);
 }
+
+/// The goodbye of a closed chat must reach the server before the hello of the same chat opened
+/// again: the other way round the open chat hears nothing more and its messages are refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_opened_again_at_once_stays_attached() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let link = link_to(&host, TOKEN);
+    let session = host.session_of("chat-week");
+    let hub = hub(&link, &host, &cache);
+    for round in 0..150 {
+        let chat = hub.open(&session, "chat-week");
+        until(&mut chat.view(), "attached", |v| v.source == Source::Server).await;
+        chat.close();
+        while chat.is_alive() {
+            tokio::task::yield_now().await;
+        }
+        let again = hub.open(&session, "chat-week");
+        until(&mut again.view(), "attached again", |v| v.source == Source::Server).await;
+        // One more round trip: whatever was sent before it has been handled.
+        let _ = link.request("sessions.list", None, serde_json::json!({})).await;
+        assert!(host.is_attached(&session), "cut off in round {round}");
+        again.close();
+        again.stopped().await;
+    }
+}
