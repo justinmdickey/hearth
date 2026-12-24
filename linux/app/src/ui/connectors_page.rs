@@ -45,6 +45,8 @@ pub struct ConnectorsPage {
     link: RefCell<Option<String>>,
     /// The page was opened from a chat, and Back goes there.
     from_chat: Cell<bool>,
+    /// Opened from the Claude account in Settings, which Back shows again.
+    from_settings: Cell<bool>,
     /// Counts the times a part was opened, to stop looking again for one that was left.
     turn: Cell<u64>,
     drawn: RefCell<Option<Drawn>>,
@@ -143,6 +145,7 @@ impl ConnectorsPage {
             away: RefCell::default(),
             link: RefCell::default(),
             from_chat: Cell::new(false),
+            from_settings: Cell::new(false),
             turn: Cell::new(0),
             drawn: RefCell::default(),
             opened: RefCell::default(),
@@ -173,6 +176,16 @@ impl ConnectorsPage {
     /// Whether Back leads to the chat it was opened from.
     pub fn leads_to_chat(&self) -> bool {
         self.from_chat.replace(false)
+    }
+
+    /// Opened from the list of Controls: Back leads there.
+    pub fn from_list(&self) {
+        self.from_chat.set(false);
+        self.from_settings.set(false);
+    }
+
+    pub fn leads_to_settings(&self) -> bool {
+        self.from_settings.replace(false)
     }
 
     fn page<R>(&self, profile: &str, f: impl FnOnce(&mut Page) -> R) -> R {
@@ -794,9 +807,19 @@ impl App {
         self.shell.close_drawer();
         let page = &self.shell.controls;
         page.connectors.forget();
-        page.connectors.from_chat.set(true);
         page.open(self, Part::Connectors);
+        page.connectors.from_chat.set(true);
         self.show_chats();
+    }
+
+    /// The connectors of a profile, from its Claude account in Settings: Back goes there again.
+    pub(super) fn connectors_of(self: &Rc<Self>, profile: &str) {
+        self.show_connectors();
+        let page = &self.shell.controls.connectors;
+        page.from_chat.set(false);
+        page.from_settings.set(true);
+        page.pick_profile(self, profile);
+        self.close_settings();
     }
 
     /// Whether the open chat runs on Claude, whose chats alone have connectors.

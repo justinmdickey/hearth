@@ -1571,6 +1571,8 @@ pub struct AllProjects {
     empty: gtk::Box,
     old_group: gtk::Box,
     old: gtk::Box,
+    /// The archived project that is to be turned back, while it is asked about.
+    asking: RefCell<Option<String>>,
 }
 
 impl AllProjects {
@@ -1620,7 +1622,7 @@ impl AllProjects {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_group: archived.root, old: archived.body }
+        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_group: archived.root, old: archived.body, asking: RefCell::default() }
     }
 
     pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
@@ -1630,7 +1632,6 @@ impl AllProjects {
         clear(&self.old);
         for p in archived {
             let line = gtk::Box::builder().spacing(12).build();
-            line.add_css_class("setting");
             line.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
             let restore = pill("Restore", false);
             restore.set_valign(gtk::Align::Center);
@@ -1642,7 +1643,13 @@ impl AllProjects {
                 }
             });
             line.append(&restore);
-            self.old.append(&line);
+            let item = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["setting"]).build();
+            item.append(&line);
+            // One without chats has nothing to give back.
+            if p.chat_count > 0 && app.features().to_chats {
+                item.append(&self.back_to_chats(app, p));
+            }
+            self.old.append(&item);
         }
         self.old_group.set_visible(!archived.is_empty());
         let (now, offset) = clock();
@@ -1652,6 +1659,33 @@ impl AllProjects {
         *self.ids.borrow_mut() = all.iter().map(|p| p.id.clone()).collect();
         self.empty.set_visible(all.is_empty());
         self.list.set_visible(!all.is_empty());
+    }
+
+    /// "Turn back into chats" under an archived project, and the question in its place. The page
+    /// is drawn again on every news, so what is asked is kept beside it.
+    fn back_to_chats(&self, app: &Rc<App>, p: &Project) -> gtk::Box {
+        let it = ToChats::new();
+        it.words.set_max_width_chars(-1);
+        it.words.set_label(&projects::to_chats_ask(p));
+        if self.asking.borrow().as_ref() == Some(&p.id) {
+            it.asks(true);
+        }
+        for (button, to) in [(&it.first, Some(p.id.clone())), (&it.no, None)] {
+            let weak = Rc::downgrade(app);
+            button.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                app.shell.all_projects.asking.replace(to.clone());
+                app.show_chats();
+            });
+        }
+        let (weak, id, name) = (Rc::downgrade(app), p.id.clone(), p.name.clone());
+        it.yes.connect_clicked(move |b| {
+            let Some(app) = weak.upgrade() else { return };
+            b.set_sensitive(false);
+            app.shell.all_projects.asking.take();
+            app.project_to_chats(&id, &name);
+        });
+        it.root
     }
 
     pub fn say(&self, problem: Option<&str>) {

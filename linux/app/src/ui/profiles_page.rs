@@ -163,7 +163,7 @@ fn draw_licenses(groups: &Columns) -> String {
         ("GTK and libadwaita", "The window and everything in it", "LGPL 2.1 or later"),
         ("WebKitGTK", "Pages the assistant wrote", "LGPL and BSD"),
         ("Mermaid", "Diagrams", "MIT"),
-        ("Rust libraries", "A few are ISC, BSD, Unicode or MPL 2.0", "MIT or Apache 2.0"),
+        ("Rust libraries", "The others: Apache 2.0, ISC, BSD, Unicode, MPL 2.0", "Mostly MIT"),
     ] {
         g.append(&says(name, under, license));
     }
@@ -778,6 +778,12 @@ impl App {
         foot.append(&note(rules::CLAUDE_FOOT));
         account.body.append(&foot);
         groups.append(&account.root);
+        if self.features().connectors {
+            let g = plain();
+            let (app, of) = (Rc::downgrade(self), id.to_owned());
+            g.append(&opens("connectors", "Connectors", "What Claude can reach in this profile’s chats", "", move |_| app.upgrade().iter().for_each(|app| app.connectors_of(&of))));
+            groups.append(&g);
+        }
         let limits: Vec<(&str, &Limit)> = [("This week", &a.week), ("These 5 hours", &a.hours)].into_iter().filter_map(|(t, l)| Some((t, l.as_ref()?))).collect();
         if !limits.is_empty() {
             let g = Group::new("Limits");

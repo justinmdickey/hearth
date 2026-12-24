@@ -1,5 +1,6 @@
 //! `HEARTH_WALK=profiles`: the pages behind "Profiles", "Providers" and "Server details" in Settings.
 
+use super::super::controls::Part;
 use super::*;
 
 fn by_name(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
@@ -82,6 +83,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the Claude account", || has_text(&root, "Team plan") && has_text(&root, "62% used") && has_text(&root, "Starts again")).await;
     pause(300).await;
     shot(&app, &dir, "claude").await;
+    open(&root, "connectors");
+    let controls = app.shell.controls.clone();
+    until("the connectors of the profile", || !app.settings_open() && controls.part() == Part::Connectors && idle(&app)).await;
+    controls.leave();
+    until("back at the account", || app.settings_open() && has_text(&root, "Team plan")).await;
     app.settings_back();
     app.settings_back();
     app.settings_back();

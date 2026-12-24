@@ -1389,6 +1389,8 @@ impl App {
                 Err(e) => {
                     app.shell.project_page.close_menu_ask();
                     app.shell.project_page.say(Some(&e.plain()));
+                    app.show_chats();
+                    app.shell.all_projects.say(Some(&e.plain()));
                 }
             }
         });
