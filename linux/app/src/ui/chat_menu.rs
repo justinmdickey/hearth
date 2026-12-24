@@ -26,7 +26,7 @@ impl UndoBar {
         let text = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).build();
         let undo = gtk::Button::builder().label("Undo").tooltip_text("Ctrl+Z").css_classes(["stop"]).build();
         // Over the message box, which stays free.
-        let root = gtk::Box::builder().spacing(8).width_request(260).halign(gtk::Align::Center).valign(gtk::Align::End).margin_bottom(116).visible(false).build();
+        let root = gtk::Box::builder().spacing(8).width_request(260).halign(gtk::Align::Center).valign(gtk::Align::End).margin_bottom(168).visible(false).build();
         root.add_css_class("undo-bar");
         root.append(&text);
         root.append(&undo);

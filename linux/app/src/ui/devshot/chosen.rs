@@ -1,6 +1,6 @@
 //! In every picture a walk takes: of tabs, chips and options beside each other, the chosen one is
 //! not drawn as the others are. Read from the picture itself, because what a rule says and what
-//! wins are two things.
+//! wins are two things. And the names in a group are larger than its notes.
 
 use gtk::gdk;
 
@@ -23,7 +23,24 @@ fn ground(window: &gtk::Widget, w: &gtk::Widget, picture: &[u8], row: usize) -> 
     Some([px[0] as i32, px[1] as i32, px[2] as i32])
 }
 
+/// In a group the names are larger than the notes under them. A container with a class of its own
+/// (a clamp is "small" in a window under 1600) can shrink a page's text without a trace.
+fn sizes(window: &gtk::Widget) {
+    let size = |l: &gtk::Label| l.pango_context().font_description().map_or(0, |f| f.size());
+    for group in rich::all::<gtk::Box>(window).into_iter().filter(|b| b.is_mapped() && b.has_css_class("group")) {
+        let labels: Vec<_> = rich::all::<gtk::Label>(group.upcast_ref()).into_iter().filter(|l| l.is_mapped()).collect();
+        let Some(note) = labels.iter().find(|l| l.has_css_class("small")) else { continue };
+        let names = labels.iter().filter(|l| l.css_classes().is_empty() && l.parent() == note.parent());
+        for name in names {
+            if size(name) <= size(note) {
+                fail(&format!("\u{201c}{}\u{201d} is written as small as the note \u{201c}{}\u{201d}", name.text(), note.text()));
+            }
+        }
+    }
+}
+
 pub fn check(window: &gtk::Widget, picture: &gdk::Texture) {
+    sizes(window);
     // Only read out when there is something to look at.
     let chosen = rich::all::<gtk::Widget>(window).into_iter().filter(|w| w.is_mapped() && w.has_css_class("on"));
     let mut read = None;
