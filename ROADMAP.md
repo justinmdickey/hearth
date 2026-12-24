@@ -5,7 +5,7 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 ## Now
 
 - **Rich replies.** Anything you have to look through and digest comes as a visual layout, simple when simple is enough. First better instructions for the models, then a few new building blocks. [#38](https://github.com/justinmdickey/hearth/issues/38)
-- **Live chat stops when you leave it.** [#39](https://github.com/justinmdickey/hearth/issues/39)
+- **Switch models inside one chat.** Claude and your own models take turns in the same chat, with the whole history. [#46](https://github.com/justinmdickey/hearth/issues/46)
 
 ## Next
 
