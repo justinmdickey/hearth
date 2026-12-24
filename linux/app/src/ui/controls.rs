@@ -69,7 +69,7 @@ fn setting(name: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {
     line
 }
 
-fn named_switch(name: &str, on: bool) -> gtk::Switch {
+pub(super) fn named_switch(name: &str, on: bool) -> gtk::Switch {
     let s = gtk::Switch::builder().active(on).valign(gtk::Align::Center).build();
     s.update_property(&[gtk::accessible::Property::Label(name)]);
     s

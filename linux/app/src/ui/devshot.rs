@@ -18,7 +18,10 @@ mod dictate;
 mod edges;
 mod files;
 mod first;
+mod handoff;
 mod inbox;
+mod layouts;
+mod links;
 mod making;
 mod new_chat;
 mod page;
@@ -30,6 +33,7 @@ mod rich;
 mod side;
 mod sizes;
 mod stream;
+mod switches;
 mod usage;
 
 use std::cell::Cell;
@@ -651,7 +655,7 @@ async fn walk(app: Rc<App>, dir: String) {
     // Search: Ctrl+K, words typed, the title and the messages that match; Enter opens the first.
     app.toggle_search();
     app.shell.search.set_text("lens");
-    until("search finds the title and messages", || app.shell.result_count() >= 2 && app.shell.first_result().as_deref() == Some("chat-lens")).await;
+    until("search finds the title and messages", || app.shell.result_count() >= 2 && app.shell.first_result().is_some_and(|(chat, _)| chat == "chat-lens")).await;
     shot(&app, &dir, "09f-search").await;
     app.shell.search.set_text("no such words anywhere");
     until("nothing found says so", || app.shell.result_count() == 0).await;
@@ -686,6 +690,7 @@ async fn walk(app: Rc<App>, dir: String) {
     new_chat::walk(&app, &dir).await;
     chat_menu::walk(&app, &dir).await;
     notes_walk(&app).await;
+    switches::walk(&app, &dir).await;
     update_walk(&app, &dir).await;
 
     // The list: in a narrow window it is a drawer.
@@ -1347,6 +1352,10 @@ pub fn start(app: &Rc<App>) -> bool {
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "handoff" => handoff::walk(app, dir).await,
+            "layout" => layouts::walk(app, dir).await,
+            "links" => links::walk(app, dir).await,
+            "switches" => switches::alone(app, dir).await,
             "chatmenu" => chat_menu::alone(app, dir).await,
             "newchat" => new_chat::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

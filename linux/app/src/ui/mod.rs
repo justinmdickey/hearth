@@ -26,8 +26,12 @@ pub(crate) mod devshot;
 mod dictate;
 mod files;
 mod group;
+mod handoff;
+mod home;
 mod icons;
 mod inbox;
+mod layouts;
+mod links;
 mod new_project;
 mod notes;
 mod panel;
@@ -96,7 +100,9 @@ thread_local! {
     static DEV_SETTINGS: RefCell<Option<Settings>> = const { RefCell::new(None) };
 }
 
+/// Draws the app in these settings; the theme and the accent of the layout in use come first.
 fn apply_theme(settings: &Settings) {
+    let settings = &layouts::in_use(settings);
     let sm = adw::StyleManager::default();
     sm.set_color_scheme(match settings.theme.as_str() {
         "light" => adw::ColorScheme::ForceLight,
@@ -253,6 +259,11 @@ pub struct App {
     /// "Chat deleted", with Undo, over every page.
     pub chat_gone: chat_menu::UndoBar,
     chat_gone_serial: Cell<u64>,
+    /// How the assistant laid out Home and the side menu, for the profile on screen.
+    pub layouts: RefCell<hearth_core::layout::Layouts>,
+    /// The layout that Undo brings back, while the line says the standard one is back.
+    layout_undo: Cell<Option<i64>>,
+    home_ticks: Cell<bool>,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -347,6 +358,9 @@ pub fn activate(application: &adw::Application) {
         making_chat: Cell::new(false),
         chat_gone,
         chat_gone_serial: Cell::new(0),
+        layouts: RefCell::default(),
+        layout_undo: Cell::new(None),
+        home_ticks: Cell::new(false),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -355,6 +369,9 @@ pub fn activate(application: &adw::Application) {
         held_serial: Cell::new(0),
     });
     notes::wire(&app, application);
+    links::wire(&app);
+    app.wire_layouts();
+    app.wire_handoff();
     app.wire_questions();
     app.wire_project_pick();
     app.wire_chat_menu();
@@ -699,6 +716,7 @@ impl App {
         self.shell.agents.set_store(drafts.clone());
         self.shell.pane.set_store(server.as_str(), drafts);
         self.shell.pane.rich.start(self.rich_store(server.as_str()));
+        self.open_layouts(server.as_str());
         let hub = Hub::new(&rt::handle(), link.clone(), server.as_str(), cache, ChatOptions::default());
         *self.session.borrow_mut() = Some(Session {
             server,
@@ -777,7 +795,7 @@ impl App {
                 }
                 match push {
                     Ok(Push::ChatsChanged(frame)) => {
-                        if app.settings.deleted_open() && frame.str_at("change") == Some("deleted") {
+                        if app.settings.page_is("deleted") && frame.str_at("change") == Some("deleted") {
                             app.read_deleted();
                         }
                         if let Some(s) = app.session.borrow_mut().as_mut() {
@@ -798,6 +816,7 @@ impl App {
                     Ok(Push::Library) => app.files_news(),
                     Ok(Push::Side(frame)) => app.shell.pane.aside.pushed(&app.shell.pane, &frame),
                     Ok(Push::Inbox(frame)) => app.inbox_pushed(&frame),
+                    Ok(Push::Layout(frame)) => app.layout_pushed(&frame),
                     Ok(Push::Projects(frame)) => {
                         let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
                         match pushed {
@@ -861,6 +880,7 @@ impl App {
         self.search_serial.set(self.search_serial.get() + 1);
         self.shell.close_search();
         self.shell.pane.set_chat(None, "", "");
+        self.close_layouts();
         self.was_running.borrow_mut().clear();
         if let Some(s) = self.session.borrow_mut().take() {
             s.link.shutdown();
@@ -909,8 +929,8 @@ impl App {
             let profile = hearth_core::api::profile_to_list(&known, server.as_ref(), &last)?;
             let chats = api.chats(&profile).await.ok()?;
             // A server from before projects has no such list, and none is asked for.
-            let features = api.check().await.map(|f| Features::from_json(&f)).unwrap_or_default();
-            let projects = if features.projects { api.projects(&profile).await.unwrap_or_default() } else { Vec::new() };
+            let features = api.check().await.map(|f| Features::from_json(&f)).ok();
+            let projects = if features.as_ref().is_some_and(|f| f.projects) { api.projects(&profile).await.unwrap_or_default() } else { Vec::new() };
             Some((server.map(|s| s.0).unwrap_or_default(), profile, chats, features, projects))
         })
         .await;
@@ -933,6 +953,9 @@ impl App {
             }
             return;
         };
+        // Not told is not the same as told that there are none.
+        let layout = features.as_ref().map(|f| f.layout);
+        let (features, on) = (features.unwrap_or_default(), profile.clone());
         // A project's chats are found under their project, not in the list.
         let first = chats.iter().find(|c| !features.projects || c.project_id.is_none()).map(|c| c.id.clone());
         let nothing_open = {
@@ -975,6 +998,7 @@ impl App {
             });
             s.open_id.is_none()
         };
+        self.layouts_of(&on, layout);
         self.show_chats();
         self.follow_move();
         self.tell_model();
@@ -1021,19 +1045,14 @@ impl App {
             let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref() };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
             let inbox = s.features.inbox.then(|| shell::SideInbox { needs: s.inbox.needs_you(&s.not_sent), open: s.view == View::Inbox });
-            self.shell.set_chats(
-                &plain,
-                chat_shown,
-                &s.statuses,
-                inbox.as_ref(),
-                Some(match s.view {
-                    View::Files => Some(shell::Row::Files),
-                    View::Brain => Some(shell::Row::Brain),
-                    View::Controls => Some(shell::Row::Controls),
-                    _ => None,
-                }),
-                on.then_some(&side),
-            );
+            let page = match s.view {
+                View::Files => Some(shell::Row::Files),
+                View::Brain => Some(shell::Row::Brain),
+                View::Controls => Some(shell::Row::Controls),
+                _ => None,
+            };
+            let menu = self.layouts.borrow().shown().and_then(|l| l.menu.clone());
+            self.shell.set_chats(&plain, chat_shown, &s.statuses, inbox.as_ref(), Some(&shell::SideParts { page, menu }), on.then_some(&side));
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
@@ -1054,6 +1073,7 @@ impl App {
         if let Some(s) = self.session.borrow_mut().as_mut() {
             s.side_shown = shown;
         }
+        self.draw_home();
         let (view, chat_project, page, all, archived) = drawn;
         let roomy = self.shell.roomy.get();
         self.shell.project_side.set(roomy && chat_project.is_some());
@@ -1391,6 +1411,7 @@ impl App {
                 let summary = s.chats.iter().find(|c| c.id == id);
                 let title = summary.map(|c| c.display_title()).unwrap_or_else(|| "Chat".to_owned());
                 let model = summary.and_then(|c| c.model.clone());
+                let switches = summary.map_or(0, |c| c.switches);
                 // A chat whose engine changed goes on in another session than the one it began in.
                 let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
@@ -1398,19 +1419,20 @@ impl App {
                 self.shell.pane.rich.profile.replace(s.profile.clone());
                 self.shell.pane.tray.place(s.api.clone(), &s.profile, id, s.features.files);
                 s.open_id = Some(id.to_owned());
-                s.open_session = Some(session_id);
-                Some((chat, title, model))
+                s.open_session = Some(session_id.clone());
+                Some((chat, title, model, (session_id, switches)))
             }
         };
         let was_elsewhere = self.session.borrow().as_ref().is_some_and(|s| s.view != View::Chat);
         if by_hand || opened.is_some() {
             self.set_view(View::Chat);
         }
-        if let Some((chat, title, model)) = opened {
+        if let Some((chat, title, model, (session_id, switches))) = opened {
             if let Some(model) = model {
                 chat.know_model(model);
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
+            self.read_parts(id, &session_id, switches);
             self.shell.pane.aside.read(&self.shell.pane);
             self.shell.pane.slash.read(&self.shell.pane);
             self.draw_cards();
@@ -1504,7 +1526,10 @@ impl App {
                 return;
             }
             match result {
-                Ok((summary, moved)) => {
+                Ok(hearth_core::api::Switch { chat: summary, moved, handoff }) => {
+                    if let Some(h) = handoff {
+                        app.handed_off(&id, h);
+                    }
                     let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
                     if let Some(s) = app.session.borrow_mut().as_mut() {
                         if let Some(f) = s.fresh.as_mut().filter(|f| f.chat.id == id) {
@@ -1517,6 +1542,10 @@ impl App {
                     // On another engine it goes on in a new session: that one is opened in its
                     // place, and what is typed stays in the box.
                     if !moved {
+                        // Same engine: no card, one quiet line. In a new chat there is nothing to tell.
+                        if !app.shell.pane.is_blank() {
+                            app.say_at_bottom(&format!("Now with {} · same chat, same files", if known.name.is_empty() { &known.id } else { &known.name }), false);
+                        }
                         app.shell.pane.with_chat(|c| c.know_model(known));
                     }
                     app.follow_move();
@@ -1525,7 +1554,7 @@ impl App {
                 }
                 Err(e) => {
                     app.shell.pane.end_pending_model(&model.model_ref());
-                    app.shell.pane.show_notice(&e.plain());
+                    app.shell.pane.show_notice(&handoff::refused(&e));
                 }
             }
         });
@@ -1538,16 +1567,19 @@ impl App {
 
     /// The theme in use: `system`, `dark` or `light`.
     pub fn settings_theme(&self) -> String {
-        current_settings().theme_name().to_owned()
+        layouts::in_use(&current_settings()).theme_name().to_owned()
     }
 
     /// Ctrl+comma, or the gear under the chat list. Only with a server connected.
     pub fn open_settings(self: &Rc<Self>) {
-        let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
+        if self.session.borrow().is_none() {
+            return;
+        }
         // The size can change in there, while the conversation is not laid out.
         self.shell.pane.hold_place();
-        self.settings.show(&current_settings(), &server);
-        self.settings.show_deleted(false);
+        self.show_settings();
+        self.draw_layout_rows();
+        self.settings.show_page("settings");
         self.stack.set_visible_child_name("settings");
         self.settings.speech.open(self, false);
         self.settings.aloud.open(self);
@@ -1559,11 +1591,24 @@ impl App {
 
     /// One step back in Settings, and out of it from its first page.
     pub fn settings_back(&self) {
-        if self.settings.deleted_open() {
-            self.settings.show_deleted(false);
+        if self.settings.page_is("deleted") {
+            self.settings.show_page("settings");
             self.settings.focus_deleted();
+        } else if self.settings.page_is("hidden") {
+            self.settings.show_page("settings");
+            self.settings.hidden_row.grab_focus();
+        } else if self.settings.page_is("hidden-chats") {
+            self.settings.show_page("hidden");
+            self.settings.hidden.back.grab_focus();
         } else {
             self.close_settings();
+        }
+    }
+
+    /// Marks in Settings what is in use, the layout's theme and accent too.
+    fn show_settings(&self) {
+        if let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) {
+            self.settings.show(&layouts::in_use(&current_settings()), &server);
         }
     }
 
@@ -1590,14 +1635,14 @@ impl App {
         };
         apply_theme(&settings);
         if self.settings_open() {
-            let server = self.settings.server_text();
-            self.settings.show(&settings, &server);
+            self.show_settings();
         }
     }
 
     /// `system`, `dark` or `light`.
     pub fn set_theme(&self, theme: &str) {
         self.change_settings(|s| s.theme = theme.to_owned());
+        self.chose_look(true, false);
     }
 
     /// The size of the interface: saved at once, drawn at once, and named on the page for a
@@ -1638,6 +1683,7 @@ impl App {
     /// One of `style::ACCENTS` by name.
     pub fn set_accent(&self, accent: &str) {
         self.change_settings(|s| s.accent = accent.to_owned());
+        self.chose_look(false, true);
     }
 
     /// Leaves the server: the connection ends, its token is taken out of the keyring and the

@@ -6,6 +6,29 @@ use std::path::PathBuf;
 use hearth_core::aloud::Voice;
 use serde_json::{json, Value};
 
+/// What a notification is about, as Settings switches them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// An answer is there, or a run failed.
+    Reply,
+    /// The assistant asks: an approval or a question.
+    Approval,
+    /// An automation's chat has something, or a reminder is due.
+    Automation,
+}
+
+impl About {
+    pub const ALL: [(About, &'static str); 3] = [(About::Reply, "Reply finished"), (About::Approval, "Approval needed"), (About::Automation, "Automation result")];
+
+    fn key(self) -> &'static str {
+        match self {
+            About::Reply => "reply",
+            About::Approval => "approval",
+            About::Automation => "automation",
+        }
+    }
+}
+
 /// The saved settings. Unknown or missing values read as their defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -25,6 +48,8 @@ pub struct Settings {
     pub files_sort: String,
     /// What each profile dictates with (`hearth_core::speech::Choice`).
     pub speech: BTreeMap<String, Value>,
+    /// The notifications that were switched off (`About`). All are on at first.
+    pub notes_off: Vec<String>,
     /// What reads aloud. Its key is in the keyring.
     pub aloud: Voice,
 }
@@ -53,6 +78,7 @@ impl Settings {
             panel: number("panel"),
             files_sort: text("files_sort"),
             speech: v.get("speech").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default(),
+            notes_off: v.get("notes_off").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
             aloud: v.get("aloud").map(Voice::from_json).unwrap_or_default(),
         }
     }
@@ -71,9 +97,21 @@ impl Settings {
         }
         let _ = std::fs::write(
             path,
-            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "aloud": self.aloud.to_json()})
+            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "aloud": self.aloud.to_json()})
                 .to_string(),
         );
+    }
+
+    /// Whether notifications of this kind are wanted.
+    pub fn wants(&self, about: About) -> bool {
+        !self.notes_off.iter().any(|k| k == about.key())
+    }
+
+    pub fn want(&mut self, about: About, on: bool) {
+        self.notes_off.retain(|k| k != about.key());
+        if !on {
+            self.notes_off.push(about.key().to_owned());
+        }
     }
 
     /// The theme's name, with the default spelled out.
@@ -113,12 +151,24 @@ mod tests {
             panel: 520,
             files_sort: "Size".into(),
             speech: [("work".to_owned(), json!({"id": "example:quill"}))].into(),
+            notes_off: vec!["reply".into()],
             aloud: Voice { address: "https://speech.example.com".into(), model: "kokoro".into(), voice: "Ada".into(), keyed: true },
         };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load_from(&path), Settings::default());
+    }
+
+    #[test]
+    fn every_notification_is_on_until_it_is_switched_off() {
+        let mut s = Settings::default();
+        assert!(About::ALL.iter().all(|(a, _)| s.wants(*a)));
+        s.want(About::Approval, false);
+        s.want(About::Approval, false);
+        assert!(!s.wants(About::Approval) && s.wants(About::Reply) && s.wants(About::Automation));
+        s.want(About::Approval, true);
+        assert_eq!(s, Settings::default());
     }
 
     #[test]

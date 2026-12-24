@@ -76,10 +76,14 @@ run() {
       # What an earlier run of this walk left: the profile is to be clean.
       for old in first-start first-no-keyring keyring; do [ ! -d "$OUT/.state/$old" ] || rm -r "${OUT:?}/.state/$old"; done
       mkdir -p "$OUT/.state/keyring"
+      # Root in a container has some capabilities but not all, and the keyring gives up when it cannot
+      # change them. It starts with none there; anybody else has none anyway.
+      local bare=""
+      [ "$(id -u)" != 0 ] || bare="setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all"
       for what in first first-again; do
         app first-start dark 1024x720 120 dbus-run-session -- env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN XDG_DATA_HOME="$OUT/.state/keyring" \
           HEARTH_WALK=$what HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests \
-          sh -c 'printf walk | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; exec "$@"' sh || break
+          BARE="$bare" sh -c 'printf walk | $BARE gnome-keyring-daemon --unlock --components=secrets >/dev/null || echo "the keyring did not start"; exec "$@"' sh || break
       done
       app first-no-keyring light 420x760 120 env -u HEARTH_DEV_SERVER -u HEARTH_DEV_TOKEN \
         HEARTH_WALK=first-no-keyring HEARTH_FIRST_SERVER="http://127.0.0.1:$PORT" HEARTH_FIRST_TOKEN=fake-token-for-tests || true
@@ -107,10 +111,10 @@ run() {
     # the commands, how full a chat is. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage; do
-        host 5
+      for what in attach again connectors dictate aloud commands usage layout handoff; do
+        host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
-        host 5
+        host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
         app "$what-light-420x760" light 420x760 240 env HEARTH_WALK=$what || true
       done
       ;;
@@ -129,6 +133,12 @@ run() {
     # A chat of 600 stored messages and a long answer: it opens in a window of rows and keeps its
     # place when earlier rows come. The times are for reading, not a gate.
     long-chat)
+      # Links to older chats land on a message far up in it, and beside it when there is room.
+      for size in "dark 1280x800" "light 420x760"; do
+        read -r theme what <<<"$size"
+        host 5 HEARTH_FAKE_LONG=300
+        app "links-$theme-$what" "$theme" "$what" 240 env HEARTH_WALK=links || true
+      done
       mkdir -p "$OUT/long-chat"
       "$HERE/bench.sh" "$BIN" 600 2>&1 | tee "$OUT/long-chat/times.txt" || status=1
       ;;

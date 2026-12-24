@@ -75,7 +75,7 @@ impl App {
         let mut heard = false;
         for w in up {
             // On the screen already, or a test's.
-            if self.looking_at(&w.chat.session_id) || notify::is_test(&w.chat.title) {
+            if self.looking_at(&w.chat.session_id) || notify::is_test(&w.chat.title) || !super::current_settings().wants(crate::settings::About::Automation) {
                 continue;
             }
             let note = notify::reminder_note(&w, super::shell::clock().0, &offset_at);

@@ -11,6 +11,7 @@ use hearth_core::notify::{self, Note};
 
 use super::{App, View};
 use crate::rt;
+use crate::settings::About;
 
 const OPEN: &str = "note-open";
 const DENY: &str = "note-deny";
@@ -40,7 +41,7 @@ impl App {
     /// `session` asks something: say so, unless its chat is being looked at. `request` is the
     /// question just told of, when that is known.
     pub(super) fn note_question(self: &Rc<Self>, session: &str, request: Option<String>) {
-        if self.looking_at(session) {
+        if self.looking_at(session) || !super::current_settings().wants(About::Approval) {
             return;
         }
         let Some((api, hub, profile, profiles, known, project)) = self.session.borrow().as_ref().map(|s| {
@@ -121,6 +122,9 @@ impl App {
                 return;
             }
             let Some(chat) = chat else { return };
+            if !super::current_settings().wants(if chat.kind == "auto" { About::Automation } else { About::Reply }) {
+                return;
+            }
             let now = glib::DateTime::now_local().map(|t| (t.hour() * 60 + t.minute()) as u32).unwrap_or(12 * 60);
             if profiles.iter().find(|p| p.id == chat.profile).is_some_and(|p| p.notes.silent_at(app.pretend_minute.get().unwrap_or(now))) {
                 return;

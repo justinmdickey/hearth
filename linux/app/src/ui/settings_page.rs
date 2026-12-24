@@ -7,15 +7,17 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use hearth_core::layout::{HIDDEN, RESET};
 use hearth_core::update::{this_version, version_text};
 
 use super::columns::{Columns, WIDEST};
 use super::deleted_chats::DeletedPage;
 use super::group::{value_line, Group};
 use super::icons;
+use super::layouts::ListPage;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
-use crate::settings::Settings;
+use crate::settings::{About, Settings};
 use crate::style;
 
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("dark", "Dark"), ("light", "Light")];
@@ -25,6 +27,15 @@ pub struct SettingsPage {
     pub root: gtk::Stack,
     pub deleted: DeletedPage,
     deleted_row: gtk::Button,
+    /// "Hidden in the menu", the page behind it, and the chats when they are hidden.
+    pub hidden_row: gtk::Button,
+    hidden_names: gtk::Label,
+    pub hidden: ListPage,
+    pub hidden_chats: ListPage,
+    /// Back to the standard layout.
+    reset_row: gtk::Box,
+    reset_note: gtk::Label,
+    pub reset_button: gtk::Button,
     back: gtk::Button,
     themes: Vec<gtk::Button>,
     swatches: Vec<gtk::Button>,
@@ -33,6 +44,7 @@ pub struct SettingsPage {
     size: gtk::Label,
     server: gtk::Label,
     disconnect: gtk::Button,
+    notes: Vec<gtk::Switch>,
     update_button: gtk::Button,
     changed_button: gtk::Button,
     update_line: gtk::Label,
@@ -100,6 +112,18 @@ impl SettingsPage {
         accent.append(&gtk::Label::builder().label("Accent").xalign(0.0).build());
         accent.append(&swatch_box);
         look_card.append(&accent);
+        let hidden_names = gtk::Label::new(None);
+        let hidden_row = gtk::Button::builder().child(&value_line(HIDDEN, "", &hidden_names, false)).css_classes(["row"]).visible(false).build();
+        look_card.append(&hidden_row);
+        let reset_button = gtk::Button::builder().label("Reset").css_classes(["chip"]).valign(gtk::Align::Center).build();
+        let reset_note = gtk::Label::builder().xalign(0.0).css_classes(["small", "muted"]).build();
+        let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+        words.append(&gtk::Label::builder().label(RESET).xalign(0.0).wrap(true).build());
+        words.append(&reset_note);
+        let reset_row = gtk::Box::builder().spacing(12).css_classes(["setting"]).visible(false).build();
+        reset_row.append(&words);
+        reset_row.append(&reset_button);
+        look_card.append(&reset_row);
 
         let (srv, srv_card) = group("Server");
         let server = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
@@ -111,6 +135,16 @@ impl SettingsPage {
         line.append(&server);
         line.append(&disconnect);
         srv_card.append(&line);
+
+        let (told, told_card) = group("Notifications");
+        let notes: Vec<gtk::Switch> = About::ALL
+            .iter()
+            .map(|(_, name)| {
+                let s = super::controls::named_switch(name, true);
+                told_card.append(&row(name, &s));
+                s
+            })
+            .collect();
 
         let (data, data_card) = group("Data");
         let deleted_row = gtk::Button::builder().child(&value_line("Deleted chats", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
@@ -138,8 +172,8 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        // Server, Speech, Read aloud and Data beside Appearance, and Update always last, under both.
-        let column = Columns::new(4).below(5);
+        // Server, Speech, Read aloud and Data beside Appearance and Notifications, and Update always last, under both.
+        let column = Columns::new(4).below(6);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
         column.set_margin_start(16);
@@ -151,6 +185,7 @@ impl SettingsPage {
         column.append(&aloud.root);
         column.append(&data);
         column.append(&look);
+        column.append(&told);
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
@@ -162,12 +197,50 @@ impl SettingsPage {
         let root = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
         root.add_named(&page, Some("settings"));
         root.add_named(&deleted.root, Some("deleted"));
-        SettingsPage { root, deleted, deleted_row, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, speech, aloud, shown: RefCell::new((String::new(), String::new())) }
+        let (hidden, hidden_chats) = (ListPage::new(HIDDEN), ListPage::new("Chats"));
+        root.add_named(&hidden.root, Some("hidden"));
+        root.add_named(&hidden_chats.root, Some("hidden-chats"));
+        SettingsPage {
+            root,
+            deleted,
+            deleted_row,
+            hidden_row,
+            hidden_names,
+            hidden,
+            hidden_chats,
+            reset_row,
+            reset_note,
+            reset_button,
+            back,
+            themes,
+            swatches,
+            smaller,
+            larger,
+            size,
+            server,
+            disconnect,
+            notes,
+            update_button,
+            changed_button,
+            update_line,
+            speech,
+            aloud,
+            shown: RefCell::new((String::new(), String::new())),
+        }
     }
 
-    /// Goes to "Deleted chats", or back from there.
-    pub fn show_deleted(&self, open: bool) {
-        self.root.set_visible_child_name(if open { "deleted" } else { "settings" });
+    /// Goes to `settings`, or to a page that opens from it.
+    pub fn show_page(&self, name: &str) {
+        self.root.set_visible_child_name(name);
+    }
+
+    /// What there is to say about the layout: nothing on a server without layouts.
+    pub fn show_layout(&self, on: bool, custom: bool, hidden: &str) {
+        self.hidden_row.set_visible(on && !hidden.is_empty());
+        self.hidden_names.set_label(hidden);
+        self.reset_row.set_visible(on);
+        self.reset_note.set_label(if custom { "Hearth changed your layout" } else { "In use now" });
+        self.reset_button.set_sensitive(custom);
     }
 
     /// The keyboard goes back to the row it came from.
@@ -175,8 +248,8 @@ impl SettingsPage {
         self.deleted_row.grab_focus();
     }
 
-    pub fn deleted_open(&self) -> bool {
-        self.root.visible_child_name().as_deref() == Some("deleted")
+    pub fn page_is(&self, name: &str) -> bool {
+        self.root.visible_child_name().as_deref() == Some(name)
     }
 
     /// Marks what is in use.
@@ -193,6 +266,9 @@ impl SettingsPage {
         self.smaller.set_sensitive(size > *scale::SIZES.start());
         self.larger.set_sensitive(size < *scale::SIZES.end());
         self.server.set_label(server);
+        for (switch, (about, _)) in self.notes.iter().zip(About::ALL) {
+            switch.set_active(settings.wants(about));
+        }
         self.shown.replace((settings.theme_name().to_owned(), accent.to_owned()));
     }
 
@@ -271,6 +347,14 @@ pub fn wire(app: &Rc<App>) {
     for (button, to) in [(&page.smaller, SizeKey::Smaller), (&page.larger, SizeKey::Larger)] {
         let app2 = app.clone();
         button.connect_clicked(move |_| app2.change_size(to));
+    }
+    for (switch, (about, _)) in page.notes.iter().zip(About::ALL) {
+        let app2 = app.clone();
+        switch.connect_active_notify(move |s| {
+            if super::current_settings().wants(about) != s.is_active() {
+                app2.change_settings(|all| all.want(about, s.is_active()));
+            }
+        });
     }
     let app2 = app.clone();
     page.disconnect.connect_clicked(move |_| app2.disconnect());

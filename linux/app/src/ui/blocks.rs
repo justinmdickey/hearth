@@ -98,7 +98,8 @@ fn table(env: &Rc<Env>, head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     }
     for (r, row) in rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
-            let l = rich::marked(env, cell, &["td"]);
+            let empty = cell.trim().is_empty();
+            let l = rich::marked(env, if empty { "–" } else { cell }, if empty { &["td", "muted"] } else { &["td"] });
             l.set_wrap(false);
             grid.attach(&l, c as i32, r as i32 + 1, 1, 1);
         }
@@ -195,6 +196,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
+                Block::Layout(change) => super::layouts::change_card(change, &None).0,
                 Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
                 Block::Automation(name) => automation(name),
             },
@@ -472,6 +474,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
             rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
+        Block::Layout(change) => pane.layout_card(change),
         Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
         Block::Automation(name) => automation(name),
     }

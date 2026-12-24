@@ -139,8 +139,19 @@ impl Hub {
         }
         let snapshot = self.link.request("sessions.attach", Some(session), serde_json::json!({})).await?;
         let asked = snapshot.arr_at("pendingUi").iter().filter_map(Approval::from_json).collect();
-        self.let_go(session).await;
+        self.let_go(session);
         Ok(asked)
+    }
+
+    /// The stored entries of a session its chat has left, to read: from the server, else as last
+    /// saved here. `None` when there is neither.
+    pub async fn read(&self, session: &str) -> Option<Vec<serde_json::Value>> {
+        let asked = self.link.request("sessions.attach", Some(session), serde_json::json!({})).await;
+        if let Ok(snapshot) = asked {
+            self.let_go(session);
+            return Some(snapshot.arr_at("entries").to_vec());
+        }
+        self.cache.as_ref()?.load(&self.server, session).map(|saved| saved.entries)
     }
 
     /// Answers a yes-or-no question of `session` from outside its chat (a notification).
@@ -154,14 +165,18 @@ impl Hub {
         let response = serde_json::json!({"type": "extension_ui_response", "id": request, "confirmed": yes});
         let sent = self.link.request("pi.ui_response", Some(session), serde_json::json!({ "response": response })).await;
         if !seen {
-            self.let_go(session).await;
+            self.let_go(session);
         }
         sent.map(|_| ())
     }
 
-    async fn let_go(&self, session: &str) {
-        if self.task(session).is_none() {
-            let _ = self.link.request("sessions.detach", Some(session), serde_json::json!({})).await;
+    /// Leaves a session that no chat task here has open. The list stays locked until the request
+    /// is in the line, so a chat opened meanwhile says hello after it.
+    fn let_go(&self, session: &str) {
+        let mut chats = self.chats.lock().unwrap();
+        chats.retain(|_, c| c.is_alive());
+        if !chats.contains_key(session) {
+            self.link.request_ordered("sessions.detach", Some(session), serde_json::json!({}), self.link.request_timeout());
         }
     }
 

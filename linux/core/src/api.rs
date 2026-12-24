@@ -75,6 +75,17 @@ pub struct ChatSummary {
     pub inbox: Option<crate::inbox::Mark>,
     /// The newest reminder that came into it and was not seen yet.
     pub reminder: Option<crate::reminders::Reminder>,
+    /// How often it went on with a model of another engine.
+    pub switches: i64,
+}
+
+/// A chat after its model was changed.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    pub chat: ChatSummary,
+    /// It goes on in a session of another engine.
+    pub moved: bool,
+    pub handoff: Option<crate::parts::Handoff>,
 }
 
 impl ChatSummary {
@@ -94,6 +105,7 @@ impl ChatSummary {
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
+            switches: v.i64_at("engineSwitches").unwrap_or(0),
             reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
         })
     }
@@ -217,6 +229,10 @@ pub fn profile_to_list(shown: &str, server: Option<&(Vec<Profile>, String)>, las
     Some(pick_profile(profiles, last, active)).filter(|p| !p.is_empty())
 }
 
+fn layout_of(v: Value) -> (i64, Option<Value>) {
+    (v.i64_at("rev").unwrap_or(0), v.get("layout").filter(|l| l.is_object()).cloned())
+}
+
 #[cfg(test)]
 mod profile_tests {
     use super::*;
@@ -256,6 +272,8 @@ pub fn effort_label(level: &str) -> String {
 pub struct SearchHit {
     pub chat_id: String,
     pub chat_title: String,
+    /// The message, when it is one and not the title.
+    pub message: Option<String>,
     /// A line of the message (or the title) around the match.
     pub snippet: String,
     /// The matched parts of `snippet`, as start and end in UTF-16 units (what the server counts in).
@@ -280,6 +298,7 @@ impl SearchHit {
         Some(SearchHit {
             chat_id: v.str_at("chatId")?.to_owned(),
             chat_title: v.str_at("chatTitle").unwrap_or("").to_owned(),
+            message: v.str_at("messageId").filter(|m| !m.is_empty()).map(str::to_owned),
             snippet: v.str_at("snippet").unwrap_or("").to_owned(),
             ranges,
             at: v.i64_at("ts").unwrap_or(0),
@@ -469,6 +488,30 @@ impl Api {
         }
         let v = self.get("/api/chats", &query).await?;
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
+    }
+
+    /// One chat. `None`: it is not there, or it was deleted.
+    pub async fn chat(&self, id: &str) -> Result<Option<ChatSummary>, ApiError> {
+        match self.get(&format!("/api/chats/{}", seg(id)), &[]).await {
+            Ok(v) => Ok(v.get("chat").filter(|c| c.i64_at("deletedAt").is_none()).and_then(ChatSummary::from_json)),
+            Err(ApiError::Server { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The layout of a profile's Home: its `rev`, and the document unless it is the standard one.
+    pub async fn layout(&self, profile: &str) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.get(&format!("/api/profiles/{}/layout", seg(profile)), &[]).await?))
+    }
+
+    /// An earlier layout again; 0 is the standard one.
+    pub async fn restore_layout(&self, profile: &str, rev: i64) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/restore", seg(profile)), json!({"rev": rev})).await?))
+    }
+
+    /// Back to the standard layout.
+    pub async fn reset_layout(&self, profile: &str) -> Result<(i64, Option<Value>), ApiError> {
+        Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/reset", seg(profile)), json!({})).await?))
     }
 
     /// The deleted chats of `profile` that can still be restored, the last deleted first.
@@ -960,11 +1003,16 @@ impl Api {
 
     /// Puts a chat on another model. The answer is the chat as it is now, and whether it moved
     /// to a new session (then the conversation goes on in `chat.session_id`).
-    pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<(ChatSummary, bool), ApiError> {
+    pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<Switch, ApiError> {
         let path = format!("/api/chats/{chat}/model");
         let v = self.send(self.http.post(self.server.rest(&path)).json(&json!({ "provider": model.provider, "modelId": model.id }))).await?;
         let summary = v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)?;
-        Ok((summary, v.bool_at("switched") == Some(true)))
+        Ok(Switch { chat: summary, moved: v.bool_at("switched") == Some(true), handoff: v.get("handoff").and_then(crate::parts::Handoff::from_json) })
+    }
+
+    /// The sessions a chat ran in and what each change of engine carried over.
+    pub async fn chat_parts(&self, chat: &str) -> Result<crate::parts::Parts, ApiError> {
+        Ok(crate::parts::Parts::from_json(&self.get(&format!("/api/chats/{}/sessions", seg(chat)), &[]).await?))
     }
 
     /// The profiles and the id of the active one.

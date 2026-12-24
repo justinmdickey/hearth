@@ -308,7 +308,6 @@ impl Chat {
             timeouts: HashMap::new(),
             watched: !unwatched,
             kept: Vec::new(),
-            rt: rt.clone(),
         };
         rt.spawn(task.run());
         Chat { cmd: cmd_tx, view: view_rx, id: chat_id.to_owned() }
@@ -480,7 +479,6 @@ struct Task {
     watched: bool,
     /// The unanswered messages as last written to disk.
     kept: Vec<Kept>,
-    rt: tokio::runtime::Handle,
 }
 
 fn now_ms() -> i64 {
@@ -559,6 +557,12 @@ impl Task {
             }
             self.publish();
         }
+        // The goodbye goes into the line before this chat counts as gone (when the channel closes):
+        // whoever opens it again says hello after it. The other way round the server would cut
+        // the newly opened chat off.
+        if !abandoned {
+            self.link.request_ordered("sessions.detach", Some(&self.chat), json!({}), self.link.request_timeout());
+        }
         // From here on Send says no. What was sent just before is kept, and goes out from wherever
         // the chat is next.
         self.cmd_rx.close();
@@ -574,11 +578,6 @@ impl Task {
             return;
         }
         self.save();
-        let link = self.link.clone();
-        let chat = self.chat.clone();
-        self.rt.spawn(async move {
-            let _ = link.request("sessions.detach", Some(&chat), json!({})).await;
-        });
     }
 
     fn publish(&mut self) {

@@ -198,6 +198,9 @@ impl App {
 
     /// Says a question, unless its chat is being looked at.
     fn note_asked(self: &Rc<Self>, asked: Asked) {
+        if !super::current_settings().wants(crate::settings::About::Approval) {
+            return;
+        }
         let Some((api, known)) = self.session.borrow().as_ref().map(|s| (s.api.clone(), s.chats.iter().find(|c| c.id == asked.q.chat).cloned())) else { return };
         let (app, generation) = (self.clone(), self.generation());
         glib::spawn_future_local(async move {

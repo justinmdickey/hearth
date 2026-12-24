@@ -90,9 +90,12 @@ menubutton.icon > button:hover { background: {{raised}}; color: {{text}}; }
 button.row-more { opacity: 0; min-width: 24px; min-height: 20px; padding: 0; -gtk-icon-size: 16px; }
 list.chats > row:hover button.row-more { opacity: 1; }
 list.chats > row:hover .chat-time { opacity: 0; }
+list.chats > row.apart { margin-top: 12px; }
 .bubble { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 10px 14px; }
 .outstate { font-size: 12px; color: {{muted}}; }
 .answer { line-height: 1.45; }
+/* The message a link led to, for a moment. */
+.found { background: alpha({{accent}}, .22); border-radius: 12px; transition: background 200ms; }
 .h1 { font-size: 22px; font-weight: 800; }
 .h2 { font-size: 19px; font-weight: 700; }
 .h3 { font-size: 16px; font-weight: 700; }
@@ -191,10 +194,13 @@ button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 .group { background: {{raised}}; border: 1px solid {{track}}; border-radius: 14px; }
 .group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
 .group-title { font-weight: 700; }
+.group > button.row + button.row { border-top: 1px solid {{track}}; }
 .group-body > * { border-top: 1px solid {{track}}; }
 .group-body > .group-body { border-top: none; }
 .group-body:first-child > *:first-child { border-top: none; }
 .part { padding: 12px 16px 14px 16px; }
+button.row.fold { padding-left: 0; padding-right: 0; border-radius: 6px; }
+.earlier { border-left: 2px solid {{track}}; padding: 4px 0 4px 16px; }
 .part.goes-on { padding-top: 0; }
 list.rows { background: transparent; }
 list.rows > row, button.row, menubutton.row > button { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 12px 10px 16px; min-height: 24px; font-weight: 400; }

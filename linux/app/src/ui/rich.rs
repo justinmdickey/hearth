@@ -119,6 +119,10 @@ impl Env {
 
     /// Opens a web or mail address with the person's own program for it.
     pub fn open_link(&self, from: &impl IsA<gtk::Widget>, url: &str) {
+        if hearth_core::links::chat_link(url).is_some() {
+            let _ = from.activate_action(super::links::OPEN, Some(&url.to_variant()));
+            return;
+        }
         if !link_allowed(url) {
             return;
         }
@@ -351,7 +355,8 @@ pub fn with_targets(markup: &str) -> String {
         let Some(end) = rest[from..].find('"') else { break };
         let url = &rest[from..from + end];
         out.push_str(&rest[..from + end + 1]);
-        out.push_str(&format!(" title=\"{url}\""));
+        let says = if hearth_core::links::chat_link(url).is_some() { "Open the chat" } else { url };
+        out.push_str(&format!(" title=\"{says}\""));
         rest = &rest[from + end + 1..];
     }
     out + rest
@@ -589,7 +594,9 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
                 .take(cols)
                 .enumerate()
                 .map(|(c, x)| {
-                    let l = marked(&ctx.env, &x.markup, &["cell"]);
+                    // An empty cell gets a dash, or it looks like something is missing.
+                    let empty = x.text.trim().is_empty();
+                    let l = marked(&ctx.env, if empty { "–" } else { &x.markup }, if empty { &["cell", "muted"] } else { &["cell"] });
                     // A long text wraps in its column; a short one is never broken.
                     l.set_width_chars(len(c).clamp(1, 18));
                     l.set_max_width_chars(44);

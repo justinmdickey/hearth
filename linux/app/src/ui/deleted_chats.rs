@@ -106,7 +106,7 @@ impl App {
     /// Opens "Deleted chats" and reads them.
     pub fn open_deleted(self: &Rc<Self>) {
         let page = &self.settings.deleted;
-        self.settings.show_deleted(true);
+        self.settings.show_page("deleted");
         page.back.grab_focus();
         page.say("Loading");
         self.read_deleted();
