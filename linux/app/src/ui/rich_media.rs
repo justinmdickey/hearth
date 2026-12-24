@@ -81,15 +81,17 @@ pub fn picture(env: &Rc<Env>, alt: &str, path: &str) -> gtk::Widget {
 }
 
 fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk::Widget {
-    sized_picture(env, alt, path, t, 1.0)
+    let name = if alt.trim().is_empty() { "Picture" } else { alt };
+    let (env, name, path, large) = (env.clone(), name.to_owned(), path.to_owned(), t.clone());
+    sized_picture(alt, t, 1.0, move |b| open_picture(&env, b, &name, &path, &large))
 }
 
 /// A picture this app drew itself, three times as large as it is shown.
-pub fn drawn(env: &Rc<Env>, name: &str, t: &gdk::Texture) -> gtk::Widget {
-    sized_picture(env, name, "", t, 3.0)
+pub fn drawn(name: &str, t: &gdk::Texture, open: impl Fn() + 'static) -> gtk::Widget {
+    sized_picture(name, t, 3.0, move |_| open())
 }
 
-fn sized_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture, dense: f64) -> gtk::Widget {
+fn sized_picture(alt: &str, t: &gdk::Texture, dense: f64, open: impl Fn(&gtk::Button) + 'static) -> gtk::Widget {
     let (w, h) = (f64::from(t.width().max(1)) / dense, f64::from(t.height().max(1)) / dense);
     let name = if alt.trim().is_empty() { "Picture" } else { alt };
     let natural = w.min(PICTURE_TALL * w / h);
@@ -107,8 +109,7 @@ fn sized_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture, dense: 
     let b = gtk::Button::builder().child(&p).overflow(gtk::Overflow::Hidden).tooltip_text(name).build();
     b.add_css_class("picture-open");
     b.update_property(&[gtk::accessible::Property::Label(&format!("Open {name}"))]);
-    let (env, name, path, t) = (env.clone(), name.to_owned(), path.to_owned(), t.clone());
-    b.connect_clicked(move |b| open_picture(&env, b, &name, &path, &t));
+    b.connect_clicked(open);
     b.upcast()
 }
 

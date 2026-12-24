@@ -116,7 +116,7 @@ fn stamp(v: &Value, key: &str) -> i64 {
     v.i64_at(key).or_else(|| v.str_at(key).and_then(iso_ms)).unwrap_or(0)
 }
 
-fn iso_ms(s: &str) -> Option<i64> {
+pub(crate) fn iso_ms(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     if !s.ends_with('Z') || !(1..=12).contains(&m) || !(1..=31).contains(&d) {

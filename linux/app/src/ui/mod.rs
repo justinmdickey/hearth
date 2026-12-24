@@ -15,6 +15,7 @@ mod icons;
 mod inbox;
 mod new_project;
 mod notes;
+mod panel;
 mod picture;
 mod projects;
 mod rich;
@@ -31,6 +32,7 @@ mod rubber;
 pub mod scale;
 mod settings_page;
 mod shell;
+mod steps;
 mod text;
 mod update;
 mod work;
@@ -289,6 +291,7 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     connect::wire(&app);
     shell::wire(&app);
+    panel::wire(&app);
     // From `ROOMY` on a project's work sits beside its chat; under that it has a page of its own.
     let roomy = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {ROOMY}px")).expect("breakpoint"));
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse(&format!("min-width: {WIDE}px")).expect("breakpoint"));
@@ -372,18 +375,34 @@ pub enum Esc {
     /// Nothing of ours: whatever has the keyboard (an open popover, a menu) gets the key.
     Leave,
     EndSearch,
+    ClosePanel,
     Stop,
 }
 
-/// Esc closes the nearest thing first: an open popover, then the search. It stops a run only
-/// when the keyboard is in the message box or the conversation, never from elsewhere.
-pub fn escape_does(in_popover: bool, searching: bool, in_chat: bool, running: bool) -> Esc {
+/// The panel at the right, for Esc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Closed,
+    /// Beside the chat, with the keyboard elsewhere.
+    Beside,
+    /// It has the keyboard, or lies over the chat.
+    First,
+}
+
+/// Esc closes the nearest thing first: an open popover, then the search, then the panel when the
+/// person is in it. It stops a run only when the keyboard is in the message box or the
+/// conversation, never from elsewhere; with nothing to stop it closes the panel beside the chat.
+pub fn escape_does(in_popover: bool, searching: bool, panel: Side, in_chat: bool, running: bool) -> Esc {
     if in_popover {
         Esc::Leave
     } else if searching {
         Esc::EndSearch
+    } else if panel == Side::First {
+        Esc::ClosePanel
     } else if in_chat && running {
         Esc::Stop
+    } else if panel == Side::Beside {
+        Esc::ClosePanel
     } else {
         Esc::Leave
     }
@@ -421,11 +440,14 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::m if ctrl => app2.shell.pane.open_picker(),
             gdk::Key::k if ctrl => app2.toggle_search(),
             gdk::Key::i if ctrl => app2.show_inbox(),
+            gdk::Key::j if ctrl && app2.in_chat_view() => app2.shell.pane.toggle_newest_steps(),
+            gdk::Key::w if ctrl && panel::get().is_some_and(|p| p.has_focus()) => panel::get().iter().for_each(|p| p.close_shown()),
             gdk::Key::z if ctrl && app2.undo_put_away() => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave => return glib::Propagation::Proceed,
                 Esc::EndSearch => app2.end_search(),
+                Esc::ClosePanel => panel::get().iter().for_each(|p| p.close_all()),
                 Esc::Stop => app2.shell.pane.stop(),
             },
             _ => return glib::Propagation::Proceed,
@@ -465,7 +487,17 @@ impl App {
     pub fn escape(&self) -> Esc {
         let focus = gtk::prelude::RootExt::focus(&self.window);
         let in_popover = focus.as_ref().is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some()) || self.shell.pane.picker_open();
-        escape_does(in_popover, self.shell.searching(), self.shell.pane.has_focus(), self.shell.pane.is_running())
+        let panel = match panel::get().filter(|p| p.is_open() && self.in_chat_view()) {
+            None => Side::Closed,
+            Some(p) if p.has_focus() || self.shell.chat_split.is_collapsed() => Side::First,
+            Some(_) => Side::Beside,
+        };
+        escape_does(in_popover, self.shell.searching(), panel, self.shell.pane.has_focus(), self.shell.pane.is_running())
+    }
+
+    /// A conversation is on the screen, and not another page.
+    fn in_chat_view(&self) -> bool {
+        self.shell.content.visible_child_name().as_deref() == Some("chat")
     }
 
     /// Shows the first-connection screen, with one plain line when something went wrong.
@@ -1605,10 +1637,14 @@ mod tests {
 
     #[test]
     fn esc_closes_the_nearest_thing_and_stops_only_from_the_chat() {
-        assert_eq!(escape_does(true, true, true, true), Esc::Leave, "a popover takes it");
-        assert_eq!(escape_does(false, true, true, true), Esc::EndSearch, "then the search");
-        assert_eq!(escape_does(false, false, true, true), Esc::Stop);
-        assert_eq!(escape_does(false, false, false, true), Esc::Leave, "not from the list");
-        assert_eq!(escape_does(false, false, true, false), Esc::Leave);
+        assert_eq!(escape_does(true, true, Side::First, true, true), Esc::Leave, "a popover takes it");
+        assert_eq!(escape_does(false, true, Side::First, true, true), Esc::EndSearch, "then the search");
+        assert_eq!(escape_does(false, false, Side::Closed, true, true), Esc::Stop);
+        assert_eq!(escape_does(false, false, Side::First, false, true), Esc::ClosePanel, "in the panel it never stops a run");
+        assert_eq!(escape_does(false, false, Side::Beside, true, true), Esc::Stop, "in the chat the run comes first");
+        assert_eq!(escape_does(false, false, Side::Beside, true, false), Esc::ClosePanel);
+        assert_eq!(escape_does(false, false, Side::Beside, false, true), Esc::ClosePanel, "and from the list");
+        assert_eq!(escape_does(false, false, Side::Closed, false, true), Esc::Leave, "not from the list");
+        assert_eq!(escape_does(false, false, Side::Closed, true, false), Esc::Leave);
     }
 }

@@ -107,3 +107,25 @@ label { font-kerning: normal; }
 .thumb-remove .line-icon { -gtk-icon-size: 12px; }
 .work-head .line-icon { -gtk-icon-size: 14px; }
 .copy-answer .line-icon { -gtk-icon-size: 16px; }
+
+/* the panel at the right: its tabs, its edge, and the steps of a turn */
+button.work-head.on { background: {{surface}}; }
+.panel-grip { background: transparent; }
+.panel-grip:hover, .panel-grip:focus-visible { background: {{hairline}}; }
+.tab { border-radius: 10px; padding: 2px 4px 2px 0; }
+.tab:hover { background: alpha({{track}}, .6); }
+.tab.on { background: {{track}}; }
+.tab button { background: transparent; box-shadow: none; border: none; min-height: 28px; padding: 0 4px 0 12px; border-radius: 8px; font-weight: 400; color: {{muted}}; }
+.tab.on button { color: {{text}}; }
+.tab button.tab-close { min-width: 22px; min-height: 22px; padding: 0; }
+.tab button.tab-close:hover { background: {{raised}}; }
+.tab-close .line-icon { -gtk-icon-size: 12px; }
+.steps { outline: none; }
+button.step-row { background: transparent; box-shadow: none; border: none; padding: 8px; border-radius: 10px; font-weight: 400; }
+button.step-row:hover { background: alpha({{track}}, .6); }
+.step-row .line-icon { -gtk-icon-size: 14px; }
+.step-row .step { color: {{text}}; }
+.step-row .step.accent-text { color: {{accent_text}}; }
+.step-row .step.error-text, .steps button.link.error-text { color: {{error}}; }
+.step-body { padding: 4px 8px 12px; }
+.step-note { padding: 6px 8px; color: {{muted}}; }

@@ -4,7 +4,7 @@
 //! rebuilds its own row and the rest of the page (and a text selection in it) stays put.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -29,6 +29,7 @@ use super::picture;
 use super::rich::COLUMN;
 use super::rich_soft;
 use super::scale::{self, scaled};
+use super::steps::StepsView;
 use super::work::WorkRow;
 
 /// One row of the page.
@@ -172,7 +173,7 @@ pub struct ChatPane {
     /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
     answer_texts: RefCell<HashMap<String, String>>,
     /// The runs of work that are open.
-    open_work: RefCell<HashSet<String>>,
+    pub steps: Rc<StepsView>,
     seen_answers_failed: Cell<u64>,
     /// What is typed and picked for the chats that are not shown, by chat id. A draft belongs
     /// to its chat: switching away keeps it, coming back brings it back.
@@ -358,7 +359,7 @@ impl ChatPane {
             approval_rows: RefCell::new(Vec::new()),
             rows_look_queued: Cell::new(false),
             answer_texts: RefCell::new(HashMap::new()),
-            open_work: RefCell::default(),
+            steps: StepsView::new(),
             seen_answers_failed: Cell::new(0),
             drafts: RefCell::new(HashMap::new()),
             store: RefCell::new(None),
@@ -375,6 +376,7 @@ impl ChatPane {
             generation: Cell::new(0),
         });
         pane.composer.set_visible(false);
+        pane.steps.wire(&pane);
 
         // The box: Enter sends, Shift+Enter is a new line.
         let keys = gtk::EventControllerKey::new();
@@ -757,6 +759,10 @@ impl ChatPane {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let left = self.draft_key.replace(chat_id.to_owned());
+        if left != chat_id {
+            // What is open beside a chat belongs to it.
+            super::panel::get().iter().for_each(|p| p.close_all());
+        }
         if !left.is_empty() {
             self.put_draft(left, self.in_box());
         }
@@ -1313,19 +1319,27 @@ impl ChatPane {
         });
     }
 
-    /// Whether a run of work was opened.
-    pub fn work_open(&self, key: &str) -> bool {
-        self.open_work.borrow().contains(key)
+    /// Opens the steps of a run of work in the panel, or closes them when they are shown.
+    pub fn toggle_steps(self: &Rc<Self>, work: &Work) {
+        if self.steps.shows(&work.key) {
+            super::panel::get().iter().for_each(|p| p.close(super::steps::TAB));
+        } else {
+            self.steps.open(work);
+        }
     }
 
-    pub fn set_work_open(&self, key: &str, open: bool) {
-        if open {
-            // The line pressed stays where it is; its rows come below it.
-            self.follow.set(false);
-            self.open_work.borrow_mut().insert(key.to_owned());
-        } else {
-            self.open_work.borrow_mut().remove(key);
+    /// The same for the newest work of this chat.
+    pub fn toggle_newest_steps(self: &Rc<Self>) {
+        let newest = self.rows.borrow().iter().rev().find_map(|r| r.work.clone());
+        if let Some(row) = newest {
+            self.toggle_steps(&row.work());
         }
+    }
+
+    /// The lines of work say again whether they are open.
+    pub fn mark_work(&self) {
+        let rows: Vec<_> = self.rows.borrow().iter().filter_map(|r| r.work.clone()).collect();
+        rows.iter().for_each(|r| r.mark());
     }
 
     /// The conversation itself.

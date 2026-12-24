@@ -13,6 +13,7 @@ mod page;
 mod pages;
 mod pick;
 mod rich;
+mod side;
 mod sizes;
 mod stream;
 
@@ -1292,6 +1293,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "pages-unsafe" => pages::unsafe_walk(app, dir).await,
             "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
+            "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,

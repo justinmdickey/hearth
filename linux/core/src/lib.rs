@@ -33,6 +33,7 @@ pub mod link;
 pub mod markdown;
 pub mod new_project;
 pub mod notify;
+pub mod panel;
 pub mod pictures;
 pub mod projects;
 pub mod rich;

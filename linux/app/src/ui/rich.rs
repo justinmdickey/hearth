@@ -811,7 +811,7 @@ fn formula(tex: &[Tex], small: bool) -> gtk::Box {
     out
 }
 
-fn diff(d: &Diff) -> gtk::Widget {
+pub fn diff(d: &Diff) -> gtk::Widget {
     let count = |k: DiffKind| d.lines.iter().filter(|l| l.0 == k).count();
     let head = row(8);
     let name = words(d.title.as_deref().unwrap_or("Diff"), &["code-lang"]);

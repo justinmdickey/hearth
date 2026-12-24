@@ -401,7 +401,7 @@ fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
         Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
         // An answer is made in `build`.
         Block::Text { text, .. } => plain_label(text, "answer").upcast(),
-        Block::Step(step) => super::work::step(step),
+        Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
         Block::Subagent(s) => {
             let (pane, words) = (Rc::downgrade(pane), s.description.clone());
             rich::subagent(s, move || pane.upgrade().is_some_and(|p| p.send_words(&words)))

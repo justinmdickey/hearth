@@ -1,8 +1,11 @@
 //! The rows of a conversation: work steps in a row fold into one, as on the phone
 //! (`ChatLogic.segment`, `folded`, `workingMeta`, `cardRows`).
 
+use std::collections::HashSet;
+
 use crate::rich_sub::SubState;
-use crate::transcript::{Block, Ending, ItemRef, StepState};
+use crate::steps::{self, Kind};
+use crate::transcript::{Block, Ending, ItemRef, Step, StepState};
 
 /// Assistant words this long or longer are an answer, never a note between steps.
 pub const FOLD_MAX: usize = 300;
@@ -171,27 +174,71 @@ impl Work {
         Some(self.items.iter().filter(|i| failed(i)).count()).filter(|n| *n > 0).map(|n| plural(n, "error"))
     }
 
-    /// The whole line, for a screen reader.
-    pub fn line(&self) -> String {
-        [Some(self.label().to_owned()), Some(self.steps()), self.errors()].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    /// What happens now, or what was done: "Running tests · step 7", "Ran 6 commands, changed
+    /// 2 files".
+    pub fn says(&self) -> String {
+        if self.state == WorkState::Live {
+            let steps = self.items.iter().filter(|i| is_step(i)).count();
+            let subs = self.items.iter().filter(|i| matches!(i.block, Block::Subagent(_)) && at_work(i)).count();
+            let now = self.items.iter().rev().find_map(|i| if let Block::Step(s) = &i.block { at_work(i).then(|| steps::step_line(s)) } else { None });
+            let now = if subs > 0 { format!("Working with {}", plural(subs, "subagent")) } else { now.unwrap_or_else(|| "Working".to_owned()) };
+            return format!("{now} · step {steps}");
+        }
+        // Never more than what is known to have ended.
+        let done: Vec<&Step> = self.items.iter().filter(|i| !at_work(i)).filter_map(|i| if let Block::Step(s) = &i.block { Some(s) } else { None }).collect();
+        let n = |k: Kind| done.iter().filter(|s| steps::kind(s) == k).count();
+        let files = |k: Kind| {
+            let all: HashSet<Option<&str>> = done.iter().filter(|s| steps::kind(s) == k && s.state != StepState::Failed).map(|s| steps::file(s)).collect();
+            all.len()
+        };
+        let subs = self.items.iter().filter(|i| matches!(i.block, Block::Subagent(_))).count();
+        let all = [
+            (n(Kind::Command), format!("ran {}", plural(n(Kind::Command), "command"))),
+            (files(Kind::Change), format!("changed {}", plural(files(Kind::Change), "file"))),
+            (subs, format!("asked {}", plural(subs, "subagent"))),
+            (files(Kind::Read), format!("read {}", plural(files(Kind::Read), "file"))),
+            (n(Kind::Look), "searched files".to_owned()),
+            (n(Kind::Web), "looked on the web".to_owned()),
+            (n(Kind::Other), format!("used {}", plural(n(Kind::Other), "tool"))),
+        ];
+        let said: Vec<String> = all.into_iter().filter(|a| a.0 > 0).map(|a| a.1).take(3).collect();
+        if said.is_empty() {
+            return format!("{} · {}", self.label(), self.steps());
+        }
+        steps::capital(&said.join(", "))
     }
 
-    /// What is drawn under the line, and how many earlier rows are not: all of it when open (the
-    /// newest `shown`), else only what is going on right now.
-    pub fn drawn(&self, open: bool, shown: usize) -> (Vec<ItemRef>, usize) {
-        if open {
-            let hidden = self.items.len().saturating_sub(shown.max(1));
-            return (self.items[hidden..].to_vec(), hidden);
+    /// How long finished work took, from its first step to its last.
+    pub fn took(&self) -> Option<String> {
+        if self.state != WorkState::Done {
+            return None;
         }
-        let going = self.items.iter().filter(|i| self.state == WorkState::Live && at_work(i));
-        (going.cloned().collect(), 0)
+        let steps = || self.items.iter().filter_map(|i| if let Block::Step(s) = &i.block { Some(s) } else { None });
+        // An end that is not known would make it look shorter than it was.
+        steps().next_back()?.at.1?;
+        steps::lasted(steps().filter_map(|s| s.at.1).max()? - steps().filter_map(|s| s.at.0).min()?)
+    }
+
+    /// The whole line, for a screen reader.
+    pub fn line(&self) -> String {
+        [Some(self.says()), self.took(), self.errors()].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// The subagents at work: their cards stay in the chat, where they can be stopped.
+    pub fn going(&self) -> Vec<ItemRef> {
+        self.items.iter().filter(|i| self.state == WorkState::Live && at_work(i) && matches!(i.block, Block::Subagent(_))).cloned().collect()
+    }
+
+    /// The steps that failed.
+    pub fn failures(&self) -> Vec<ItemRef> {
+        self.items.iter().filter(|i| failed(i)).cloned().collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::{Item, Step};
+    use crate::transcript::Item;
 
     fn item(key: &str, block: Block) -> ItemRef {
         Item { key: key.into(), block, live: false, entry: String::new() }.into()
@@ -203,7 +250,7 @@ mod tests {
         item(key, Block::Text { text: text.into(), ending })
     }
     fn step(key: &str, state: StepState) -> ItemRef {
-        item(key, Block::Step(Step { call_id: key.into(), name: "bash".into(), args: serde_json::Value::Null, state, result: String::new() }))
+        item(key, Block::Step(Step { call_id: key.into(), name: "bash".into(), args: serde_json::Value::Null, state, result: String::new(), at: (None, None) }))
     }
     /// `u` a message, `[a b]` a fold.
     fn shape(rows: &[Row]) -> String {
@@ -224,9 +271,8 @@ mod tests {
         let items = [user("u"), say("hello", "Let me look.", Ending::Open), step("a", Done), step("b", Done), say("n", "Now the other file.", Ending::Open), step("c", Done), say("answer", "All good.", Ending::End)];
         let r = rows(&items, Now::default());
         assert_eq!(shape(&r), "u hello [a b n c] answer");
-        assert_eq!(work(&r, 0).line(), "Work done, 3 steps");
-        assert_eq!(work(&r, 0).drawn(false, PAGE).0.len(), 0);
-        assert_eq!(work(&r, 0).drawn(true, PAGE).0.len(), 4);
+        assert_eq!(work(&r, 0).line(), "Ran 3 commands");
+        assert!(work(&r, 0).going().is_empty());
     }
 
     #[test]
@@ -247,16 +293,18 @@ mod tests {
     }
 
     #[test]
-    fn a_running_step_stays_in_sight_and_only_while_the_run_goes_on() {
+    fn the_line_says_what_runs_and_only_while_the_run_goes_on() {
         let items = [user("u"), step("a", Done), step("b", Running)];
         let r = rows(&items, RUNNING);
         assert_eq!((work(&r, 0).label(), shape(&r)), ("Working", "u [a b]".to_owned()));
-        assert_eq!(work(&r, 0).drawn(false, PAGE).0.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(work(&r, 0).says(), "Running a command · step 2");
         // Cut off, or a saved copy: nobody knows, so nothing claims to run.
         for now in [Now::default(), Now { running: true, waiting: false, saved: true }] {
             let r = rows(&items, now);
             assert_eq!(work(&r, 0).label(), "Work");
-            assert!(work(&r, 0).drawn(false, PAGE).0.is_empty());
+            // One command is known to have ended; of the other nothing is claimed.
+            assert_eq!(work(&r, 0).says(), "Ran 1 command");
+            assert_eq!(work(&rows(&items[2..], now), 0).says(), "Work · 1 step");
         }
         // Between two steps of a run it is still working; an earlier turn is not.
         let items = [user("u"), step("a", Done), user("u2"), step("b", Done)];
@@ -270,18 +318,43 @@ mod tests {
     fn a_failed_step_is_told_in_the_line_and_a_stopped_run_is_not_done() {
         let r = rows(&[user("u"), step("a", Failed), step("b", Done), step("c", Failed)], Now::default());
         assert_eq!(work(&r, 0).errors().as_deref(), Some("2 errors"));
-        assert_eq!(work(&r, 0).line(), "Work done, 3 steps, 2 errors");
+        assert_eq!(work(&r, 0).line(), "Ran 3 commands, 2 errors");
         let r = rows(&[user("u"), step("a", Done), item("x:stopped", Block::Note("Stopped".into()))], Now::default());
         assert_eq!((work(&r, 0).label(), work(&r, 0).steps()), ("Work", "1 step".to_owned()));
     }
 
     #[test]
-    fn a_long_fold_opens_its_newest_rows_first() {
+    fn a_group_keeps_its_key_while_it_grows() {
         let items: Vec<ItemRef> = (0..100).map(|i| step(&i.to_string(), Done)).collect();
-        let r = rows(&items, Now::default());
-        let (drawn, hidden) = work(&r, 0).drawn(true, PAGE);
-        assert_eq!((drawn.len(), hidden, drawn[0].key.as_str()), (40, 60, "60"));
-        // The key stays the same while the run grows.
-        assert_eq!(work(&rows(&items[..5], RUNNING), 0).key, work(&r, 0).key);
+        assert_eq!(work(&rows(&items[..5], RUNNING), 0).key, work(&rows(&items, Now::default()), 0).key);
+    }
+
+    #[test]
+    fn done_work_is_told_by_what_it_did_and_how_long_it_took() {
+        let of = |key: &str, name: &str, path: &str, state: StepState, at: (Option<i64>, Option<i64>)| {
+            item(key, Block::Step(Step { call_id: key.into(), name: name.into(), args: serde_json::json!({"path": path}), state, result: String::new(), at }))
+        };
+        let items = [
+            of("a", "bash", "", Done, (Some(1000), None)),
+            of("b", "edit", "x", Done, (None, Some(4000))),
+            of("c", "edit", "x", Done, (Some(5000), Some(6000))),
+            of("d", "write", "y", Done, (Some(6000), Some(10_500))),
+            of("e", "write", "z", Failed, (Some(10_600), Some(10_700))),
+        ];
+        assert_eq!(work(&rows(&items, Now::default()), 0).line(), "Ran 1 command, changed 2 files, 9 s, 1 error");
+        assert_eq!(work(&rows(&items, Now::default()), 0).failures().len(), 1);
+        // While it runs, and without its last end, no time is told.
+        assert_eq!(work(&rows(&items, RUNNING), 0).took(), None);
+        assert_eq!(work(&rows(&items[..1], Now::default()), 0).took(), None);
+    }
+
+    #[test]
+    fn subagents_at_work_stay_in_the_chat() {
+        let sub = |key: &str, state: SubState| item(key, Block::Subagent(crate::rich_sub::Subagent { description: "x".into(), state, elapsed_ms: None, step: None, result: None, error: None }));
+        let items = [sub("a", SubState::Done), sub("b", SubState::Running), sub("c", SubState::Queued)];
+        let r = rows(&items, RUNNING);
+        assert_eq!(work(&r, 0).says(), "Working with 2 subagents · step 3");
+        assert_eq!(work(&r, 0).going().len(), 2);
+        assert!(work(&rows(&items, Now::default()), 0).going().is_empty());
     }
 }

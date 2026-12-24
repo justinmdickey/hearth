@@ -17,6 +17,8 @@ pub struct Settings {
     pub accent: String,
     /// The size of the interface in percent (`ui::scale`). 0 = the default.
     pub size: u32,
+    /// How wide the panel beside a chat was pulled. 0 = as it comes.
+    pub panel: u32,
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -33,7 +35,8 @@ impl Settings {
     pub fn load_from(path: &std::path::Path) -> Settings {
         let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        Settings { server: text("server"), theme: text("theme"), profile: text("profile"), accent: text("accent"), size: v.get("size").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0) }
+        let number = |k: &str| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        Settings { server: text("server"), theme: text("theme"), profile: text("profile"), accent: text("accent"), size: number("size"), panel: number("panel") }
     }
 
     /// Writes the settings to the usual place. Failures are silent.
@@ -48,7 +51,7 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size}).to_string());
+        let _ = std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel}).to_string());
     }
 
     /// The theme's name, with the default spelled out.
@@ -79,7 +82,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deep").join("config.json");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        let s = Settings { server: "https://hearth.example.com".into(), theme: "light".into(), profile: "work".into(), accent: "Teal".into(), size: 150 };
+        let s = Settings { server: "https://hearth.example.com".into(), theme: "light".into(), profile: "work".into(), accent: "Teal".into(), size: 150, panel: 520 };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
         std::fs::write(&path, "not json").unwrap();

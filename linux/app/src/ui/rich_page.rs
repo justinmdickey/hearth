@@ -16,6 +16,7 @@ use webkit::prelude::*;
 use hearth_core::approval;
 use hearth_core::rich_page::{self as rules, Colors, LinkGate, FILTER, POLICY};
 
+use super::panel::{self, NewTab};
 use super::rich::{action, column, plate, row, words, Env};
 use super::rich_pick::Whole;
 use super::{blocks, rich_media, scale};
@@ -52,7 +53,7 @@ thread_local! {
     static LOOK: RefCell<(bool, Colors)> = RefCell::new((true, colors(true, "")));
     static PAGES: RefCell<Vec<Weak<Page>>> = const { RefCell::new(Vec::new()) };
     /// The page that is open large, by its place in the chat.
-    static LARGE: RefCell<Option<(String, Rc<Page>)>> = const { RefCell::new(None) };
+    static LARGE: RefCell<Vec<(String, Rc<Page>)>> = const { RefCell::new(Vec::new()) };
     /// What the web engine makes of a pixel by itself: it follows the desktop's text scaling, or
     /// the screen's size, which the interface has in its own factor already. Measured on a page.
     static OWN: Cell<f64> = const { Cell::new(1.0) };
@@ -683,35 +684,22 @@ impl Page {
 
     // ---- large ----
 
-    /// Moves the page, as it stands, out of the chat into a window of its own.
-    fn enlarge(self: &Rc<Self>, from: &impl IsA<gtk::Widget>) {
-        put_back();
-        LARGE.with(|l| l.replace(Some((self.key.clone(), self.clone()))));
+    /// Moves the page, as it stands, out of the chat into a tab of the panel.
+    fn enlarge(self: &Rc<Self>) {
+        let Some(panel) = panel::get() else { return };
+        LARGE.with(|l| l.borrow_mut().push((self.key.clone(), self.clone())));
         self.tell();
-        let source = action("Source");
-        let bar = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new(&self.title, "")).build();
-        bar.pack_start(&source);
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
         self.sharp.set_tall(0);
         self.root.set_vexpand(true);
-        body.append(&self.root);
-        toggles_source(&source, &body, &self.root, &self.html);
-        let page = adw::ToolbarView::new();
-        page.add_top_bar(&bar);
-        page.set_content(Some(&body));
-        let w = adw::Window::builder().title(&self.title).default_width(1000).default_height(760).content(&scale::scaled(&page)).build();
-        w.set_transient_for(from.root().and_downcast::<gtk::Window>().as_ref());
+        self.root.set_visible(true);
+        let (child, source) = with_source(&self.root, "html", &self.html);
         self.way_out.replace(Some(source.upcast_ref::<gtk::Widget>().downgrade()));
         if let Some(v) = &*self.view.borrow() {
             self.wheel(v);
         }
-        w.connect_close_request(|_| {
-            put_back();
-            glib::Propagation::Proceed
-        });
-        rich_media::escape_closes(&w);
-        w.present();
-        self.start();
+        let key = self.key.clone();
+        panel.open(NewTab { key: tab(&self.key), title: self.title.clone(), child, closed: Box::new(move || put_back(&key)) });
+        soon();
     }
 
     fn tell(&self) {
@@ -730,12 +718,34 @@ impl Drop for Page {
     }
 }
 
-/// The large page goes back to its card in the chat, or away when that is gone.
-pub fn put_back() {
-    let Some((key, page)) = LARGE.take() else { return };
-    if let Some(w) = page.root.root().and_downcast::<gtk::Window>().filter(|w| w.is::<adw::Window>()) {
-        glib::idle_add_local_once(move || w.close());
-    }
+/// The panel's tab for a page.
+fn tab(key: &str) -> String {
+    format!("page:{key}")
+}
+
+/// What a tab holds: the thing itself, with its source behind a button.
+fn with_source(what: &impl IsA<gtk::Widget>, lang: &'static str, text: &str) -> (gtk::Widget, gtk::Button) {
+    let source = action("Source");
+    source.set_halign(gtk::Align::End);
+    source.set_margin_end(16);
+    source.set_margin_bottom(8);
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).vexpand(true).build();
+    body.append(what);
+    toggles_source(&source, &body, what, lang, text);
+    let all = column(0);
+    all.append(&source);
+    all.append(&body);
+    (all.upcast(), source)
+}
+
+/// A page shown in the panel goes back to its card in the chat, or away when that is gone.
+fn put_back(key: &str) {
+    let found = LARGE.with(|l| {
+        let mut l = l.borrow_mut();
+        l.iter().position(|(k, _)| k == key).map(|n| l.remove(n))
+    });
+    let Some((key, page)) = found else { return };
+    page.root.set_visible(true);
     page.root.unparent_from_box();
     page.root.set_vexpand(false);
     page.sharp.set_tall(page.env.recall(&format!("{key}#tall")).and_then(|t| t.parse().ok()).unwrap_or(rules::TALL_FIRST));
@@ -772,9 +782,13 @@ fn soon() {
 }
 
 fn tend() {
-    let all: Vec<_> = pages().into_iter().filter(|p| !p.is_large()).collect();
+    let all = pages();
     let far = |p: &Rc<Page>| -> f64 {
         let r = &p.root;
+        if p.is_large() {
+            // The tab that is looked at comes first; one behind it runs on while there is room.
+            return if r.is_mapped() { -1.0 } else { NEAR - 1.0 };
+        }
         let Some(page) = r.ancestor(gtk::ScrolledWindow::static_type()).filter(|_| r.is_mapped()) else { return f64::INFINITY };
         r.compute_bounds(&page).map_or(f64::INFINITY, |b| f64::from((b.y() - page.height() as f32).max(-(b.y() + b.height())).max(0.0)))
     };
@@ -797,17 +811,19 @@ fn watch_scroll(r: &gtk::Overlay) {
     s.vadjustment().connect_changed(|_| soon());
 }
 
-fn toggles_source(b: &gtk::Button, body: &gtk::Box, page: &gtk::Overlay, html: &str) {
+fn toggles_source(b: &gtk::Button, body: &gtk::Box, page: &impl IsA<gtk::Widget>, lang: &'static str, html: &str) {
+    let page = page.upcast_ref::<gtk::Widget>();
+    let name = if lang == "html" { "Page" } else { "Picture" };
     let (body, page, html, open) = (body.downgrade(), page.downgrade(), html.to_owned(), RefCell::new(None::<gtk::Widget>));
     b.connect_clicked(move |b| {
         let (Some(body), Some(page)) = (body.upgrade(), page.upgrade()) else { return };
         let was = open.take();
-        b.set_label(if was.is_some() { "Source" } else { "Page" });
+        b.set_label(if was.is_some() { "Source" } else { name });
         page.set_visible(was.is_some());
         match was {
             Some(w) => body.remove(&w),
             None => {
-                let code = blocks::code_block("html", &html);
+                let code = blocks::code_block(lang, &html);
                 let w = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(rules::TALL.1).child(&code).build();
                 w.set_vexpand(body.vexpands());
                 body.append(&w);
@@ -820,7 +836,7 @@ fn toggles_source(b: &gtk::Button, body: &gtk::Box, page: &gtk::Overlay, html: &
 /// The card of a page in the chat.
 pub fn page(env: &Rc<Env>, title: &str, html: &str, key: &str) -> gtk::Widget {
     // Drawn again while it is open large: the same page, so that it never runs twice.
-    let large = LARGE.with(|l| l.borrow().as_ref().filter(|(k, p)| k == key && p.html == html).map(|(_, p)| p.clone()));
+    let large = LARGE.with(|l| l.borrow().iter().find(|(k, p)| k == key && p.html == html).map(|(_, p)| p.clone()));
     let page = large.unwrap_or_else(|| Page::new(env, title, html, key));
     let card = plate(0);
     card.add_css_class("flush");
@@ -838,21 +854,25 @@ pub fn page(env: &Rc<Env>, title: &str, html: &str, key: &str) -> gtk::Widget {
     card.append(&head);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.append(&body);
-    toggles_source(&source, &body, &page.root, html);
-    let weak = Rc::downgrade(&page);
-    open.connect_clicked(move |b| {
-        if let Some(p) = weak.upgrade() {
-            if p.is_large() {
-                put_back();
-            } else {
-                p.enlarge(b);
-            }
+    toggles_source(&source, &body, &page.root, "html", html);
+    let (weak, source_) = (Rc::downgrade(&page), source.downgrade());
+    open.connect_clicked(move |_| {
+        let (Some(p), Some(panel)) = (weak.upgrade(), panel::get()) else { return };
+        let key = tab(&p.key);
+        if !panel.has(&key) {
+            // Its source is open here: that stays closed when the page comes back.
+            source_.upgrade().iter().filter(|_| !p.root.get_visible()).for_each(|s| s.emit_clicked());
+            p.enlarge();
+        } else if panel.shown().as_ref() == Some(&key) {
+            panel.close(&key);
+        } else {
+            panel.show(&key);
         }
     });
     let (weak, body_, source_, open_) = (Rc::downgrade(&page), body.downgrade(), source.downgrade(), open.downgrade());
     let draw = move || {
         let (Some(p), Some(body), Some(source), Some(open)) = (weak.upgrade(), body_.upgrade(), source_.upgrade(), open_.upgrade()) else { return };
-        let away = LARGE.with(|l| l.borrow().as_ref().is_some_and(|(k, _)| *k == p.key));
+        let away = LARGE.with(|l| l.borrow().iter().any(|(k, _)| *k == p.key));
         open.set_label(if away { "Shown" } else { "Open" });
         source.set_visible(!away);
         body.set_visible(!away);
@@ -990,6 +1010,17 @@ async fn drawn(source: &str) -> Option<gdk::Texture> {
 
 /// A Mermaid diagram: its picture, which opens large. What cannot be drawn shows its source.
 pub fn diagram(env: &Rc<Env>, source: &str) -> gtk::Widget {
+    diagram_as(env, source, false)
+}
+
+/// The diagram in a tab of the panel, as large as there is room.
+fn enlarge_diagram(env: &Rc<Env>, source: &str) {
+    let Some(panel) = panel::get() else { return };
+    let (child, _) = with_source(&diagram_as(env, source, true), "mermaid", source);
+    panel.open(NewTab { key: format!("diagram:{source}"), title: "Diagram".to_owned(), child, closed: Box::new(|| {}) });
+}
+
+fn diagram_as(env: &Rc<Env>, source: &str, large: bool) -> gtk::Widget {
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let wait = plate(0);
     wait.set_height_request(96);
@@ -1011,9 +1042,18 @@ pub fn diagram(env: &Rc<Env>, source: &str) -> gtk::Widget {
                 holder.remove(&c);
             }
             match made {
+                Some(t) if large => {
+                    let p = gtk::Picture::builder().paintable(&t).content_fit(gtk::ContentFit::ScaleDown).vexpand(true).alternative_text("Diagram").build();
+                    p.set_margin_start(16);
+                    p.set_margin_end(16);
+                    p.set_margin_bottom(16);
+                    holder.append(&p);
+                }
                 Some(t) => {
                     let p = plate(0);
-                    p.append(&rich_media::drawn(&env, "Diagram", &t));
+                    let from = source.clone();
+                    let env_ = env.clone();
+                    p.append(&rich_media::drawn("Diagram", &t, move || enlarge_diagram(&env_, &from)));
                     // Copied as what it was made from.
                     holder.append(&Whole::new(&p, source));
                 }

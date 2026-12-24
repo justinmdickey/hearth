@@ -57,6 +57,17 @@ fn open_work(root: &gtk::Widget) {
     }
 }
 
+/// The panel at the right with all its tabs.
+fn panel_root() -> gtk::Widget {
+    crate::ui::panel::get().unwrap_or_else(|| fail("there is no panel")).root.clone().upcast()
+}
+
+async fn close_panel(app: &App) {
+    crate::ui::panel::get().iter().for_each(|p| p.close_all());
+    pause(450).await;
+    until("the panel is gone", || !app.shell.chat_split.shows_sidebar() && !app.shell.pane.holds_place()).await;
+}
+
 /// A selection on the page of a chat: gone with a press elsewhere or Escape, copied by Ctrl C
 /// while the keyboard is in the message box.
 async fn selecting(app: &App, dir: &str) {
@@ -415,35 +426,39 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail("finished subagents do not fold");
     }
     open_work(root);
-    until("the line opens to all three", || has_text(root, "Failed · 0:41") && has_text(root, "Read the garden notes")).await;
-    button(root, "Show result").emit_clicked();
+    let side = panel_root();
+    until("the line opens to all three", || has_text(&side, "Failed · 0:41") && has_text(&side, "Read the garden notes")).await;
+    button(&side, "Show result").emit_clicked();
     shot(&app, &dir, "window-subagents").await;
-    if !has_text(root, "Four beds") {
+    if !has_text(&side, "Four beds") {
         fail("a subagent's result does not open");
     }
     super::edges::one_column(&app, "subagents", &[]).await;
     pick::everything(&app, "subagents", app.shell.pane.page().upcast_ref()).await;
-    button(root, "Retry").emit_clicked();
+    button(&side, "Retry").emit_clicked();
     until("Retry asks for the same again", || idle(&app) && last_said(&app) == "Check the links").await;
+    close_panel(&app).await;
 
-    // Steps fold into one line: what runs stays in sight, a failure is told, a press opens it.
+    // Work is one line: it says what runs and what was done, a failure is told, a press opens it.
     say(&app, "Look after the garden");
-    until("only the running step is in sight", || has_text(root, "Working") && has_text(root, "3 steps") && has_text(root, "Now the shed.") && has_text(root, "Running a command") && has_text(root, "water beds/roses")).await;
-    if has_text(root, "Ran a command") || has_text(root, "date +%A") {
-        fail("finished steps stand in the page while another runs");
+    until("the line says what runs", || has_text(root, "Running a command · step 5") && has_text(root, "1 error")).await;
+    if has_text(root, "Ran a command") || has_text(root, "date +%A") || has_text(root, "water beds/roses") {
+        fail("steps stand in the page");
     }
     super::edges::one_column(&app, "while it runs", &[]).await;
     shot(&app, &dir, "window-steps-running").await;
-    until("finished steps are one line", || idle(&app) && has_text(root, "Work done") && has_text(root, "5 steps") && has_text(root, "1 error") && !has_text(root, "a command")).await;
+    until("and then what was done", || idle(&app) && has_text(root, "Ran 5 commands") && has_text(root, "1 error") && !has_text(root, "a command")).await;
     shot(&app, &dir, "window-steps-folded").await;
     open_work(root);
-    until("the line opens to exactly what ran", || has_text(root, "Ran a command · failed") && has_text(root, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone") && has_text(root, "Now the shed.")).await;
-    frames(&app, 3).await;
+    until("the panel has a row for each", || has_text(&side, "Ran a command · failed") && has_text(&side, "Now the shed.")).await;
+    all::<gtk::Button>(&side).into_iter().find(|b| b.has_css_class("step-row")).unwrap().emit_clicked();
+    until("which opens to exactly what ran", || has_text(&side, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone")).await;
     shot(&app, &dir, "window-steps-open").await;
     super::edges::one_column(&app, "steps", &[]).await;
     pick::everything(&app, "steps", app.shell.pane.page().upcast_ref()).await;
     open_work(root);
     until("and closes again", || !has_text(root, "a command")).await;
+    close_panel(&app).await;
     selecting(&app, &dir).await;
 
     // The Work profile has no house.

@@ -148,9 +148,11 @@ impl Shell {
             split.set_min_sidebar_width(320.0);
             split.set_sidebar_width_fraction(1.0);
         } else {
+            // As wide as asked, and never more than leaves the chat room to be read.
             let width = self.panel_width.get().max(320.0);
             split.set_max_sidebar_width(width);
-            split.set_min_sidebar_width(width);
+            split.set_min_sidebar_width(320.0);
+            split.set_sidebar_width_fraction(if width > hearth_core::panel::WIDTH_FIRST { 0.65 } else { 0.5 });
         }
         split.set_collapsed(panel && !self.wide.get());
         // A side that closes keeps what it showed until it is gone.

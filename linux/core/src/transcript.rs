@@ -82,6 +82,9 @@ pub struct Step {
     pub state: StepState,
     /// What came back, as text (may be empty).
     pub result: String,
+    /// When it began and when it ended, in ms, where the stored messages say so. Of several calls
+    /// in one message only the first has a beginning and only the last an end.
+    pub at: (Option<i64>, Option<i64>),
 }
 
 /// One block of the conversation.
@@ -596,7 +599,7 @@ impl Transcript {
                             let (state, result) = results.get(&id).cloned().unwrap_or((StepState::Running, String::new()));
                             live_items.push(Item {
                                 key: format!("step:{id}"),
-                                block: self.step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                block: self.step(Step { call_id: id, name: call.str_at("name").unwrap_or("").to_owned(), args: call.get("arguments").cloned().unwrap_or(Value::Null), state, result, at: (None, None) }),
                                 live: false,
                                 entry: String::new(),
                             });
@@ -609,7 +612,7 @@ impl Transcript {
         for (id, name, args, _) in &self.tool_events {
             if !named.contains(id) && first_time(&mut late, id) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
-                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
+                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result, at: (None, None) }), live: false, entry: String::new() });
             }
         }
         let mut all = stored.items.clone();
@@ -628,11 +631,15 @@ impl Transcript {
         // What is known about each tool call: stored results first, then the stream.
         let mut results: HashMap<String, (StepState, String)> = HashMap::new();
         let stored_messages = self.entries.iter().filter_map(|e| e.get("message").map(|m| (e, m)));
-        for (_, m) in stored_messages.clone() {
+        let mut ended: HashMap<&str, i64> = HashMap::new();
+        for (e, m) in stored_messages.clone() {
             if m.str_at("role") == Some("toolResult") {
                 if let Some(id) = m.str_at("toolCallId") {
                     let state = if m.bool_at("isError") == Some(true) { StepState::Failed } else { StepState::Done };
                     results.insert(id.to_owned(), (state, result_text(m)));
+                    if let Some(at) = e.str_at("timestamp").and_then(crate::inbox::iso_ms) {
+                        ended.insert(id, at);
+                    }
                 }
             }
         }
@@ -667,6 +674,13 @@ impl Transcript {
             for item in &mut out[from..] {
                 item.entry = e.str_at("id").unwrap_or("").to_owned();
             }
+            let mut steps: Vec<&mut Step> = out[from..].iter_mut().filter_map(|i| if let Block::Step(s) = &mut i.block { Some(s) } else { None }).collect();
+            if let Some(first) = steps.first_mut() {
+                first.at.0 = e.str_at("timestamp").and_then(crate::inbox::iso_ms);
+            }
+            if let Some(last) = steps.last_mut() {
+                last.at.1 = ended.get(last.call_id.as_str()).copied();
+            }
             self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
         let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named });
@@ -679,7 +693,7 @@ impl Transcript {
         for (id, name, args, anchor) in &self.tool_events {
             if anchor.as_deref() == Some(key) && !named.contains(id) && !before.is_some_and(|b| b.contains(id)) && shown.insert(id.clone()) {
                 let (state, result) = results.get(id).cloned().unwrap_or((StepState::Running, String::new()));
-                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result }), live: false, entry: String::new() });
+                out.push(Item { key: format!("step:{id}"), block: self.step(Step { call_id: id.clone(), name: name.clone(), args: args.clone(), state, result, at: (None, None) }), live: false, entry: String::new() });
             }
         }
     }
@@ -722,7 +736,7 @@ impl Transcript {
                             shown.insert(id.clone());
                             out.push(Item {
                                 key: format!("step:{id}"),
-                                block: self.step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result }),
+                                block: self.step(Step { call_id: id, name: p.str_at("name").unwrap_or("").to_owned(), args: p.get("arguments").cloned().unwrap_or(Value::Null), state, result, at: (None, None) }),
                                 live: false,
                                 entry: String::new(),
                             });
@@ -801,6 +815,26 @@ mod tests {
         t.apply_event(&json!({"type":"entry_appended","entry":{"type":"message","id":"e2","message":{"role":"assistant","timestamp":2000,"stopReason":"stop","content":[{"type":"text","text":"Done."}]}}}));
         t.apply_event(&json!({"type":"agent_settled"}));
         assert_eq!(texts(&t), ["U:delete the old draft", "S:bash:Done", "A:Done."]);
+    }
+
+    #[test]
+    fn a_step_knows_when_it_began_and_ended() {
+        let at = |s: u32| format!("2026-11-02T10:00:{s:02}.500Z");
+        let call = |id: &str| json!({"type":"toolCall","id":id,"name":"bash","arguments":{}});
+        let result = |id: &str, call: &str, s: u32| json!({"type":"message","id":id,"timestamp":at(s),"message":{"role":"toolResult","toolCallId":call,"timestamp":s,"content":[{"type":"text","text":"ok"}]}});
+        let t = Transcript::from_entries(vec![
+            json!({"type":"message","id":"e1","timestamp":at(1),"message":{"role":"assistant","timestamp":1,"content":[call("a")]}}),
+            result("e2", "a", 4),
+            json!({"type":"message","id":"e3","timestamp":at(5),"message":{"role":"assistant","timestamp":5,"content":[call("b"), call("c")]}}),
+            result("e4", "b", 9),
+            result("e5", "c", 11),
+        ]);
+        let items = t.items();
+        let steps: Vec<_> = items.iter().filter_map(|i| if let Block::Step(s) = &i.block { Some(s) } else { None }).collect();
+        assert_eq!(steps[0].at.1.unwrap() - steps[0].at.0.unwrap(), 3000);
+        // Of two calls in one message it is not known when the second began or the first ended.
+        assert!(steps[1].at.0.is_some() && steps[1].at.1.is_none() && steps[2].at.0.is_none() && steps[2].at.1.is_some());
+        assert_eq!(steps[2].at.1.unwrap() - steps[1].at.0.unwrap(), 6000);
     }
 
     #[test]

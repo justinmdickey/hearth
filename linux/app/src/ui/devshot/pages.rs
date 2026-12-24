@@ -114,7 +114,7 @@ fn cost(what: &str) {
     println!("memory, {what}: {w} page processes {wm:.0} MB, {n} network processes {nm:.0} MB, all under the app {:.0} MB", all.iter().map(|e| e.2).sum::<f64>());
 }
 
-async fn open(app: &Rc<App>) -> ChatView {
+pub(super) async fn open(app: &Rc<App>) -> ChatView {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
     app.connect_with(server, token).await;
     until("the first chat opens", || idle(app)).await;
@@ -277,7 +277,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail("open large it starts again, or runs twice");
     }
     page.leave();
-    rich_page::put_back();
+    button(&root, "Shown").emit_clicked();
     until("and back in the chat", || exists(&root, "Open") && !page.is_large() && page.is_running()).await;
     if ask(&page, "document.getElementById('n').textContent").await != "2" {
         fail("back in the chat it starts again");
