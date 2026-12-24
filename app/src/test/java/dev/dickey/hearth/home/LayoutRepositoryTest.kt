@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
@@ -102,7 +103,9 @@ class LayoutRepositoryTest {
 
     @Test fun `it changes live, and only for the profile on screen`() = runBlocking {
         api.give("personal", 7, doc(3)); val r = repo(); r.refresh()
-        push("work", 9, doc(9)); push("personal", 8, doc(4)); wait("the new one") { r.state.value.limit() == 4 }
+        // Looked at before the next event, which would cover it.
+        push("work", 9, doc(9)); delay(200); assertEquals(3, r.state.value.limit()); assertEquals(7L, r.state.value.rev)
+        push("personal", 8, doc(4)); wait("the new one") { r.state.value.limit() == 4 }
         assertEquals(8L, r.state.value.rev)
         push("personal", 8, doc(5)); wait("new content under the same rev") { r.state.value.limit() == 5 }
         push("personal", 0, null); wait("the standard one") { r.state.value.shown == null }
