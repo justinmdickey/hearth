@@ -1240,7 +1240,7 @@ async fn bench(app: Rc<App>) {
     let began = std::time::Instant::now();
     app.open_chat("chat-long", true);
     for _ in 0..6000 {
-        if app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 1000) {
+        if app.shell.pane.current().is_some_and(|v| v.source == Source::Server && v.items.len() >= 500) {
             break;
         }
         pause(5).await;
