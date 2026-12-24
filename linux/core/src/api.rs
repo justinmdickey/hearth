@@ -75,6 +75,17 @@ pub struct ChatSummary {
     pub inbox: Option<crate::inbox::Mark>,
     /// The newest reminder that came into it and was not seen yet.
     pub reminder: Option<crate::reminders::Reminder>,
+    /// How often it went on with a model of another engine.
+    pub switches: i64,
+}
+
+/// A chat after its model was changed.
+#[derive(Clone, Debug)]
+pub struct Switch {
+    pub chat: ChatSummary,
+    /// It goes on in a session of another engine.
+    pub moved: bool,
+    pub handoff: Option<crate::parts::Handoff>,
 }
 
 impl ChatSummary {
@@ -94,6 +105,7 @@ impl ChatSummary {
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
+            switches: v.i64_at("engineSwitches").unwrap_or(0),
             reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
         })
     }
@@ -991,11 +1003,16 @@ impl Api {
 
     /// Puts a chat on another model. The answer is the chat as it is now, and whether it moved
     /// to a new session (then the conversation goes on in `chat.session_id`).
-    pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<(ChatSummary, bool), ApiError> {
+    pub async fn set_chat_model(&self, chat: &str, model: &ModelRef) -> Result<Switch, ApiError> {
         let path = format!("/api/chats/{chat}/model");
         let v = self.send(self.http.post(self.server.rest(&path)).json(&json!({ "provider": model.provider, "modelId": model.id }))).await?;
         let summary = v.get("chat").and_then(ChatSummary::from_json).ok_or(ApiError::NotHearth)?;
-        Ok((summary, v.bool_at("switched") == Some(true)))
+        Ok(Switch { chat: summary, moved: v.bool_at("switched") == Some(true), handoff: v.get("handoff").and_then(crate::parts::Handoff::from_json) })
+    }
+
+    /// The sessions a chat ran in and what each change of engine carried over.
+    pub async fn chat_parts(&self, chat: &str) -> Result<crate::parts::Parts, ApiError> {
+        Ok(crate::parts::Parts::from_json(&self.get(&format!("/api/chats/{}/sessions", seg(chat)), &[]).await?))
     }
 
     /// The profiles and the id of the active one.

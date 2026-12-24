@@ -139,6 +139,8 @@ pub struct ChatPane {
     page: gtk::Box,
     /// What an empty chat shows with a layout, in the place of the conversation.
     pub home: super::home::Home,
+    /// Over the conversation: the parts the chat left when it changed engine.
+    pub parts: super::handoff::PartsView,
     /// Called when the chat is found to be empty, or no longer.
     on_blank: super::Callback<()>,
     blank: Cell<bool>,
@@ -270,6 +272,8 @@ impl ChatPane {
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
         page.set_valign(gtk::Align::Start);
+        let parts = super::handoff::PartsView::new();
+        page.append(&parts.root);
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
         super::rubber::band(&scroller);
 
@@ -406,6 +410,7 @@ impl ChatPane {
             title_button,
             title_arrow,
             scroller,
+            parts,
             home,
             on_blank: super::Callback::default(),
             blank: Cell::new(false),
@@ -710,10 +715,10 @@ impl ChatPane {
     /// The open chat is known to have nothing in it.
     pub fn is_blank(&self) -> bool {
         let nothing = |v: &ChatView| matches!(v.source, Source::Server) && !v.running && v.items.is_empty() && v.outbox.is_empty() && v.queued_elsewhere.is_empty() && v.approvals.is_empty();
-        self.view.borrow().as_ref().is_some_and(|v| nothing(v)) && self.questions.borrow().is_empty()
+        self.view.borrow().as_ref().is_some_and(|v| nothing(v)) && !self.parts.any() && self.questions.borrow().is_empty()
     }
 
-    fn note_blank(&self) {
+    pub(super) fn note_blank(&self) {
         let blank = self.is_blank();
         if self.blank.replace(blank) != blank {
             self.on_blank.borrow().iter().for_each(|f| f(()));
@@ -1119,6 +1124,7 @@ impl ChatPane {
             old.close();
         }
         self.clear_rows();
+        self.parts.clear();
         self.aim.take();
         self.place.take();
         self.view.replace(None);
@@ -1959,7 +1965,7 @@ impl ChatPane {
         self.anchor.set(Some(self.scroller.vadjustment().upper()));
         let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r, false)).collect();
         for row in earlier.iter().rev() {
-            self.page.prepend(&row.holder);
+            self.page.insert_child_after(&row.holder, Some(&self.parts.root));
         }
         let mut rows = self.rows.borrow_mut();
         earlier.append(&mut rows);
@@ -2059,6 +2065,7 @@ impl ChatPane {
     }
 
     fn draw_view(self: &Rc<Self>, view: Arc<ChatView>) {
+        self.parts.heard(&view.items);
         if !view.items.is_empty() || !view.outbox.is_empty() || view.running {
             self.pick.used(&self.draft_key.borrow());
         }

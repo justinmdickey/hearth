@@ -143,6 +143,17 @@ impl Hub {
         Ok(asked)
     }
 
+    /// The stored entries of a session its chat has left, to read: from the server, else as last
+    /// saved here. `None` when there is neither.
+    pub async fn read(&self, session: &str) -> Option<Vec<serde_json::Value>> {
+        let asked = self.link.request("sessions.attach", Some(session), serde_json::json!({})).await;
+        if let Ok(snapshot) = asked {
+            self.let_go(session);
+            return Some(snapshot.arr_at("entries").to_vec());
+        }
+        self.cache.as_ref()?.load(&self.server, session).map(|saved| saved.entries)
+    }
+
     /// Answers a yes-or-no question of `session` from outside its chat (a notification).
     /// The answer is for that question's id only: one that was answered already is refused
     /// by the server, and that comes back as the error.

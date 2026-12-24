@@ -128,6 +128,13 @@ struct Inner {
     stale_snapshots: u32,
     /// Sessions that chats have left (a model on another engine was picked), and their chat.
     left: HashMap<String, String>,
+    /// As on a real server a new session begins empty: chats that changed engine keep what was
+    /// said in the sessions they left. Off, the entries go along (tests from before).
+    splits: bool,
+    left_entries: HashMap<String, Vec<Value>>,
+    /// Each chat's sessions in order, and its handoffs.
+    stretches: HashMap<String, Vec<String>>,
+    handoffs: HashMap<String, Vec<Value>>,
     attach_log: Vec<(String, Option<String>)>,
     /// How many of the next frames skip a number, as if the frame before each was lost.
     gaps: Arc<std::sync::atomic::AtomicU32>,
@@ -193,6 +200,14 @@ impl Inner {
     /// attached to the old one hears nothing more from it.
     fn move_chat(&mut self, chat: &str) {
         let old = self.wire_id(chat);
+        if self.splits {
+            let said = self.sessions.get_mut(chat).map(|s| std::mem::take(&mut s.entries)).unwrap_or_default();
+            self.left_entries.insert(old.clone(), said);
+            let all = self.stretches.entry(chat.to_owned()).or_default();
+            if all.is_empty() {
+                all.push(old.clone());
+            }
+        }
         self.left.insert(old, chat.to_owned());
         let n = self.left.values().filter(|c| c.as_str() == chat).count() + 1;
         if let Some(s) = self.sessions.get_mut(chat) {
@@ -202,6 +217,21 @@ impl Inner {
             c.attached.remove(chat);
         }
     }
+    /// What the next engine is given: made up, in the shape of the real one.
+    fn hand_off(&mut self, chat: &str, from: &str, was: &str, wanted: &str) -> Value {
+        let name = |id: &str| MODELS.iter().find(|m| m.0 == id).unwrap_or(&MODELS[0]).1;
+        let (old, new, to) = (name(was), name(wanted), self.wire_id(chat));
+        self.stretches.entry(chat.to_owned()).or_default().push(to.clone());
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let all = self.handoffs.entry(chat.to_owned()).or_default();
+        let h = json!({"id": format!("ho-{chat}-{}", all.len() + 1), "at": at, "pending": true, "resumed": false,
+            "from": {"name": old, "modelId": was, "sessionId": from}, "to": {"name": new, "modelId": wanted, "sessionId": to},
+            "carried": [{"kind":"messages","label":"Your last 2 messages, word for word"},{"kind":"last_answer","label":format!("{old}'s last answer, shortened")}],
+            "notCarried": [{"kind":"working_steps","label":format!("Not {old}'s 12 working steps")}]});
+        all.push(h.clone());
+        h
+    }
+
     fn push(&self, sid: &str, frame: Value) {
         let frame = self.wired(frame);
         for c in &self.conns {
@@ -277,6 +307,7 @@ impl Inner {
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": (!self.order.iter().any(|c| c == id)).then_some(s.updated),
             "status": s.status, "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
+            "engineSwitches": self.handoffs.get(id).map_or(0, Vec::len),
         })
     }
 }
@@ -332,6 +363,7 @@ impl FakeHost {
             .route("/api/models", get(models))
             .route("/api/commands", get(commands::list))
             .route("/api/panels/usage", get(usage::panel))
+            .route("/api/chats/{id}/sessions", get(chat_sessions))
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
@@ -511,6 +543,11 @@ impl FakeHost {
     pub fn is_attached(&self, session: &str) -> bool {
         let g = self.inner.lock().unwrap();
         g.chat_of(session).is_some_and(|chat| g.conns.iter().any(|c| c.attached.contains(&chat)))
+    }
+
+    /// A chat that changes engine begins empty there, with a handoff, as on a real server.
+    pub fn split_chats(&self) {
+        self.inner.lock().unwrap().splits = true;
     }
 
     /// Every prompt the server really ran: (chat, command id, text).
@@ -828,6 +865,20 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     Json(json!({ "models": list })).into_response()
 }
 
+async fn chat_sessions(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    if !g.sessions.contains_key(&id) {
+        return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
+    }
+    let now = g.wire_id(&id);
+    let all = g.stretches.get(&id).cloned().unwrap_or_else(|| vec![now.clone()]);
+    let list: Vec<Value> = all.iter().map(|s| json!({"sessionId": s, "active": *s == now})).collect();
+    Json(json!({"sessions": list, "handoffs": g.handoffs.get(&id).cloned().unwrap_or_default()})).into_response()
+}
+
 async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     if let Some(r) = refuse(&st, &headers) {
         return r;
@@ -844,16 +895,22 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
         return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
     };
     let switched = engine_of(&s.model) != engine_of(wanted);
+    let was = s.model.clone();
     s.model = wanted.to_owned();
     if !model.3.contains(&s.effort.as_str()) {
         s.effort = String::new();
     }
+    let mut handoff = Value::Null;
     if switched {
+        let from = g.wire_id(&id);
         g.move_chat(&id);
+        if g.splits {
+            handoff = g.hand_off(&id, &from, &was, wanted);
+        }
     }
     let view = g.chat_view(&id);
     g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
-    Json(json!({"chat": view, "switched": switched})).into_response()
+    Json(json!({"chat": view, "switched": switched, "handoff": handoff})).into_response()
 }
 
 async fn chats(State((st, _)): State<AppState>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -1067,7 +1124,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
         return match m["type"].as_str().unwrap_or("") {
             "sessions.attach" => {
                 g.attach_log.push((wire.clone(), m["since"].as_str().map(str::to_owned)));
-                let entries = g.sessions[&chat].entries.clone();
+                let entries = g.left_entries.get(&wire).unwrap_or(&g.sessions[&chat].entries).clone();
                 ok(tx, &id, json!({"sessionId":wire,"entries":entries,"leafId":entries.last().map(|e| e["id"].clone()),"state":{},"pendingUi":[],"queue":{"steering":[],"followUp":[]},"status":"idle","replacedHistory":false}))
             }
             _ => fail(tx, &id, "unavailable", "This chat has moved on. Open it again."),

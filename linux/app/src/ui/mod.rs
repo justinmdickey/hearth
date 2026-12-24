@@ -25,6 +25,7 @@ pub(crate) mod devshot;
 mod dictate;
 mod files;
 mod group;
+mod handoff;
 mod home;
 mod icons;
 mod inbox;
@@ -369,6 +370,7 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     links::wire(&app);
     app.wire_layouts();
+    app.wire_handoff();
     app.wire_questions();
     app.wire_project_pick();
     app.wire_chat_menu();
@@ -1408,6 +1410,7 @@ impl App {
                 let summary = s.chats.iter().find(|c| c.id == id);
                 let title = summary.map(|c| c.display_title()).unwrap_or_else(|| "Chat".to_owned());
                 let model = summary.and_then(|c| c.model.clone());
+                let switches = summary.map_or(0, |c| c.switches);
                 // A chat whose engine changed goes on in another session than the one it began in.
                 let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
@@ -1415,19 +1418,20 @@ impl App {
                 self.shell.pane.rich.profile.replace(s.profile.clone());
                 self.shell.pane.tray.place(s.api.clone(), &s.profile, id, s.features.files);
                 s.open_id = Some(id.to_owned());
-                s.open_session = Some(session_id);
-                Some((chat, title, model))
+                s.open_session = Some(session_id.clone());
+                Some((chat, title, model, (session_id, switches)))
             }
         };
         let was_elsewhere = self.session.borrow().as_ref().is_some_and(|s| s.view != View::Chat);
         if by_hand || opened.is_some() {
             self.set_view(View::Chat);
         }
-        if let Some((chat, title, model)) = opened {
+        if let Some((chat, title, model, (session_id, switches))) = opened {
             if let Some(model) = model {
                 chat.know_model(model);
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
+            self.read_parts(id, &session_id, switches);
             self.shell.pane.aside.read(&self.shell.pane);
             self.shell.pane.slash.read(&self.shell.pane);
             self.draw_cards();
@@ -1521,7 +1525,10 @@ impl App {
                 return;
             }
             match result {
-                Ok((summary, moved)) => {
+                Ok(hearth_core::api::Switch { chat: summary, moved, handoff }) => {
+                    if let Some(h) = handoff {
+                        app.handed_off(&id, h);
+                    }
                     let known = summary.model.clone().unwrap_or_else(|| model.model_ref());
                     if let Some(s) = app.session.borrow_mut().as_mut() {
                         if let Some(f) = s.fresh.as_mut().filter(|f| f.chat.id == id) {
@@ -1534,6 +1541,10 @@ impl App {
                     // On another engine it goes on in a new session: that one is opened in its
                     // place, and what is typed stays in the box.
                     if !moved {
+                        // Same engine: no card, one quiet line. In a new chat there is nothing to tell.
+                        if !app.shell.pane.is_blank() {
+                            app.say_at_bottom(&format!("Now with {} · same chat, same files", if known.name.is_empty() { &known.id } else { &known.name }), false);
+                        }
                         app.shell.pane.with_chat(|c| c.know_model(known));
                     }
                     app.follow_move();
@@ -1542,7 +1553,7 @@ impl App {
                 }
                 Err(e) => {
                     app.shell.pane.end_pending_model(&model.model_ref());
-                    app.shell.pane.show_notice(&e.plain());
+                    app.shell.pane.show_notice(&handoff::refused(&e));
                 }
             }
         });

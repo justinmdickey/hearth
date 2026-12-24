@@ -18,6 +18,7 @@ mod dictate;
 mod edges;
 mod files;
 mod first;
+mod handoff;
 mod inbox;
 mod layouts;
 mod links;
@@ -1351,6 +1352,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "handoff" => handoff::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,
             "links" => links::walk(app, dir).await,
             "switches" => switches::alone(app, dir).await,

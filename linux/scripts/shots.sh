@@ -107,10 +107,10 @@ run() {
     # the commands, how full a chat is. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage layout; do
-        host 5
+      for what in attach again connectors dictate aloud commands usage layout handoff; do
+        host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
-        host 5
+        host 5 HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)"
         app "$what-light-420x760" light 420x760 240 env HEARTH_WALK=$what || true
       done
       ;;
