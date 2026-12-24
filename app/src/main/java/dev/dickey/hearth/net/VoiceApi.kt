@@ -14,10 +14,10 @@ class VoiceException(message: String, val status: Int = 0, val code: String? = n
 
 /** The speech to text models the server knows (PROTOCOL.md "Speech to text models"). Open so tests can stand in for the network. */
 open class VoiceApi(private val http: OkHttpClient, private val server: suspend () -> ServerConfig?) {
-    open suspend fun models(profile: String): SttModelList {
+    open suspend fun models(profile: String, refresh: Boolean = false): SttModelList {
         val cfg = server() ?: throw VoiceException("No server set")
         val url = try { cfg.address.trimEnd('/').toHttpUrl() } catch (_: IllegalArgumentException) { throw VoiceException("Bad server address") }
-            .newBuilder().addPathSegments("api/voice/models").addQueryParameter("profile", profile).build()
+            .newBuilder().addPathSegments("api/voice/models").addQueryParameter("profile", profile).apply { if (refresh) addQueryParameter("refresh", "1") }.build()
         return withContext(Dispatchers.IO) {
             try {
                 http.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${cfg.token}").build()).execute().use { r ->

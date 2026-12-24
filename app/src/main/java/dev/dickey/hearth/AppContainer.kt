@@ -99,24 +99,42 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val thumbs = dev.dickey.hearth.feature.library.Thumbs(libraryApi)
     val artifactThumbs by lazy { dev.dickey.hearth.feature.library.ArtifactThumbs(app, libraryApi) }
     val diagrams = dev.dickey.hearth.reply.MermaidRenderer(app)
-    /** Dictation uses the app's own speech endpoint when one is configured; with none, the server's live model. */
-    val sttLive: dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.RoutedSttConnector(
-        { settings.stt.first().address.isNotBlank() },
-        { dev.dickey.hearth.voice.BatchSttConnector(scope, dev.dickey.hearth.voice.RemoteStt(http) { settings.stt.first() }).open() },
-        { dev.dickey.hearth.voice.WsSttConnector(http) { settings.serverNow() }.open() },
-    )
+    /** Dictation recordings that have no text yet. */
+    val recordings = dev.dickey.hearth.voice.Recordings(File(app.noBackupFilesDir, "recordings"))
+    private fun live(model: String?) = dev.dickey.hearth.voice.WsSttConnector(http, model) { settings.serverNow() }
+    private fun recorded(profile: String?, m: dev.dickey.hearth.voice.SttChoice.Model) =
+        dev.dickey.hearth.voice.ServerStt(http, profile ?: "personal", m.id, { settings.serverNow() }) { sttModels.load(profile) }
     /** 1.32: the server's speech models and what each profile dictates with. */
     val sttModels = dev.dickey.hearth.data.SttModelsRepository(dev.dickey.hearth.net.VoiceApi(web) { settings.serverNow() }, settings) { line -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) }
     /** Does the server take a speech model? Null = it has not said yet. */
     fun voiceModels(): Boolean? = projects.state.value.let { s -> if (s.features.voiceModels) true else if (s.loaded && !s.saved) false else null }
-    /** Dictation for the chats of a profile: the model it chose, its own address, or the server's default. */
-    fun sttFor(profile: () -> String?): dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.ChosenSttConnector(
-        choice = { dev.dickey.hearth.voice.SttModelLogic.effective(voiceModels(), settings.sttChoiceFor(profile()).first(), settings.stt.first().enabled) },
+    private suspend fun sttChoice(profile: String?) = dev.dickey.hearth.voice.SttModelLogic.effective(voiceModels(), settings.sttChoiceFor(profile).first(), settings.stt.first().enabled,
+        projects.state.value.let { s -> if (s.features.voiceTranscribe) true else if (s.loaded && !s.saved) false else null })
+    /** Dictation in [chat], of a profile: the model it chose, its own address, or the server's default. */
+    fun sttFor(chat: String, profile: () -> String?): dev.dickey.hearth.voice.SttConnector = dev.dickey.hearth.voice.ChosenSttConnector(
+        choice = { sttChoice(profile()) },
         choosing = { voiceModels() == true },
-        own = { sttLive.open() },
-        live = { m -> dev.dickey.hearth.voice.WsSttConnector(http, m) { settings.serverNow() }.open() },
+        own = { dev.dickey.hearth.voice.BatchSttConnector(scope, stt) { recordings.start(chat) }.open() },
+        live = { m -> live(m).open() },
+        recording = { m -> dev.dickey.hearth.voice.BatchSttConnector(scope, recorded(profile(), m), dev.dickey.hearth.voice.ServerStt.MAX_BYTES) { recordings.start(chat) }.open() },
         onGone = { m -> sttModels.letGo(profile(), m) },
     )
+    /** What writes down a finished recording for a profile: a spoken turn of live chat, or a dictation that is tried again. */
+    fun sttOf(profile: () -> String?): dev.dickey.hearth.voice.SpeechToText = dev.dickey.hearth.voice.ChosenStt {
+        val c = sttChoice(profile())
+        when {
+            c is dev.dickey.hearth.voice.SttChoice.Model && !c.live -> recorded(profile(), c)
+            c == dev.dickey.hearth.voice.SttChoice.Own -> stt
+            else -> dev.dickey.hearth.voice.SocketStt(live((c as? dev.dickey.hearth.voice.SttChoice.Model)?.id))
+        }
+    }
+    /** A provider was added from the Speech to text page: it is on for the profile the page is for, and its models are read. */
+    suspend fun addedForSpeech(p: dev.dickey.hearth.model.ProviderInfo) {
+        val who = profiles.state.value.active ?: "personal"
+        val refused = projects.state.value.features.profileAccess && providerAccess.set(who, p.id, true) == null
+        sttModels.load(who)
+        sttModels.added.value = dev.dickey.hearth.data.SttModelsRepository.Added(p.name, if (refused) providerAccess.state.value[who]?.problem else null)
+    }
     /** The last words of a dictation whose chat was left before they came. */
     val lateWords = dev.dickey.hearth.feature.chat.LateWords { chat, change ->
         composerCarry.computeIfPresent(chat) { _, was -> was.copy(text = change(was.text)) }

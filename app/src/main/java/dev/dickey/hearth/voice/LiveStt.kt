@@ -39,11 +39,13 @@ sealed interface SttEvent {
     data class Error(val message: String, val fallback: Boolean, val code: String? = null) : SttEvent
     /** How the words will come now: the chosen model is still connecting, words are live, or they come after the person stops. */
     data class Phase(val phase: DictPhase) : SttEvent
+    /** The recording ended by itself; what was said is on its way. [line] says why. */
+    data class Ended(val line: String) : SttEvent
     /** The socket ended (after done, or a failure). */
     data object Closed : SttEvent
 }
 
-enum class DictPhase { Live, Connecting, AfterStop }
+enum class DictPhase { Live, Connecting, AfterStop, Working }
 
 interface SttLink {
     val events: kotlinx.coroutines.flow.Flow<SttEvent>
@@ -51,6 +53,10 @@ interface SttLink {
     fun audio(pcm: ByteArray, len: Int = pcm.size)
     fun stop()
     fun close()
+    /** Close, and what was recorded is not wanted. */
+    fun cancel() = close()
+    /** How long the words may take after [stop]; null: as long as the dictation always waits. */
+    val waitMs: Long? get() = null
 }
 
 interface SttConnector { suspend fun open(): SttLink }
@@ -95,48 +101,52 @@ class WsSttConnector(private val http: OkHttpClient, private val model: String? 
 }
 
 /**
- * Records everything and sends it to the app's own speech endpoint in one go when [stop] is called:
- * the fallback for dictation when the app has its own STT configured, and what "Use local"-style batch setups get instead of live words.
+ * Records everything and has [stt] write it down in one go when [SttLink.stop] is called. The recording is let go only when its text has
+ * come; one that could not be sent stays in [clip]. After [maxBytes] the recording ends by itself and is sent.
  */
-class BatchSttConnector(private val scope: CoroutineScope, private val stt: SpeechToText) : SttConnector {
+class BatchSttConnector(
+    private val scope: CoroutineScope, private val stt: SpeechToText, private val maxBytes: Int = Int.MAX_VALUE, private val clip: () -> Clip = { MemoryClip() },
+) : SttConnector {
     override suspend fun open(): SttLink {
         val events = Channel<SttEvent>(Channel.UNLIMITED)
-        val pcm = java.io.ByteArrayOutputStream()
-        var stopped = false
+        val rec = clip()
         return object : SttLink {
+            private var stopped = false
             override val events = events.receiveAsFlow()
-            override fun audio(chunk: ByteArray, len: Int) { if (!stopped) pcm.write(chunk, 0, len) }
-            override fun stop() {
+            override val waitMs = ServerStt.WAIT_S * 1000 + 5_000
+            @Synchronized override fun audio(chunk: ByteArray, len: Int) {
+                if (stopped) return
+                rec.write(chunk, len)
+                if (rec.size >= maxBytes) { events.trySend(SttEvent.Ended(LIMIT)); stop() }
+            }
+            @Synchronized override fun stop() {
                 if (stopped) return
                 stopped = true
-                val wav = VoiceLogic.wav(pcm.toByteArray())
                 scope.launch {
                     try {
-                        val text = stt.transcribe(wav)
+                        val text = stt.transcribe(rec)
+                        rec.sent()
                         events.trySend(SttEvent.Final(text)); events.trySend(SttEvent.Done(text))
                     } catch (e: Exception) {
+                        val line = if (e is kotlinx.coroutines.CancellationException || e is java.io.IOException) "Can't reach the speech service" else e.message ?: "Couldn't transcribe"
+                        rec.failed(line)
                         if (e is kotlinx.coroutines.CancellationException) throw e
-                        events.trySend(SttEvent.Error(e.message ?: "Couldn't transcribe", false))
+                        events.trySend(SttEvent.Error(line, false))
                     }
                     events.trySend(SttEvent.Closed); events.close()
                 }
             }
-            override fun close() { stopped = true; events.close() }
+            // Ended without a stop (the microphone failed): what was recorded is still worth its text.
+            @Synchronized override fun close() { if (!stopped) { stopped = true; rec.failed("Couldn't transcribe") }; events.close() }
+            @Synchronized override fun cancel() { if (!stopped) { stopped = true; rec.sent() }; events.close() }
         }
     }
-}
-
-/** Dictation follows the app's setting: the speech endpoint configured in the app wins; with none, the server's live model streams. */
-class RoutedSttConnector(
-    private val appHasStt: suspend () -> Boolean,
-    private val batch: suspend () -> SttLink,
-    private val live: suspend () -> SttLink,
-) : SttConnector {
-    override suspend fun open(): SttLink = if (appHasStt()) batch() else live()
+    companion object { const val LIMIT = "A recording can be 10 minutes long. It ended there." }
 }
 
 /** The words so far: settled segments plus the one hypothesis still changing (drawn grey). */
-data class DictState(val settled: String = "", val partial: String = "", val fallback: Boolean = false, val done: Boolean = false, val error: String? = null, val phase: DictPhase = DictPhase.Live) {
+data class DictState(val settled: String = "", val partial: String = "", val fallback: Boolean = false, val done: Boolean = false, val error: String? = null, val phase: DictPhase = DictPhase.Live,
+    /** Something to say beside the words ("Recording stops at 10 minutes"). */ val note: String? = null) {
     val spoken get() = joinWords(settled, partial)
 }
 
@@ -150,6 +160,7 @@ object DictReducer {
 
     fun apply(s: DictState, e: SttEvent): DictState = when (e) {
         is SttEvent.Phase -> s.copy(phase = e.phase)
+        is SttEvent.Ended -> s.copy(note = e.line, phase = DictPhase.Working)
         is SttEvent.Partial -> if (s.fallback) s else s.copy(partial = e.text.trim(), phase = DictPhase.Live)
         is SttEvent.Final -> s.copy(settled = joinWords(s.settled, e.text), partial = "", phase = if (s.fallback) s.phase else DictPhase.Live)
         is SttEvent.Done -> s.copy(settled = e.text.trim().ifEmpty { joinWords(s.settled, s.partial) }, partial = "", done = true)
@@ -218,6 +229,7 @@ class Dictation(
         l.events.collect { e ->
             if (run !== r) return@collect
             _ui.update { it.copy(state = DictReducer.apply(it.state, e)) }
+            if (e is SttEvent.Ended) { r.mic?.cancel(); _ui.update { it.copy(level = 0f) } }
             val s = _ui.value.state
             if (s.done) end(r)
             else if (s.error != null && r.mic?.isCancelled != true) {
@@ -245,14 +257,14 @@ class Dictation(
         _ui.update { it.copy(level = 0f) }
         val before = _ui.value.state
         if (!before.done && before.error == null) r.link?.stop()
-        val ended = withTimeoutOrNull(doneWaitMs) { r.finished.await() } != null
+        val ended = withTimeoutOrNull(maxOf(doneWaitMs, r.link?.waitMs ?: 0L)) { r.finished.await() } != null
         r.events?.cancel(); r.link?.close(); run = null
         val s = _ui.value.state.let { it.copy(settled = it.spoken, partial = "", error = it.error ?: if (ended) null else if (it.spoken.isEmpty()) NO_ANSWER else NO_LAST) }
         _ui.value = DictationUi(active = false, state = s)
         return s
     }
 
-    fun cancel() { val r = run; run = null; r?.mic?.cancel(); r?.events?.cancel(); r?.link?.close(); _ui.value = DictationUi() }
+    fun cancel() { val r = run; run = null; r?.mic?.cancel(); r?.events?.cancel(); r?.link?.cancel(); _ui.value = DictationUi() }
 
     companion object {
         const val NO_LAST = "The last words didn't arrive. What was heard so far is kept."

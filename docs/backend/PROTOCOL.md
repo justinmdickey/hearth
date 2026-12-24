@@ -881,9 +881,14 @@ model, and dictation is as in "Hearth 1.6 additions". Fake: `FakePiHost` (`voice
 }
 ```
 
-- `id` is opaque and goes back unchanged. `live: true` can be used for dictation; `live: false` cannot, and is listed only to be seen.
+- `id` is opaque and goes back unchanged. `live: true` listens while the person speaks. `transcribes: true` (with `features.voiceTranscribe: 1`)
+  takes a finished recording, see below. A model with neither can't be used, and the app does not show it.
+- `unknown`, in the same form: models whose provider does not say what they are for. The app shows them behind "Show all models".
+- `&refresh=1`: every provider is asked again. Sent for a pull on the page, not when it opens. A provider that was just added is asked with the next plain call.
 - `unreachable` names the providers that could not be asked. The app does not call a model of such a provider gone.
 - The choice is kept on the phone, one for each profile: nothing chosen, the server default, the app's own speech address, or a model.
+  The page shows a service (Hearth, each provider with models that can be used) and its models. The app's own address is offered as "Custom"
+  to those who have one, and on a server without `voiceTranscribe`.
   Nothing chosen means the own address when there is one, else the server default. The own address answers once, after the person stops.
 
 Dictation with a model: `{"type":"start","sample_rate":16000,"model":"house"}` on `WS /api/voice/stt`. Added to the messages of 1.6:
@@ -897,6 +902,12 @@ Dictation with a model: `{"type":"start","sample_rate":16000,"model":"house"}` o
 | `model_dropped` | `done` with the text so far, close 1000 | turns the mic off, keeps the words, shows `message` |
 | `unknown_model`, `model_not_live` | close 1008, no `done` | goes back to the server default for this profile, says so once, and starts again without a model, with all the audio so far |
 | `bad_request` | close 1008, no `done` | shows `message` |
+
+A finished recording, with `features.voiceTranscribe: 1`: `POST /api/voice/transcriptions?profile=<id>`, `multipart/form-data` with `file` (WAV, 16 kHz,
+one channel, PCM 16 bit), `model` (the whole `id`) and `response_format` `json`. `200 {"text"}`; empty = nothing was said. At most 10 minutes and 25 MB: the
+app ends a recording just before that and says so. It waits 100 seconds. Errors are `{"error", "reason", "message"}` and `message` is shown;
+after `unknown_model`, `model_is_live` and `model_not_allowed` the app reads the list again. The server keeps no recording, so the app has it on
+disk (not in backups) until the text has come, and offers "Try again" and "Delete" in the chat, also after a restart.
 
 Without a `model` an error has no `code`, and `fallback: true` means what it always did.
 

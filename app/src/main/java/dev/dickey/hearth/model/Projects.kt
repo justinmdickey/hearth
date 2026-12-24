@@ -36,6 +36,8 @@ data class ServerFeatures(
     val chatMessages: Boolean = false,
     /** Any file can go with a message (PROTOCOL.md "Files on a message"), up to [fileMax] bytes each and [filesPerMessage] on one message. */
     val attachments: Boolean = false, val fileMax: Long = 50_000_000, val filesPerMessage: Int = 10,
+    /** A finished recording can be sent to a provider's model (PROTOCOL.md "Speech to text models"). */
+    val voiceTranscribe: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
@@ -45,7 +47,7 @@ data class ServerFeatures(
             val files = info?.obj("attachments")
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
             return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"),
-                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10)
+                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"))
         }
     }
 }

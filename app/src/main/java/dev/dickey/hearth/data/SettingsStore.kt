@@ -122,6 +122,17 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         }
         return dropped
     }
+    /** An address, its model and its key belong together: they change in one step. */
+    suspend fun setStt(v: SttConfig) = store.edit {
+        if (v.address.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v.address
+        if (v.apiKey.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v.apiKey)
+        it[K.sttModel] = v.model.ifBlank { "whisper-1" }
+    }
+    suspend fun setTts(v: TtsConfig) = store.edit {
+        if (v.address.isBlank()) it.remove(K.ttsAddress) else it[K.ttsAddress] = v.address
+        if (v.apiKey.isBlank()) it.remove(K.ttsKey) else it[K.ttsKey] = box.seal(v.apiKey)
+        it[K.ttsModel] = v.model.ifBlank { "tts-1" }; it[K.ttsVoice] = v.voice.ifBlank { "alloy" }
+    }
     suspend fun setSttAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v }
     suspend fun setSttKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v) }
     suspend fun setSttModel(v: String) = store.edit { it[K.sttModel] = v.ifBlank { "whisper-1" } }

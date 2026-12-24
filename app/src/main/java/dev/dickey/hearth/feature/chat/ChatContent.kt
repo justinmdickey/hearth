@@ -93,6 +93,8 @@ data class ComposerState(
     /** One line above the field ("Too large", "Couldn't transcribe"). */
     val notice: String? = null,
     val dict: DictView? = null,
+    /** Dictations of this chat whose text has not come. */
+    val recordings: dev.dickey.hearth.voice.WaitingRecordings? = null,
     /** Cursor to set when the text is changed from outside (-1 = at the end); [cursorSeq] says it is new. */
     val cursor: Int = -1,
     val cursorSeq: Int = 0,
@@ -123,6 +125,7 @@ class ChatActions(
     /** The dictated text was tapped: stop listening, cursor at this offset. */
     val onEditDictation: (offset: Int) -> Unit = {},
     val onOpenMicSettings: () -> Unit = {},
+    val onRetryRecording: () -> Unit = {}, val onDropRecording: () -> Unit = {},
     val onCompact: () -> Unit = {},
     val onRetry: () -> Unit = {}, val onApprove: (id: String, allow: Boolean) -> Unit = { _, _ -> },
     /** "Always allow" for a connector's tool. */
@@ -305,7 +308,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         LaunchedEffect(running) { if (running) runStart = System.currentTimeMillis() }
         // One timer: it counts from when the run began (the controller keeps that across reconnects), not from when this screen saw it.
         val since = chat.compactingSince ?: chat.runSince ?: runStart
-        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((maxOf(now, runStart) - since) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null && !stale, composer.quiet, status = chat.runStatus?.line())
+        val line = ChatLogic.composerLine(null, running, runElapsedSec ?: ((maxOf(now, runStart) - since) / 1000).coerceAtLeast(0), composer.notice, chat.compactingSince != null && !stale, composer.quiet, status = chat.runStatus?.line(), recording = ChatLogic.recordingLine(composer.recordings))
         // The limit line goes by itself once its reset time passes (checked each minute while it shows).
         var limitTick by remember { mutableLongStateOf(0L) }
         val limit = remember(chat.rateLimit, limitTick) { RateLimitLogic.line(chat.rateLimit) }
@@ -533,8 +536,9 @@ private fun ComposerLineRow(line: ComposerLine, a: ChatActions) {
     val c = Hearth.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
-        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = 2)
-        if (line.action != null) dev.dickey.hearth.ui.components.TextAction(line.action, { if (line.kind == LineKind.Run) a.onStop() else a.onOpenMicSettings() })
+        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
+        if (line.action != null) dev.dickey.hearth.ui.components.TextAction(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } })
+        if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.TextAction("Delete", a.onDropRecording, color = c.textSecondary)
     }
 }
 

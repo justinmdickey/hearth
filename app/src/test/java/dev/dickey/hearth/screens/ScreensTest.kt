@@ -24,7 +24,9 @@ import dev.dickey.hearth.data.Appearance
 import dev.dickey.hearth.data.SttConfig
 import dev.dickey.hearth.data.TtsConfig
 import dev.dickey.hearth.feature.chat.CompactItem
-import dev.dickey.hearth.feature.settings.EndpointContent
+import dev.dickey.hearth.feature.settings.EndpointActions
+import dev.dickey.hearth.feature.settings.EndpointForm
+import dev.dickey.hearth.feature.settings.EndpointUi
 import dev.dickey.hearth.feature.brain.AutomationsContent
 import dev.dickey.hearth.feature.brain.BrainContent
 import dev.dickey.hearth.feature.brain.KnowledgeContent
@@ -202,10 +204,10 @@ class ScreensTest {
 
     // The Updates page is gone (1.28.1): its four states, and the rest, are in SettingsUpdateScreensTest.
     @Test fun sttEndpoint() = shot("endpoint-stt") {
-        EndpointContent("Speech to text", true, "Connected", "https://speech.example.com/v1", {}, "whisper-1", {}, null, {}, "", {}, true, false, null, {}, {}, {})
+        EndpointForm(EndpointUi("https://speech.example.com/v1", keySaved = true, model = "whisper-1", asked = true, saved = true, ok = true), EndpointActions())
     }
     @Test fun ttsEndpointRefused() = shot("endpoint-tts") {
-        EndpointContent("Text to speech", false, "Saved", "https://speech.example.com/v1", {}, "tts-1", {}, "alloy", {}, "", {}, false, false, "That key was refused.", {}, {}, {})
+        EndpointForm(EndpointUi("https://speech.example.com/v1", model = "tts-1", voice = "alloy", asked = true, saved = true, ok = false, error = "That key was refused."), EndpointActions())
     }
 
     @Test fun serverFirstRun() = shot("server-first-run") {

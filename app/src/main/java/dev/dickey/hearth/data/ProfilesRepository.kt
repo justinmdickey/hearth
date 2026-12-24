@@ -143,7 +143,7 @@ class ProfilesRepository(private val api: ProfilesApi, private val settings: Set
         val how = dev.dickey.hearth.feature.profiles.ProviderAddLogic.outcome(p)
         val removed = how == dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Added || runCatching { api.deleteProvider(p.id) }.isSuccess
         loadProviders(); runCatching { _state.update { s -> s.copy(models = api.models()) } }
-        dev.dickey.hearth.feature.profiles.ProviderAdded(how, dev.dickey.hearth.feature.profiles.ProviderAddLogic.line(how, name.trim(), apiKey.isNullOrBlank(), removed), kept = !removed)
+        dev.dickey.hearth.feature.profiles.ProviderAdded(how, dev.dickey.hearth.feature.profiles.ProviderAddLogic.line(how, name.trim(), apiKey.isNullOrBlank(), removed), kept = !removed, provider = p)
     } catch (e: ProfileException) {
         dev.dickey.hearth.feature.profiles.ProviderAdded(dev.dickey.hearth.feature.profiles.ProviderAddLogic.Outcome.Failed, if (e.offline) "Can't reach the server. Nothing was added. Try again." else (e.message ?: "Couldn't add it. Try again."))
     }

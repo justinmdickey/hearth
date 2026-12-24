@@ -9,19 +9,23 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** A speech to text model the server knows. [live]: words appear while the person speaks; only those can be used for dictation. */
-data class SttModel(val id: String, val label: String, val provider: String, val live: Boolean)
+/** A speech to text model the server knows. [live]: words appear while the person speaks. [transcribes]: it writes down a finished recording. */
+data class SttModel(val id: String, val label: String, val provider: String, val live: Boolean, val transcribes: Boolean = false) {
+    val usable get() = live || transcribes
+}
 
-/** [unreachable]: providers that could not be asked now; their models may be missing from [models]. */
-data class SttModelList(val models: List<SttModel> = emptyList(), val unreachable: List<String> = emptyList()) {
+/** [unreachable]: providers that could not be asked now; their models may be missing from [models]. [unknown]: models whose provider does not say what they are for. */
+data class SttModelList(val models: List<SttModel> = emptyList(), val unreachable: List<String> = emptyList(), val unknown: List<SttModel> = emptyList()) {
     companion object {
+        private fun list(o: JsonObject, k: String) = o.arr(k)?.mapNotNull { e ->
+            val m = e as? JsonObject ?: return@mapNotNull null
+            val id = m.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            SttModel(id, m.str("label")?.takeIf { it.isNotBlank() } ?: id, m.str("provider")?.takeIf { it.isNotBlank() } ?: "Other", m.bool("live") == true, m.bool("transcribes") == true)
+        }.orEmpty().distinctBy { it.id }
         fun of(o: JsonObject) = SttModelList(
-            o.arr("models")?.mapNotNull { e ->
-                val m = e as? JsonObject ?: return@mapNotNull null
-                val id = m.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                SttModel(id, m.str("label")?.takeIf { it.isNotBlank() } ?: id, m.str("provider")?.takeIf { it.isNotBlank() } ?: "Other", m.bool("live") == true)
-            }.orEmpty().distinctBy { it.id },
+            list(o, "models"),
             o.arr("unreachable")?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { n -> n.isNotBlank() } }.orEmpty(),
+            list(o, "unknown"),
         )
     }
 }
@@ -32,39 +36,40 @@ sealed interface SttChoice {
     data object Default : SttChoice
     /** The app's own speech address: one answer after the person stops. */
     data object Own : SttChoice
-    /** Name and provider are kept so the choice can be shown offline, and named when it is gone. */
-    data class Model(val id: String, val label: String, val provider: String = "") : SttChoice
+    /** Name and provider are kept so the choice can be shown offline, and named when it is gone. [live]: over the socket, else one finished recording. */
+    data class Model(val id: String, val label: String, val provider: String = "", val live: Boolean = true) : SttChoice
 
     companion object {
         fun pack(c: SttChoice): String = when (c) {
             Default -> "default"; Own -> "own"
-            is Model -> listOf("model", c.id, c.label, c.provider).joinToString("\n") { it.replace('\n', ' ') }
+            is Model -> (listOf("model", c.id, c.label, c.provider) + if (c.live) emptyList() else listOf("recording")).joinToString("\n") { it.replace('\n', ' ') }
         }
         fun unpack(s: String?): SttChoice? = when {
             s == null -> null
             s == "default" -> Default
             s == "own" -> Own
-            s.startsWith("model\n") -> s.split("\n").let { p -> p.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { Model(it, p.getOrNull(2)?.takeIf { l -> l.isNotBlank() } ?: it, p.getOrNull(3).orEmpty()) } }
+            s.startsWith("model\n") -> s.split("\n").let { p -> p.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { Model(it, p.getOrNull(2)?.takeIf { l -> l.isNotBlank() } ?: it, p.getOrNull(3).orEmpty(), p.getOrNull(4) != "recording") } }
             else -> null
         }
     }
 }
 
 object SttModelLogic {
-    const val DEFAULT = "Server default"
+    const val DEFAULT = "Hearth"
     const val WORKING = "Transcribing"
-    const val OWN = "Own address"
+    const val OWN = "Custom"
     /** More rows than this and the picker has a search field. */
     const val SEARCH_FROM = 12
 
     /**
      * What a dictation really uses. [feature]: does the server take a model (null = not known yet: the stored choice is honored).
      * Without the feature the choice does not count: the own address when there is one, else the server's own live model.
+     * [recordings]: does the server take a finished recording; false = a model that needs one can't be used (null = not known yet).
      */
-    fun effective(feature: Boolean?, stored: SttChoice?, ownAddress: Boolean): SttChoice {
+    fun effective(feature: Boolean?, stored: SttChoice?, ownAddress: Boolean, recordings: Boolean? = null): SttChoice {
         val asBefore = if (ownAddress) SttChoice.Own else SttChoice.Default
         if (feature == false) return asBefore
-        return when (stored) { null -> asBefore; SttChoice.Own -> asBefore; else -> stored }
+        return when (stored) { null -> asBefore; SttChoice.Own -> asBefore; is SttChoice.Model -> if (!stored.live && recordings == false) asBefore else stored; else -> stored }
     }
 
     fun label(c: SttChoice): String = when (c) { SttChoice.Default -> DEFAULT; SttChoice.Own -> OWN; is SttChoice.Model -> c.label }
@@ -77,16 +82,16 @@ object SttModelLogic {
      */
     fun gone(stored: SttChoice?, list: SttModelList): Boolean {
         val m = stored as? SttChoice.Model ?: return false
-        val now = list.models.firstOrNull { it.id == m.id } ?: return list.unreachable.isEmpty() || (m.provider.isNotEmpty() && m.provider !in list.unreachable)
-        return !now.live
+        val now = (list.models + list.unknown).firstOrNull { it.id == m.id } ?: return list.unreachable.isEmpty() || (m.provider.isNotEmpty() && m.provider !in list.unreachable)
+        return !now.usable
     }
-    fun goneLine(m: SttChoice.Model) = "${m.label} is gone. Dictation uses the server default."
-
-    fun search(models: List<SttModel>, q: String): List<SttModel> =
-        q.trim().lowercase().let { t -> if (t.isEmpty()) models else models.filter { t in it.label.lowercase() || t in it.id.lowercase() || t in it.provider.lowercase() } }
-
-    /** In the server's order, one group per provider. */
-    fun groups(models: List<SttModel>): List<Pair<String, List<SttModel>>> = models.groupBy { it.provider }.toList()
+    /** The list says the model is used in the other way now. */
+    fun moved(stored: SttChoice?, list: SttModelList): SttChoice.Model? {
+        val m = stored as? SttChoice.Model ?: return null
+        val now = (list.models + list.unknown).firstOrNull { it.id == m.id && it.usable } ?: return null
+        return if (now.live != m.live) m.copy(live = now.live) else null
+    }
+    fun goneLine(m: SttChoice.Model) = "${m.label} is gone. Dictation uses Hearth\u2019s default."
 
     /**
      * The state of a dictation in a few words. [choosing]: the server takes a model; one that does not keeps the single word it
@@ -94,7 +99,7 @@ object SttModelLogic {
      */
     fun status(phase: DictPhase, stopping: Boolean, choosing: Boolean): String = when {
         !choosing -> "Listening"
-        stopping -> WORKING
+        stopping || phase == DictPhase.Working -> WORKING
         phase == DictPhase.Connecting -> "Connecting, keep talking"
         phase == DictPhase.AfterStop -> "Listening, words come after you stop"
         else -> "Listening"
@@ -105,7 +110,7 @@ object SttModelLogic {
         "model_unavailable" -> "That speech model isn't answering. Try again or choose another."
         "model_dropped" -> "The speech model stopped answering. What it heard so far is kept."
         "unknown_model" -> "That speech model is gone. Choose another."
-        "model_not_live" -> "That speech model can't write while you talk. Choose a live one."
+        "model_not_live" -> "That speech model can't write while you talk. Choose another."
         "bad_request" -> "The server couldn't start dictation. Try again."
         else -> "Couldn't transcribe"
     }
@@ -118,12 +123,14 @@ class ChosenSttConnector(
     private val choosing: () -> Boolean,
     private val own: suspend () -> SttLink,
     private val live: suspend (model: String?) -> SttLink,
+    /** One finished recording, for a model that does not listen live. */
+    private val recording: suspend (SttChoice.Model) -> SttLink,
     private val onGone: suspend (SttChoice.Model) -> Unit,
 ) : SttConnector {
     override suspend fun open(): SttLink = when (val c = choice()) {
         SttChoice.Default -> live(null)
         SttChoice.Own -> own().let { l -> if (choosing()) AfterStopLink(l) else l }
-        is SttChoice.Model -> ModelLink(live(c.id), { live(null) }) { onGone(c) }
+        is SttChoice.Model -> if (!c.live) AfterStopLink(recording(c)) else ModelLink(live(c.id), { live(null) }) { onGone(c) }
     }
 }
 

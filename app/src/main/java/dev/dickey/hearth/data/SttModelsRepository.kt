@@ -20,17 +20,23 @@ class SttModelsRepository(private val api: VoiceApi, private val settings: Setti
     private val _state = MutableStateFlow(SttModelsState())
     val state: StateFlow<SttModelsState> = _state.asStateFlow()
 
+    /** A provider that was just added for the Speech to text page, and why it could not be switched on for the profile. */
+    data class Added(val name: String, val problem: String?)
+    val added = MutableStateFlow<Added?>(null)
+
     fun choice(profile: String?): Flow<SttChoice?> = settings.sttChoiceFor(profile)
     suspend fun choose(profile: String?, c: SttChoice) = settings.setSttChoice(profile, c)
 
-    suspend fun load(profile: String?) {
+    /** [refresh]: the server asks every provider again (a pull on the page); else it answers with what it read in the last minutes. */
+    suspend fun load(profile: String?, refresh: Boolean = false) {
         val p = profile ?: "personal"
         _state.update { if (it.profile == p) it.copy(loading = true, problem = null) else SttModelsState(p, loading = true) }
         try {
-            val l = api.models(p)
+            val l = api.models(p, refresh)
             _state.update { if (it.profile == p) SttModelsState(p, l) else it }
             val stored = choice(p).first()
             if (stored is SttChoice.Model && SttModelLogic.gone(stored, l)) letGo(p, stored)
+            else SttModelLogic.moved(stored, l)?.let { choose(p, it) }
         } catch (e: VoiceException) { _state.update { if (it.profile == p) it.copy(loading = false, problem = e.message) else it } }
     }
 

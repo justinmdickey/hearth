@@ -39,7 +39,10 @@ interface MicInput {
     suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit) {}
 }
 
-interface SpeechToText { suspend fun transcribe(wav: ByteArray): String }
+interface SpeechToText {
+    suspend fun transcribe(wav: ByteArray): String
+    suspend fun transcribe(clip: Clip): String = transcribe(clip.wav())
+}
 
 interface SpeechOut {
     /** Speaks and returns when done. Cancelling the coroutine stops it at once (barge-in). */
@@ -97,14 +100,17 @@ class Recorder : MicInput {
 
 /** POST to an OpenAI-compatible /v1/audio/transcriptions. Throws with a one-line reason. */
 class RemoteStt(private val http: OkHttpClient, private val config: suspend () -> SttConfig) : SpeechToText {
-    override suspend fun transcribe(wav: ByteArray): String = withContext(Dispatchers.IO) {
+    private val patient = http.newBuilder().callTimeout(ServerStt.WAIT_S, java.util.concurrent.TimeUnit.SECONDS).build()
+    override suspend fun transcribe(wav: ByteArray): String = send(wav.toRequestBody(WAV))
+    override suspend fun transcribe(clip: Clip): String = send(clip.body())
+    private suspend fun send(audio: okhttp3.RequestBody): String = withContext(Dispatchers.IO) {
         val cfg = config()
         val url = VoiceLogic.endpoint(cfg.address, "audio/transcriptions") ?: throw IllegalStateException("Speech to text isn't set up")
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", cfg.model).addFormDataPart("response_format", "json")
-            .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType())).build()
+            .addFormDataPart("file", "speech.wav", audio).build()
         val req = Request.Builder().url(url).post(body).apply { if (cfg.apiKey.isNotBlank()) header("Authorization", "Bearer ${cfg.apiKey}") }.build()
-        http.newCall(req).execute().use { r ->
+        patient.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw IllegalStateException(if (r.code == 401 || r.code == 403) "The speech key was refused" else "Couldn't transcribe")
             ((parseObject(r.body.string())?.get("text")) as? JsonPrimitive)?.content?.trim().orEmpty()
         }

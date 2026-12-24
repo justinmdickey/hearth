@@ -55,15 +55,16 @@ class SttModelsTest {
     }
 
     @Test fun `a choice is stored and read back whole`() {
-        for (c in listOf(SttChoice.Default, SttChoice.Own, house, SttChoice.Model("a:b/c", "A\nB"))) {
+        for (c in listOf(SttChoice.Default, SttChoice.Own, house, SttChoice.Model("a:b/c", "A\nB"), SttChoice.Model("gw:a", "A", "Gateway", live = false))) {
             val back = SttChoice.unpack(SttChoice.pack(c))
             assertEquals(if (c is SttChoice.Model) c.copy(label = c.label.replace('\n', ' ')) else c, back)
         }
+        assertEquals("one stored before 1.35 is live", house, SttChoice.unpack("model\nhouse\nHouse\nThis server"))
         assertNull(SttChoice.unpack(null)); assertNull(SttChoice.unpack("model\n")); assertNull(SttChoice.unpack("something newer"))
     }
 
     @Test fun `never chosen is as it was, a choice wins over the own address, an older server knows no choice`() {
-        val e = SttModelLogic::effective
+        val e = { f: Boolean?, c: SttChoice?, own: Boolean -> SttModelLogic.effective(f, c, own) }
         assertEquals(SttChoice.Own, e(true, null, true)); assertEquals(SttChoice.Default, e(true, null, false))
         assertEquals(SttChoice.Default, e(true, SttChoice.Default, true)); assertEquals(house, e(true, house, true))
         assertEquals("the address was removed", SttChoice.Default, e(true, SttChoice.Own, false))
@@ -88,7 +89,7 @@ class SttModelsTest {
         host.voiceModels = list(m("other", "Other", "This server", true))
         repo.load("work"); repo.load("work"); repo.letGo("work", house)
         assertEquals(SttChoice.Default, repo.choice("work").first())
-        assertEquals(listOf("House is gone. Dictation uses the server default."), said.toList())
+        assertEquals(listOf("House is gone. Dictation uses Hearth\u2019s default."), said.toList())
     }
 
     @Test fun `gone is only what the server knows to be gone`() {
@@ -96,8 +97,10 @@ class SttModelsTest {
         val other = SttModel("x", "X", "This server", true)
         assertFalse("its provider could not be asked", SttModelLogic.gone(gw, SttModelList(listOf(other), listOf("Gateway"))))
         assertTrue(SttModelLogic.gone(gw, SttModelList(listOf(other), listOf("Someone else"))))
-        assertTrue("there, but not live any more", SttModelLogic.gone(gw, SttModelList(listOf(SttModel("gw:a", "A", "Gateway", false)))))
+        assertTrue("there, but nothing can use it any more", SttModelLogic.gone(gw, SttModelList(listOf(SttModel("gw:a", "A", "Gateway", false)))))
         assertFalse(SttModelLogic.gone(gw, SttModelList(listOf(SttModel("gw:a", "A", "Gateway", true)))))
+        assertFalse("it takes recordings", SttModelLogic.gone(gw, SttModelList(listOf(SttModel("gw:a", "A", "Gateway", false, transcribes = true)))))
+        assertFalse("behind Show all", SttModelLogic.gone(gw, SttModelList(unknown = listOf(SttModel("gw:a", "A", "Gateway", false, transcribes = true)))))
         assertFalse(SttModelLogic.gone(null, SttModelList())); assertFalse(SttModelLogic.gone(SttChoice.Own, SttModelList()))
     }
 
@@ -107,16 +110,11 @@ class SttModelsTest {
         assertEquals(house, repo.choice("work").first()); assertTrue(said.isEmpty()); assertTrue(repo.state.value.problem != null); assertFalse(repo.state.value.loading)
     }
 
-    @Test fun `search finds names and providers, groups keep the server's order`() {
-        val all = listOf(SttModel("a", "Small", "Zed", false), SttModel("b", "Large", "Acme", false), SttModel("c", "Medium", "Zed", false))
-        assertEquals(listOf("a", "c"), SttModelLogic.search(all, " zed ").map { it.id }); assertEquals(listOf("b"), SttModelLogic.search(all, "lar").map { it.id })
-        assertEquals(listOf("Zed" to 2, "Acme" to 1), SttModelLogic.groups(all).map { it.first to it.second.size })
-    }
-
     @Test fun `the box says what is going on, and one word on an older server`() {
         val s = SttModelLogic::status
         assertEquals("Connecting, keep talking", s(DictPhase.Connecting, false, true)); assertEquals("Listening", s(DictPhase.Live, false, true))
         assertEquals("Listening, words come after you stop", s(DictPhase.AfterStop, false, true)); assertEquals("Transcribing", s(DictPhase.Live, true, true))
+        assertEquals("it ended by itself", "Transcribing", s(DictPhase.Working, false, true))
         for (p in DictPhase.entries) for (stopping in listOf(true, false)) assertEquals("Listening", s(p, stopping, false))
     }
 

@@ -254,8 +254,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
             composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("serverdetails") { Page { dev.dickey.hearth.feature.profiles.ServerDetailsScreen(container) { nav.popBackStack() } } }
-            composable("stt") { Page { dev.dickey.hearth.feature.settings.SttRoute(container, { nav.navigate("sttaddress") }) { nav.popBackStack() } } }
-            composable("sttaddress") { Page { SttScreen(container) { nav.popBackStack() } } }
+            composable("stt") { Page { SttScreen(container, { nav.navigate("sttprovider") }) { nav.popBackStack() } } }
+            composable("sttprovider") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container, container::addedForSpeech) { nav.popBackStack() } } }
             composable("tts") { Page { TtsScreen(container) { nav.popBackStack() } } }
             composable("ha") { Page { HomeAssistantScreen(container.ha) { nav.popBackStack() } } }
             composable("licences") { Page { LicencesScreen { nav.popBackStack() } } }

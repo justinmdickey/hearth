@@ -71,12 +71,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** The last send the server never took. Sent again unchanged it keeps its id, so a first copy that did arrive is not run twice. */
     private val failed = MutableStateFlow<FailedSend?>(null)
     val composer: StateFlow<ComposerState> = _composer.asStateFlow()
-    val voice = VoiceModeController(controller, container.scope, container.recorder, container.stt, container.speech)
+    val voice = VoiceModeController(controller, container.scope, container.recorder, container.sttOf { profile()?.id }, container.speech)
     val checks = dev.dickey.hearth.data.ChecksStore(container.brainApi, id, container.scope)
     /** Slider and stepper positions, table sort, the picked chart point: kept while the chat screen lives. */
     val replyState = androidx.compose.runtime.mutableStateMapOf<String, String>()
-    /** Batch dictation transcribes one clip after you stop, so it gets more patience than the live model's last words. */
-    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttFor { profile()?.id }, doneWaitMs = 60_000)
+    val dictation = dev.dickey.hearth.voice.Dictation(container.scope, container.recorder, container.sttFor(id) { profile()?.id }, doneWaitMs = 60_000)
     @Volatile private var dictSession: Pair<String, String>? = null      // text before and after the cursor when listening began
     /** The person stopped; the last words are on their way and still show as they come. */
     @Volatile private var stopping = false
@@ -152,6 +151,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         }
         if (draft) jobs += container.scope.launch { container.profiles.state.map { it.current?.id }.distinctUntilChanged().collect { picks.profileIs(it); filesFor(it) } }
         jobs += container.scope.launch { dictation.ui.collect { onDictation(it) } }
+        jobs += container.scope.launch { container.recordings.waiting.map { it[id] }.distinctUntilChanged().collect { w -> _composer.update { it.copy(recordings = w) } } }
         // A send that got no answer in time put its text back in the field. If the message arrived after all, the field lets go of it,
         // so it is not sent a second time.
         jobs += container.scope.launch { controller.lateSent.collect { t ->
@@ -480,6 +480,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
     /** Stop listening to this chat's session: the chat goes on in another one. */
     @Volatile var retired = false
+    @Volatile private var gone = false
         private set
     fun retire() {
         if (retired) return; retired = true
@@ -613,7 +614,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     /** Ends the dictation and puts its words in the box. True when all of them came: only then may a waiting Send go. */
     private suspend fun finishDictation(offset: Int?): Boolean = finishing.withLock {
-        val (b, a) = dictSession ?: return@withLock _composer.value.notice == null
+        val (b, a) = dictSession ?: return@withLock _composer.value.let { it.notice == null && it.recordings == null }
         stopping = true
         _composer.update { c -> c.copy(dict = c.dict?.copy(level = 0f, status = dictStatus(dev.dickey.hearth.voice.DictPhase.Live))) }
         val st = dictation.stop()
@@ -625,11 +626,38 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
             val same = it.text == b + a
             val text = if (same) view.text else dev.dickey.hearth.voice.joinWords(it.text, st.settled)
             it.copy(text = text, dict = null, dictating = false, cursor = (if (same) offset ?: view.spokenEnd else text.length).coerceIn(0, text.length), cursorSeq = it.cursorSeq + 1, edit = offset != null,
-                notice = st.error ?: if (st.settled.isBlank() && !st.fallback) "Couldn't hear you" else null)
+                // A recording that waits says so itself, with "Try again".
+                notice = if (st.error != null && container.recordings.waiting.value[id]?.why == st.error) null else st.error ?: st.note ?: if (st.settled.isBlank() && !st.fallback) "Couldn't hear you" else null)
         }
         stopping = false
         st.error == null
     }
+
+    /** Dictations whose text did not come are sent again, oldest first, to what this chat dictates with now. Their words go after what is in the box. */
+    fun retryRecordings() {
+        if (_composer.value.dict != null) return
+        val clips = container.recordings.take(id)
+        if (clips.isEmpty()) return
+        _composer.update { it.copy(notice = null, quiet = dev.dickey.hearth.voice.SttModelLogic.WORKING) }
+        container.scope.launch {
+            val stt = container.sttOf { profile()?.id }
+            var failed: String? = null
+            for (clip in clips) {
+                if (failed != null) { clip.failed(failed); continue }
+                try {
+                    val words = stt.transcribe(clip)
+                    if (retired || gone) container.lateWords.deliver(id, "", words)
+                    else { _composer.update { it.copy(text = dev.dickey.hearth.voice.joinWords(it.text, words), cursor = -1, cursorSeq = it.cursorSeq + 1) }; saveBox() }
+                    clip.sent()
+                } catch (e: Exception) {
+                    clip.failed((e.message?.takeIf { e is dev.dickey.hearth.net.VoiceException || e is IllegalStateException } ?: "Can't reach the speech service").also { failed = it })
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+            _composer.update { if (it.quiet == dev.dickey.hearth.voice.SttModelLogic.WORKING) it.copy(quiet = null) else it }
+        }
+    }
+    fun dropRecordings() = container.recordings.drop(id)
 
     /** This screen goes for good while someone is dictating: what was heard goes into the box now, the last words follow when they come. */
     private fun leaveDictation() {
@@ -641,7 +669,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         container.scope.launch { container.lateWords.deliver(id, had, dictation.stop().settled) }
     }
 
-    override fun onCleared() { if (!retired) leaveDictation(); container.questions.seen(id); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
+    override fun onCleared() { gone = true; if (!retired) leaveDictation(); container.questions.seen(id); voice.end(); jobs.forEach { it.cancel() }; controller.stop() }
 
     class Factory(private val c: AppContainer, private val id: String, private val session: String = id) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = ChatViewModel(c, id, session) as T
@@ -698,6 +726,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
     val served by container.projects.state.collectAsState()
     val canDictate = dev.dickey.hearth.voice.SttModelLogic.available(served.features.voiceModels, stt.enabled)
+    val canTalk = canDictate && voiceCfg.tts.enabled
     LaunchedEffect(vm, canDictate) { vm.setDictationAvailable(canDictate) }
     // Leaving the chat or the app ends a dictation; its words land in this chat's box. Turning the phone does not.
     val turning = { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.isChangingConfigurations == true }
@@ -896,7 +925,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onVoiceMode = {
             if (vm.draft) { vm.startChat("", live = true) } else {
             if (composer.dict != null) vm.stopDictation()       // stops listening, keeps what was heard in the draft
-            voiceOpen = true; if (voiceCfg.enabled) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            voiceOpen = true; if (canTalk) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
             }
         },
         onDictate = { cursor ->
@@ -909,7 +938,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
                 else -> vm.toggleDictation(cursor)
             }
         },
-        onEditDictation = vm::editDictation,
+        onEditDictation = vm::editDictation, onRetryRecording = vm::retryRecordings, onDropRecording = vm::dropRecordings,
         onOpenMicSettings = { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) },
         onCompact = vm::compactNow,
         onRetry = vm::retry,
@@ -956,7 +985,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             }
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Hearth.colors.background)) {
-            VoiceModeContent(ui, voiceCfg.enabled, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
+            VoiceModeContent(ui, canTalk, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
                 onOpenSettings = { vm.voice.end(); voiceOpen = false; onOpenSettings() }, onInterrupt = vm.voice::interrupt)
         }
     }

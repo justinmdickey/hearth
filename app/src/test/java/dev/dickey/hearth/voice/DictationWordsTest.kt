@@ -42,7 +42,7 @@ class DictationWordsTest {
     }
     private fun ws(model: String?) = WsSttConnector(http, model) { ServerConfig(host.address, host.token) }
     private fun dictation(mic: MicInput, model: String? = null, doneWaitMs: Long = 30_000) = Dictation(scope, mic, ChosenSttConnector(
-        { if (model == null) SttChoice.Default else SttChoice.Model(model, "House") }, { true }, { error("no own address") }, { ws(it).open() }, { gone += it.label },
+        { if (model == null) SttChoice.Default else SttChoice.Model(model, "House") }, { true }, { error("no own address") }, { ws(it).open() }, { error("no recordings") }, { gone += it.label },
     ), doneWaitMs = doneWaitMs)
 
     private val ready = """{"type":"ready","model":"house"}"""

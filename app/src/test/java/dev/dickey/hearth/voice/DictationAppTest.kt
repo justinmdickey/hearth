@@ -7,6 +7,7 @@ import dev.dickey.hearth.FakePiHost
 import dev.dickey.hearth.data.PlainSecretBox
 import dev.dickey.hearth.feature.chat.ChatViewModel
 import dev.dickey.hearth.model.ServerConfig
+import dev.dickey.hearth.net.parseObject
 import dev.dickey.hearth.net.str
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -45,7 +46,7 @@ class DictationAppTest {
         host.rest = { r ->
             val path = r.url.encodedPath
             when {
-                r.headers["Upgrade"] != null || path == "/api/voice/models" -> null
+                r.headers["Upgrade"] != null || path.startsWith("/api/voice/") -> null
                 path == "/api/chats" && r.method == "GET" -> MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(buildJsonObject { put("chats", JsonArray(fake.chats)); put("unreadCount", 0) }.toString()).build()
                 fake.owns(r) || path.startsWith("/api/brain") || host.library.owns(r) -> null
                 else -> MockResponse.Builder().code(404).build()
@@ -151,5 +152,71 @@ class DictationAppTest {
         host.sttAnswer(*last); until("the words") { box(vm).dict == null }
         assertEquals("came back Buy oat milk.", box(vm).text)
         vm.retire()
+    }
+
+    // ---- a model that takes a finished recording
+
+    private val gateway = SttChoice.Model("gw:some-asr", "Some ASR", "Gateway", live = false)
+    private fun recording(typed: String = ""): ChatViewModel {
+        fake.features["voiceTranscribe"] = 1
+        container.recorder = object : MicInput {
+            override suspend fun record(onLevel: (Float) -> Unit, stopWhen: (Float, Long, Long) -> Boolean): ByteArray? = null
+            override suspend fun stream(onPcm: (ByteArray, Int) -> Unit, onLevel: (Float) -> Unit) { onPcm(ByteArray(32_000), 32_000); awaitCancellation() }
+        }
+        runBlocking { container.settings.setSttChoice(null, gateway) }
+        connect()
+        until("recordings") { container.projects.state.value.features.voiceTranscribe }
+        val vm = ChatViewModel(container, "c1")
+        until("attached") { vm.controller.state.value.attached }
+        speak(vm, typed); return vm
+    }
+    private fun speak(vm: ChatViewModel, typed: String) {
+        vm.text(typed); vm.toggleDictation(typed.length)
+        until("listening") { box(vm).dict?.status == "Listening, words come after you stop" }; Thread.sleep(100)
+    }
+
+    @Test fun `a provider's model gets the recording when the person stops`() {
+        val vm = recording("Please")
+        vm.stopDictation(); until("the words") { box(vm).text == "Please Buy oat milk." }
+        assertEquals(FakePiHost.SentRecording("personal", "gw:some-asr", 32_044), host.recordingsSent.single()); assertTrue(host.sttStarts.isEmpty())
+        assertNull(box(vm).recordings); assertNull(box(vm).notice)
+        vm.retire()
+    }
+
+    @Test fun `a recording that got no text waits, is not sent as a message, and Try again brings the words`() {
+        host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }
+        val vm = recording("Please")
+        vm.send(); until("the reason") { box(vm).recordings?.why == "Gateway isn't answering." }
+        until("over") { box(vm).dict == null }
+        assertNull("said once", box(vm).notice); assertEquals("Please", box(vm).text); Thread.sleep(200); assertTrue(host.ran("c1").isEmpty())
+        // Still there for the next screen, and for the next start of the app.
+        vm.retire(); val next = ChatViewModel(container, "c1"); until("waiting") { box(next).recordings?.count == 1 }
+        assertEquals(1, Recordings(java.io.File(ApplicationProvider.getApplicationContext<Application>().noBackupFilesDir, "recordings")).waiting.value["c1"]?.count)
+        host.transcribe = { "Buy oat milk." }
+        next.retryRecordings(); until("the words") { box(next).text == "Please Buy oat milk." }; until("let go") { box(next).recordings == null && box(next).quiet == null }
+        next.retire()
+    }
+
+    @Test fun `Try again uses what is chosen now, and Delete lets go`() {
+        host.transcribe = { Triple(409, "model_refused", "It can't write that down.") }
+        val vm = recording(); vm.stopDictation(); until("waiting") { box(vm).recordings != null && box(vm).dict == null }
+        runBlocking { container.settings.setSttChoice(null, house) }
+        host.sttScript = FakePiHost.SttScript(onStart = partial("buy"), holdDone = true)
+        vm.retryRecordings(); until("told to the live model") { host.sttStarts.any { it.str("model") == "house" } && "stop" in host.sttFrames }
+        host.sttAnswer(*last); until("the words") { box(vm).text == "Buy oat milk." }
+        runBlocking { container.settings.setSttChoice(null, gateway) }
+        speak(vm, ""); vm.stopDictation(); until("waiting again") { box(vm).recordings != null && box(vm).dict == null }
+        vm.dropRecordings(); until("gone") { box(vm).recordings == null }
+        vm.retire()
+    }
+
+    @Test fun `a provider added for speech is on in the profile, and its models are there at once`() {
+        fake.features["voiceTranscribe"] = 1; fake.features["profileAccess"] = 1
+        fake.access["personal"] = fake.accessOf("personal", listOf(parseObject("""{"id":"box","name":"Box","enabled":false}""")!!))
+        host.voiceModels = parseObject("""{"models":[{"id":"box:asr","label":"asr","provider":"Box","live":false,"transcribes":true}],"unknown":[],"unreachable":[]}""")
+        connect(); until("access") { container.projects.state.value.features.profileAccess }
+        runBlocking { container.addedForSpeech(dev.dickey.hearth.model.ProviderInfo("box", "Box", true, true, 1, "ok", null, null)) }
+        assertTrue(container.providerAccess.state.value["personal"]!!.isOn("box"))
+        assertEquals("Box", container.sttModels.added.value?.name); assertNull(container.sttModels.added.value?.problem); assertEquals("asr", container.sttModels.state.value.list!!.models.single().label)
     }
 }

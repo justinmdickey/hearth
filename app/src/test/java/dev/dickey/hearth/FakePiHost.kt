@@ -156,6 +156,7 @@ class FakePiHost(val token: String = "test-token") {
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
                     request.url.encodedPath == "/api/voice/models" -> voiceList(request)
+                    request.url.encodedPath == "/api/voice/transcriptions" -> transcribed(request)
                     else -> super.dispatch(request)
                 }
         }
@@ -197,8 +198,23 @@ class FakePiHost(val token: String = "test-token") {
     /** `GET /api/voice/models`: null = a server without it. */
     @Volatile var voiceModels: JsonObject? = null
     val voiceAsked = CopyOnWriteArrayList<String?>()
+    /** Finished recordings that were sent: profile, model and the size of the WAV. [transcribe] answers each: a text, or status, reason and message. */
+    data class SentRecording(val profile: String?, val model: String?, val wav: Int)
+    val recordingsSent = CopyOnWriteArrayList<SentRecording>()
+    @Volatile var transcribe: (SentRecording) -> Any = { "Buy oat milk." }
+    private fun transcribed(r: RecordedRequest): MockResponse {
+        val body = r.body!!.toByteArray().toString(Charsets.ISO_8859_1)
+        fun part(name: String) = Regex("name=\"$name\"[^\r]*\r\n(?:[^\r]+\r\n)*\r\n(.*?)\r\n--", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
+        val s = SentRecording(r.url.queryParameter("profile"), part("model"), part("file")?.length ?: 0).also { recordingsSent += it }
+        if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
+        return when (val a = transcribe(s)) {
+            is Triple<*, *, *> -> MockResponse.Builder().code(a.first as Int).body("""{"error":"x","reason":"${a.second}","message":"${a.third}"}""").build()
+            else -> MockResponse.Builder().code(200).body("""{"text":"$a"}""").build()
+        }
+    }
+    val voiceRefreshed = CopyOnWriteArrayList<Boolean>()
     private fun voiceList(r: RecordedRequest): MockResponse {
-        voiceAsked.add(r.url.queryParameter("profile"))
+        voiceAsked.add(r.url.queryParameter("profile")); voiceRefreshed.add(r.url.queryParameter("refresh") == "1")
         val o = voiceModels ?: return MockResponse.Builder().code(404).build()
         return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
     }

@@ -25,7 +25,7 @@ The server is a separate **private** repo, `hearth-server` (GitHub `justinmdicke
 - **Chats** (1.13): separate named chats with a drawer, search, pinning, unread. A chat id equals the `sessionId` used by `sessions.attach` and `get_entries`. The REST list is `GET /api/chats`; `chats.changed` is the one WebSocket push for list updates. Contract: `hearth-113-contract.md` in the owner's separate `assistant-design` repo (backend/); it is in neither repo, so the executable form is the server's `server/test/hearth113.test.ts` and `server/src/durable/hearth-chats*.ts`.
 - **Brain**: per-profile memory, skills, automations, knowledge notes, edited through `/api/brain/*`. An automation posts into its own chat (`kind:"auto"`).
 - **Sandbox**: on the server, each profile's shell, file tools and Claude Code run inside a per-profile bubblewrap sandbox (`hearth-agent-exec`). The app only sees the effect (an engine can report "unavailable"). Details are in the server repo.
-- Voice: the app talks to user-configured OpenAI-style speech-to-text and text-to-speech endpoints, plus the server's live STT WebSocket `/api/voice/stt`.
+- Voice: the app talks to user-configured OpenAI-style speech-to-text and text-to-speech endpoints, plus the server's live STT WebSocket `/api/voice/stt` and its providers' models (`/api/voice/transcriptions`). A recording stays on disk (`Recordings`) until its text has come. A saved key goes only to the address it was saved with.
 
 ## 2. Repo map
 
