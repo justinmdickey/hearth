@@ -99,6 +99,15 @@ pub fn value_line(name: &str, note: &str, value: &gtk::Label, down: bool) -> gtk
     line
 }
 
+/// The same for a value that can be long: it has a line of its own, under the note.
+pub fn value_below(name: &str, note: &str, value: &gtk::Label) -> gtk::Box {
+    let line = value_line(name, note, value, true);
+    line.remove(value);
+    value.set_xalign(0.0);
+    line.first_child().and_downcast::<gtk::Box>().iter().for_each(|words| words.append(value));
+    line
+}
+
 /// Every row of the lists in `page`, over its groups.
 fn all_rows(page: &impl IsA<gtk::Widget>) -> Vec<gtk::ListBoxRow> {
     fn look(w: &gtk::Widget, found: &mut Vec<gtk::ListBoxRow>) {
