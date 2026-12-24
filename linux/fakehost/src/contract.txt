@@ -17,7 +17,7 @@
 @mark = state=needs_you|working|unseen|snoozed reason since snoozedUntil
 @reminder = text at due late
 @chat = id title titleSource profile kind=chat|auto|live pinned unread lastReadAt createdAt updatedAt preview previewRole model:@modelref automationId messageCount deletedAt running inbox:@mark reminder:@reminder projectId archived engine=durable|claude-code sessionId engineSwitches
-@error = error=bad_request|gone|unsupported|not_answered|not_available|request_id_used|conflict|not_found|too_large|payload_too_large|busy|forbidden|unauthorized|ha_unavailable|engine_unavailable|upstream_failed|builtin|slow_down|model_not_allowed|internal|unknown_model|rate_limited|plan_expired|offline|not_signed_in|not_accepted|no_plan|no_link|force_push|denied|unavailable|tree_changed|provider_unavailable|checks_failed|checks_running|checks_stale|version_needed message reason received projectId current{text version exists lines bytes} question:@question releaseFiles:@releasefiles command kind
+@error = error=bad_request|gone|unsupported|not_answered|not_available|request_id_used|conflict|not_found|too_large|payload_too_large|busy|forbidden|unauthorized|ha_unavailable|engine_unavailable|upstream_failed|builtin|slow_down|model_not_allowed|internal|unknown_model|rate_limited|plan_expired|offline|not_signed_in|not_accepted|no_plan|no_link|force_push|denied|unavailable|tree_changed|provider_unavailable|checks_failed|checks_running|checks_stale|version_needed message reason received projectId current{text version exists lines bytes} question:@question releaseFiles:@releasefiles command kind what retryAfterMs
 @profile = id name icon template archived active engine model:@modelref thinking autocompactPercent permissions* ask permissionLevels* tools headless brainDir knowledgeDirs notifications{enabled quietHours{from to}} customInstructions topicCount activeTopic createdAt
 @provider = id name kind builtin baseUrl configured enabled modelCount status=no_key|error|ok error keyHint fetchedAt
 @limit = usedPercent resetsAt exhausted
@@ -27,6 +27,7 @@
 @side = id chatId question status=running|done|failed answer cut error at doneAt becameChat
 @file = id name size type
 @attachment = +@file received status=uploading|ready|sent chatId
+@widget = id place{type card title} source{type script fact project entity} fields* every span approved on state=ok|stale|off at triedAt error nextAt createdAt
 @connectorref = id name tool canAlwaysAllow
 @approval = id sessionId tool risk summary detail truncated detailLength connector:@connectorref createdAt expiresAt expiresInMs
 @releasefiles = version changed
@@ -159,6 +160,11 @@ PUT /api/profiles/{id}/connectors/{connector}/always < tool allow -> connector:@
 GET /api/profiles/{id}/layout -> layout* rev revs{rev at note by{chatId entryId} before}
 POST /api/profiles/{id}/layout/restore < rev -> layout* rev previous
 POST /api/profiles/{id}/layout/reset < -> layout* rev previous
+GET /api/profiles/{id}/widgets -> widgets:@widget
+POST /api/profiles/{id}/widgets/look < -> ok forMs
+DELETE /api/profiles/{id}/widgets/{widget} -> ok
+POST /api/profiles/{id}/widgets/{widget}/on < on -> widget:@widget
+POST /api/profiles/{id}/widgets/{widget}/refresh < -> widget:@widget
 GET /api/commands ? profile chat -> engine commands{name aliases description argumentHint source=hearth|claude|skill|command|plugin run=client|picker|panel|prompt target}
 GET /api/panels/usage ? profile chat tz -> title text ui*
 GET /api/voice/models ? profile refresh -> models:@voicemodel unknown:@voicemodel unreachable

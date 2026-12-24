@@ -604,6 +604,30 @@ impl Api {
         Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/reset", seg(profile)), json!({})).await?))
     }
 
+    /// What the server reads again and again for the cards of a profile.
+    pub async fn widgets(&self, profile: &str) -> Result<Vec<crate::live::Widget>, ApiError> {
+        Ok(crate::live::list(&self.get(&format!("/api/profiles/{}/widgets", seg(profile)), &[]).await?))
+    }
+
+    /// Somebody looks at Home now.
+    pub async fn look(&self, profile: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/profiles/{}/widgets/look", seg(profile)), json!({})).await.map(|_| ())
+    }
+
+    /// Reads one now. A reading that failed is an answer too.
+    pub async fn refresh_widget(&self, profile: &str, id: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/profiles/{}/widgets/{}/refresh", seg(profile), seg(id)), json!({})).await.map(|_| ())
+    }
+
+    pub async fn switch_widget(&self, profile: &str, id: &str, on: bool) -> Result<(), ApiError> {
+        self.post(&format!("/api/profiles/{}/widgets/{}/on", seg(profile), seg(id)), json!({"on": on})).await.map(|_| ())
+    }
+
+    /// For good, with its values and history.
+    pub async fn delete_widget(&self, profile: &str, id: &str) -> Result<(), ApiError> {
+        self.send(self.http.delete(self.server.rest(&format!("/api/profiles/{}/widgets/{}", seg(profile), seg(id))))).await.map(|_| ())
+    }
+
     /// The deleted chats of `profile` that can still be restored, the last deleted first.
     pub async fn deleted_chats(&self, profile: &str) -> Result<Vec<Gone>, ApiError> {
         let (mut all, mut before) = (Vec::new(), String::new());

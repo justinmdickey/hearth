@@ -220,6 +220,8 @@ list.rows > row:active, button.row:active, menubutton.row > button:active, menub
 .inbox-part button.pill.outline:hover, .group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
 
 button.menu-row.deletes, button.menu-row.deletes .side-icon { color: {{error}}; }
+button.pill.destructive-action, button.pill.destructive-action:hover { background: {{error}}; color: {{bg}}; }
+button.pill.destructive-action + button.pill.outline, .group button.pill.destructive-action + button.pill.outline { background: transparent; border-color: {{track}}; }
 button.pill.outline.deletes { color: {{error}}; }
 
 /* projects */
@@ -251,6 +253,10 @@ button.project-bar:hover { background: {{raised}}; }
 button.project-name { background: transparent; box-shadow: none; padding: 0; min-height: 28px; font-size: 16px; font-weight: 700; color: {{text}}; }
 button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
+/* How fresh a live card is: words that can be pressed, and look it only under the pointer. */
+button.live-line { background: transparent; box-shadow: none; border-radius: 6px; font-weight: 400; min-height: 20px; padding: 2px 6px; margin: -4px -6px; }
+button.live-line:hover { background: alpha({{track}}, .6); }
+.live-row + .live-row { border-top: 1px solid {{track}}; }
 .doc { line-height: 1.45; }
 textview.doc, textview.doc text { background: transparent; color: {{text}}; }
 textview.well { background: {{bg}}; border: 1px solid {{track}}; border-radius: 10px; }

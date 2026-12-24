@@ -1,0 +1,95 @@
+package dev.dickey.hearth.feature.live
+
+import dev.dickey.hearth.feature.chat.ApprovalText
+import dev.dickey.hearth.feature.projects.ProjectLogic
+import dev.dickey.hearth.net.ProjectsException
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.bool
+import dev.dickey.hearth.net.long
+import dev.dickey.hearth.net.obj
+import dev.dickey.hearth.net.str
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** [Stale]: the newest try failed, the values are the last good ones. */
+enum class LiveState { Ok, Stale, Off }
+
+/** How fresh the values of a live card are. [at] = when they were true, in ms. */
+data class Live(val id: String, val state: LiveState, val at: Long?, val error: String?)
+
+/** The line under a live card. [warns]: the values may not be true any more. */
+data class LiveLine(val words: String, val warns: Boolean)
+
+/** One thing the server reads again and again. [placed]: a card on Home shows it. [script]: the whole text, when it has one. */
+data class LiveWidget(val live: Live, val title: String, val placed: Boolean, val on: Boolean, val source: String, val every: Long, val script: String?) {
+    val name: String get() = title.ifEmpty { source }
+    /** Without a title the source is its name already. */
+    val about: String get() = listOfNotNull(source.takeIf { title.isNotEmpty() }, LiveLogic.every(every).takeIf { every > 0 }).joinToString(" \u00b7 ")
+}
+
+/**
+ * Cards that keep themselves up to date (PROTOCOL.md "Live cards"): how fresh one is, in words, and the list of what is being read.
+ * Nothing here knows where a card is shown. The desktop app says the same words, tested against the same file.
+ */
+object LiveLogic {
+    const val TITLE = "Live cards"
+    const val REFRESH = "Refresh now"
+    const val REFRESHING = "Updating\u2026"
+    const val NONE = "No live cards yet"
+    const val ASK_FOR_ONE = "Ask Hearth in a chat for a card that stays up to date."
+    /** Over the ones no card on Home uses: the server keeps them a while, for Undo. */
+    const val NOT_SHOWN = "Not on Home"
+    const val SCRIPT = "Script"
+    /** The app says this often that somebody looks. */
+    const val LOOK_EVERY = 60_000L
+    /** Nobody looked for this long: what is here may be old, and no event has said so. */
+    const val LOOK_HOLDS = 120_000L
+
+    /** Null for a state this app does not know: the card then shows what the server wrote. */
+    fun live(o: JsonObject?): Live? {
+        val state = when (o?.str("state")) { "ok" -> LiveState.Ok; "stale" -> LiveState.Stale; "off" -> LiveState.Off; else -> return null }
+        return Live(o.str("id")?.takeIf { it.isNotEmpty() } ?: return null, state, o.long("at"), o.str("error")?.let(ApprovalText::visible)?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    /** [now] is this phone's clock: the age is right for a kept copy too. */
+    fun line(l: Live, now: Long, connected: Boolean): LiveLine {
+        if (l.state == LiveState.Off) return LiveLine("Switched off", false)
+        val age = l.at?.let { ProjectLogic.span((now - it).coerceAtLeast(0)) }.let { if (it == null) "Not read yet" else if (it == "just now") "Updated just now" else "Updated $it ago" }
+        if (!connected) return LiveLine("Not connected \u00b7 $age", true)
+        if (l.state == LiveState.Ok) return LiveLine(age, false)
+        return LiveLine("$age \u00b7 ${l.error?.trimEnd('.') ?: "Not up to date"}", true)
+    }
+
+    fun every(seconds: Long): String = when {
+        seconds == 60L -> "Every minute"; seconds == 3600L -> "Every hour"; seconds == 86_400L -> "Every day"
+        seconds % 3600 == 0L -> "Every ${seconds / 3600} hr"; seconds % 60 == 0L -> "Every ${seconds / 60} min"
+        else -> "Every $seconds sec"
+    }
+
+    private fun source(o: JsonObject?): String = when (o?.str("type")) {
+        "command" -> "A script"
+        "device" -> o.str("entity")?.let(ApprovalText::visible)?.takeIf { it.isNotEmpty() }?.let { "A device, $it" } ?: "A device"
+        "hearth" -> when (o.str("fact")) { "inbox" -> "Your Inbox"; "reminder" -> "Your next reminder"; "project_checks" -> "Project checks"; "project_changes" -> "Project changes"; "project_release" -> "Project releases"; else -> "Hearth" }
+        else -> "Another source"
+    }
+
+    private fun widget(o: JsonObject): LiveWidget? {
+        val on = o.bool("on") != false
+        // A state of a later server: what the switch says still holds.
+        val live = live(o) ?: live(JsonObject(o + ("state" to JsonPrimitive(if (on) "stale" else "off")))) ?: return null
+        val place = o.obj("place"); val from = o.obj("source")
+        return LiveWidget(live, place?.str("title")?.let(ApprovalText::visible).orEmpty(), place != null, on, source(from), o.long("every") ?: 0L, from?.takeIf { it.str("type") == "command" }?.str("script")?.let(ApprovalText::visible))
+    }
+
+    /** The answer with all of them: first those on Home. */
+    fun list(o: JsonObject): List<LiveWidget> = o.arr("widgets").orEmpty().mapNotNull { (it as? JsonObject)?.let(::widget) }.sortedBy { !it.placed }
+
+    /** Why it did not work. */
+    fun refused(e: ProjectsException): String = when {
+        e.offline -> "Couldn\u2019t reach the server"
+        e.status == 429 -> "It was read a moment ago"
+        e.status == 409 -> "This live card is switched off"
+        e.status == 404 -> "This live card is no longer kept"
+        else -> e.message.orEmpty().ifEmpty { "That didn\u2019t work" }
+    }
+}

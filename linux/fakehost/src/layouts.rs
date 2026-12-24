@@ -35,15 +35,19 @@ impl Layouts {
         self.kept.iter().find(|k| k.0 == profile && k.1 == rev).map_or(Value::Null, |k| k.2.clone())
     }
 
+    /// The layout in use as it is stored.
+    pub(crate) fn now(&self, profile: &str) -> Value {
+        self.doc(profile, self.rev(profile))
+    }
+
     fn turn(&mut self, profile: &str, rev: i64) {
         self.now.retain(|n| n.0 != profile);
         self.now.push((profile.to_owned(), rev));
     }
 }
 
-fn tell(g: &Inner, profile: &str) {
-    let rev = g.layouts.rev(profile);
-    g.push_all(json!({"v": 1, "type": "layout.changed", "profile": profile, "rev": rev, "layout": g.layouts.doc(profile, rev)}));
+pub(crate) fn tell(g: &Inner, profile: &str) {
+    g.push_all(json!({"v": 1, "type": "layout.changed", "profile": profile, "rev": g.layouts.rev(profile), "layout": g.widgets.shown(g.layouts.now(profile))}));
 }
 
 fn set(g: &mut Inner, profile: &str, doc: Value) -> (i64, i64) {
@@ -62,14 +66,14 @@ pub(crate) async fn read(State((st, _)): State<AppState>, headers: HeaderMap, Pa
     }
     let g = st.lock().unwrap();
     let rev = g.layouts.rev(&id);
-    Json(json!({"layout": g.layouts.doc(&id, rev), "rev": rev, "revs": []})).into_response()
+    Json(json!({"layout": g.widgets.shown(g.layouts.doc(&id, rev)), "rev": rev, "revs": []})).into_response()
 }
 
 fn go(g: &mut Inner, profile: &str, rev: i64) -> Response {
     let was = g.layouts.rev(profile);
     g.layouts.turn(profile, rev);
     tell(g, profile);
-    Json(json!({"layout": g.layouts.doc(profile, rev), "rev": rev, "previous": was})).into_response()
+    Json(json!({"layout": g.widgets.shown(g.layouts.doc(profile, rev)), "rev": rev, "previous": was})).into_response()
 }
 
 pub(crate) async fn restore(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>) -> Response {
@@ -107,6 +111,7 @@ fn doc(what: &str) -> Value {
     let week = json!({"type": "card", "id": "week", "title": "This week", "ui": {"type": "table", "columns": ["Day", "What", "Done"],
         "rows": [["Mon", "Bike to the shop", true], ["Wed", "Call the dentist", false], ["Sat", "Repot the fern", null]]}});
     match what {
+        "live cards" => crate::widgets::layout(),
         "nothing you know" => json!({"v": 7, "home": []}),
         "too much" => {
             let deep = (0..9).fold(json!({"type": "text", "text": "At the bottom"}), |kid, _| json!({"type": "stack", "children": [kid]}));

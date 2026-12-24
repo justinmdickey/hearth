@@ -172,12 +172,13 @@ impl App {
                 self.chat_gone.root.set_visible(false);
             }
             self.layout_moved();
+            self.lives_changed();
         }
     }
 
     /// Reads the layout, and tells the server of a reset it has not heard of. What changed
     /// meanwhile by an event or the person is newer than the answer: it is asked again.
-    fn read_layout(self: &Rc<Self>) {
+    pub(super) fn read_layout(self: &Rc<Self>) {
         let Some((api, profile, _)) = self.place() else { return };
         let (app, generation) = (self.clone(), self.generation());
         glib::spawn_future_local(async move {

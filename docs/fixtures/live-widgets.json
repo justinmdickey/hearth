@@ -1,0 +1,537 @@
+{
+ "about": "Made-up live cards (docs/backend/PROTOCOL.md, \"Live cards\"). Both apps are tested against this file: what they draw of a card, the line under it, and the words of the list.",
+ "now": 1798053000000,
+ "features": {
+  "layout": 2,
+  "widgets": 1
+ },
+ "cards": {
+  "ok": {
+   "type": "card",
+   "id": "disk",
+   "title": "Disk",
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "meter",
+      "label": "Used",
+      "value": 41,
+      "unit": "%"
+     },
+     {
+      "type": "text",
+      "text": "Updated 2:05 PM"
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "ok",
+    "at": 1798052700000,
+    "triedAt": 1798052700000,
+    "error": null,
+    "every": 300
+   }
+  },
+  "stale": {
+   "type": "card",
+   "id": "shed",
+   "title": "Shed",
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "grid",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Warmth",
+        "value": "19",
+        "unit": "°C"
+       },
+       {
+        "type": "stat",
+        "label": "Moisture",
+        "value": "41",
+        "unit": "%"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Not up to date. Last value from 11:50 AM. The command failed (exit 3)."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000002",
+    "state": "stale",
+    "at": 1798044600000,
+    "triedAt": 1798052100000,
+    "error": "The command failed (exit 3).",
+    "every": 900
+   }
+  },
+  "off": {
+   "type": "card",
+   "id": "water",
+   "title": "Water",
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Fern",
+      "value": "41",
+      "unit": "%"
+     },
+     {
+      "type": "text",
+      "text": "Switched off. Last value from yesterday."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000003",
+    "state": "off",
+    "at": 1797963000000,
+    "triedAt": 1797963000000,
+    "error": null,
+    "every": 3600
+   }
+  },
+  "graph": {
+   "type": "card",
+   "id": "graph",
+   "title": "Disk today",
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "chart",
+      "kind": "line",
+      "labels": [
+       "12 AM",
+       "1 AM",
+       "2 AM",
+       "3 AM",
+       "4 AM",
+       "5 AM",
+       "6 AM",
+       "7 AM",
+       "8 AM",
+       "9 AM",
+       "10 AM",
+       "11 AM",
+       "12 PM",
+       "1 PM",
+       "2 PM",
+       "3 PM",
+       "4 PM",
+       "5 PM",
+       "6 PM",
+       "7 PM",
+       "8 PM",
+       "9 PM",
+       "10 PM",
+       "11 PM"
+      ],
+      "series": [
+       {
+        "name": "Used",
+        "values": [
+         38,
+         38,
+         39,
+         null,
+         null,
+         40,
+         null,
+         41,
+         41,
+         42,
+         42,
+         43,
+         null,
+         null,
+         null,
+         44,
+         44,
+         45,
+         45,
+         46,
+         46,
+         47,
+         47,
+         48
+        ]
+       }
+      ],
+      "unit": "%"
+     },
+     {
+      "type": "text",
+      "text": "Updated 2:09 PM"
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000004",
+    "state": "ok",
+    "at": 1798052940000,
+    "triedAt": 1798052940000,
+    "error": null,
+    "every": 300
+   }
+  },
+  "removed": {
+   "type": "card",
+   "id": "gone",
+   "title": "Gone",
+   "ui": {
+    "type": "text",
+    "text": "This live card is no longer kept. Ask for it again to get it back."
+   },
+   "live": {
+    "id": "wgt_0000000000000005",
+    "state": "removed",
+    "at": null,
+    "triedAt": null,
+    "error": null,
+    "every": null
+   }
+  },
+  "misfit": {
+   "type": "card",
+   "id": "misfit",
+   "title": "Misfit",
+   "ui": {
+    "type": "text",
+    "text": "The values do not fit this card. Updated 2:05 PM"
+   },
+   "live": {
+    "id": "wgt_0000000000000006",
+    "state": "ok",
+    "at": 1798052700000,
+    "triedAt": 1798052700000,
+    "error": null,
+    "every": 300
+   }
+  },
+  "bareId": {
+   "type": "card",
+   "id": "bare",
+   "title": "Bare",
+   "ui": {
+    "type": "text",
+    "text": "This card shows live values. Live cards are switched off on this server."
+   },
+   "live": "wgt_0000000000000007"
+  },
+  "unknownState": {
+   "type": "card",
+   "id": "new",
+   "title": "New",
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "meter",
+      "label": "Used",
+      "value": 41,
+      "unit": "%"
+     },
+     {
+      "type": "text",
+      "text": "Paused since 2:05 PM"
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000008",
+    "state": "paused",
+    "at": 1798052700000,
+    "triedAt": 1798052700000,
+    "error": null,
+    "every": 300
+   }
+  }
+ },
+ "lines": [
+  {
+   "state": "ok",
+   "at": 1798053000000,
+   "error": null,
+   "connected": true,
+   "words": "Updated just now",
+   "warns": false
+  },
+  {
+   "state": "ok",
+   "at": 1798053180000,
+   "error": null,
+   "connected": true,
+   "words": "Updated just now",
+   "warns": false
+  },
+  {
+   "state": "ok",
+   "at": 1798052700000,
+   "error": null,
+   "connected": true,
+   "words": "Updated 5 min ago",
+   "warns": false
+  },
+  {
+   "state": "ok",
+   "at": 1798044900000,
+   "error": null,
+   "connected": true,
+   "words": "Updated 2 hr ago",
+   "warns": false
+  },
+  {
+   "state": "ok",
+   "at": 1797963000000,
+   "error": null,
+   "connected": true,
+   "words": "Updated 1 day ago",
+   "warns": false
+  },
+  {
+   "state": "ok",
+   "at": 1798052700000,
+   "error": null,
+   "connected": false,
+   "words": "Not connected · Updated 5 min ago",
+   "warns": true
+  },
+  {
+   "state": "stale",
+   "at": 1798044600000,
+   "error": "The command failed (exit 3).",
+   "connected": true,
+   "words": "Updated 2 hr ago · The command failed (exit 3)",
+   "warns": true
+  },
+  {
+   "state": "stale",
+   "at": 1797789000000,
+   "error": null,
+   "connected": true,
+   "words": "Updated 3 days ago · Not up to date",
+   "warns": true
+  },
+  {
+   "state": "stale",
+   "at": 1798044600000,
+   "error": "The command failed (exit 3).",
+   "connected": false,
+   "words": "Not connected · Updated 2 hr ago",
+   "warns": true
+  },
+  {
+   "state": "off",
+   "at": 1797963000000,
+   "error": null,
+   "connected": true,
+   "words": "Switched off",
+   "warns": false
+  },
+  {
+   "state": "off",
+   "at": 1797963000000,
+   "error": null,
+   "connected": false,
+   "words": "Switched off",
+   "warns": false
+  },
+  {
+   "state": "stale",
+   "at": null,
+   "error": "The command failed (exit 3).",
+   "connected": true,
+   "words": "Not read yet · The command failed (exit 3)",
+   "warns": true
+  }
+ ],
+ "every": [
+  [
+   60,
+   "Every minute"
+  ],
+  [
+   90,
+   "Every 90 sec"
+  ],
+  [
+   300,
+   "Every 5 min"
+  ],
+  [
+   5400,
+   "Every 90 min"
+  ],
+  [
+   3600,
+   "Every hour"
+  ],
+  [
+   7200,
+   "Every 2 hr"
+  ],
+  [
+   86400,
+   "Every day"
+  ]
+ ],
+ "widgets": [
+  {
+   "id": "wgt_0000000000000001",
+   "place": {
+    "type": "home",
+    "card": "disk",
+    "title": "Disk"
+   },
+   "source": {
+    "type": "command",
+    "script": "used=$(df --output=pcent / | tail -1 | tr -dc 0-9)\necho \"{\\\"used\\\": $used}\""
+   },
+   "fields": {
+    "used": "number"
+   },
+   "every": 300,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798052700000,
+   "triedAt": 1798052700000,
+   "error": null,
+   "nextAt": 1798053300000,
+   "createdAt": 1798000000000
+  },
+  {
+   "id": "wgt_0000000000000002",
+   "place": {
+    "type": "home",
+    "card": "shed",
+    "title": "Shed"
+   },
+   "source": {
+    "type": "device",
+    "entity": "sensor.shed_warmth"
+   },
+   "fields": {
+    "value": "text"
+   },
+   "every": 900,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "stale",
+   "at": 1798044600000,
+   "triedAt": 1798052100000,
+   "error": "The command failed (exit 3).",
+   "nextAt": 1798053300000,
+   "createdAt": 1798000100000
+  },
+  {
+   "id": "wgt_0000000000000003",
+   "place": {
+    "type": "home",
+    "card": "water",
+    "title": "Water"
+   },
+   "source": {
+    "type": "hearth",
+    "fact": "inbox"
+   },
+   "fields": {
+    "needs_you": "number"
+   },
+   "every": 3600,
+   "span": 24,
+   "approved": true,
+   "on": false,
+   "state": "off",
+   "at": 1797963000000,
+   "triedAt": 1798052100000,
+   "error": null,
+   "nextAt": null,
+   "createdAt": 1798000200000
+  },
+  {
+   "id": "wgt_0000000000000004",
+   "place": null,
+   "source": {
+    "type": "hearth",
+    "fact": "project_checks",
+    "project": "proj-garden"
+   },
+   "fields": {
+    "status": "text",
+    "summary": "text"
+   },
+   "every": 7200,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798047600000,
+   "triedAt": 1798052100000,
+   "error": null,
+   "nextAt": null,
+   "createdAt": 1798000300000
+  },
+  {
+   "id": "wgt_0000000000000005",
+   "place": null,
+   "source": {
+    "type": "telescope",
+    "lens": 3
+   },
+   "fields": {
+    "moons": "number"
+   },
+   "every": 86400,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798051200000,
+   "triedAt": 1798052100000,
+   "error": null,
+   "nextAt": null,
+   "createdAt": 1798000400000
+  }
+ ],
+ "rows": [
+  {
+   "title": "Disk",
+   "about": "A script · Every 5 min",
+   "script": true
+  },
+  {
+   "title": "Shed",
+   "about": "A device, sensor.shed_warmth · Every 15 min",
+   "script": false
+  },
+  {
+   "title": "Water",
+   "about": "Your Inbox · Every hour",
+   "script": false
+  },
+  {
+   "title": "Project checks",
+   "about": "Every 2 hr",
+   "script": false
+  },
+  {
+   "title": "Another source",
+   "about": "Every day",
+   "script": false
+  }
+ ]
+}

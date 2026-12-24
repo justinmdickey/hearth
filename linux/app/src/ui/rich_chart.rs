@@ -229,7 +229,8 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
                 for (r, v) in s.values.iter().enumerate().filter_map(|(r, v)| Some((r, (*v)?))) {
                     let radius = if pick == Some(r) {
                         5.0
-                    } else if n <= 16 {
+                    // One reading between two gaps has no line to it: only its dot says it is there.
+                    } else if n <= 16 || (r == 0 || s.values[r - 1].is_none()) && s.values.get(r + 1).is_none_or(Option::is_none) {
                         3.0
                     } else {
                         1.0

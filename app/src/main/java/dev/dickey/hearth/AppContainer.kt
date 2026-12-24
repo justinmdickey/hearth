@@ -213,6 +213,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         profile = activeProfile, server = { serverAddress() }, store = dev.dickey.hearth.data.LayoutStore(File(app.filesDir, "layout")),
         frames = client.frames, connected = client.connected, scope = scope,
     )
+    /** What keeps itself up to date on Home. */
+    val lives = dev.dickey.hearth.data.LivesRepository(projectsApi, shown = { layout.refresh() })
     /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
     val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
     private val editors = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.DocEditor>()

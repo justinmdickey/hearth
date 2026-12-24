@@ -178,6 +178,16 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun restoreLayout(profile: String, rev: Long): JsonObject = call("POST", "api", "profiles", profile, "layout", "restore", body = buildJsonObject { put("rev", rev) })
     open suspend fun resetLayout(profile: String): JsonObject = call("POST", "api", "profiles", profile, "layout", "reset", body = buildJsonObject { })
 
+    // ---- live cards
+    open suspend fun widgets(profile: String): List<dev.dickey.hearth.feature.live.LiveWidget> = dev.dickey.hearth.feature.live.LiveLogic.list(call("GET", "api", "profiles", profile, "widgets"))
+    /** Somebody looks at them now. */
+    open suspend fun look(profile: String) { call("POST", "api", "profiles", profile, "widgets", "look", body = buildJsonObject { }) }
+    /** Reads one now; the answer comes after the reading, which may take 20 seconds. One that failed is an answer too. */
+    open suspend fun refreshWidget(profile: String, id: String) { call("POST", "api", "profiles", profile, "widgets", id, "refresh", body = buildJsonObject { }, timeoutSec = 45) }
+    open suspend fun switchWidget(profile: String, id: String, on: Boolean) { call("POST", "api", "profiles", profile, "widgets", id, "on", body = buildJsonObject { put("on", on) }) }
+    /** For good, with its values and history. */
+    open suspend fun deleteWidget(profile: String, id: String) { call("DELETE", "api", "profiles", profile, "widgets", id) }
+
     // ---- per-chat model
     open suspend fun setChatModel(chatId: String, model: ModelRef): ModelSwitch = call("POST", "api", "chats", chatId, "model", body = modelJson(model)).let { o ->
         ModelSwitch(ChatParse.chat(o.obj("chat")) ?: bad(), o.bool("switched") == true, ProjectParse.handoff(o.obj("handoff")))

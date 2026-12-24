@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::json::JsonExt;
+use crate::live::Live;
 use crate::rich_ui::{self, Ui};
 
 pub const CHANGED: &str = "Layout changed";
@@ -94,6 +95,8 @@ pub enum Section {
         id: String,
         title: String,
         ui: Box<Ui>,
+        /// It keeps itself up to date: `ui` is without the server's line about that.
+        live: Option<Live>,
     },
     Inbox(usize),
     Projects(usize),
@@ -201,9 +204,20 @@ fn actions(s: &Value) -> Vec<Action> {
 
 fn card(s: &Value) -> Option<Section> {
     let id = s.str_at("id").filter(|i| !i.is_empty())?;
-    let src = node(s.get("ui")?, 1)?.to_string();
-    let ui = rich_ui::parse("", &src).filter(|_| src.len() <= MAX_CHARS * 4)?;
-    Some(Section::Card { id: id.to_owned(), title: line(s, "title", 40).unwrap_or_default(), ui: Box::new(ui) })
+    let whole = s.get("ui")?;
+    let drawn = |o: &Value, depth: usize| {
+        let src = node(o, depth)?.to_string();
+        rich_ui::parse("", &src).filter(|_| src.len() <= MAX_CHARS * 4)
+    };
+    // A live card is its block and a line for apps that do not know `live`. Anything else is
+    // drawn as it came, that line too.
+    let block = whole.get("children").and_then(Value::as_array).filter(|k| whole.str_at("type") == Some("stack") && k.len() == 2).map(|k| &k[0]);
+    let live = s.get("live").and_then(Live::from_json).zip(block.and_then(|b| drawn(b, 2)));
+    let (ui, live) = match live {
+        Some((live, ui)) => (ui, Some(live)),
+        None => (drawn(whole, 1)?, None),
+    };
+    Some(Section::Card { id: id.to_owned(), title: line(s, "title", 40).unwrap_or_default(), ui: Box::new(ui), live })
 }
 
 /// `o` without the pieces a card may not have: one that could be pressed, load a picture or open
@@ -555,6 +569,48 @@ mod tests {
         // Longer than any card may be: that one is left out, the rest stays.
         let l = read(&json!({"v": 1, "home": [card(1, json!({"type": "stack", "children": (0..9).map(|_| text("x".repeat(2000))).collect::<Vec<_>>()})), {"type": "chats"}]})).unwrap();
         assert_eq!(l.sections, [Section::Chats(5)]);
+    }
+
+    #[test]
+    fn a_live_card_is_its_block_and_what_the_app_does_not_know_is_drawn_as_it_came() {
+        let f: Value = serde_json::from_str(include_str!("../../../docs/fixtures/live-widgets.json")).unwrap();
+        let read = |name: &str| match read(&json!({"v": 1, "home": [f["cards"][name]]})).unwrap().sections.remove(0) {
+            Section::Card { ui, live, .. } => (ui, live),
+            other => panic!("{other:?}"),
+        };
+        for (name, kind) in [("ok", "meter"), ("stale", "grid"), ("off", "stat"), ("graph", "chart")] {
+            let (ui, live) = read(name);
+            assert_eq!((ui.root.kind.as_str(), live.is_some()), (kind, true), "{name}");
+        }
+        for (name, kind) in [("removed", "text"), ("misfit", "text"), ("bareId", "text"), ("unknownState", "stack")] {
+            let (ui, live) = read(name);
+            assert_eq!((ui.root.kind.as_str(), live), (kind, None), "{name}");
+        }
+        // A block that this app cannot draw: the server's words are better than nothing.
+        let odd = json!({"v": 1, "home": [{"type": "card", "id": "a", "live": f["cards"]["ok"]["live"], "ui": {"type": "stack", "children": [{"type": "globe"}, {"type": "text", "text": "Updated 2:05 PM"}]}}]});
+        assert!(matches!(&super::read(&odd).unwrap().sections[0], Section::Card { live: None, .. }));
+    }
+
+    #[test]
+    fn new_values_keep_the_way_back_as_it_is_and_the_kept_copy_has_its_age() {
+        let f: Value = serde_json::from_str(include_str!("../../../docs/fixtures/live-widgets.json")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            let mut l = Layouts::open(Some(dir.path().to_owned()), "https://hearth.example.com");
+            l.turn("personal");
+            l
+        };
+        let mut doc = json!({"v": 1, "theme": "dark", "home": [f["cards"]["ok"]]});
+        let mut l = open();
+        l.accept(4, Some(&doc));
+        l.chose(true, false);
+        doc["home"][0]["ui"]["children"][0]["value"] = json!(55);
+        doc["home"][0]["live"]["at"] = json!(1_798_053_000_000_i64);
+        assert!(l.pushed(&json!({"type": "layout.changed", "profile": "personal", "rev": 4, "layout": doc})));
+        assert_eq!((l.rev(), l.look().0), (4, None));
+        let kept = open();
+        let Section::Card { live: Some(live), .. } = &kept.shown().unwrap().sections[0] else { panic!() };
+        assert_eq!(live.line(1_798_053_000_000 + 3 * 3_600_000, false).words, "Not connected · Updated 3 hr ago");
     }
 
     #[test]

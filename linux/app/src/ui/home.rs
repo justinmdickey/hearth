@@ -9,11 +9,13 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::inbox::Kind;
 use hearth_core::layout::{Action, BY_HEARTH};
+use hearth_core::live;
 use hearth_core::projects::{Project, Tone};
 use hearth_core::rich_ui::Ui;
 
 use super::columns::{Columns, WIDEST};
 use super::group::{self, Group};
+use super::profiles_page::named;
 use super::projects::{dot, label};
 use super::{rich, rich_layout, shell, App};
 
@@ -39,8 +41,11 @@ pub enum Piece {
     Problem(&'static str),
     Actions(Vec<Action>),
     Card {
+        id: String,
         title: String,
         ui: Box<Ui>,
+        /// Which live card it is, and the line about how fresh it is.
+        live: Option<(String, live::Line)>,
     },
     Inbox {
         needs: usize,
@@ -52,6 +57,41 @@ pub enum Piece {
         more: bool,
     },
     Chats(Vec<Line>),
+}
+
+impl Piece {
+    /// The same live card, with other values or another age.
+    fn same_card(&self, other: &Piece) -> bool {
+        match (self, other) {
+            (Piece::Card { id: a, title: s, live: Some(l), .. }, Piece::Card { id: b, title: t, live: Some(m), .. }) => a == b && s == t && l.0 == m.0,
+            _ => false,
+        }
+    }
+}
+
+/// Puts what is new on a live card into the widgets that are there: it neither flashes nor jumps.
+fn renew(app: &Rc<App>, old: &Piece, new: &Piece, card: &gtk::Widget, nth: usize) {
+    let (Piece::Card { ui: was, .. }, Piece::Card { ui, live: Some((_, line)), .. }) = (old, new) else { return };
+    if was != ui {
+        if let Some((block, parent)) = named(card, BLOCK).and_then(|b| b.parent().map(|p| (b, p))) {
+            let now = still(app, ui, nth);
+            now.insert_after(&parent, Some(&block));
+            block.unparent();
+        }
+    }
+    named(card, super::live::LINE).and_downcast::<gtk::Button>().iter().for_each(|b| super::live::say(b, line));
+}
+
+/// What the assistant wrote on a card.
+const BLOCK: &str = "card-block";
+
+fn still(app: &Rc<App>, ui: &Ui, nth: usize) -> gtk::Widget {
+    let ctx = rich::Ctx::still(&app.shell.pane.rich.still(), "home");
+    let inside = rich_layout::layout(&ctx, ui, nth, "home");
+    only_words(&inside);
+    let block = gtk::Box::builder().name(BLOCK).orientation(gtk::Orientation::Vertical).build();
+    block.append(&inside);
+    block.upcast()
 }
 
 pub struct Home {
@@ -94,7 +134,9 @@ impl Home {
             self.pieces.replace(was);
             return false;
         }
-        if self.root.is_visible() {
+        // New values in a card that stands where it stood move nothing.
+        let stays = was.len() == pieces.len() && was.iter().zip(&pieces).all(|(w, p)| w.0 == *p || w.0.same_card(p));
+        if self.root.is_visible() && !stays {
             self.moved.set(Some(Instant::now()));
         }
         let mut old = was.into_iter();
@@ -103,6 +145,11 @@ impl Home {
             let before = old.next();
             if let Some((p, w)) = before.as_ref().filter(|b| b.0 == piece) {
                 now.push((p.clone(), w.clone()));
+                continue;
+            }
+            if let Some((p, w)) = before.as_ref().filter(|b| b.0.same_card(&piece)) {
+                renew(app, p, &piece, w, i);
+                now.push((piece, w.clone()));
                 continue;
             }
             let w = build(app, &piece, i);
@@ -224,15 +271,15 @@ fn build(app: &Rc<App>, piece: &Piece, nth: usize) -> gtk::Widget {
             }
             flow.upcast()
         }
-        Piece::Card { title, ui } => {
+        Piece::Card { title, ui, live, .. } => {
             let all = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["part"]).build();
             if !title.is_empty() {
                 all.append(&label(title, &["group-title"]));
             }
-            let ctx = rich::Ctx::still(&app.shell.pane.rich.still(), "home");
-            let inside = rich_layout::layout(&ctx, ui, nth, "home");
-            only_words(&inside);
-            all.append(&inside);
+            all.append(&still(app, ui, nth));
+            if let Some((id, line)) = live {
+                all.append(&super::live::line(app, id, line));
+            }
             all.append(&label(BY_HEARTH, &["small", "muted"]));
             let g = group::plain();
             g.append(&all);
@@ -334,6 +381,7 @@ impl App {
             });
         }
         pane.scroller.set_visible(false);
+        self.look();
         if !self.home_ticks.replace(true) {
             let weak = Rc::downgrade(self);
             glib::timeout_add_local_once(Duration::from_secs(30), move || {
@@ -359,7 +407,11 @@ impl App {
         for section in layouts.shown().map(|l| l.sections.as_slice()).unwrap_or_default() {
             match section {
                 Section::Actions(all) => out.push(Piece::Actions(all.clone())),
-                Section::Card { title, ui, .. } => out.push(Piece::Card { title: title.clone(), ui: ui.clone() }),
+                Section::Card { id, title, ui, live } => {
+                    let online = s.link.state().borrow().is_online();
+                    let live = live.as_ref().map(|l| (l.id.clone(), self.live_line(l, now, online)));
+                    out.push(Piece::Card { id: id.clone(), title: title.clone(), ui: ui.clone(), live });
+                }
                 Section::Inbox(n) if s.features.inbox => {
                     let mut rows = s.inbox.rows(&s.not_sent, now, &super::inbox::offset_at);
                     rows.retain(|r| r.kind != Kind::Snoozed);

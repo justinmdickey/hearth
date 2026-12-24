@@ -4,6 +4,8 @@ import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.feature.chat.UiBlock
+import dev.dickey.hearth.feature.live.Live
+import dev.dickey.hearth.feature.live.LiveLogic
 import dev.dickey.hearth.net.arr
 import dev.dickey.hearth.net.long
 import dev.dickey.hearth.net.obj
@@ -22,7 +24,7 @@ data class HomeAction(val label: String, val prompt: String)
 sealed interface HomeSection {
     data class Actions(val items: List<HomeAction>) : HomeSection
     /** What the assistant wrote: text and figures only, nothing in it can be tapped. */
-    data class Card(val id: String, val title: String, val ui: UiBlock) : HomeSection
+    data class Card(val id: String, val title: String, val ui: UiBlock, /** It keeps itself up to date; [ui] is without the server's line about that. */ val live: Live? = null) : HomeSection
     data class Inbox(val limit: Int) : HomeSection
     data class Projects(val limit: Int) : HomeSection
     data class Chats(val limit: Int) : HomeSection
@@ -113,11 +115,15 @@ object LayoutLogic {
 
     private fun card(o: JsonObject): HomeSection.Card? {
         val id = o.str("id")?.takeIf { it.isNotEmpty() } ?: return null
-        val ui = (o["ui"] as? JsonObject)?.let { node(it, 1) } ?: return null
-        val src = ui.toString()
-        if (src.length > MAX_CHARS * 2) return null
-        return HomeSection.Card(id, text(o, "title", MAX_TITLE).orEmpty(), Ui18.parse("", src) ?: return null)
+        val whole = o["ui"] as? JsonObject ?: return null
+        val title = text(o, "title", MAX_TITLE).orEmpty()
+        // A live card is its block and a line for apps that do not know `live`. Anything else is drawn as it came, that line too.
+        val block = whole.arr("children")?.takeIf { whole.str("type") == "stack" && it.size == 2 }?.first() as? JsonObject
+        val live = LiveLogic.live(o["live"] as? JsonObject)
+        if (live != null && block != null) drawn(block, 2)?.let { return HomeSection.Card(id, title, it, live) }
+        return HomeSection.Card(id, title, drawn(whole, 1) ?: return null)
     }
+    private fun drawn(o: JsonObject, depth: Int): UiBlock? = node(o, depth)?.toString()?.takeIf { it.length <= MAX_CHARS * 2 }?.let { Ui18.parse("", it) }
 
     /** [o] without the nodes a card may not have: one that could be tapped, load a picture or open something never gets in. */
     private fun node(o: JsonObject, depth: Int): JsonObject? {

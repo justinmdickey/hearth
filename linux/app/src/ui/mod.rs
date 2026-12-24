@@ -35,6 +35,7 @@ mod inbox;
 mod layouts;
 mod links;
 mod listed;
+mod live;
 mod new_project;
 mod notes;
 mod panel;
@@ -281,6 +282,7 @@ pub struct App {
     /// The layout that Undo brings back, while the line says the standard one is back.
     layout_undo: Cell<Option<i64>>,
     home_ticks: Cell<bool>,
+    lives: live::Lives,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -378,6 +380,7 @@ pub fn activate(application: &adw::Application) {
         layouts: RefCell::default(),
         layout_undo: Cell::new(None),
         home_ticks: Cell::new(false),
+        lives: Default::default(),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -388,6 +391,7 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     links::wire(&app);
     app.wire_layouts();
+    app.wire_lives();
     app.wire_handoff();
     app.wire_picker();
     app.wire_questions();
@@ -785,6 +789,7 @@ impl App {
                 app.inbox_link(&state);
                 app.files_link(&state);
                 app.lists_link(&state);
+                app.lives_link();
                 match state {
                     LinkState::Online(_) => {
                         if let Some(s) = app.session.borrow_mut().as_mut() {
@@ -1865,6 +1870,7 @@ impl App {
         }
         // The size can change in there, while the conversation is not laid out.
         self.shell.pane.hold_place();
+        self.settings.profiles.leads_to_chat();
         self.show_settings();
         self.draw_layout_rows();
         self.settings.show_page("settings");
@@ -1882,6 +1888,9 @@ impl App {
         if self.settings.page_is("profiles") {
             let from = self.settings.profiles.at();
             if !self.profiles_back() {
+                if self.settings.profiles.leads_to_chat() {
+                    return self.close_settings();
+                }
                 self.settings.show_page("settings");
                 self.settings.profile_rows.iter().filter(|(_, at)| Some(at) == from.as_ref()).for_each(|(row, _)| {
                     row.grab_focus();

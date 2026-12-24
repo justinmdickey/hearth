@@ -33,8 +33,8 @@ open class Touch<T : Any>(private val owner: (T) -> Any?, private val standing: 
     val counts: Boolean get() = !early
 }
 
-/** What stands where on Home: a time that moves on ("5 min ago") changes nothing of that. */
-class HomeTouch : Touch<HomeUi>({ it.state.profile }, { u -> listOf(u.state.profile, u.state.shown?.sections, homeProblem(u.state), u.inbox?.map { listOf(it.key, it.title, it.second) }, u.projects?.map { it.id to it.name }, u.chats.map { it.id to it.title }) })
+/** What stands where on Home: a time that moves on ("5 min ago") changes nothing of that, and new values in a live card do not either. */
+class HomeTouch : Touch<HomeUi>({ it.state.profile }, { u -> listOf(u.state.profile, u.state.shown?.sections?.map { s -> if (s is HomeSection.Card && s.live != null) listOf(s.id, s.title, s.live.id) else s }, homeProblem(u.state), u.inbox?.map { listOf(it.key, it.title, it.second) }, u.projects?.map { it.id to it.name }, u.chats.map { it.id to it.title }) })
 
 /** The side menu's arrangement and whose it is. What comes and goes in its lists is as it always was. */
 data class MenuNow(val profile: String?, val menu: MenuLayout?)

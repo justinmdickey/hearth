@@ -112,6 +112,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
             SettingsSection("Profile") {
                 TextRow("Name", p.name) { dlg = "name" }
                 if (byAccess) { OpenRow("Instructions") { go("profile/$id/instructions") }; OpenRow("Brain") { go("brain") } }
+                if (feats.features.widgets) OpenRow(dev.dickey.hearth.feature.live.LiveLogic.TITLE) { go(dev.dickey.hearth.feature.live.liveRoute(id)) }
             }
             if (byAccess) {
                 val all = container.profiles.allowedFor(st, id).orEmpty()

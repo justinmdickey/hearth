@@ -37,6 +37,8 @@ pub struct Features {
     pub voice_recordings: bool,
     /// A Claude Code chat can answer with a model of the person's own provider and go back.
     pub own_models: bool,
+    /// Cards on Home that keep themselves up to date.
+    pub widgets: bool,
 }
 
 impl Features {
@@ -58,6 +60,7 @@ impl Features {
             voice_models: on("voiceModels"),
             voice_recordings: on("voiceTranscribe"),
             own_models: on("claudeOwnModels"),
+            widgets: on("widgets"),
         }
     }
 }

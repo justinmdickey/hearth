@@ -27,8 +27,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -50,11 +51,22 @@ import dev.dickey.hearth.feature.inbox.InboxRow
 import dev.dickey.hearth.feature.inbox.InboxSection
 import dev.dickey.hearth.feature.inbox.LocalTapClock
 import dev.dickey.hearth.feature.inbox.RowKind
+import dev.dickey.hearth.feature.live.Live
+import dev.dickey.hearth.feature.live.LiveFoot
+import dev.dickey.hearth.feature.live.LiveLine
+import dev.dickey.hearth.feature.live.LiveLogic
+import dev.dickey.hearth.feature.live.LiveMenu
+import dev.dickey.hearth.feature.live.LiveState
+import dev.dickey.hearth.feature.live.LookAtLives
+import dev.dickey.hearth.feature.live.liveRoute
+import dev.dickey.hearth.feature.live.rememberNow
 import dev.dickey.hearth.feature.projects.ProjectGroupRow
 import dev.dickey.hearth.feature.projects.ProjectLogic
+import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.feature.shell.whenLabel
 import dev.dickey.hearth.model.Project
+import dev.dickey.hearth.net.LinkState
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.Group
 import dev.dickey.hearth.ui.components.GROUP_SIDE
@@ -65,7 +77,7 @@ import dev.dickey.hearth.ui.components.buttonLine
 import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -75,11 +87,14 @@ data class HomeUi(
     val state: LayoutState = LayoutState(),
     val inbox: List<InboxRow>? = null, val needsYou: Int = 0, val projects: List<Project>? = null, val chats: List<ChatSummary> = emptyList(),
     val now: Long = 0L, val today: LocalDate = LocalDate.now(),
+    val connected: Boolean = true, /** The live cards being read because the person asked. */ val reading: Set<String> = emptySet(),
 )
 
 class HomeActions(
     val onPrompt: (String) -> Unit = {}, val onInbox: (InboxRow) -> Unit = {}, val onAllInbox: () -> Unit = {}, val onProject: (Project) -> Unit = {}, val onAllProjects: () -> Unit = {},
     val onChat: (ChatSummary) -> Unit = {}, val onReset: () -> Unit = {},
+    /** Reads a live card now, and opens the page with its switch. Null = this server has none. */
+    val onRefresh: ((String) -> Unit)? = null, val onLiveCards: () -> Unit = {},
     /** This layout is about to be drawn, and has been. */
     val onDrawing: (LayoutState) -> Unit = {}, val onDrawn: (LayoutState) -> Unit = {},
 )
@@ -103,8 +118,11 @@ fun HomeRoute(container: AppContainer, state: LayoutState, onPrompt: (String) ->
     val chats by container.chatIndex.chats.collectAsState()
     val link by container.client.state.collectAsState()
     val sent by container.sendLedger.changes.collectAsState()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val lives by container.lives.state.collectAsState()
+    val now = rememberNow()
+    val connected = link is LinkState.Connected
+    LookAtLives(container, profiles.active.takeIf { projects.features.widgets && connected && state.shown?.sections.orEmpty().any { it is HomeSection.Card && it.live != null } })
+    val scope = container.scope
 
     val inbox = InboxLogic.withQuestions(latest.of(profiles.active), questions)
     val notSent = remember(sent, link) { container.sendLedger.notSentChats(container.client.address) }.let { InboxLogic.notSent(it, chats, inbox) }
@@ -115,10 +133,13 @@ fun HomeRoute(container: AppContainer, state: LayoutState, onPrompt: (String) ->
             needsYou = inbox.needsYou + notSent.size,
             projects = if (projects.available) ProjectLogic.order(projects.projects.filter { !it.archived }) else null,
             chats = LayoutLogic.recent(chats), now = now, today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate(),
+            connected = connected, reading = lives.reading,
         ),
         HomeActions(
             onPrompt = onPrompt, onInbox = { onOpenChat(it.item.chat.id, true) }, onAllInbox = { go("inbox") }, onProject = onOpenProject, onAllProjects = { go("projects") },
             onChat = { onOpenChat(it.id, false) }, onReset = { resetHome(container) },
+            onRefresh = if (!projects.features.widgets) null else ({ id -> profiles.active?.let { p -> scope.launch { container.lives.refresh(p, id)?.let { container.snacks.tryEmit(Snack(it)) } } } }),
+            onLiveCards = { profiles.active?.let { go(liveRoute(it)) } },
             onDrawing = container.layout::drawing, onDrawn = container.layout::drawn,
         ),
         Modifier.fillMaxSize(),
@@ -139,6 +160,7 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
     LaunchedEffect(state.rev, state.layout, state.profile) { withFrameNanos { }; withFrameNanos { }; a.onDrawn(state) }
     DisposableEffect(state.rev, state.layout, state.profile) { onDispose { a.onDrawn(state) } }
     SideEffect { touch.drawn(u, clock.uptime()) }
+    var menu by rememberSaveable { mutableStateOf<String?>(null) }
     fun tap(act: () -> Unit): () -> Unit = { if (touch.counts) act() }
     BoxWithConstraints(modifier.touched(touch, clock)) {
         val page = maxHeight
@@ -153,7 +175,7 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
                     is HomeSection.Actions -> FlowRow(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                         s.items.forEach { Shortcut(it, tap { a.onPrompt(it.prompt) }) }
                     }
-                    is HomeSection.Card -> Card(s)
+                    is HomeSection.Card -> Card(s, u, if (a.onRefresh != null) tap { menu = s.id } else null)
                     is HomeSection.Inbox -> u.inbox?.let { rows ->
                         GroupLabel(if (u.needsYou > 0) "Inbox · ${u.needsYou}" else "Inbox", Modifier.fillMaxWidth().semantics { heading() })
                         Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth()) {
@@ -181,6 +203,13 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
             }
         }
     }
+    (state.shown?.sections?.firstOrNull { it is HomeSection.Card && it.id == menu } as? HomeSection.Card)?.let { s -> s.live?.let { LiveSheet(s, it, a) { menu = null } } }
+}
+
+/** What can be done with the live card that was tapped. */
+@Composable
+private fun LiveSheet(s: HomeSection.Card, live: Live, a: HomeActions, onDismiss: () -> Unit) = HSheet(onDismiss) {
+    LiveMenu(s.title, if (live.state == LiveState.Off) null else ({ onDismiss(); a.onRefresh?.invoke(live.id) })) { onDismiss(); a.onLiveCards() }
 }
 
 /** 36 dp drawn in a target of 48, with a line around it. */
@@ -195,16 +224,17 @@ private fun Shortcut(s: HomeAction, onClick: () -> Unit) {
     }
 }
 
-/** What the assistant wrote, and that it did. Nothing in it can be tapped. */
+/** What the assistant wrote, and that it did. Nothing in it can be tapped but the app's own line on a live one. */
 @Composable
-private fun Card(s: HomeSection.Card) {
+private fun Card(s: HomeSection.Card, u: HomeUi, onLive: (() -> Unit)?) {
     val c = Hearth.colors
     Spacer(Modifier.height(24.dp))
     Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth().testTag("home-card-" + s.id)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (s.title.isNotEmpty()) Text(s.title, style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.semantics { heading() })
             UiStill(s.ui)
-            Text(LayoutLogic.BY_HEARTH, style = HearthType.caption, color = c.textMuted)
+            val by = @Composable { Text(LayoutLogic.BY_HEARTH, style = HearthType.caption, color = c.textMuted) }
+            if (s.live == null) by() else LiveFoot(if (s.live.id in u.reading) LiveLine(LiveLogic.REFRESHING, false) else LiveLogic.line(s.live, u.now, u.connected), onLive, by)
         }
     }
 }

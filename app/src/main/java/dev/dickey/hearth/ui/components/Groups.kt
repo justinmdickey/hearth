@@ -213,10 +213,12 @@ fun GroupSwitchRow(
     leading: (@Composable () -> Unit)? = null, secondLeading: (@Composable () -> Unit)? = null, switchModifier: Modifier = Modifier,
     /** What TalkBack says for the row, when the words on it are not enough. */
     spoken: String? = null,
+    /** More lines under the second one. */
+    under: (@Composable () -> Unit)? = null,
 ) {
     val c = Hearth.colors
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        GroupRow(title, Modifier.weight(1f).then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier), second = second, onClick = onOpen, chevron = false, titleLines = titleLines, secondLines = secondLines, titleColor = titleColor, secondColor = secondColor, leading = leading, secondLeading = secondLeading)
+        GroupRow(title, Modifier.weight(1f).then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier), second = second, onClick = onOpen, chevron = false, titleLines = titleLines, secondLines = secondLines, titleColor = titleColor, secondColor = secondColor, leading = leading, secondLeading = secondLeading, under = under)
         if (onOpen != null) Box(Modifier.width(1.dp).height(28.dp).background(c.buttonLine))
         Box(
             switchModifier.fillMaxHeight().heightIn(min = 48.dp).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onToggle).semantics { contentDescription = switchLabel }.padding(horizontal = 16.dp),

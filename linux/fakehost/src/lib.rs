@@ -14,7 +14,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -40,6 +40,7 @@ mod releases;
 pub mod rich;
 mod usage;
 pub mod voice;
+mod widgets;
 pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
 
@@ -107,6 +108,7 @@ struct Inner {
     /// How long every request waits before it is answered, in ms.
     delay: u64,
     layouts: layouts::Layouts,
+    widgets: widgets::Widgets,
     compacted: Vec<Option<String>>,
     no_commands: bool,
     no_panels: bool,
@@ -452,6 +454,11 @@ impl FakeHost {
             .route("/api/profiles/{id}/layout", get(layouts::read))
             .route("/api/profiles/{id}/layout/restore", post(layouts::restore))
             .route("/api/profiles/{id}/layout/reset", post(layouts::reset))
+            .route("/api/profiles/{id}/widgets", get(widgets::list))
+            .route("/api/profiles/{id}/widgets/look", post(widgets::look))
+            .route("/api/profiles/{id}/widgets/{widget}", delete(widgets::remove))
+            .route("/api/profiles/{id}/widgets/{widget}/on", post(widgets::switch))
+            .route("/api/profiles/{id}/widgets/{widget}/refresh", post(widgets::refresh))
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
@@ -952,11 +959,11 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         return r;
     }
     let own = i32::from(st.lock().unwrap().own_models);
-    let (on, ship_chat, inbox, files, layout) = {
+    let (on, ship_chat, inbox, files, layout, widgets) = {
         let g = st.lock().unwrap();
-        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature())
+        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature(), g.widgets.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {

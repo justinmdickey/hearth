@@ -46,6 +46,10 @@ async fn main() {
     if std::env::var("HEARTH_FAKE_OWN").is_ok_and(|v| !v.is_empty()) {
         host.own_models();
     }
+    // `HEARTH_FAKE_LIVE=1`: it has live cards; "lay out live cards" puts them on Home.
+    if std::env::var("HEARTH_FAKE_LIVE").is_ok_and(|v| !v.is_empty()) {
+        host.live_cards();
+    }
     // `HEARTH_FAKE_OFF=ember-large`: that model is switched off for the profile.
     if let Some(model) = std::env::var("HEARTH_FAKE_OFF").ok().filter(|v| !v.is_empty()) {
         host.switch_off(&model);

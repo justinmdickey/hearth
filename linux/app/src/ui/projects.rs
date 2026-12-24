@@ -76,7 +76,7 @@ pub fn pill(text: &str, primary: bool) -> gtk::Button {
 }
 
 /// Text that will run, exactly, in a box of its own.
-fn exact(text: &str) -> gtk::Box {
+pub(super) fn exact(text: &str) -> gtk::Box {
     let l = gtk::Label::builder().label(rules::visible(text)).xalign(0.0).selectable(true).wrap(true).wrap_mode(gtk::pango::WrapMode::Char).build();
     l.add_css_class("mono");
     l.add_css_class("approval-text");

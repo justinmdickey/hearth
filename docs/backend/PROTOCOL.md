@@ -1251,6 +1251,7 @@ profile. Present when `features.layout` is 1 or more (2 = it may have a `menu`, 
 - `POST /api/profiles/:id/layout/reset` `{}` → `{layout: null, rev: 0, previous}`.
 - The socket says `layout.changed` `{profile, rev, layout}`. `rev` names a layout, it does not count up: an undo brings an older one back, and new
   content for a card keeps it. What happened without a connection is not sent again: the app reads the layout after every connection.
+- A card with `live` keeps itself up to date: see "Live cards".
 - The tool's result in a chat has `details` `{kind: "layout", action: "set", profile, rev, previous, note}`: the app draws a card with Undo
   (`restore` to `previous`), as long as `rev` is the one in use.
 
@@ -1266,6 +1267,51 @@ What the app holds itself to:
 - "Back to the standard layout" in Settings works without a connection; the server is told later, unless it has another `rev` by then.
 - A theme or an accent the person picks in Settings wins on that phone until the next `rev`.
 - A layout that stopped the app while it was drawn is not drawn again.
+
+## Live cards
+
+A card on Home that keeps itself up to date: the server reads a source again and again and puts the newest values into the card. No model is
+asked for that. Present when `features.widgets: 1`; without it nothing below is asked or shown. Examples both apps are tested against:
+`docs/fixtures/live-widgets.json`.
+
+```json
+{ "type": "card", "id": "disk", "title": "Disk",
+  "ui": { "type": "stack", "children": [ { "type": "meter", "label": "Used", "value": 41, "unit": "%" }, { "type": "text", "text": "Updated 2:05 PM" } ] },
+  "live": { "id": "wgt_0123456789abcdef", "state": "ok", "at": 1798052700000, "triedAt": 1798052700000, "error": null, "every": 300 } }
+```
+
+- `ui` is always a whole ordinary card. An app that knows `live` draws `children[0]` and its own line, as long as `ui` is a stack of exactly two.
+- `state`: `ok`; `stale` (the newest try failed, or there was none for too long: the values are the last good ones); `off` (the person switched it
+  off); `removed` (no longer kept: draw `ui` as it is). `at` is when the values were true, `triedAt` the newest try, both in ms. `error` is one sentence to show.
+- New values keep the `rev` of the layout. `layout.changed` is sent for them only while somebody looks; otherwise a source is read at most
+  every 15 minutes, without an event.
+- When the server has them switched off, or is older, `live` is only the id and is ignored.
+
+All calls are under `/api/profiles/:id/widgets`. A no is `{error, message, what}` with `what` = `feature`, `profile` or `widget`.
+
+- `GET` → `{widgets: [{id, place, source, fields, every, span, approved, on, state, at, triedAt, error, nextAt, createdAt}]}`. `place` is
+  `{type: "home", card, title}`, or null for one that is kept only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
+  `{type: "hearth", fact, project?}` with `fact` one of `inbox reminder project_checks project_changes project_release`.
+- `POST /look` `{}` → `{ok, forMs: 120000}`: somebody looks. Reading the layout counts as looking too.
+- `POST /:wid/refresh` `{}` → `{widget}` after the reading, which may take 20 seconds. A reading that failed is a 200 with `stale`. 409 when it is off,
+  429 with `retryAfterMs` within 10 seconds of the last try.
+- `POST /:wid/on` `{on}` → `{widget}`. On again reads at once; the answer may come before the reading ends.
+- `GET /:wid/history?hours=24` → `{fields, points: [{at, values}]}`, oldest first, 1 to 720 hours. No app asks for it yet.
+- `DELETE /:wid` → `{ok: true}`, with its values and history. A card that had it says so.
+
+The assistant makes one with `live` on a card in `hearth_layout`. A script is asked for first, with `risk: "live_card"`.
+
+What the app holds itself to:
+
+- The age is worked out from `at` on the device and goes on, for a kept copy too. Without a connection the line says so first.
+- An event with the same `rev` changes the value in place: no Undo, no reset of a theme the person picked, nothing moves.
+- `look` when Home comes on screen and once a minute while it is there, never from the background. After more than two minutes without
+  one the app reads the layout again, since no event told it what changed.
+- The line under the card is the only thing that can be tapped: "Refresh now", and the way to "Live cards" in the profile's settings. There each has
+  its switch, its script on request, and Delete, which asks first.
+- The question about a script shows all of it, and cannot be allowed from a notification.
+- `null` in a chart is a gap. Nothing is drawn across it.
+- Everything here is by the id of the live card and does not know about Home, because other places will show the same record.
 
 ## Change a message
 

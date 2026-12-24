@@ -114,8 +114,8 @@ run() {
     # the commands, how full a chat is, the way back to the end. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage latest long layout handoff own mend profiles listed queue; do
-        local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OWN="$([ "$what" != own ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)" HEARTH_FAKE_MIXED="$([ "$what" != long ] || echo 500)")
+      for what in attach again connectors dictate aloud commands usage latest long layout handoff own mend profiles listed queue live; do
+        local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OWN="$([ "$what" != own ] || echo 1)" HEARTH_FAKE_LIVE="$([ "$what" != live ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)" HEARTH_FAKE_MIXED="$([ "$what" != long ] || echo 500)")
         # The messages of "queue" wait behind an answer that must still be going on at the end.
         local pace=$([ "$what" != queue ] && echo 5 || echo 60)
         host "$pace" "${fake[@]}"

@@ -28,6 +28,7 @@ object Asks {
     fun setAside() = Ask("Delete this copy?", null, "It is only on this phone. $NO_UNDO", "Delete")
     fun providerKey(provider: String) = Ask("Remove this key?", provider, "Models that need it stop working until you add it again.", "Remove")
     fun speech(address: String, keySaved: Boolean) = Ask("Remove this address?", address, if (keySaved) "Its key is removed too." else "You can add it again.", "Remove")
+    fun liveCard(title: String) = Ask("Delete this live card?", title, "Its values and history are deleted too. $NO_UNDO", "Delete")
     /** The server only reads these folders (it never writes or deletes in them): taking one off the list touches no file. */
     fun folder(path: String, profile: String) = Ask("Remove this folder?", path, "The files stay on the server. Chats in $profile can no longer read them.", "Remove")
 }

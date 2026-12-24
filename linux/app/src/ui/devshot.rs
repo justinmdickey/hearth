@@ -26,6 +26,7 @@ mod latest;
 mod layouts;
 mod links;
 mod listed;
+mod live;
 mod long;
 mod making;
 mod mend;
@@ -1388,6 +1389,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "handoff" => handoff::walk(app, dir).await,
             "profiles" => profiles::walk(app, dir).await,
             "listed" => listed::walk(app, dir).await,
+            "live" => live::walk(app, dir).await,
             "queue" => queue::walk(app, dir).await,
             "tab" => tab::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,

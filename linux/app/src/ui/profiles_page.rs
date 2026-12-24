@@ -10,6 +10,7 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::access::{self as rules, Access, Details, Limit, Provider, ServerInfo, Source};
 use hearth_core::api::{effort_label, Api, ApiError, ModelInfo, ModelRef};
+use hearth_core::live::{self, Widget};
 use hearth_core::models::{self, PickRow};
 use serde_json::{json, Value};
 
@@ -28,6 +29,8 @@ pub enum At {
     Profile(String),
     /// What the new chats of a profile start with.
     Model(String),
+    /// The cards of a profile that keep themselves up to date.
+    Live(String),
     Claude(String),
     Providers,
     Provider(String),
@@ -45,6 +48,7 @@ struct Data {
     models: HashMap<String, Vec<ModelInfo>>,
     sources: Option<Vec<Source>>,
     server: Option<ServerInfo>,
+    lives: HashMap<String, Vec<Widget>>,
 }
 
 pub struct ProfilesPage {
@@ -62,6 +66,10 @@ pub struct ProfilesPage {
     busy: Cell<bool>,
     /// Counts the changes: an answer from before one is dropped.
     turn: Cell<u64>,
+    /// The live card whose script and buttons are shown.
+    live_open: RefCell<Option<String>>,
+    /// Opened from a card on Home: Back leads there.
+    from_chat: Cell<bool>,
 }
 
 type Done<T> = Box<dyn FnOnce(&Rc<App>, T)>;
@@ -132,7 +140,21 @@ impl ProfilesPage {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        ProfilesPage { root, back, title, list, scroller, way: RefCell::default(), data: RefCell::default(), editing: RefCell::default(), problem: RefCell::default(), busy: Cell::new(false), turn: Cell::new(0) }
+        ProfilesPage {
+            root,
+            back,
+            title,
+            list,
+            scroller,
+            way: RefCell::default(),
+            data: RefCell::default(),
+            editing: RefCell::default(),
+            problem: RefCell::default(),
+            busy: Cell::new(false),
+            turn: Cell::new(0),
+            live_open: RefCell::default(),
+            from_chat: Cell::new(false),
+        }
     }
 
     pub fn at(&self) -> Option<At> {
@@ -146,6 +168,8 @@ impl ProfilesPage {
         self.editing.take();
         self.problem.take();
         self.busy.set(false);
+        self.live_open.take();
+        self.from_chat.set(false);
         self.turn.set(self.turn.get() + 1);
     }
 
@@ -153,8 +177,37 @@ impl ProfilesPage {
         self.data.borrow().profiles.iter().flatten().find(|p| p.id == id).cloned()
     }
 
-    fn edits(&self, what: &str) -> bool {
+    pub(super) fn edits(&self, what: &str) -> bool {
         *self.editing.borrow() == what
+    }
+
+    /// The next page is opened from the chat, so that Back leads there.
+    pub(super) fn start_from_chat(&self) {
+        self.way.take();
+        self.from_chat.set(true);
+    }
+
+    pub(super) fn leads_to_chat(&self) -> bool {
+        self.from_chat.replace(false)
+    }
+
+    /// The live cards of a profile. `None`: not known yet.
+    pub(super) fn lives(&self, profile: &str) -> Option<Vec<Widget>> {
+        self.data.borrow().lives.get(profile).cloned()
+    }
+
+    pub(super) fn live_open(&self, id: &str) -> bool {
+        self.live_open.borrow().as_deref() == Some(id)
+    }
+
+    pub(super) fn turn_live(&self, id: &str) {
+        self.editing.take();
+        let open = self.live_open(id);
+        self.live_open.replace((!open).then(|| id.to_owned()));
+    }
+
+    pub(super) fn has_problem(&self) -> bool {
+        self.problem.borrow().is_some()
     }
 }
 
@@ -285,8 +338,14 @@ impl App {
         );
     }
 
+    pub(super) fn try_profiles_again(self: &Rc<Self>) {
+        self.settings.profiles.problem.take();
+        self.draw_profiles();
+        self.read_profiles();
+    }
+
     /// Reads what the open page shows.
-    fn read_profiles(self: &Rc<Self>) {
+    pub(super) fn read_profiles(self: &Rc<Self>) {
         let Some(at) = self.settings.profiles.at() else { return };
         self.read_one(|api| async move { api.profile_details().await }, |d, v| d.profiles = Some(v));
         match at {
@@ -306,6 +365,15 @@ impl App {
                     },
                 );
             }
+            At::Live(id) => {
+                let to = id.clone();
+                self.read_one(
+                    move |api| async move { api.widgets(&id).await },
+                    move |d, v| {
+                        d.lives.insert(to, v);
+                    },
+                );
+            }
             At::Providers | At::Provider(_) => self.read_one(|api| async move { api.sources().await }, |d, v| d.sources = Some(v)),
             At::Server => self.read_one(|api| async move { api.server_details().await }, |d, v| d.server = Some(v)),
             _ => {}
@@ -313,7 +381,7 @@ impl App {
     }
 
     /// Changes something on the server, then reads the page again. `after` is for one that worked.
-    fn change_server<T: Send + 'static, F: std::future::Future<Output = Result<T, ApiError>> + Send + 'static>(self: &Rc<Self>, call: impl FnOnce(Api) -> F + Send + 'static, after: impl FnOnce(&Rc<App>, T) + 'static) {
+    pub(super) fn change_server<T: Send + 'static, F: std::future::Future<Output = Result<T, ApiError>> + Send + 'static>(self: &Rc<Self>, call: impl FnOnce(Api) -> F + Send + 'static, after: impl FnOnce(&Rc<App>, T) + 'static) {
         let page = &self.settings.profiles;
         if page.busy.replace(true) {
             return;
@@ -385,6 +453,7 @@ impl App {
             At::Profiles => self.draw_all_profiles(&groups),
             At::Profile(id) => self.draw_profile(&groups, id),
             At::Model(id) => self.draw_default_model(&groups, id),
+            At::Live(id) => self.draw_live(&groups, id),
             At::Claude(id) => self.draw_claude(&groups, id),
             At::Providers => self.draw_providers(&groups),
             At::Provider(id) => self.draw_provider(&groups, id),
@@ -428,7 +497,7 @@ impl App {
         into.append(&ends);
     }
 
-    fn cancel(self: &Rc<Self>) -> gtk::Button {
+    pub(super) fn cancel(self: &Rc<Self>) -> gtk::Button {
         let (b, app) = (pill("Cancel", false), Rc::downgrade(self));
         b.connect_clicked(move |_| {
             if let Some(app) = app.upgrade() {
@@ -462,7 +531,7 @@ impl App {
         groups.append(&group);
     }
 
-    fn edits_on(self: &Rc<Self>, what: &str) -> impl Fn(&gtk::Button) + 'static {
+    pub(super) fn edits_on(self: &Rc<Self>, what: &str) -> impl Fn(&gtk::Button) + 'static {
         let (app, what) = (Rc::downgrade(self), what.to_owned());
         move |_| app.upgrade().iter().for_each(|app| app.edit_profile(&what))
     }
@@ -546,6 +615,9 @@ impl App {
         self.typed_row(&own.body, "Name", &p.name, move |app, name| app.change_this(&of, json!({ "name": name })));
         let (app, of, name) = (Rc::downgrade(self), id.to_owned(), p.name.clone());
         own.body.append(&opens("instructions", "Instructions", "Read at the start of every chat", "", move |_| app.upgrade().iter().for_each(|app| app.open_instructions(&of, &name))));
+        if self.features().widgets {
+            own.body.append(&opens("live", live::TITLE, "", "", self.goes(At::Live(id.to_owned()))));
+        }
         groups.append(&own.root);
         self.draw_access(groups, &p);
 
