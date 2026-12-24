@@ -55,8 +55,8 @@ pub fn card(pane: &Rc<ChatPane>, c: &Card) -> gtk::Widget {
     }
     note.iter().for_each(|n| live.append(n));
     let other = gtk::Button::builder().label(questions::ELSE).halign(gtk::Align::Start).build();
-    other.add_css_class("stop");
-    other.add_css_class("flush");
+    other.add_css_class("pill");
+    other.add_css_class("outline");
     let weak = Rc::downgrade(pane);
     other.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|p| p.focus()));
     live.append(&other);
