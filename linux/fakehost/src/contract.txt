@@ -49,7 +49,7 @@
 @voicemodel = id label provider live transcribes
 @ratelimit = status rateLimitType utilization resetsAt fiveHour{utilization resetsAt} sevenDay{utilization resetsAt} overageStatus isUsingOverage at
 @uirequest = type id method=select|confirm|input|editor|notify|setStatus|setWidget|setTitle|set_editor_text title message timeout tool risk truncated detailLength connector:@connectorref options default kind placeholder prefill notifyType
-@message = role content* timestamp api provider model responseModel responseId usage* stopReason errorMessage rawStopReason toolCallId toolName details* addedToolNames isError customType display command output exitCode cancelled truncated fullOutputPath excludeFromContext summary fromId tokensBefore attachments:@file id
+@message = role content* timestamp api provider model responseModel responseId usage* stopReason errorMessage rawStopReason toolCallId toolName details* addedToolNames isError customType display command output exitCode cancelled truncated fullOutputPath excludeFromContext summary fromId tokensBefore attachments:@file id automation
 @entry = type id parentId timestamp message:@message thinkingLevel provider modelId kind model usage* note targetId replacement* summary firstKeptEntryId tokensBefore details* fromHook fromId customType data* content* display label name
 
 GET /health -> *

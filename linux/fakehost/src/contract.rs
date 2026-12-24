@@ -359,7 +359,8 @@ mod tests {
             ("rich_store.rs", &["bad", "drawing"]),
             ("rich_ui.rs", &["children", "tabs", "values"]),
             ("steps.rs", &["edits"]),
-            ("transcript.rs", &["arguments", "contentIndex", "delta", "of", "toolCall"]),
+            // `automationName`: an older way to name an automation that the phone still reads.
+            ("transcript.rs", &["arguments", "automationName", "contentIndex", "delta", "of", "toolCall"]),
             ("update.rs", &["assets", "browser_download_url", "html_url", "prerelease"]),
             ("wire.rs", &["seq"]),
         ];
