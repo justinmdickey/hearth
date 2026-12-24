@@ -24,6 +24,7 @@ mod rich_layout;
 mod rich_media;
 mod rich_pick;
 mod rich_soft;
+mod rubber;
 pub mod scale;
 mod settings_page;
 mod shell;

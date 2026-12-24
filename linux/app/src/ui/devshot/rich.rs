@@ -211,6 +211,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     };
     wrong("100%");
     super::edges::one_column(&app, "100%", &NAMES).await;
+    super::edges::gives(&app, &dir).await;
     pick::walk(&app, &dir, &NAMES, &answers).await;
     let root: &gtk::Widget = app.window.upcast_ref();
 
@@ -405,6 +406,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     if !has_text(root, "Four beds") {
         fail("a subagent's result does not open");
     }
+    super::edges::one_column(&app, "subagents", &[]).await;
     pick::everything(&app, "subagents", app.shell.pane.page().upcast_ref()).await;
     button(root, "Retry").emit_clicked();
     until("Retry asks for the same again", || idle(&app) && last_said(&app) == "Check the links").await;
@@ -422,6 +424,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the line opens to exactly what ran", || has_text(root, "Ran a command · failed") && has_text(root, "test \"$bed\" == beds/roses && echo \"$bed -> water\"\ndone") && has_text(root, "Now the shed.")).await;
     frames(&app, 3).await;
     shot(&app, &dir, "window-steps-open").await;
+    super::edges::one_column(&app, "steps", &[]).await;
     pick::everything(&app, "steps", app.shell.pane.page().upcast_ref()).await;
     open_work(root);
     until("and closes again", || !has_text(root, "a command")).await;

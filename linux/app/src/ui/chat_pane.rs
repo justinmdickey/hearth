@@ -200,6 +200,7 @@ impl ChatPane {
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
         page.set_valign(gtk::Align::Start);
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&page).build();
+        super::rubber::band(&scroller);
 
         let status = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).build();
         status.add_css_class("status");
@@ -207,7 +208,7 @@ impl ChatPane {
         stop_button.add_css_class("stop");
         let dismiss_button = gtk::Button::builder().label("OK").visible(false).build();
         dismiss_button.add_css_class("quiet");
-        let status_row = gtk::Box::builder().spacing(8).margin_start(26).margin_end(20).visible(false).build();
+        let status_row = gtk::Box::builder().spacing(8).margin_start(20).margin_end(20).visible(false).build();
         status_row.append(&status);
         status_row.append(&dismiss_button);
         status_row.append(&stop_button);

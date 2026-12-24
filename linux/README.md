@@ -54,6 +54,14 @@ write every size in plain pixels: CSS `px`, `spacing`, `width_request`. No `pt`,
 `adw::Clamp` and `OverlaySplitView` the unit `Px`, and add breakpoints to the shell's bin, not the
 window. A popover is its own surface: `.child(&scaled(&content))`. Never read the window's width.
 
+## The chat's column
+
+Everything in the chat shares one left and right edge: `rich::in_column` (up to `COLUMN` wide), and
+`rich::in_lines` for running text, which starts at the same edge. Things side by side go into
+`rich_draw::Columns`, which fills its rows evenly. `devshot/edges.rs` measures all of it.
+
+`rubber::band(&scroller)` gives a page the spring at its ends. It moves only what is drawn.
+
 ## Selecting and copying
 
 One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text

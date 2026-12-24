@@ -47,6 +47,7 @@ pub mod rich_tex;
 pub mod rich_ui;
 pub mod secrets;
 pub mod server_url;
+pub mod spring;
 pub mod steps;
 pub mod transcript;
 pub mod update;
