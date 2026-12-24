@@ -26,6 +26,8 @@ object Soft {
     const val BACKLOG_CHARS = 2000
     /** After this long without a frame (the app was away) nothing is played back. */
     const val AWAY_MS = 700L
+    /** An answer that has ended is there, whole and still, at the latest after this. */
+    const val LATEST_MS = END_MS + FADE_MS + 500
     /** How fast the list follows a line that was added: most of the way in this time. */
     const val GLIDE_MS = 90L
 }
@@ -329,8 +331,8 @@ class SoftStream(private val calm: Boolean = false, private val plain: Boolean =
         private set
     var live = true
         private set
-    /** Who calls [step]; the newest one wins. */
-    var owner: Any? = null
+    /** The one row that calls [step]: the newest. It gives this back when it leaves, and a row still on screen takes it. */
+    var owner by mutableStateOf<Any?>(null)
     val pace = WordPace(plain)
     val shown get() = pace.shown
     private val model = StreamModel()

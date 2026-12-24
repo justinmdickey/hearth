@@ -94,19 +94,28 @@ private fun rememberSoft(text: String, streaming: Boolean, plain: Boolean): Soft
     val live by rememberUpdatedState(streaming)
     LaunchedEffect(s) {
         val me = Any(); s.owner = me
-        while (s.owner === me) {
-            if (s.resting(latest, live)) {
-                if (s.done) { StreamHandoff.drop(s); snapshotFlow { latest to live }.first { !s.resting(it.first, it.second) } }
-                else {
-                    val news = suspend { snapshotFlow { latest to live }.first { !s.resting(it.first, it.second) } }
+        try {
+            while (true) {
+                // Another row has it. Should that one leave the screen, this one goes on with it.
+                if (s.owner !== me) { snapshotFlow { s.owner }.first { it == null }; s.owner = me }
+                if (s.resting(latest, live)) {
+                    val news = suspend { snapshotFlow { Triple(latest, live, s.owner) }.first { it.third !== me || !s.resting(it.first, it.second) } }
+                    if (s.done) { StreamHandoff.drop(s); news() }
                     // Half a word is let go when nothing more comes for a while.
-                    if (s.pace.holding(s.now)) withTimeoutOrNull(50) { news() } else news()
+                    else if (s.pace.holding(s.now)) withTimeoutOrNull(50) { news() } else news()
                 }
+                if (s.owner !== me) continue
+                // No frame for a while although one was asked for: the app was not on screen.
+                val asked = android.os.SystemClock.uptimeMillis(); val t = withFrameNanos { it } / 1_000_000
+                if (s.owner === me) s.step(latest, live, t, away = android.os.SystemClock.uptimeMillis() - asked > Soft.AWAY_MS)
             }
-            // No frame for a while although one was asked for: the app was not on screen.
-            val asked = android.os.SystemClock.uptimeMillis(); val t = withFrameNanos { it } / 1_000_000
-            if (s.owner === me) s.step(latest, live, t, away = android.os.SystemClock.uptimeMillis() - asked > Soft.AWAY_MS)
-        }
+        } finally { if (s.owner === me) s.owner = null }
+    }
+    // An answer that has ended never depends on an animation: whatever kept it from finishing in time, it is then simply there.
+    LaunchedEffect(s, streaming, text) {
+        if (streaming) return@LaunchedEffect
+        delay(Soft.LATEST_MS)
+        if (!s.done || !s.rested || s.text != text) { StreamHandoff.drop(s); soft = null }
     }
     return s
 }
