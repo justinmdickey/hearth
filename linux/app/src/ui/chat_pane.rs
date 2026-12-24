@@ -121,15 +121,15 @@ const MARKED_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
 /// a quick scroll does not reach it.
 const NEAR_TOP: f64 = 2000.0;
 
-/// Marks the answers that steps follow: they stand as close to them as the steps to what is next.
+/// Marks the steps that follow an answer: they stand as close to it as to what is next.
 fn mark_steps(rows: &[Row]) {
     for (i, row) in rows.iter().enumerate() {
-        let on = row.answer.is_some() && rows.get(i + 1).is_some_and(|next| next.work.is_some());
-        if on != row.holder.has_css_class("goes-on") {
+        let on = row.work.is_some() && i > 0 && rows[i - 1].answer.is_some();
+        if on != row.holder.has_css_class("after-answer") {
             if on {
-                row.holder.add_css_class("goes-on")
+                row.holder.add_css_class("after-answer")
             } else {
-                row.holder.remove_css_class("goes-on")
+                row.holder.remove_css_class("after-answer")
             }
         }
     }
