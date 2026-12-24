@@ -72,6 +72,8 @@ pub struct ChatSummary {
     pub status: String,
     /// Where it stands in the Inbox; `None` when it is not in it.
     pub inbox: Option<crate::inbox::Mark>,
+    /// The newest reminder that came into it and was not seen yet.
+    pub reminder: Option<crate::reminders::Reminder>,
 }
 
 impl ChatSummary {
@@ -91,6 +93,7 @@ impl ChatSummary {
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
+            reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
         })
     }
 
@@ -421,6 +424,11 @@ impl Api {
 
     pub(crate) async fn post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
         self.send(self.http.post(self.server.rest(path)).json(&body)).await
+    }
+
+    /// The same with the whole answer of a refusal: what it says beside its message counts.
+    pub(crate) async fn post_whole(&self, path: &str, body: &Value) -> Result<(u16, Option<Value>), ApiError> {
+        self.exchange(self.http.post(self.server.rest(path)).json(body)).await
     }
 
     pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, ApiError> {

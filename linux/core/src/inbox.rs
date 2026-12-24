@@ -10,6 +10,7 @@ use crate::api::ChatSummary;
 use crate::approval::{cut, length, visible};
 use crate::chat_list::{civil, local_day, when_label};
 use crate::json::JsonExt;
+use crate::questions::{Question, Questions};
 
 /// The most lines a row shows of a command; a longer one says how many more there are.
 pub const LINES: i32 = 6;
@@ -138,6 +139,8 @@ pub struct Item {
     pub chat: ChatSummary,
     pub project: Option<String>,
     pub asked: Option<Asked>,
+    /// What the chat's agent asked and waits for.
+    pub question: Option<Question>,
     /// This approval is number `index` of `count` in its chat.
     pub index: i64,
     pub count: i64,
@@ -182,6 +185,7 @@ impl List {
                 id: i.str_at("id").filter(|s| !s.is_empty())?.to_owned(),
                 project: i.get("project").and_then(|p| p.str_at("name")).filter(|n| !n.trim().is_empty()).map(str::to_owned),
                 asked: read,
+                question: i.val_at("question").and_then(Question::from_json).filter(Question::waits),
                 index: i.i64_at("approvalIndex").unwrap_or(0),
                 count: i.i64_at("approvalCount").unwrap_or(0),
                 chat,
@@ -217,6 +221,10 @@ pub enum Kind {
     Approval,
     /// A message of the person's waits in the chat, on this computer only.
     NotSent,
+    /// The agent asked something, with short answers.
+    Question,
+    /// A reminder came, with its own words.
+    Reminder,
     Failed,
     /// The server says the chat needs the person, for a reason this app does not know: the
     /// title and Open, nothing else.
@@ -228,11 +236,11 @@ pub enum Kind {
 
 impl Kind {
     pub fn can_settle(self) -> bool {
-        matches!(self, Kind::Failed | Kind::Done | Kind::Snoozed)
+        matches!(self, Kind::Reminder | Kind::Failed | Kind::Done | Kind::Snoozed)
     }
 
     pub fn can_snooze(self) -> bool {
-        matches!(self, Kind::Failed | Kind::Done | Kind::Working)
+        matches!(self, Kind::Question | Kind::Reminder | Kind::Failed | Kind::Done | Kind::Working)
     }
 
     pub fn can_wake(self) -> bool {
@@ -241,7 +249,7 @@ impl Kind {
 
     fn section(self) -> Section {
         match self {
-            Kind::Approval | Kind::NotSent | Kind::Failed | Kind::Unknown => Section::Needs,
+            Kind::Approval | Kind::NotSent | Kind::Question | Kind::Reminder | Kind::Failed | Kind::Unknown => Section::Needs,
             Kind::Working => Section::Working,
             Kind::Done => Section::Done,
             Kind::Snoozed => Section::Snoozed,
@@ -255,6 +263,8 @@ fn kind(item: &Item) -> Option<Kind> {
     }
     let mark = item.chat.inbox.as_ref()?;
     match mark.state.as_str() {
+        "needs_you" if item.question.is_some() => Some(Kind::Question),
+        "needs_you" if mark.reason == "reminder" && item.chat.reminder.is_some() => Some(Kind::Reminder),
         "needs_you" if mark.failed() => Some(Kind::Failed),
         "needs_you" => Some(Kind::Unknown),
         "working" => Some(Kind::Working),
@@ -275,6 +285,7 @@ pub struct Row {
     pub second: String,
     pub time: String,
     pub asked: Option<Asked>,
+    pub question: Option<Question>,
     /// It ran out or was answered elsewhere: no buttons, until the next list.
     pub expired: bool,
     /// An answer is on its way.
@@ -320,6 +331,9 @@ pub struct Inbox {
     answering: HashSet<String>,
     /// Approvals the server has just taken an answer for: gone before the next list says so.
     answered: HashSet<String>,
+    /// Questions with an answer on its way, and those that wait no more.
+    asking: HashSet<String>,
+    over: HashSet<String>,
     /// Chats the person just put away. Never an approval of theirs.
     hidden: HashSet<String>,
     /// How far the server's clock is ahead of this one.
@@ -332,7 +346,14 @@ impl Inbox {
     }
 
     fn items(&self) -> impl Iterator<Item = &Item> {
-        self.list.iter().flat_map(|l| &l.items).filter(|i| (i.asked.is_some() || !self.hidden.contains(&i.chat.id)) && !self.answered.contains(&i.id))
+        self.list.iter().flat_map(|l| &l.items).filter(|i| (i.asked.is_some() || !self.hidden.contains(&i.chat.id)) && !self.answered.contains(&i.id) && !i.question.as_ref().is_some_and(|q| self.over.contains(&q.id)))
+    }
+
+    /// What is known of the questions on the list. A settled one leaves before the next list says so.
+    pub fn questions(&mut self, known: &Questions) {
+        let ids = || self.list.iter().flat_map(|l| &l.items).filter_map(|i| i.question.as_ref()).map(|q| q.id.clone());
+        let (asking, over) = (ids().filter(|id| known.busy(id)).collect(), ids().filter(|id| known.over(id)).collect());
+        (self.asking, self.over) = (asking, over);
     }
 
     /// The number in the side list: the rows that need the person, two approvals being two.
@@ -487,6 +508,7 @@ impl Inbox {
             second: "Not sent".to_owned(),
             time: String::new(),
             asked: None,
+            question: None,
             expired: false,
             answering: false,
         });
@@ -501,6 +523,8 @@ impl Inbox {
         let second = match kind {
             Kind::Approval => item.asked.as_ref().map(Asked::line).unwrap_or_default(),
             Kind::NotSent => "Not sent".to_owned(),
+            Kind::Question => item.question.as_ref().map(|q| visible(&q.question)).unwrap_or_default(),
+            Kind::Reminder => item.chat.reminder.as_ref().map(|r| r.words(now, offset_at)).unwrap_or_default(),
             Kind::Failed => "Failed".to_owned(),
             Kind::Unknown => String::new(),
             Kind::Working => working_for(mark.since, now),
@@ -516,6 +540,7 @@ impl Inbox {
         };
         let at = match kind {
             Kind::Approval => item.asked.as_ref().map(|a| a.created_at).unwrap_or(0),
+            Kind::Question => item.question.as_ref().map(|q| q.created_at).filter(|at| *at > 0).unwrap_or(mark.since),
             Kind::Working | Kind::Snoozed => 0,
             _ => mark.since,
         };
@@ -530,8 +555,9 @@ impl Inbox {
             second,
             time,
             expired: self.expired.contains(&item.id) || item.asked.as_ref().is_some_and(|a| self.ran_out(a, now)),
-            answering: self.answering.contains(&item.id),
+            answering: self.answering.contains(&item.id) || item.question.as_ref().is_some_and(|q| self.asking.contains(&q.id)),
             asked: item.asked.clone(),
+            question: item.question.clone().filter(|_| kind == Kind::Question),
         }
     }
 
@@ -577,6 +603,23 @@ fn clock(at: i64, offset: i64) -> String {
     format!("{}{} {}", if h % 12 == 0 { 12 } else { h % 12 }, if m == 0 { String::new() } else { format!(":{m:02}") }, if h < 12 { "AM" } else { "PM" })
 }
 
+/// When something was due: "9 AM", "yesterday, 9 AM", "Jan 4, 9 AM".
+pub fn due_label(due: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> String {
+    let (offset, day) = (offset_at(due), local_day(due, offset_at(due)));
+    let clock = clock(due, offset);
+    match local_day(now, offset_at(now)) - day {
+        0 => clock,
+        1 => format!("yesterday, {clock}"),
+        _ => format!("{}, {clock}", month_day(day)),
+    }
+}
+
+/// "Jan 4".
+fn month_day(day: i64) -> String {
+    let (_, m, d) = civil(day);
+    format!("{} {d}", ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1])
+}
+
 /// When a snooze ends, after "until": "6 PM", "tomorrow, 9 AM", "Mon, 9 AM", "Jan 4, 9 AM".
 pub fn until_label(until: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> String {
     let (offset, day) = (offset_at(until), local_day(until, offset_at(until)));
@@ -585,10 +628,7 @@ pub fn until_label(until: i64, now: i64, offset_at: &dyn Fn(i64) -> i64) -> Stri
         d if d <= 0 => clock,
         1 => format!("tomorrow, {clock}"),
         d if d < 7 => format!("{}, {clock}", ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize]),
-        _ => {
-            let (_, m, d) = civil(day);
-            format!("{} {d}, {clock}", ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1])
-        }
+        _ => format!("{}, {clock}", month_day(day)),
     }
 }
 
@@ -659,6 +699,38 @@ mod tests {
         assert_eq!(iso_ms("2026-12-23T15:10:00.000Z"), Some(NOW));
         assert_eq!(iso_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
         assert_eq!(iso_ms("tomorrow"), None);
+    }
+
+    #[test]
+    fn a_question_is_a_row_of_its_own_that_leaves_once_it_is_over() {
+        let mut v = item("c", "needs_you", "question", NOW);
+        v["question"] = json!({"id": "qst", "chatId": "c", "question": "Which\u{202e} bed?", "answers": ["A", "B"], "createdAt": NOW - 10 * MINUTE, "status": "pending"});
+        let mut b = inbox(vec![v, item("f", "needs_you", "failed", NOW)]);
+        let rows = b.rows(&[], NOW, UTC);
+        assert_eq!(rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Question, Kind::Failed]);
+        assert_eq!((rows[0].second.as_str(), rows[0].time.as_str(), rows[0].answering), (visible("Which\u{202e} bed?").as_str(), "3:00 PM", false));
+        assert!(rows[0].kind.can_snooze() && !rows[0].kind.can_settle());
+
+        let mut known = Questions::default();
+        known.read_chat("c", "personal", vec![rows[0].question.clone().unwrap()]);
+        let asked = known.begin("qst", "A").unwrap();
+        b.questions(&known);
+        assert!(b.rows(&[], NOW, UTC)[0].answering);
+        known.ended(&asked, &crate::questions::Outcome::Taken);
+        b.questions(&known);
+        assert_eq!(b.rows(&[], NOW, UTC).iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Failed]);
+        assert_eq!(b.needs_you(&[]), 1);
+    }
+
+    #[test]
+    fn a_reminder_is_a_row_with_its_whole_words_that_can_be_settled_and_snoozed() {
+        let mut v = item("r", "needs_you", "reminder", NOW);
+        v["chat"]["reminder"] = json!({"text": "Call the bank\nand ask", "at": NOW, "due": NOW - 10 * MINUTE, "late": true});
+        let b = inbox(vec![v, item("old", "needs_you", "reminder", NOW)]);
+        let rows = b.rows(&[], NOW, UTC);
+        assert_eq!(rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [Kind::Reminder, Kind::Unknown]);
+        assert_eq!((rows[0].second.as_str(), rows[0].time.as_str()), ("Was due 3 PM\nCall the bank\nand ask", "3:10 PM"));
+        assert!(rows[0].kind.can_snooze() && rows[0].kind.can_settle());
     }
 
     #[test]

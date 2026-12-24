@@ -22,6 +22,7 @@ use hearth_core::transcript::{Approval, Block, ItemRef};
 use hearth_core::work::{self, Now, Work};
 
 use hearth_core::pictures::Picture;
+use hearth_core::questions::Card;
 
 use super::attach::{self, Tray};
 use super::blocks;
@@ -41,6 +42,8 @@ pub enum RowSpec {
     Out(Outgoing),
     Queued(String),
     Approval(Approval),
+    /// What an agent asked and waits for.
+    Question(Card),
 }
 
 impl RowSpec {
@@ -53,6 +56,7 @@ impl RowSpec {
             (RowSpec::Out(a), RowSpec::Out(b)) => a.id == b.id,
             (RowSpec::Queued(a), RowSpec::Queued(b)) => a == b,
             (RowSpec::Approval(a), RowSpec::Approval(b)) => a.id == b.id,
+            (RowSpec::Question(a), RowSpec::Question(b)) => a.asked.q.id == b.asked.q.id,
             _ => false,
         }
     }
@@ -179,6 +183,9 @@ pub struct ChatPane {
     pub draw_stats: Cell<(u32, std::time::Duration, std::time::Duration)>,
     /// The buttons of the questions on the page, and whether each takes presses now.
     approval_rows: RefCell<Vec<(glib::WeakRef<gtk::Box>, Hold)>>,
+    /// What the agents of this chat asked, and who takes the answer.
+    questions: RefCell<Vec<Card>>,
+    on_question: super::Callback<(String, String)>,
     rows_look_queued: Cell<bool>,
     /// What is typed in the box of a question, by its id: a row drawn again keeps that too.
     answer_texts: RefCell<HashMap<String, String>>,
@@ -386,6 +393,8 @@ impl ChatPane {
             anchor: Cell::new(None),
             draw_stats: Cell::new((0, std::time::Duration::ZERO, std::time::Duration::ZERO)),
             approval_rows: RefCell::new(Vec::new()),
+            questions: RefCell::default(),
+            on_question: RefCell::default(),
             rows_look_queued: Cell::new(false),
             answer_texts: RefCell::new(HashMap::new()),
             steps: StepsView::new(),
@@ -841,6 +850,7 @@ impl ChatPane {
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
+        self.questions.borrow_mut().clear();
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
         self.pending.replace(kept.pictures);
@@ -879,6 +889,31 @@ impl ChatPane {
     /// What to do when the person picks a model.
     pub fn connect_model_picked(&self, f: impl Fn(ModelInfo) + 'static) {
         self.on_model.replace(Some(Box::new(f)));
+    }
+
+    /// What gives an answer to a question: its id and the answer's words.
+    pub fn connect_question(&self, f: impl Fn(String, String) + 'static) {
+        self.on_question.replace(Some(Box::new(move |(id, label)| f(id, label))));
+    }
+
+    /// An answer was pressed. The keyboard goes to the message box: the buttons go away.
+    pub fn answer_question(&self, id: &str, label: &str) {
+        self.focus();
+        if let Some(f) = self.on_question.borrow().as_ref() {
+            f((id.to_owned(), label.to_owned()));
+        }
+    }
+
+    /// The questions of the open chat, under what was said in it.
+    pub fn set_questions(self: &Rc<Self>, cards: Vec<Card>) {
+        if *self.questions.borrow() == cards {
+            return;
+        }
+        self.questions.replace(cards);
+        let view = self.view.borrow().clone();
+        if let Some(view) = view {
+            self.draw(view);
+        }
     }
 
     /// What tells the server that a connector's tool may always run, or not any more.
@@ -1764,6 +1799,7 @@ impl ChatPane {
         specs.extend(view.outbox.iter().cloned().map(RowSpec::Out));
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
         specs.extend(view.approvals.iter().cloned().map(RowSpec::Approval));
+        specs.extend(self.questions.borrow().iter().cloned().map(RowSpec::Question));
 
         self.steps.update(specs.iter().filter_map(|s| if let RowSpec::Work(w) = s { Some(w) } else { None }));
 

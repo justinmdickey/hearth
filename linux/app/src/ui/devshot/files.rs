@@ -96,7 +96,7 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
         fail("the copy of a page has no policy");
     }
     app.show_files();
-    until("back in the list, on its row", || files.line("Seed table").is_some_and(|r| r.has_focus())).await;
+    until("back in the list, on its row", || files.line("Seed table").is_some_and(|r| r.is_focus())).await;
 
     // A new name and a pin.
     let pop = act(app, "beds.csv", "Rename", Some((dir, "17e-file-actions"))).await;

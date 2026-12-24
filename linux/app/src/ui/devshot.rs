@@ -17,6 +17,8 @@ mod making;
 mod page;
 mod pages;
 mod pick;
+mod questions;
+mod reminders;
 mod rich;
 mod side;
 mod sizes;
@@ -668,6 +670,8 @@ async fn walk(app: Rc<App>, dir: String) {
     projects_walk(&app, &dir).await;
     making::walk(&app, &dir).await;
     inbox::walk(&app, &dir).await;
+    questions::walk(&app, &dir).await;
+    reminders::walk(&app, &dir).await;
     files::walk(&app, &dir).await;
     brain::walk(&app, &dir).await;
     controls::walk(&app, &dir).await;
@@ -1327,6 +1331,8 @@ pub fn start(app: &Rc<App>) -> bool {
             "attach" => attach::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "questions" => questions::alone(app, dir).await,
+            "reminders" => reminders::alone(app, dir).await,
             "files" => files::alone(app, dir).await,
             "brain" => brain::alone(app, dir).await,
             "controls" => controls::alone(app, dir).await,

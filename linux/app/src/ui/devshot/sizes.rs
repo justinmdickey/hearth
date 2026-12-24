@@ -68,13 +68,13 @@ pub(super) fn ctrl(app: &App, key: gtk::gdk::Key) {
     fail("no one takes the key");
 }
 
-async fn sized(app: &Rc<App>, percent: u32) {
+pub(super) async fn sized(app: &Rc<App>, percent: u32) {
     app.set_size(percent);
     frames(app, 3).await;
     // The size's own note goes away before the picture.
     until("the size is drawn and its note is gone", || !app.size_note.is_visible()).await;
     let logical = f64::from(app.window.width()) / scale::drawn();
-    if app.shell.roomy.get() != (logical >= 1000.0) {
+    if app.shell.roomy.get() != (logical >= f64::from(super::super::ROOMY)) {
         fail(&format!("at {percent}% the window holds {logical:.0}, but the work beside the chat is {}", app.shell.roomy.get()));
     }
 }

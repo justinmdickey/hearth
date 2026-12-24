@@ -24,8 +24,10 @@ mod imp {
 
     #[derive(Default)]
     pub struct Columns {
-        /// How many children the left column gets.
+        /// How many children the left column gets, and how many the two together. What comes after
+        /// those lies under both, as wide as both.
         pub left: Cell<usize>,
+        pub beside: Cell<usize>,
     }
 
     #[glib::object_subclass]
@@ -47,13 +49,17 @@ mod imp {
         /// Each child that shows, with its place: x, y, width, height.
         pub fn places(&self, width: i32) -> Vec<(gtk::Widget, [i32; 4])> {
             let two = halves(width);
-            let one = two.unwrap_or(width);
+            let mut one = two.unwrap_or(width);
             let (mut x, mut y, mut places) = (0, 0, Vec::new());
             let mut child = self.obj().first_child();
             let mut nth = 0;
             while let Some(c) = child {
                 if two.is_some() && nth == self.left.get() {
                     (x, y) = (one + GAP, 0);
+                }
+                if two.is_some() && nth == self.beside.get() {
+                    (x, one) = (0, width);
+                    y = places.iter().map(|(_, [_, y, _, high]): &(gtk::Widget, [i32; 4])| y + high + GAP).max().unwrap_or(0);
                 }
                 if c.should_layout() {
                     let high = c.measure(gtk::Orientation::Vertical, one).1;
@@ -107,7 +113,14 @@ impl Columns {
     pub fn new(left: usize) -> Columns {
         let me: Columns = glib::Object::new();
         me.imp().left.set(left);
+        me.imp().beside.set(usize::MAX);
         me
+    }
+
+    /// Only the first `beside` children are in the columns; the others lie under both.
+    pub fn below(self, beside: usize) -> Columns {
+        self.imp().beside.set(beside);
+        self
     }
 
     pub fn clear(&self) {

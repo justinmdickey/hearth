@@ -25,6 +25,8 @@ mod notes;
 mod panel;
 mod picture;
 mod projects;
+mod questions;
+mod reminders;
 mod rich;
 mod rich_act;
 mod rich_answer;
@@ -150,6 +152,10 @@ pub struct Session {
     /// The projects the side list showed when it was last drawn: the open one keeps its row.
     side_shown: Vec<String>,
     pub inbox: hearth_core::inbox::Inbox,
+    /// The questions that wait, of every profile.
+    pub questions: hearth_core::questions::Questions,
+    /// The reminders that wait, of every profile.
+    pub reminders: hearth_core::reminders::Reminders,
     pub files: hearth_core::files::Files,
     pub brain: hearth_core::brain::Brain,
     pub controls: hearth_core::controls::Controls,
@@ -225,6 +231,14 @@ pub struct App {
     inbox_asked: Cell<u64>,
     inbox_drawn: Cell<u64>,
     inbox_ticks: Cell<bool>,
+    /// Which chats are to be asked for questions, and the questions told of already.
+    questions_due: RefCell<questions::Due>,
+    questions_noted: RefCell<hearth_core::questions::Noted>,
+    /// The same for reminders, how often their sound was played, and what plays it.
+    reminders_due: RefCell<reminders::Due>,
+    reminders_noted: RefCell<hearth_core::questions::Noted>,
+    pub chimes: Cell<u32>,
+    chime: RefCell<Option<gtk::MediaFile>>,
     /// The same for the lists of pages and files, and the delete that waits for its Undo.
     files_queued: Cell<bool>,
     files_asked: Cell<u64>,
@@ -307,9 +321,16 @@ pub fn activate(application: &adw::Application) {
         inbox_asked: Cell::new(0),
         inbox_drawn: Cell::new(0),
         inbox_ticks: Cell::new(false),
+        questions_due: Default::default(),
+        questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
+        reminders_due: Default::default(),
+        reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
+        chimes: Cell::new(0),
+        chime: Default::default(),
         held_serial: Cell::new(0),
     });
     notes::wire(&app, application);
+    app.wire_questions();
     connect::wire(&app);
     shell::wire(&app);
     panel::wire(&app);
@@ -645,6 +666,8 @@ impl App {
             archived: None,
             side_shown: Vec::new(),
             inbox: Default::default(),
+            questions: Default::default(),
+            reminders: Default::default(),
             files: Default::default(),
             brain: Default::default(),
             controls: Default::default(),
@@ -669,6 +692,10 @@ impl App {
                 app.files_link(&state);
                 match state {
                     LinkState::Online(_) => {
+                        if let Some(s) = app.session.borrow_mut().as_mut() {
+                            s.questions.connected();
+                            s.reminders.connected();
+                        }
                         let app2 = app.clone();
                         glib::spawn_future_local(async move { app2.refresh_chats(generation).await });
                     }
@@ -704,6 +731,8 @@ impl App {
                             }
                         }
                         app.inbox_news(&frame);
+                        app.questions_news(&frame);
+                        app.reminders_news(&frame);
                         app.show_chats();
                         app.follow_move();
                         app.read_open();
@@ -891,6 +920,8 @@ impl App {
         self.tell_model();
         self.read_open();
         self.request_inbox();
+        self.ask_questions(None);
+        self.read_reminders();
         self.files_news();
         if self.shows(&View::Brain) {
             self.request_brain();
@@ -1314,6 +1345,8 @@ impl App {
             if s.open_id.as_deref() == Some(id) {
                 None
             } else {
+                // What was said about questions settled elsewhere has been seen.
+                s.open_id.iter().for_each(|left| s.questions.seen(left));
                 let summary = s.chats.iter().find(|c| c.id == id);
                 let title = summary.map(|c| c.display_title()).unwrap_or_else(|| "Chat".to_owned());
                 let model = summary.and_then(|c| c.model.clone());
@@ -1338,6 +1371,7 @@ impl App {
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
             self.shell.pane.aside.read(&self.shell.pane);
+            self.draw_cards();
             self.show_chats();
             self.load_models(id);
         } else if was_elsewhere {

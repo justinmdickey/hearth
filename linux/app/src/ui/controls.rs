@@ -311,11 +311,15 @@ impl ControlsPage {
         words.set_hexpand(true);
         words.set_valign(gtk::Align::Center);
         let one = |text: &str, classes: &[&str]| gtk::Label::builder().label(text).xalign(0.0).ellipsize(pango::EllipsizeMode::End).css_classes(classes.iter().map(|c| c.to_string()).collect::<Vec<_>>()).build();
-        words.append(&one(&a.name, if a.on { &[] } else { &["dim"] }));
+        words.append(&one(&a.name, if a.on && !a.done { &[] } else { &["dim"] }));
         let unsaved = self.plans.borrow().get(&a.id).is_some_and(Plan::dirty);
         words.append(&if unsaved { one("Not saved", &["small", "warning-text"]) } else { one(&a.when_line(), if a.failed { &["small", "error-text"] } else { &["small", "dim"] }) });
         let line = gtk::Box::builder().spacing(12).build();
         line.append(&words);
+        if a.done {
+            // It had its one time: there is nothing to switch.
+            return line.upcast();
+        }
         let on = named_switch(&a.name, a.on);
         let (app, a) = (Rc::downgrade(app), a.clone());
         on.connect_state_set(move |_, to| {
@@ -510,7 +514,10 @@ impl ControlsPage {
         body.append(&g);
 
         let on = named_switch("On", false);
-        inside.append(&setting("On", &on));
+        let (once, remind, done) = known.as_ref().map_or((false, false, false), |a| (a.once.is_some(), a.remind, a.done));
+        if !done {
+            inside.append(&setting("On", &on));
+        }
         let entry = |hint: &str| gtk::Entry::builder().placeholder_text(hint).hexpand(true).css_classes(["field"]).build();
         let name = entry("");
         inside.append(&named("Name", &name));
@@ -541,6 +548,8 @@ impl ControlsPage {
         time.set_width_chars(10);
         time.update_property(&[gtk::accessible::Property::Label("Time")]);
         when.append(&time);
+        // One that runs once: the server says when, and there are no days to choose.
+        [often.upcast_ref::<gtk::Widget>(), row.upcast_ref(), time.upcast_ref()].into_iter().for_each(|w| w.set_visible(!once));
         inside.append(&when);
 
         let tell = group::part();
@@ -550,10 +559,11 @@ impl ControlsPage {
         row.append(&always);
         row.append(&problems);
         tell.append(&row);
+        tell.set_visible(!remind);
         inside.append(&tell);
         let prompt = text_box(true);
         prompt.set_size_request(-1, 140);
-        inside.append(&named("What", &prompt));
+        inside.append(&named(if remind { "Says" } else { "What" }, &prompt));
 
         let (save, discard, remove) = (pill("Save", true), pill("Discard", false), pill("Remove", false));
         remove.add_css_class("deletes");

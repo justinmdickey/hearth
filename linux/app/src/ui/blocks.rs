@@ -477,6 +477,7 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec, new: bool) -> (gtk::Widget, Op
         RowSpec::Work(w) => super::work::WorkRow::new(pane, w).root.clone(),
         RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], None, Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
+        RowSpec::Question(c) => super::questions::card(pane, c),
     };
     (rich::in_column(&widget), None)
 }
