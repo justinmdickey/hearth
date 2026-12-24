@@ -181,6 +181,19 @@ pub async fn walk(app: Rc<App>, _dir: String) {
     if most > AT_ONCE {
         fail(&format!("{most} rows were built in one go"));
     }
+    // ---- a selection from one batch of rows into another is one text, in order ----
+    let answers = pane.answers();
+    let words = |a: &gtk::Widget| super::rich::all::<gtk::Label>(a).into_iter().find(|l| l.is_mapped() && l.text().starts_with("Answer ")).unwrap_or_else(|| fail("an answer without words"));
+    let first = answers.iter().position(|a| has_text(a, ", as a list:")).unwrap_or_else(|| fail("no list"));
+    let (a, b) = (words(&answers[first]), words(&answers[first + 8]));
+    super::pick::sweep(&app, &a, 0, &b, b.text().len());
+    let text = pane.picks.text().unwrap_or_default();
+    let turns: Vec<usize> = text.match_indices("Question ").filter_map(|(i, w)| text[i + w.len()..].split(':').next()?.parse().ok()).collect();
+    if !text.starts_with(a.text().as_str()) || turns.len() != 8 || turns.windows(2).any(|w| w[1] != w[0] + 1) {
+        fail(&format!("the selection over earlier rows is not one text in order: {turns:?} {:?}", text.chars().take(120).collect::<String>()));
+    }
+    pane.picks.clear();
+
     println!("walk ok: long");
     println!("walk done");
     std::process::exit(0);

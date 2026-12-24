@@ -2128,6 +2128,7 @@ impl ChatPane {
         // of the rows that came before them.
         let batch = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(self.page.spacing()).build();
         batch.add_css_class(super::rich_pick::EARLIER);
+        batch.add_css_class("c-blocks");
         earlier.iter().for_each(|row| batch.append(&row.holder));
         let outer = self.earliest.take().filter(|(b, deep)| *deep < DEEP && b.parent().is_some());
         match &outer {
