@@ -198,14 +198,13 @@ pub fn sends(text: &str, commands: &[Entry]) -> Sends {
 const CLAUDE: &str = "claude-code";
 
 /// The model `/model <words>` means: its id or a name in any case, else the only one that has
-/// the words in it. First among those of the engine the chat runs on (`provider`), then among all.
-/// A full Claude id goes along as typed: the server knows whether it exists.
-pub fn model_named(words: &str, models: &[ModelInfo], provider: &str) -> Option<ModelInfo> {
+/// the words in it. First among those that keep the chat on the engine it runs on, then among all.
+/// `claude`: it is a Claude Code chat; `own`: where own models can answer too. A full Claude id goes along as typed: the server knows whether it exists.
+pub fn model_named(words: &str, models: &[ModelInfo], claude: bool, own: bool) -> Option<ModelInfo> {
     let w = words.trim().to_lowercase();
     if w.is_empty() {
         return None;
     }
-    let claude = provider == CLAUDE;
     let among = |some: Vec<&ModelInfo>| {
         let names = |m: &ModelInfo| [m.id.to_lowercase(), m.name.to_lowercase(), m.label().to_lowercase()];
         if let Some(m) = some.iter().find(|m| m.id.to_lowercase() == w).or_else(|| some.iter().find(|m| names(m).contains(&w))) {
@@ -218,7 +217,7 @@ pub fn model_named(words: &str, models: &[ModelInfo], provider: &str) -> Option<
         None
     };
     let usable = || models.iter().filter(|m| m.usable);
-    among(usable().filter(|m| (m.provider == CLAUDE) == claude).collect()).or_else(|| among(usable().collect())).or_else(|| {
+    among(usable().filter(|m| (m.provider == CLAUDE || claude && own && m.in_claude_chat) == claude).collect()).or_else(|| among(usable().collect())).or_else(|| {
         let id = w.strip_prefix("claude-").map(|r| r.strip_suffix("[1m]").unwrap_or(r))?;
         let fine = (3..=60).contains(&id.len()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
         (claude && fine).then(|| ModelInfo::from_json(&serde_json::json!({ "provider": CLAUDE, "id": w, "name": w })))?
@@ -350,7 +349,7 @@ mod tests {
     fn a_model_and_an_effort_by_name() {
         let m = |provider: &str, id: &str, name: &str, usable: bool| ModelInfo::from_json(&json!({"provider":provider,"id":id,"name":name,"usable":usable})).unwrap();
         let list = [m(CLAUDE, "opus", "Opus 5.6", true), m(CLAUDE, "opusplan", "Opus plan", true), m("local", "lake-35b", "Lake 35B", true), m("local", "lake-4b", "Lake 4B", false)];
-        let id = |w: &str, on: &str| model_named(w, &list, on).map(|m| m.id);
+        let id = |w: &str, on: &str| model_named(w, &list, on == CLAUDE, false).map(|m| m.id);
         assert_eq!(id("OPUS", CLAUDE).as_deref(), Some("opus"));
         assert_eq!(id("plan", CLAUDE).as_deref(), Some("opusplan"));
         assert_eq!(id("lake", CLAUDE).as_deref(), Some("lake-35b"), "one that cannot be used does not count");
@@ -358,6 +357,11 @@ mod tests {
         assert_eq!((id("op", CLAUDE), id("", CLAUDE), id("pond", "local")), (None, None, None));
         assert_eq!(id("claude-opus-5-5[1m]", CLAUDE).as_deref(), Some("claude-opus-5-5[1m]"));
         assert_eq!(id("claude-opus-5-5", "local"), None);
+        // Where own models can answer, those that keep the chat what it is go before the others.
+        let near = ModelInfo { in_claude_chat: true, ..m("my-models", "lake-9b", "Lake 9B", true) };
+        let more = [&list[..], &[near]].concat();
+        assert_eq!(model_named("lake", &more, true, true).map(|m| m.id).as_deref(), Some("lake-9b"));
+        assert_eq!(model_named("lake", &more, true, false), None, "two of them, and neither goes first");
         let levels = ["low".to_owned(), "high".to_owned()];
         assert_eq!(effort_named(" High", &levels), Ok("high".into()));
         assert_eq!(effort_named("warp", &levels), Err("No effort called warp; try low, high".into()));

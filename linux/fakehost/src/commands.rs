@@ -10,7 +10,7 @@ use axum::Json;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::{engine_of, fail, iso, ok, refuse, AppState, FakeHost, Inner, Out, Shared};
+use super::{fail, iso, ok, refuse, AppState, FakeHost, Inner, Out, Shared};
 
 impl FakeHost {
     /// What `/compact` was asked to keep, each time it ran (`None`: nothing special).
@@ -34,7 +34,7 @@ pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Qu
     let mut all: Value = serde_json::from_str(include_str!("../../../docs/fixtures/commands-claude.json")).unwrap();
     let durable = {
         let g = st.lock().unwrap();
-        engine_of(q.get("chat").and_then(|c| g.sessions.get(c)).map_or("", |s| s.model.as_str())) == "durable"
+        g.engine(q.get("chat").map_or("", String::as_str)) == "durable"
     };
     if durable {
         all["engine"] = json!("durable");

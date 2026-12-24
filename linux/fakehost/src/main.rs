@@ -42,6 +42,10 @@ async fn main() {
     if std::env::var("HEARTH_FAKE_PARTS").is_ok_and(|v| !v.is_empty()) {
         host.split_chats();
     }
+    // `HEARTH_FAKE_OWN=1`: a chat on Kindle Code can answer with the Ember models and go back.
+    if std::env::var("HEARTH_FAKE_OWN").is_ok_and(|v| !v.is_empty()) {
+        host.own_models();
+    }
     // `HEARTH_FAKE_OFF=ember-large`: that model is switched off for the profile.
     if let Some(model) = std::env::var("HEARTH_FAKE_OFF").ok().filter(|v| !v.is_empty()) {
         host.switch_off(&model);

@@ -41,3 +41,33 @@ async fn the_part_a_chat_left_can_be_read() {
     link.shutdown();
     assert_eq!(hub.read("never-seen").await, None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_own_model_answers_in_a_claude_chat_and_the_chat_stays_one() {
+    let host = FakeHost::start().await;
+    host.own_models();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::at(dir.path());
+    let link = link_to(&host, TOKEN);
+    let api = Api::new(ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned());
+    let hub = hub(&link, &host, &cache);
+    let models = api.models_for_chat("chat-week").await.unwrap();
+    let pick = |id: &str| models.iter().find(|m| m.id == id).unwrap().model_ref();
+    let claude = api.set_chat_model("chat-week", &pick("kindle-code")).await.unwrap().chat;
+    host.set_limit("chat-week", serde_json::json!({"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.92}));
+    let chat = hub.open(&claude.session_id, "chat-week");
+    chat.know_engine(&claude.engine);
+    let mut seen = chat.view();
+    until(&mut seen, "Claude and its plan", |v| v.source == Source::Server && v.limit.is_some() && !v.own).await;
+
+    let Switch { chat: own, moved, handoff } = api.set_chat_model("chat-week", &pick("ember-large")).await.unwrap();
+    assert_eq!((moved, handoff, own.engine.as_str(), &own.session_id), (false, None, "claude-code", &claude.session_id));
+    chat.know_model(own.model.unwrap());
+    until(&mut seen, "the own model, without the plan", |v| v.own && v.limit.is_none()).await;
+
+    let Switch { chat: back, moved, .. } = api.set_chat_model("chat-week", &pick("kindle-code")).await.unwrap();
+    assert_eq!((moved, back.session_id), (false, claude.session_id));
+    chat.know_model(back.model.unwrap());
+    until(&mut seen, "Claude again", |v| !v.own && v.limit.is_some()).await;
+    link.shutdown();
+}

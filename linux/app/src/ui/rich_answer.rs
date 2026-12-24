@@ -62,6 +62,8 @@ struct Inner {
     note: Option<gtk::Widget>,
     /// Copies all of it, reads it aloud; seen under the mouse once the answer is whole.
     tools: gtk::Box,
+    /// The model that wrote it, where Claude and own models take turns.
+    author: gtk::Label,
     /// What the run did that ended with this answer.
     run: gtk::Label,
     ticking: bool,
@@ -102,6 +104,9 @@ impl AnswerRow {
         let tools = gtk::Box::builder().spacing(4).halign(gtk::Align::Start).css_classes(["copy-line"]).build();
         let run = rich::words("", &["run-line", "small", "muted", "nums"]);
         run.set_visible(false);
+        let author = rich::words("", &["run-line", "small", "muted"]);
+        author.set_visible(false);
+        tools.append(&author);
         tools.append(&run);
         tools.append(&copy_button(move || rich_copy::answer(&all.borrow())));
         if reads {
@@ -121,6 +126,7 @@ impl AnswerRow {
             moving: Vec::new(),
             note: None,
             tools,
+            author,
             run,
             ticking: false,
             turn: 0,
@@ -134,6 +140,15 @@ impl AnswerRow {
 
     pub fn set_run(&self, run: Option<LastRun>) {
         self.inner.borrow_mut().set_run(run);
+    }
+
+    pub fn set_author(&self, name: Option<String>) {
+        let me = self.inner.borrow();
+        let name = name.unwrap_or_default();
+        if me.author.label() != name {
+            me.author.set_label(&name);
+            me.author.set_visible(!name.is_empty());
+        }
     }
 
     pub fn update(&self, item: &Item) {

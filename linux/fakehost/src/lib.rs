@@ -152,6 +152,9 @@ struct Inner {
     /// As on a real server a new session begins empty: chats that changed engine keep what was
     /// said in the sessions they left. Off, the entries go along (tests from before).
     splits: bool,
+    /// Claude Code chats may answer with the other models, and which chats are such chats.
+    own_models: bool,
+    on_claude: HashSet<String>,
     left_entries: HashMap<String, Vec<Value>>,
     /// Profiles, their switches and the model providers.
     access: access::Access,
@@ -294,14 +297,20 @@ impl Inner {
         if let Some(stop) = stop {
             message["stopReason"] = json!(stop);
         }
+        if self.own_models && role == "assistant" {
+            (message["provider"], message["model"]) = (json!(provider_of(&s.model)), json!(s.model));
+        }
         let entry = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),"message":message});
         s.entries.push(entry.clone());
         s.updated = ts;
         entry
     }
     /// Stores `message` as the next entry of a chat.
-    fn store(&mut self, sid: &str, ts: i64, message: Value) -> Value {
+    fn store(&mut self, sid: &str, ts: i64, mut message: Value) -> Value {
         let s = self.sessions.entry(sid.to_owned()).or_default();
+        if self.own_models && message["role"] == "assistant" {
+            (message["provider"], message["model"]) = (json!(provider_of(&s.model)), json!(s.model));
+        }
         let parent = s.entries.last().and_then(|e| e.get("id").cloned()).unwrap_or(Value::Null);
         let id = format!("{sid}-e{}", s.entries.len() + 1);
         let entry = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),"message":message});
@@ -327,6 +336,22 @@ impl Inner {
         let s = &self.sessions[id];
         s.title.is_empty() && s.entries.is_empty()
     }
+    fn engine(&self, id: &str) -> &'static str {
+        let model = self.sessions.get(id).map_or("", |s| s.model.as_str());
+        if self.own_models && self.on_claude.contains(id) {
+            "claude-code"
+        } else {
+            engine_of(model)
+        }
+    }
+    /// The engine a chat gets with `model`: an own model stays in a Claude Code chat.
+    fn engine_with(&self, id: &str, model: &str) -> &'static str {
+        if self.own_models && self.engine(id) == "claude-code" {
+            "claude-code"
+        } else {
+            engine_of(model)
+        }
+    }
     fn chat_view(&self, id: &str) -> Value {
         let s = &self.sessions[id];
         let last = s.entries.last();
@@ -340,6 +365,7 @@ impl Inner {
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": (!self.order.iter().any(|c| c == id)).then_some(s.updated),
             "running": s.status != "idle", "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
+            "engine": self.engine(id),
             "engineSwitches": self.handoffs.get(id).map_or(0, Vec::len),
         })
     }
@@ -596,6 +622,11 @@ impl FakeHost {
     /// A chat that changes engine begins empty there, with a handoff, as on a real server.
     pub fn split_chats(&self) {
         self.inner.lock().unwrap().splits = true;
+    }
+
+    /// A chat on Kindle Code may answer with the Ember models and go back, in one session.
+    pub fn own_models(&self) {
+        self.inner.lock().unwrap().own_models = true;
     }
 
     /// Every prompt the server really ran: (chat, command id, text).
@@ -871,7 +902,7 @@ fn provider_of(model: &str) -> &'static str {
 /// The engine a model runs on. A chat that changes engine moves to a new session.
 fn engine_of(model: &str) -> &'static str {
     if model == "kindle-code" {
-        "other"
+        "claude-code"
     } else {
         "durable"
     }
@@ -920,11 +951,12 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
+    let own = i32::from(st.lock().unwrap().own_models);
     let (on, ship_chat, inbox, files, layout) = {
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -939,13 +971,19 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let off = st.lock().unwrap().models_off.clone();
+    let (off, own) = {
+        let g = st.lock().unwrap();
+        (g.models_off.clone(), g.own_models)
+    };
     let list: Vec<Value> = MODELS
         .iter()
         .map(|(id, name, description, levels, usable)| {
             let mut m = json!({"provider":provider_of(id),"id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"input":if id.starts_with("ember") { json!(["text", "image"]) } else { json!(["text"]) },"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
             if !usable {
                 m["reason"] = json!("Sign in to Spark on the server first");
+            }
+            if own && provider_of(id) == "example" {
+                m["inClaudeChat"] = json!(true);
             }
             if off.iter().any(|o| o == id) {
                 m["usable"] = json!(false);
@@ -980,7 +1018,8 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
     // are the old one's (`commands::list` answers those late).
     let other = {
         let wanted = body.get("modelId").and_then(Value::as_str).unwrap_or("");
-        st.lock().unwrap().sessions.get(&id).is_some_and(|s| engine_of(&s.model) != engine_of(wanted))
+        let g = st.lock().unwrap();
+        g.engine(&id) != g.engine_with(&id, wanted)
     };
     if other {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -993,14 +1032,20 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
     if !model.4 {
         return (StatusCode::CONFLICT, Json(json!({"error":"not_signed_in","message":"Sign in to Spark on the server first"}))).into_response();
     }
+    let (engine, before) = (g.engine_with(&id, wanted), g.engine(&id));
     let Some(s) = g.sessions.get_mut(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
     };
-    let switched = engine_of(&s.model) != engine_of(wanted);
+    let switched = engine != before;
     let was = s.model.clone();
     s.model = wanted.to_owned();
     if !model.3.contains(&s.effort.as_str()) {
         s.effort = String::new();
+    }
+    if engine == "claude-code" {
+        g.on_claude.insert(id.clone());
+    } else {
+        g.on_claude.remove(&id);
     }
     let mut handoff = Value::Null;
     if switched {
@@ -1758,12 +1803,16 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         let stop = if stopped { "aborted" } else { "stop" };
         g.event(&sid, json!({"type":"message_end","message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}}));
         // The stored entry carries the same timestamp as the streamed message: that is how a client pairs them.
+        let own = g.own_models;
         let entry = {
             let s = g.sessions.get_mut(&sid).unwrap();
             let parent = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
             let id = format!("{sid}-e{}", s.entries.len() + 1);
-            let e = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),
+            let mut e = json!({"type":"message","id":id,"parentId":parent,"timestamp":iso(ts),
                 "message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}});
+            if own {
+                (e["message"]["provider"], e["message"]["model"]) = (json!(provider_of(&s.model)), json!(s.model));
+            }
             s.entries.push(e.clone());
             s.updated = ts;
             s.run = None;

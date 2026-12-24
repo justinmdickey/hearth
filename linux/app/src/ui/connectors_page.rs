@@ -822,8 +822,8 @@ impl App {
         self.close_settings();
     }
 
-    /// Whether the open chat runs on Claude, whose chats alone have connectors.
+    /// Whether the open chat runs on Claude Code, whose chats alone have connectors.
     pub(super) fn has_connectors(&self) -> bool {
-        self.features().connectors && self.shell.pane.shown_model().is_some_and(|m| m.provider == rules::CLAUDE)
+        self.features().connectors && self.shell.pane.on_claude()
     }
 }

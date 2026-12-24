@@ -86,6 +86,8 @@ pub struct ChatSummary {
     pub reminder: Option<crate::reminders::Reminder>,
     /// How often it went on with a model of another engine.
     pub switches: i64,
+    /// What runs it: `claude-code` or `durable`. Empty when the server did not say.
+    pub engine: String,
 }
 
 /// A chat after its model was changed.
@@ -115,6 +117,7 @@ impl ChatSummary {
             running: v.bool_at("running") == Some(true),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
             switches: v.i64_at("engineSwitches").unwrap_or(0),
+            engine: v.str_at("engine").unwrap_or("").to_owned(),
             reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
         })
     }
@@ -126,6 +129,9 @@ impl ChatSummary {
         if json.get("projectId").is_none() {
             self.project_id = old.project_id.clone();
         }
+        if json.get("engine").is_none() {
+            self.engine = old.engine.clone();
+        }
         if json.get("sessionId").is_none() {
             self.session_id = old.session_id.clone();
             self.switches = old.switches;
@@ -133,6 +139,7 @@ impl ChatSummary {
             self.session_id = old.session_id.clone();
             self.switches = old.switches;
             self.model = old.model.clone();
+            self.engine = old.engine.clone();
         }
     }
 
@@ -189,6 +196,9 @@ pub struct ModelInfo {
     pub reason: String,
     /// The same in one word: `off_for_profile`, `no_key`, `not_signed_in`, `unreachable`, ...
     pub reason_code: String,
+    /// A model of the person's own provider that can answer in a Claude Code chat: picking it
+    /// there changes the model and nothing else.
+    pub in_claude_chat: bool,
 }
 
 /// Why the chat's own model cannot answer, for the line over the message box. `None` when it can,
@@ -226,6 +236,7 @@ impl ModelInfo {
             usable: v.bool_at("usable") != Some(false) && v.bool_at("available") != Some(false),
             reason: v.str_at("reason").unwrap_or("").to_owned(),
             reason_code: v.str_at("reasonCode").unwrap_or("").to_owned(),
+            in_claude_chat: v.bool_at("inClaudeChat") == Some(true),
             id,
         })
     }
@@ -395,6 +406,8 @@ pub struct Profile {
     pub autocompact: Option<u8>,
     /// What its new chats start with. `None`: the server's own default.
     pub model: Option<ModelRef>,
+    /// What its new chats run on: `claude-code` or `durable`.
+    pub engine: String,
     /// Whether "finished" notices are on, and its quiet hours.
     pub notes: crate::notify::ProfileNotes,
 }
@@ -1159,6 +1172,7 @@ impl Api {
                     icon: p.str_at("icon").unwrap_or("").to_owned(),
                     template: p.str_at("template").unwrap_or("custom").to_owned(),
                     autocompact: p.i64_at("autocompactPercent").filter(|n| (1..100).contains(n)).map(|n| n as u8),
+                    engine: p.str_at("engine").unwrap_or("").to_owned(),
                     model: p.get("model").and_then(ModelRef::from_json),
                     notes: crate::notify::ProfileNotes::from_json(p),
                 })
@@ -1273,16 +1287,16 @@ mod tests {
 
     #[test]
     fn news_never_moves_a_chat_back_to_a_session_it_left() {
-        let mut list: Vec<ChatSummary> = vec![ChatSummary::from_json(&json!({"id":"c","sessionId":"c-2","engineSwitches":1,"projectId":"p","profile":"work","updatedAt":1,
+        let mut list: Vec<ChatSummary> = vec![ChatSummary::from_json(&json!({"id":"c","sessionId":"c-2","engineSwitches":1,"engine":"claude-code","projectId":"p","profile":"work","updatedAt":1,
             "model":{"provider":"claude-code","modelId":"opus"}}))
         .unwrap()];
         // An older server names neither the session nor the project.
         apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","title":"New title","profile":"work","updatedAt":2,"model":{"provider":"claude-code","modelId":"opus"}}}), "work");
         assert_eq!((list[0].title.as_str(), list[0].session_id.as_str(), list[0].switches, list[0].project_id.as_deref()), ("New title", "c-2", 1, Some("p")));
         // A push from before the change of engine comes late.
-        apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","sessionId":"c","engineSwitches":0,"projectId":null,"profile":"work","updatedAt":3,"model":{"provider":"own","modelId":"m"}}}), "work");
+        apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","sessionId":"c","engineSwitches":0,"engine":"durable","projectId":null,"profile":"work","updatedAt":3,"model":{"provider":"own","modelId":"m"}}}), "work");
         assert_eq!((list[0].session_id.as_str(), list[0].switches, list[0].project_id.as_deref()), ("c-2", 1, None));
-        assert_eq!(list[0].model.as_ref().map(|m| m.id.as_str()), Some("opus"));
+        assert_eq!((list[0].model.as_ref().map(|m| m.id.as_str()), list[0].engine.as_str()), (Some("opus"), "claude-code"));
         // The next change goes through, back to the first session too.
         apply_chat_change(&mut list, &json!({"change":"updated","chat":{"id":"c","sessionId":"c","engineSwitches":2,"profile":"work","updatedAt":4}}), "work");
         assert_eq!((list[0].session_id.as_str(), list[0].switches), ("c", 2));

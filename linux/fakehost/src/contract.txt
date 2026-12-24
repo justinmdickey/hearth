@@ -22,7 +22,7 @@
 @provider = id name kind builtin baseUrl configured enabled modelCount status=no_key|error|ok error keyHint fetchedAt
 @limit = usedPercent resetsAt exhausted
 @access = profile providers{id name kind=claude|builtin|custom enabled status=ready|unavailable|no_key|unreachable|not_signed_in message modelCount keyHint account{shared signedIn expiresAt plan limits{fiveHour:@limit weekly:@limit exhausted at}} signIn{how message}} logins{id name usedFor status=signed_in|not_set|error account message} defaultModel:@modelref defaultModelBlocked accountConnectors chatsUsing*
-@model = id provider name versionName description input reasoning thinkingLevels engine usable reasonCode=off_for_profile|unavailable|no_key|unreachable|not_signed_in reason contextWindow maxTokens api cost* resolvedModel
+@model = id provider name versionName description input reasoning thinkingLevels engine usable inClaudeChat reasonCode=off_for_profile|unavailable|no_key|unreachable|not_signed_in reason contextWindow maxTokens api cost* resolvedModel
 @question = id chatId question answers createdAt status answer settledAt
 @side = id chatId question status=running|done|failed answer cut error at doneAt becameChat
 @file = id name size type

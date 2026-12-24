@@ -35,6 +35,8 @@ pub struct Features {
     /// Dictation can name its speech model; and a finished recording can be written down.
     pub voice_models: bool,
     pub voice_recordings: bool,
+    /// A Claude Code chat can answer with a model of the person's own provider and go back.
+    pub own_models: bool,
 }
 
 impl Features {
@@ -55,6 +57,7 @@ impl Features {
             layout: on("layout"),
             voice_models: on("voiceModels"),
             voice_recordings: on("voiceTranscribe"),
+            own_models: on("claudeOwnModels"),
         }
     }
 }

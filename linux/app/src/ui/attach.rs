@@ -383,6 +383,8 @@ async fn open_file(env: &Rc<Env>, from: &gtk::Button, f: &SentFile) -> Said {
 pub struct Row {
     pub icon: &'static str,
     pub name: &'static str,
+    /// A short second line. May be empty.
+    pub about: &'static str,
     pub act: Box<dyn Fn()>,
 }
 
@@ -394,7 +396,12 @@ pub fn menu(button: &gtk::Button, rows: Vec<Row>) -> gtk::Popover {
     for r in rows {
         let line = gtk::Box::builder().spacing(10).build();
         line.append(&icons::image(r.icon));
-        line.append(&gtk::Label::builder().label(r.name).xalign(0.0).build());
+        let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+        words.append(&gtk::Label::builder().label(r.name).xalign(0.0).build());
+        if !r.about.is_empty() {
+            words.append(&gtk::Label::builder().label(r.about).xalign(0.0).css_classes(["small", "dim"]).build());
+        }
+        line.append(&words);
         let b = gtk::Button::builder().child(&line).build();
         b.add_css_class("menu-row");
         let (pop, act) = (pop.downgrade(), r.act);

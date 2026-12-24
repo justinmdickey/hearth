@@ -166,6 +166,8 @@ pub struct Around {
     /// The profile's name, and what its new chats start with.
     pub profile: String,
     pub default: Option<ModelRef>,
+    /// Its new chats run on Claude Code.
+    pub claude: bool,
 }
 
 pub struct ChatPane {
@@ -199,6 +201,8 @@ pub struct ChatPane {
     /// Called when the chat is found to be empty, or no longer.
     on_blank: super::Callback<()>,
     blank: Cell<bool>,
+    /// See [`know_engine`](Self::know_engine).
+    engine: RefCell<String>,
     /// The profile and `rev` of the layout in use, and the Undo of each "Layout changed" here.
     layout_now: RefCell<Option<(String, i64)>>,
     layout_cards: RefCell<Vec<(glib::WeakRef<gtk::Button>, hearth_core::layout::Change)>>,
@@ -511,6 +515,7 @@ impl ChatPane {
             no_messages,
             on_blank: super::Callback::default(),
             blank: Cell::new(false),
+            engine: RefCell::default(),
             layout_now: RefCell::default(),
             layout_cards: RefCell::default(),
             page,
@@ -1076,13 +1081,12 @@ impl ChatPane {
 
     /// The model `/model <words>` means.
     pub fn model_named(&self, words: &str) -> Option<ModelInfo> {
-        let provider = self.shown_model().map(|m| m.provider).unwrap_or_default();
-        hearth_core::commands::model_named(words, &self.models.borrow(), &provider)
+        hearth_core::commands::model_named(words, &self.models.borrow(), self.on_claude(), !self.engine.borrow().is_empty())
     }
 
     /// `/effort <words>`.
     pub fn effort_named(&self, words: &str) {
-        let levels = self.shown_model().and_then(|c| self.models.borrow().iter().find(|m| m.model_ref().same(&c)).map(|m| m.thinking_levels.clone())).unwrap_or_default();
+        let levels = self.shown_model().filter(|_| !self.own_answers()).and_then(|c| self.models.borrow().iter().find(|m| m.model_ref().same(&c)).map(|m| m.thinking_levels.clone())).unwrap_or_default();
         if levels.is_empty() {
             return self.show_notice("This model has no effort to set");
         }
@@ -1240,6 +1244,7 @@ impl ChatPane {
         self.aim.take();
         self.place.take();
         self.view.replace(None);
+        self.engine.take();
         self.note_blank();
         self.own_notice.replace(None);
         self.allowed.replace(None);
@@ -1394,6 +1399,23 @@ impl ChatPane {
         self.pending_model.borrow().clone().or_else(|| self.view.borrow().as_ref().and_then(|v| v.model.clone()))
     }
 
+    /// Which engine runs the chat, on a server where a Claude Code chat can answer with other
+    /// models; empty on any other.
+    pub fn know_engine(&self, engine: &str) {
+        self.engine.replace(engine.to_owned());
+        self.with_chat(|c| c.know_engine(engine));
+    }
+
+    /// The chat runs on Claude Code, whichever model answers in it.
+    pub fn on_claude(&self) -> bool {
+        hearth_core::own_models::on_claude(&self.engine.borrow(), self.shown_model().as_ref())
+    }
+
+    /// A model of the person's own provider is chosen in a Claude Code chat.
+    pub fn own_answers(&self) -> bool {
+        hearth_core::own_models::answers(&self.engine.borrow(), self.shown_model().as_ref())
+    }
+
     /// True while the model picker is open.
     pub fn picker_open(&self) -> bool {
         self.model_button.popover().is_some_and(|p| p.is_visible())
@@ -1458,7 +1480,9 @@ impl ChatPane {
 
     /// The button under the models: makes the chat's model the one new chats start with, or says it is.
     fn draw_default(&self, info: Option<&ModelInfo>, around: &Around) {
-        let Some(m) = info.filter(|m| m.usable && !around.profile.is_empty()) else { return self.model_default.set_visible(false) };
+        // What new chats of a Claude Code profile start with stays a Claude model.
+        let own = self.own_answers();
+        let Some(m) = info.filter(|m| m.usable && !around.profile.is_empty() && !(own && around.claude)) else { return self.model_default.set_visible(false) };
         let is = around.default.as_ref().is_some_and(|d| d.same(&m.model_ref()));
         let words = if is { format!("Default for {} ✓", around.profile) } else { format!("Make default for {}", around.profile) };
         self.model_default.set_label(&words);
@@ -1479,7 +1503,8 @@ impl ChatPane {
         let query = self.model_search.text().to_string();
         let around = self.around.borrow();
         let locked = view.as_ref().is_some_and(|v| v.running);
-        let key = format!("{locked}|{current:?}|{effort}|{query}|{around:?}|{}|{:?}", models.len(), models.iter().map(|m| (&m.id, m.usable)).collect::<Vec<_>>());
+        let own = self.own_answers();
+        let key = format!("{locked}|{own}|{current:?}|{effort}|{query}|{around:?}|{}|{:?}", models.len(), models.iter().map(|m| (&m.id, m.usable)).collect::<Vec<_>>());
         if *self.picker_key.borrow() == key {
             return;
         }
@@ -1499,8 +1524,8 @@ impl ChatPane {
         self.model_label.set_label(&name);
         self.model_button.set_visible(!name.is_empty());
         // Levels come from the server, per model; a model that does not think shows no effort.
-        let levels: Vec<String> = info.map(|m| m.thinking_levels.clone()).unwrap_or_default();
-        let has_effort = !effort.is_empty() && (info.is_none() || !levels.is_empty());
+        let levels: Vec<String> = info.filter(|_| !own).map(|m| m.thinking_levels.clone()).unwrap_or_default();
+        let has_effort = !own && !effort.is_empty() && (info.is_none() || !levels.is_empty());
         self.effort_label.set_label(&api::effort_label(&effort));
         self.effort_button.set_visible(has_effort && !name.is_empty());
 
@@ -1843,11 +1868,12 @@ impl ChatPane {
 
     /// What the + offers here.
     pub fn open_add(self: &Rc<Self>) -> Option<gtk::Popover> {
-        let row = |icon, name, act: fn(&Rc<ChatPane>)| {
+        let row = |icon, name, about, act: fn(&Rc<ChatPane>)| {
             let weak = Rc::downgrade(self);
             attach::Row {
                 icon,
                 name,
+                about,
                 act: Box::new(move || {
                     if let Some(pane) = weak.upgrade() {
                         act(&pane)
@@ -1855,15 +1881,16 @@ impl ChatPane {
                 }),
             }
         };
-        let mut rows = vec![row("image", "Photo", |p| p.pick_pictures())];
+        let mut rows = vec![row("image", "Photo", "", |p| p.pick_pictures())];
         if self.tray.offers() {
-            rows.push(row("file", "File", |p| p.pick_files()));
+            rows.push(row("file", "File", "", |p| p.pick_files()));
         }
         if self.aside.offers(self) {
-            rows.push(row("chat", hearth_core::side::ASK, |p| p.aside.begin(p)));
+            rows.push(row("chat", hearth_core::side::ASK, "", |p| p.aside.begin(p)));
         }
         if self.on_connectors.borrow().as_ref().is_some_and(|(offers, _)| offers()) {
-            rows.push(row("cloud", "Connectors", |p| {
+            let about = if self.own_answers() { hearth_core::own_models::CONNECTORS_OFF } else { "" };
+            rows.push(row("cloud", "Connectors", about, |p| {
                 let go = p.on_connectors.borrow().as_ref().map(|(_, go)| go.clone());
                 if let Some(go) = go {
                     go();
@@ -2432,7 +2459,14 @@ impl ChatPane {
         }
         // What the last run did stands under the answer it ended with.
         let mut run = view.last_run.filter(|_| !view.running);
+        // A turn that goes on has no last answer yet.
+        let mut open = view.running;
         for row in rows.iter().rev() {
+            if let (RowSpec::Item(item), Some(answer)) = (&row.spec, &row.answer) {
+                let by = view.authors.get(&item.key).filter(|_| !open);
+                answer.set_author(by.map(|m| hearth_core::own_models::author_name(m, &self.models.borrow())));
+            }
+            open &= !matches!(&row.spec, RowSpec::Item(i) if matches!(i.block, Block::User { .. }));
             if let Some(answer) = &row.answer {
                 answer.set_run(run.take());
             } else if !matches!(row.spec, RowSpec::Work(_)) {
@@ -2445,7 +2479,7 @@ impl ChatPane {
             self.pending_model.replace(None);
         }
         // The picker is drawn again only when what it shows changed, not for every word.
-        let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort || old.running != view.running).unwrap_or(true);
+        let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.own != view.own || old.effort != view.effort || old.running != view.running).unwrap_or(true);
         self.view.replace(Some(view));
         self.note_blank();
         self.redo.drawn(self);

@@ -30,6 +30,7 @@ mod long;
 mod making;
 mod mend;
 mod new_chat;
+mod own;
 mod page;
 mod pages;
 mod pick;
@@ -1376,6 +1377,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "attach" => attach::walk(app, dir).await,
             "connectors" => connectors::walk(app, dir).await,
             "aloud" => aloud::walk(app, dir).await,
+            "own" => own::walk(app, dir).await,
             "commands" => commands::walk(app, dir).await,
             "usage" => usage::walk(app, dir).await,
             "latest" => latest::walk(app, dir).await,

@@ -50,6 +50,7 @@ pub mod models;
 pub mod new_chat;
 pub mod new_project;
 pub mod notify;
+pub mod own_models;
 pub mod panel;
 pub mod parts;
 pub mod pictures;

@@ -1563,6 +1563,7 @@ impl App {
 
     /// A chat that was opened before its list was here learns its model from the list.
     fn tell_model(&self) {
+        self.tell_engine();
         if self.shell.pane.shown_model().is_some() {
             return;
         }
@@ -1570,6 +1571,16 @@ impl App {
         if let Some(model) = model {
             self.shell.pane.with_chat(|c| c.know_model(model));
         }
+    }
+
+    /// The engine of the open chat, as its list has it. Said only on a server where a Claude Code
+    /// chat can answer with other models: everywhere else its model says it.
+    fn tell_engine(&self) {
+        let engine = self.session.borrow().as_ref().filter(|s| s.features.own_models).and_then(|s| {
+            let id = s.open_id.as_deref()?;
+            s.chats.iter().chain(s.fresh.iter().map(|f| &f.chat)).find(|c| c.id == id).map(|c| c.engine.clone())
+        });
+        self.shell.pane.know_engine(&engine.unwrap_or_default());
     }
 
     /// Opens a chat in the conversation pane. `by_hand` is true when the person picked it.
@@ -1613,6 +1624,7 @@ impl App {
                 chat.know_model(model);
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
+            self.tell_engine();
             self.read_parts(id, &session_id, switches);
             self.shell.pane.aside.read(&self.shell.pane);
             self.shell.pane.slash.read(&self.shell.pane);
@@ -1672,7 +1684,7 @@ impl App {
         let name = shown.map(|p| p.name.clone()).unwrap_or_default();
         self.shell.pane.blocked.profile.replace(if name.is_empty() { "this profile".to_owned() } else { name.clone() });
         let recent = current_settings().recent.get(&s.profile).cloned().unwrap_or_default();
-        self.shell.pane.set_around(chat_pane::Around { names: s.providers.clone(), recent, profile: name, default: shown.and_then(|p| p.model.clone()) });
+        self.shell.pane.set_around(chat_pane::Around { names: s.providers.clone(), recent, profile: name, default: shown.and_then(|p| p.model.clone()), claude: shown.is_some_and(|p| p.engine == hearth_core::own_models::CLAUDE) });
     }
 
     /// The buttons of the model picker: read the models again, and make this one the default.
@@ -1814,6 +1826,7 @@ impl App {
                             *c = summary;
                         }
                     }
+                    app.tell_engine();
                     // On another engine it goes on in a new session: that one is opened in its
                     // place, and what is typed stays in the box.
                     if !moved {

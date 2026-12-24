@@ -160,6 +160,11 @@ pub struct ChatView {
     pub waiting_subagents: i64,
     /// The model the chat runs on, once the server said.
     pub model: Option<ModelRef>,
+    /// A model of the person's own provider is chosen in a Claude Code chat: it has no effort,
+    /// no connectors and no plan limits.
+    pub own: bool,
+    /// Who wrote each answer, by its key, where Claude and own models take turns.
+    pub authors: Arc<HashMap<String, ModelRef>>,
     /// The effort level, once the server said. Empty when unknown.
     pub effort: String,
     /// How full the model's window is, once the server said.
@@ -224,6 +229,8 @@ impl ChatView {
             retracted: None,
             waiting_subagents: 0,
             model: None,
+            own: false,
+            authors: Arc::default(),
             effort: String::new(),
             context: None,
             limit: None,
@@ -273,6 +280,7 @@ enum Cmd {
     SetEffort(String),
     Compact(String),
     KnowModel(ModelRef),
+    KnowEngine(String),
     TookBack(u64),
     CameBack(String, String),
     Reload,
@@ -345,6 +353,7 @@ impl Chat {
             retracted: None,
             serial: 0,
             model: None,
+            engine: String::new(),
             effort: String::new(),
             context: None,
             limit: None,
@@ -413,6 +422,12 @@ impl Chat {
     /// Tells the chat which model it runs on (after a switch, or from the chat list).
     pub fn know_model(&self, model: ModelRef) {
         let _ = self.cmd.send(Cmd::KnowModel(model));
+    }
+
+    /// Tells the chat which engine runs it, on a server where a Claude Code chat can answer with
+    /// other models. Empty on any other: there the model says it.
+    pub fn know_engine(&self, engine: &str) {
+        let _ = self.cmd.send(Cmd::KnowEngine(engine.to_owned()));
     }
 
     /// Sends words with pictures. Either may be empty, not both. False as for [`send`](Self::send).
@@ -518,6 +533,7 @@ struct Task {
     retracted: Option<(u64, String)>,
     serial: u64,
     model: Option<ModelRef>,
+    engine: String,
     effort: String,
     context: Option<ContextUse>,
     limit: Option<RateLimit>,
@@ -687,6 +703,7 @@ impl Task {
                 None => queued_elsewhere.push(q.clone()),
             }
         }
+        let own = crate::own_models::answers(&self.engine, self.model.as_ref());
         let view = ChatView {
             items: self.transcript.shared_items(),
             versions: self.transcript.versions(),
@@ -703,9 +720,12 @@ impl Task {
             retracted: self.retracted.clone(),
             waiting_subagents: self.transcript.waiting_subagents(),
             model: self.model.clone(),
+            own,
+            authors: if self.engine == crate::own_models::CLAUDE { self.transcript.authors() } else { Arc::default() },
             effort: self.effort.clone(),
             context: self.context.clone(),
-            limit: self.limit.clone(),
+            // The plan is Claude's: nothing to warn about while another model answers.
+            limit: self.limit.clone().filter(|_| !own),
             last_run: self.meter.last.filter(|_| !self.transcript.ends_with_the_server()),
             now: self.now.clone(),
         };
@@ -1074,6 +1094,7 @@ impl Task {
                     self.ask_stats();
                 }
             }
+            Cmd::KnowEngine(engine) => self.engine = engine,
             Cmd::SetEffort(level) => {
                 self.chosen += 1;
                 // Shown at once; put back if the server says no.
@@ -1111,7 +1132,7 @@ impl Task {
     }
 
     fn on_claude(&self) -> bool {
-        self.model.as_ref().is_some_and(|m| m.provider == "claude-code")
+        crate::own_models::on_claude(&self.engine, self.model.as_ref())
     }
 
     /// Sends the oldest waiting message, when there is a connection and nothing else is on its

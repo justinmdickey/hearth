@@ -17,6 +17,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::again::Versions;
+use crate::api::ModelRef;
 use crate::json::JsonExt;
 use crate::pictures::Picture;
 
@@ -158,6 +159,7 @@ struct Stored {
     results: HashMap<String, (StepState, String)>,
     named: HashSet<String>,
     versions: Arc<Versions>,
+    authors: Arc<HashMap<String, ModelRef>>,
 }
 
 /// The kept blocks and the count that tells when they are out of date. Not part of what a
@@ -683,6 +685,11 @@ impl Transcript {
         self.stored().versions.clone()
     }
 
+    /// Who wrote each answer that is stored, by its key: see [`crate::own_models`].
+    pub fn authors(&self) -> Arc<HashMap<String, ModelRef>> {
+        self.stored().authors.clone()
+    }
+
     /// The part of the conversation that comes from stored entries, with what the rest needs
     /// to know about it. Made again only when the transcript changed in a way that can touch it.
     fn stored(&self) -> Arc<Stored> {
@@ -734,6 +741,7 @@ impl Transcript {
         let running = self.running();
         let mut out: Vec<Item> = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
+        let mut by: HashMap<String, ModelRef> = HashMap::new();
         for e in &self.entries {
             let id = e.str_at("id").unwrap_or("");
             // From here on a newer version of a message: the old one goes out, with all after it.
@@ -759,6 +767,13 @@ impl Transcript {
                 }
             }
             let key = key_of(m, e.str_at("id").unwrap_or("entry"));
+            if m.str_at("role") == Some("assistant") {
+                // The server speaks for itself under its own name; no model wrote that.
+                let provider = m.str_at("provider").filter(|p| !p.is_empty() && *p != "hearth");
+                if let (Some(provider), Some(id)) = (provider, m.str_at("model").filter(|id| !id.is_empty())) {
+                    by.insert(key.clone(), ModelRef { provider: provider.to_owned(), id: id.to_owned(), name: String::new() });
+                }
+            }
             let from = out.len();
             self.emit(&mut out, key.clone(), m, &mut shown, &results, running);
             for item in &mut out[from..] {
@@ -776,7 +791,9 @@ impl Transcript {
             }
             self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
-        let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named, versions: Arc::new(versions) });
+        let items: Vec<ItemRef> = out.into_iter().map(ItemRef::from).collect();
+        let authors = Arc::new(crate::own_models::authors(&items, &by));
+        let stored = Arc::new(Stored { rev: self.memo.rev, items, shown, results, named, versions: Arc::new(versions), authors });
         self.memo.cached.replace(Some(stored.clone()));
         stored
     }
