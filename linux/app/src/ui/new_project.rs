@@ -13,6 +13,8 @@ use hearth_core::api::{ApiError, ChatSummary};
 use hearth_core::new_project::{self as rules, MakeWish, ProjectDraft, Repo, RepoList};
 use hearth_core::projects::{self, Project};
 
+use super::group;
+use super::icons;
 use super::projects::{clear, label, pill, section};
 use super::shell::clock;
 use super::{App, View};
@@ -23,8 +25,7 @@ const PAUSE: Duration = Duration::from_millis(300);
 
 /// A page beside the list: a header with a way back, and one column.
 pub(super) fn page(title: &gtk::Label) -> (adw::ToolbarView, gtk::Button, gtk::Box) {
-    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back").build();
-    back.add_css_class("icon");
+    let back = icons::button("back", "Back");
     title.add_css_class("chat-title");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let header = adw::HeaderBar::builder().title_widget(title).build();
@@ -32,6 +33,7 @@ pub(super) fn page(title: &gtk::Label) -> (adw::ToolbarView, gtk::Button, gtk::B
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
     let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
     let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+    super::rubber::band(&scroller);
     let root = adw::ToolbarView::new();
     root.add_top_bar(&header);
     root.set_content(Some(&scroller));
@@ -68,6 +70,7 @@ pub struct AddRepo {
     pub name: gtk::Entry,
     confirm: gtk::Box,
     promise: gtk::Label,
+    promises: gtk::Box,
     add: gtk::Button,
     leave: gtk::Button,
     problem: gtk::Label,
@@ -85,10 +88,12 @@ impl AddRepo {
         let title = gtk::Label::new(Some("Add a repo"));
         let (root, back, body) = page(&title);
         let search = field("Search your repos, or paste an address");
+        icons::in_front(&search, "search");
         let found = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
         let name = field("Project name");
         name.set_max_length(60);
         let promise = label("", &["dim"]);
+        let promises = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
         let problem = label("", &["error-text"]);
         let add = pill("Add project", true);
         let leave = pill("Back", false);
@@ -99,6 +104,7 @@ impl AddRepo {
         confirm.append(&section("Name"));
         confirm.append(&name);
         confirm.append(&promise);
+        confirm.append(&promises);
         confirm.append(&problem);
         confirm.append(&row);
         body.append(&search);
@@ -113,6 +119,7 @@ impl AddRepo {
             name,
             confirm,
             promise,
+            promises,
             add,
             leave,
             problem,
@@ -255,7 +262,7 @@ impl AddRepo {
                 }
                 let (now, offset) = clock();
                 let view = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-                view.add_css_class("files");
+                view.add_css_class("rows");
                 for r in &rows {
                     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
                     row.append(&gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
@@ -263,7 +270,7 @@ impl AddRepo {
                     line.add_css_class("small");
                     line.add_css_class("muted");
                     row.append(&line);
-                    view.append(&gtk::ListBoxRow::builder().child(&row).build());
+                    view.append(&group::row(&row));
                 }
                 let weak = Rc::downgrade(app);
                 view.connect_row_activated(move |_, row| {
@@ -273,7 +280,9 @@ impl AddRepo {
                         None => app.shell.add_repo.pick(&app, Some(repo.clone())),
                     }
                 });
-                self.found.append(&view);
+                let around = group::plain();
+                around.append(&view);
+                self.found.append(&around);
             }
         }
     }
@@ -303,8 +312,19 @@ impl AddRepo {
         let Some(repo) = self.picked.borrow().clone() else { return };
         let name = self.name.text();
         let (now, offset) = clock();
-        let promises = repo.promises(&self.profile.borrow().1, &name).join("\n");
-        self.promise.set_label(&format!("{}\n\n{promises}", repo.line(now, offset)));
+        self.promise.set_label(&repo.line(now, offset));
+        clear(&self.promises);
+        for promise in repo.promises(&self.profile.borrow().1, &name) {
+            let line = gtk::Box::builder().spacing(10).build();
+            let mark = icons::image("check");
+            mark.set_valign(gtk::Align::Start);
+            mark.add_css_class("dim");
+            line.append(&mark);
+            let words = label(&promise, &["dim"]);
+            words.set_hexpand(true);
+            line.append(&words);
+            self.promises.append(&line);
+        }
         self.add.set_label(match (self.adding.get(), self.problem.get_visible()) {
             (true, _) => "Adding",
             (_, true) => "Try again",
@@ -428,7 +448,7 @@ impl MakeProject {
         let (repo_note, files_note, files_title) = (label("", &["small", "dim"]), label("", &["small", "dim"]), label("", &[]));
         let files_row = choice(&files_title, &files_note, &files);
         let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-        choices.add_css_class("card");
+        choices.add_css_class("group");
         choices.append(&choice(&label("Also create a GitHub repo", &[]), &repo_note, &repo));
         choices.append(&files_row);
         let problem = label("", &["error-text"]);

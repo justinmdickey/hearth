@@ -9,6 +9,8 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
+use super::group::Group;
+use super::icons;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
 use crate::settings::Settings;
@@ -34,14 +36,8 @@ pub struct SettingsPage {
 }
 
 fn group(title: &str) -> (gtk::Box, gtk::Box) {
-    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let label = gtk::Label::builder().label(title.to_uppercase()).xalign(0.0).build();
-    label.add_css_class("section");
-    let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
-    card.add_css_class("card");
-    outer.append(&label);
-    outer.append(&card);
-    (outer, card)
+    let g = Group::new(title);
+    (g.root, g.body)
 }
 
 fn row(title: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {
@@ -55,8 +51,7 @@ fn row(title: &str, end: &impl IsA<gtk::Widget>) -> gtk::Box {
 
 impl SettingsPage {
     pub fn new() -> SettingsPage {
-        let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back (Esc)").build();
-        back.add_css_class("icon");
+        let back = icons::button("back", "Back (Esc)");
         let header = adw::HeaderBar::builder().title_widget(&gtk::Label::builder().label("Settings").css_classes(["title"]).build()).build();
         header.pack_start(&back);
 
@@ -138,6 +133,7 @@ impl SettingsPage {
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(560).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
+        super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));

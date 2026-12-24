@@ -215,7 +215,7 @@ mod profile_tests {
     use super::*;
 
     fn p(id: &str) -> Profile {
-        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), notes: Default::default() }
+        Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), template: String::new(), notes: Default::default() }
     }
 
     #[test]
@@ -312,8 +312,29 @@ pub struct Profile {
     pub name: String,
     /// The name of its icon.
     pub icon: String,
+    /// What it was made from (`personal`, `work`, `homelab`, `custom`, ...).
+    pub template: String,
     /// Whether "finished" notices are on, and its quiet hours.
     pub notes: crate::notify::ProfileNotes,
+}
+
+impl Profile {
+    /// The name of the color it wears, as on the phone: Personal has the app's own accent
+    /// (`None`), Work is blue, Homelab green, and the others keep one that follows from their id.
+    pub fn accent(&self) -> Option<&'static str> {
+        let is = |t: &str| self.id == t || self.template == t;
+        if is("personal") {
+            return None;
+        }
+        if is("work") {
+            return Some("Blue");
+        }
+        if is("homelab") {
+            return Some("Green");
+        }
+        let n = self.id.encode_utf16().fold(7i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)));
+        Some(["Teal", "Purple", "Pink", "Orange", "Red"][n.rem_euclid(5) as usize])
+    }
 }
 
 /// Applies a `chats.changed` push to a list held in memory: the changed chat is replaced, added
@@ -675,7 +696,15 @@ impl Api {
             .arr_at("profiles")
             .iter()
             .filter(|p| p.bool_at("archived") != Some(true))
-            .filter_map(|p| Some(Profile { id: p.str_at("id")?.to_owned(), name: p.str_at("name").unwrap_or("").to_owned(), icon: p.str_at("icon").unwrap_or("").to_owned(), notes: crate::notify::ProfileNotes::from_json(p) }))
+            .filter_map(|p| {
+                Some(Profile {
+                    id: p.str_at("id")?.to_owned(),
+                    name: p.str_at("name").unwrap_or("").to_owned(),
+                    icon: p.str_at("icon").unwrap_or("").to_owned(),
+                    template: p.str_at("template").unwrap_or("custom").to_owned(),
+                    notes: crate::notify::ProfileNotes::from_json(p),
+                })
+            })
             .collect();
         Ok((list, v.str_at("active").unwrap_or("").to_owned()))
     }
@@ -715,7 +744,7 @@ mod model_tests {
 
     #[test]
     fn the_profile_used_last_wins_while_it_exists() {
-        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), notes: Default::default() };
+        let p = |id: &str| Profile { id: id.to_owned(), name: id.to_owned(), icon: String::new(), template: String::new(), notes: Default::default() };
         let list = [p("personal"), p("work")];
         assert_eq!(pick_profile(&list, "work", "personal"), "work");
         assert_eq!(pick_profile(&list, "gone", "personal"), "personal");
@@ -763,6 +792,14 @@ mod tests {
         let mut list = vec![chat("pinned", 10, true), chat("a", 30, false), chat("b", 20, false)];
         apply_chat_change(&mut list, &json!({"type":"chats.changed","reason":"updated","chat":{"id":"b","title":"b","profile":"personal","updatedAt":40}}), "personal");
         assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["pinned", "b", "a"]);
+    }
+
+    #[test]
+    fn a_profile_wears_the_color_it_has_on_the_phone() {
+        let of = |id: &str, template: &str| Profile { id: id.to_owned(), template: template.to_owned(), ..Default::default() }.accent();
+        assert_eq!((of("personal", "personal"), of("work", "custom"), of("lab", "homelab")), (None, Some("Blue"), Some("Green")));
+        // Worked out by the phone's rule: 7, then times 31 plus each letter.
+        assert_eq!((of("a", "custom"), of("garden", "custom")), (Some(["Teal", "Purple", "Pink", "Orange", "Red"][(7 * 31 + 97) % 5]), Some("Teal")));
     }
 
     #[test]

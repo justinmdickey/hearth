@@ -72,8 +72,13 @@ button.icon:hover { background: {{raised}}; color: {{text}}; }
 .count { font-size: 12px; font-weight: 700; color: {{accent_text}}; font-variant-numeric: tabular-nums; }
 
 /* Inbox */
-button.inbox-row { background: transparent; box-shadow: none; border-radius: 8px; padding: 8px; min-height: 20px; font-weight: 400; }
-button.inbox-row:hover { background: {{raised}}; }
+.inbox-head, .inbox-part { background: {{raised}}; border: 1px solid {{track}}; }
+.inbox-head { border-radius: 12px 12px 0 0; padding: 10px 16px; }
+.inbox-part { border-top: none; }
+.inbox-part.ends { border-radius: 0 0 12px 12px; }
+button.inbox-row { background: transparent; box-shadow: none; border-radius: 0; padding: 10px 12px 10px 16px; min-height: 20px; font-weight: 400; }
+button.inbox-row:hover { background: alpha({{track}}, .6); }
+button.inbox-row:active { background: {{track}}; }
 menubutton.icon > button { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; background: transparent; box-shadow: none; color: {{text2}}; }
 menubutton.icon > button:hover { background: {{raised}}; color: {{text}}; }
 .undo-bar { background: {{raised}}; border: 1px solid {{hairline}}; border-radius: 12px; padding: 6px 8px 6px 16px; min-height: 30px; }
@@ -127,7 +132,15 @@ button.stop:hover { background: {{raised}}; }
 .composer { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 18px; padding: 6px 8px 8px 8px; }
 button.tool, menubutton.tool > button { background: transparent; box-shadow: none; min-height: 30px; padding: 0 10px; border-radius: 999px; color: {{text2}}; font-size: 13px; font-weight: 500; }
 button.tool:hover, menubutton.tool > button:hover { background: {{raised}}; color: {{text}}; }
-.pill-arrow { color: {{muted}}; -gtk-icon-size: 12px; }
+.line-icon { -gtk-icon-size: 20px; }
+.step-mark { -gtk-icon-size: 16px; }
+.side-icon { color: {{text2}}; }
+.chat-kind { color: {{muted}}; -gtk-icon-size: 16px; }
+.avatar { border-radius: 999px; font-size: 13px; font-weight: 700; }
+.folder-tile { background: alpha({{text}}, .08); border-radius: 8px; color: {{text2}}; }
+.folder-tile .line-icon, .new-tile .line-icon { -gtk-icon-size: 17px; }
+.new-tile { border: 1px solid {{track}}; border-radius: 8px; color: {{text2}}; }
+.pill-arrow { color: {{muted}}; -gtk-icon-size: 14px; }
 popover.picker > contents { padding: calc(10px * {{scale}}); border-radius: 14px; border: 1px solid {{hairline}}; }
 list.models { background: transparent; }
 list.models > row { border-radius: 8px; padding: 7px 8px; }
@@ -152,13 +165,13 @@ button.tool.round { padding: 0; min-width: 30px; }
 
 /* Settings */
 .card { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; }
-.card > .setting { padding: 12px 16px; min-height: 30px; }
-.card > .setting + .setting { border-top: 1px solid {{hairline}}; }
+.card > .setting, .group .setting { padding: 12px 16px; min-height: 30px; }
+.card > .setting + .setting, .group > .setting + .setting { border-top: 1px solid {{hairline}}; }
 button.swatch { min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; box-shadow: none; border: 2px solid transparent; background-clip: padding-box; }
 button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 
 /* a page's sections: a group on its own ground, and rows that can be pressed */
-.page-head { padding: 0 20px 10px 20px; border-bottom: 1px solid {{track}}; }
+.project-head { padding: 0 20px 10px 20px; border-bottom: 1px solid {{track}}; }
 .group { background: {{raised}}; border: 1px solid {{track}}; border-radius: 12px; }
 .group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
 .group-title { font-weight: 700; }
@@ -170,9 +183,12 @@ list.rows > row, button.row, menubutton.row > button { background: transparent; 
 list.rows > row + row { border-top: 1px solid {{track}}; }
 list.rows > row:hover, button.row:hover, menubutton.row > button:hover { background: alpha({{track}}, .6); }
 list.rows > row:active, button.row:active, menubutton.row > button:active, menubutton.row > button:checked { background: {{track}}; }
-.chevron { color: {{muted}}; -gtk-icon-size: 12px; }
-.group button.pill.outline, .work button.pill.outline { background: {{track}}; border-color: transparent; }
-.group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
+.chevron { color: {{muted}}; -gtk-icon-size: 16px; }
+.group button.chip:not(.on) { background: {{track}}; }
+.group button.chip:not(.on):hover { background: mix({{track}}, {{text}}, .1); }
+.group .field { background: {{bg}}; border-color: {{track}}; }
+.inbox-part button.pill.outline, .group button.pill.outline, .work button.pill.outline { background: {{track}}; border-color: transparent; }
+.inbox-part button.pill.outline:hover, .group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
 
 /* projects */
 .good-text { color: {{success}}; }

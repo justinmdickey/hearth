@@ -285,14 +285,19 @@ fn has_text(root: &gtk::Widget, words: &str) -> bool {
     find(root, &|w| w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text().contains(words))).is_some()
 }
 
+/// Whether a button says exactly this, also when the words are inside it beside an icon.
+fn says(b: &gtk::Button, words: &str) -> bool {
+    b.label().as_deref() == Some(words) || b.child().is_some_and(|c| find(&c, &|w| w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == words)).is_some())
+}
+
 /// True when a button with this label is there, pressable or not.
 fn exists(root: &gtk::Widget, label: &str) -> bool {
-    find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| b.label().as_deref() == Some(label))).is_some()
+    find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| says(b, label))).is_some()
 }
 
 fn pressable(root: &gtk::Widget, label: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {
-        if b.label().as_deref() == Some(label) && b.is_sensitive() {
+        if says(b, label) && b.is_sensitive() {
             return true;
         }
     }
@@ -308,7 +313,7 @@ fn pressable(root: &gtk::Widget, label: &str) -> bool {
 
 fn click(root: &gtk::Widget, label: &str) -> bool {
     if let Some(b) = root.downcast_ref::<gtk::Button>() {
-        if b.label().as_deref() == Some(label) && b.is_sensitive() {
+        if says(b, label) && b.is_sensitive() {
             b.emit_clicked();
             return true;
         }

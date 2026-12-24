@@ -217,7 +217,7 @@ impl Inner {
         let last = s.entries.last();
         let preview = last.and_then(|e| e.pointer("/message/content/0/text")).and_then(Value::as_str).unwrap_or("");
         json!({
-            "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": "chat",
+            "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": if id == "chat-week" { "auto" } else { "chat" },
             "pinned": false, "unread": s.unread, "lastReadAt": null,
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
@@ -682,8 +682,8 @@ async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Respon
         return r;
     }
     Json(json!({"profiles":[
-        {"id":"personal","name":"Personal","icon":"home","archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
-        {"id":"work","name":"Work","icon":"briefcase","archived":false,"active":false,"engine":"durable"}
+        {"id":"personal","name":"Personal","icon":"home","template":"personal","archived":false,"active":true,"engine":"durable","notifications":{"enabled":true,"quiet":{"from":"22:00","to":"07:00"}}},
+        {"id":"work","name":"Work","icon":"briefcase","template":"work","archived":false,"active":false,"engine":"durable"}
     ],"active":"personal"}))
     .into_response()
 }

@@ -14,6 +14,7 @@ use hearth_core::projects::Project;
 
 use super::agents_page::AgentsPage;
 use super::chat_pane::ChatPane;
+use super::icons;
 use super::inbox::InboxPage;
 use super::new_project::{AddRepo, MakeProject};
 use super::projects::{AllProjects, ProjectPage, WorkPanel};
@@ -58,7 +59,9 @@ pub struct Shell {
     /// How many results are listed, while searching.
     results: Cell<usize>,
     /// The profile's name at the top of the list; opens the profiles.
-    profile_button: gtk::MenuButton,
+    pub profile_button: gtk::MenuButton,
+    /// The round picture of the profile that is shown.
+    profile_mark: gtk::Box,
     profile_label: gtk::Label,
     profile_dot: gtk::Box,
     profile_list: gtk::ListBox,
@@ -162,9 +165,11 @@ impl Shell {
 
         // The name of the profile, in the place of the app's name. One profile: nothing to open.
         let profile_label = gtk::Label::builder().label("Hearth").xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let profile_arrow = gtk::Image::from_icon_name("pan-down-symbolic");
+        let profile_arrow = icons::image("chevron-down");
         profile_arrow.add_css_class("pill-arrow");
-        let profile_row = gtk::Box::builder().spacing(6).build();
+        let profile_row = gtk::Box::builder().spacing(8).build();
+        let profile_mark = gtk::Box::builder().build();
+        profile_row.append(&profile_mark);
         let profile_dot = gtk::Box::builder().valign(gtk::Align::Center).visible(false).build();
         profile_dot.add_css_class("dot");
         profile_dot.add_css_class("warn");
@@ -177,19 +182,21 @@ impl Shell {
         profile_pop.add_css_class("picker");
         let title = gtk::MenuButton::builder().child(&profile_row).popover(&profile_pop).tooltip_text("Profile").sensitive(false).build();
         title.add_css_class("profile");
-        let new_button = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New chat (Ctrl+N)").build();
-        new_button.add_css_class("icon");
+        let new_button = icons::button("new-chat", "New chat (Ctrl+N)");
         let header = adw::HeaderBar::builder().show_title(false).show_end_title_buttons(false).build();
         header.pack_start(&title);
         header.pack_end(&new_button);
-        let search_button = gtk::Button::builder().icon_name("system-search-symbolic").tooltip_text("Search (Ctrl+K)").build();
-        search_button.add_css_class("icon");
+        let search_button = icons::button("search", "Search (Ctrl+K)");
         header.pack_end(&search_button);
         let search = gtk::SearchEntry::builder().placeholder_text("Search chats").margin_start(12).margin_end(12).margin_bottom(6).visible(false).build();
+        icons::search(&search);
 
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("chats");
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        super::rubber::band(&scroller);
+        // The list pages through its own scroller, which it no longer finds by itself.
+        list.set_adjustment(Some(&scroller.vadjustment()));
 
         let dot = gtk::Box::builder().valign(gtk::Align::Center).build();
         dot.add_css_class("dot");
@@ -200,8 +207,7 @@ impl Shell {
         footer.append(&dot);
         footer.append(&state);
         state.set_hexpand(true);
-        let settings_button = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Settings (Ctrl+,)").build();
-        settings_button.add_css_class("icon");
+        let settings_button = icons::button("gear", "Settings (Ctrl+,)");
         // An accent dot on the gear when a newer version is out.
         let update_dot = gtk::Box::builder().halign(gtk::Align::End).valign(gtk::Align::Start).margin_top(4).margin_end(4).visible(false).can_target(false).build();
         update_dot.add_css_class("dot");
@@ -223,6 +229,7 @@ impl Shell {
 
         let chat_work = WorkPanel::new(true);
         let work_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&chat_work.root).build();
+        super::rubber::band(&work_scroll);
         let work_side = adw::ToolbarView::new();
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
         work_side.set_content(Some(&work_scroll));
@@ -283,6 +290,7 @@ impl Shell {
             update_dot,
             results: Cell::new(0),
             profile_button: title,
+            profile_mark,
             profile_label,
             profile_dot,
             profile_list,
@@ -312,7 +320,8 @@ impl Shell {
             head
         };
         if let Some(inbox) = inbox {
-            let line = gtk::Box::builder().spacing(8).tooltip_text("Ctrl+I").build();
+            let line = gtk::Box::builder().spacing(10).tooltip_text("Ctrl+I").build();
+            line.append(&icons::in_column(Some("inbox")));
             line.append(&gtk::Label::builder().label("Inbox").xalign(0.0).hexpand(true).build());
             if inbox.needs > 0 {
                 let n = gtk::Label::new(Some(&inbox.needs.to_string()));
@@ -344,20 +353,24 @@ impl Shell {
                 }
                 ids.push(Row::Project(p.id.clone()));
             }
-            let more = |text: &str, icon: Option<&str>| {
-                let line = gtk::Box::builder().spacing(8).build();
-                if let Some(icon) = icon {
-                    line.append(&gtk::Image::from_icon_name(icon));
-                }
+            let more = |text: &str, mark: &gtk::Box| {
+                let line = gtk::Box::builder().spacing(10).build();
+                line.append(mark);
                 line.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
                 line.add_css_class("dim");
                 gtk::ListBoxRow::builder().child(&line).selectable(false).build()
             };
             if !side.list.is_empty() {
-                self.list.append(&more(&format!("All projects · {}", side.list.len()), None));
+                let row = more(&format!("All projects · {}", side.list.len()), &icons::in_column(None));
+                if let Some(line) = row.child().and_downcast::<gtk::Box>() {
+                    let end = icons::image("chevron");
+                    end.add_css_class("chevron");
+                    line.append(&end);
+                }
+                self.list.append(&row);
                 ids.push(Row::AllProjects);
             }
-            self.list.append(&more("New project", Some("list-add-symbolic")));
+            self.list.append(&more("New project", &icons::folder_tile(true)));
             ids.push(Row::NewProject);
         }
         for section in chat_list::sections(chats, now, offset) {
@@ -369,6 +382,13 @@ impl Shell {
                 let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
                 time.add_css_class("chat-time");
                 let line = gtk::Box::builder().spacing(8).build();
+                // The phone marks these two kinds of chat, and no others.
+                if let Some((icon, name)) = [("auto", "clock", "Automation"), ("live", "wave", "Live")].iter().find(|k| k.0 == chat.kind).map(|k| (k.1, k.2)) {
+                    let i = icons::image(icon);
+                    i.add_css_class("chat-kind");
+                    i.set_tooltip_text(Some(name));
+                    line.append(&i);
+                }
                 line.append(&title);
                 let (class, tip) = match mark {
                     Mark::None => ("", ""),
@@ -435,10 +455,11 @@ impl Shell {
             self.profile_list.remove(&row);
         }
         for p in profiles {
-            let line = gtk::Box::builder().spacing(8).width_request(180).build();
+            let line = gtk::Box::builder().spacing(12).width_request(200).build();
+            line.append(&icons::avatar(p, 28));
             line.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).build());
             if p.id == shown {
-                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                let check = icons::image("check");
                 check.add_css_class("accent-text");
                 line.append(&check);
             }
@@ -456,6 +477,10 @@ impl Shell {
         self.profile_ids.replace(profiles.iter().map(|p| p.id.clone()).collect());
         let name = profiles.iter().find(|p| p.id == shown).map(|p| p.name.as_str()).filter(|n| !n.is_empty()).unwrap_or("Hearth");
         self.profile_label.set_label(name);
+        super::projects::clear(&self.profile_mark);
+        if let Some(p) = profiles.iter().find(|p| p.id == shown) {
+            self.profile_mark.append(&icons::avatar(p, 26));
+        }
         self.profile_button.set_sensitive(profiles.len() > 1);
     }
 

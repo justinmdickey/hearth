@@ -14,7 +14,9 @@ use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
 use hearth_core::link::LinkState;
 
-use super::projects::{label, pill, section};
+use super::group;
+use super::icons;
+use super::projects::{label, pill};
 use super::scale::{self, scaled};
 use super::{App, View};
 use crate::rt;
@@ -86,9 +88,9 @@ pub struct InboxPage {
 }
 
 fn tool(icon: &str, name: &str) -> gtk::Button {
-    let b = gtk::Button::builder().icon_name(icon).tooltip_text(name).valign(gtk::Align::Start).margin_top(4).build();
-    b.add_css_class("icon");
-    b.update_property(&[gtk::accessible::Property::Label(name)]);
+    let b = icons::button(icon, name);
+    b.set_valign(gtk::Align::Start);
+    b.set_margin_top(4);
     b
 }
 
@@ -100,14 +102,15 @@ fn one_line(classes: &[&str]) -> gtk::Label {
 
 impl InboxPage {
     pub fn new() -> Rc<InboxPage> {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::new(Some("Inbox"));
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_bottom(24).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+        super::rubber::band(&scroller);
         let offline = label("Offline", &["small", "error-text"]);
         offline.set_margin_start(20);
         let quiet = gtk::Label::builder().wrap(true).build();
@@ -175,7 +178,13 @@ impl InboxPage {
             Kind::Failed => mark.add_css_class("bad"),
             Kind::Working => mark.add_css_class("live"),
             Kind::Done => mark.add_css_class("unread"),
-            Kind::Snoozed => mark.set_opacity(0.0),
+            Kind::Snoozed => {
+                mark.remove_css_class("dot");
+                mark.set_margin_top(2);
+                let i = icons::image("clock");
+                i.add_css_class("chat-kind");
+                mark.append(&i);
+            }
         }
         let title = one_line(if matches!(row.kind, Kind::Working | Kind::Snoozed) { &["plain"] } else { &["strong"] });
         title.set_hexpand(true);
@@ -207,23 +216,25 @@ impl InboxPage {
             tools.append(&self.snooze_button(app, &row.chat));
         }
         if row.kind.can_wake() {
-            let wake = tool("alarm-symbolic", "Wake");
+            let wake = tool("clock", "Wake");
             let (weak, chat) = (Rc::downgrade(app), row.chat.clone());
             wake.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.wake_chat(&chat)));
             tools.append(&wake);
         }
         if row.kind.can_settle() {
-            let settle = tool("object-select-symbolic", "Settle");
+            let settle = tool("check", "Settle");
             let (weak, chat) = (Rc::downgrade(app), row.chat.clone());
             settle.connect_clicked(move |_| weak.upgrade().into_iter().for_each(|app| app.put_away(&chat, None)));
             tools.append(&settle);
         }
         let head = gtk::Box::builder().spacing(4).build();
+        tools.set_margin_end(8);
         head.append(&open);
         head.append(&tools);
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(2).build();
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
+        root.add_css_class("inbox-part");
         root.append(&head);
-        let below = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(28).margin_end(8).margin_bottom(10).build();
+        let below = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(36).margin_end(16).margin_bottom(14).build();
         let question = row.asked.as_ref().map(|asked| self.question(row, asked, &below, &go));
         if row.kind == Kind::Unknown {
             let b = pill("Open", false);
@@ -275,9 +286,9 @@ impl InboxPage {
     }
 
     fn snooze_button(self: &Rc<Self>, app: &Rc<App>, chat: &str) -> gtk::MenuButton {
-        let b = gtk::MenuButton::builder().icon_name("alarm-symbolic").tooltip_text("Snooze").valign(gtk::Align::Start).margin_top(4).build();
-        b.add_css_class("icon");
-        b.update_property(&[gtk::accessible::Property::Label("Snooze")]);
+        let b = icons::menu_button("clock", "Snooze");
+        b.set_valign(gtk::Align::Start);
+        b.set_margin_top(4);
         let (weak, chat) = (Rc::downgrade(app), chat.to_owned());
         // The times are worked out when they are asked for.
         b.set_create_popup_func(move |b| {
@@ -325,10 +336,8 @@ impl InboxPage {
         for entry in entries {
             match entry {
                 Entry::Head(text) => {
-                    let head = section(&text);
+                    let head = label(&text, &["group-title", "inbox-head"]);
                     head.set_margin_top(16);
-                    head.set_margin_bottom(4);
-                    head.set_margin_start(8);
                     widgets.push(head.upcast());
                 }
                 Entry::Line(row) => {
@@ -344,8 +353,9 @@ impl InboxPage {
                     lines.push(line);
                 }
                 Entry::More => {
-                    let more = gtk::Button::builder().child(&label("More", &["dim"])).build();
+                    let more = gtk::Button::builder().child(&group::value_line("More", "", &gtk::Label::new(None), false)).build();
                     more.add_css_class("inbox-row");
+                    more.add_css_class("inbox-part");
                     let app2 = Rc::downgrade(app);
                     more.connect_clicked(move |_| {
                         let Some(app) = app2.upgrade() else { return };
@@ -354,6 +364,16 @@ impl InboxPage {
                     });
                     widgets.push(more.upcast());
                 }
+            }
+        }
+        // Each section is a group. Its rows stay in one flat list, so that a row can move from one
+        // section to the next and keep its widgets.
+        for (i, w) in widgets.iter().enumerate() {
+            let ends = widgets.get(i + 1).is_none_or(|next| next.has_css_class("inbox-head"));
+            if ends {
+                w.add_css_class("ends");
+            } else {
+                w.remove_css_class("ends");
             }
         }
         let mut child = self.list.first_child();

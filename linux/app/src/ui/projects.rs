@@ -18,6 +18,7 @@ use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project,
 
 use super::auto_ship::AutoShip;
 use super::group::{self, Group};
+use super::icons;
 use super::scale::scaled;
 use super::shell::clock;
 use super::App;
@@ -166,8 +167,7 @@ impl WorkPanel {
         let changes_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         let (checks_box, ship_box) = (group::part(), group::part());
 
-        let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back to the changes").build();
-        back.add_css_class("icon");
+        let back = icons::button("back", "Back to the changes");
         let diff_title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Start).build();
         diff_title.add_css_class("strong");
         let diff_counts = gtk::Label::new(None);
@@ -719,7 +719,16 @@ impl WorkPanel {
     fn steps(b: &gtk::Box, steps: &[projects::ShipStep], run: bool) {
         for (i, s) in steps.iter().enumerate() {
             let head = gtk::Box::builder().spacing(10).build();
-            head.append(&label(&format!("{}", i + 1), &["muted", "step-n"]));
+            // As on the phone: a tick, or a cross, where the step has ended.
+            match s.status.as_str() {
+                "done" | "failed" if run => {
+                    let mark = icons::image(if s.status == "done" { "check" } else { "close" });
+                    mark.add_css_class("step-mark");
+                    mark.add_css_class(tone_class(s.tone()));
+                    head.append(&mark);
+                }
+                _ => head.append(&label(&format!("{}", i + 1), &["muted", "step-n"])),
+            }
             let title = label(&rules::visible(&s.title), &[]);
             title.set_hexpand(true);
             head.append(&title);
@@ -971,6 +980,8 @@ pub struct ProjectPage {
     groups: gtk::Box,
     under: gtk::Box,
     pane: gtk::ScrolledWindow,
+    /// What the pane scrolls.
+    beside: gtk::Box,
     pub work: Rc<WorkPanel>,
     roomy: Cell<bool>,
     /// Rename and Archive.
@@ -984,8 +995,8 @@ pub struct ProjectPage {
 
 impl ProjectPage {
     pub fn new() -> ProjectPage {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
@@ -998,18 +1009,22 @@ impl ProjectPage {
         let problem = label("", &["small", "error-text"]);
         problem.set_visible(false);
         let name_line = gtk::Box::builder().spacing(8).build();
+        name_line.append(&icons::image("edit"));
         name_line.append(&rename);
         name_line.append(&rename_button);
         let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(10).margin_bottom(10).margin_start(10).margin_end(10).build();
         menu.append(&name_line);
         menu.append(&problem);
-        menu.append(&archive);
+        let archive_line = gtk::Box::builder().spacing(8).build();
+        archive_line.append(&icons::image("download"));
+        archive_line.append(&archive);
+        menu.append(&archive_line);
         let popover = gtk::Popover::builder().child(&scaled(&menu)).build();
-        let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Rename or archive").popover(&popover).build();
-        more.add_css_class("icon");
+        let more = icons::menu_button("more", "Rename or archive");
+        more.set_popover(Some(&popover));
         header.pack_end(&more);
         let state = gtk::Box::builder().spacing(16).build();
-        state.add_css_class("page-head");
+        state.add_css_class("project-head");
         let news = group::part();
         news.add_css_class("group");
         let chats = Group::new("Chats");
@@ -1049,6 +1064,10 @@ impl ProjectPage {
         let scroller = || gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).hexpand(true).build();
         let (left, pane) = (scroller(), scroller());
         left.set_child(Some(&clamp));
+        super::rubber::band(&left);
+        let beside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        pane.set_child(Some(&beside));
+        super::rubber::band(&pane);
         pane.add_css_class("work-pane");
         let cols = gtk::Box::builder().homogeneous(true).vexpand(true).build();
         cols.append(&left);
@@ -1081,6 +1100,7 @@ impl ProjectPage {
             groups,
             under,
             pane,
+            beside,
             work,
             roomy: Cell::new(false),
             more,
@@ -1282,9 +1302,11 @@ impl ProjectPage {
             if work.parent().is_some() {
                 self.under.remove(work);
             }
-            self.pane.set_child(Some(work));
+            self.beside.append(work);
         } else if !roomy && work.parent().as_ref() != Some(self.under.upcast_ref()) {
-            self.pane.set_child(gtk::Widget::NONE);
+            if work.parent().is_some() {
+                self.beside.remove(work);
+            }
             self.under.append(work);
         }
         self.pane.set_visible(roomy);
@@ -1394,20 +1416,20 @@ pub struct AllProjects {
     create: gtk::Button,
     add_repo: gtk::Button,
     problem: gtk::Label,
-    empty: gtk::Label,
-    old_head: gtk::Label,
+    empty: gtk::Box,
+    old_group: gtk::Box,
     old: gtk::Box,
 }
 
 impl AllProjects {
     pub fn new() -> AllProjects {
-        let menu_button = gtk::Button::builder().icon_name("sidebar-show-symbolic").tooltip_text("Chats").visible(false).build();
-        menu_button.add_css_class("icon");
+        let menu_button = icons::button("menu", "Chats");
+        menu_button.set_visible(false);
         let title = gtk::Label::new(Some("Projects"));
         title.add_css_class("chat-title");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&menu_button);
-        let name = gtk::Entry::builder().placeholder_text("New project").max_length(60).hexpand(true).build();
+        let name = gtk::Entry::builder().placeholder_text("Name").max_length(60).hexpand(true).build();
         name.add_css_class("field");
         let create = pill("Create", false);
         create.set_sensitive(false);
@@ -1417,34 +1439,36 @@ impl AllProjects {
         make.append(&create);
         let problem = label("", &["small", "error-text"]);
         problem.set_visible(false);
-        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-        list.add_css_class("files");
-        let empty = label("No projects yet", &["dim"]);
-        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
-        body.append(&make);
-        body.append(&problem);
+        let list = group::rows();
+        let empty = group::part();
+        empty.append(&label("No projects yet", &["dim"]));
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
+        let new = Group::new("New project");
+        let named = group::part();
+        named.append(&make);
+        named.append(&problem);
+        new.body.append(&named);
         let repo = gtk::Box::builder().spacing(12).build();
-        let repo_words = label("One you already have on GitHub or Forgejo", &["small", "dim"]);
-        repo_words.set_hexpand(true);
-        let add_repo = pill("Add a repo", false);
-        repo.append(&repo_words);
-        repo.append(&add_repo);
-        body.append(&repo);
-        body.append(&empty);
-        body.append(&list);
-        let old_head = section("Archived");
-        old_head.set_margin_top(14);
-        old_head.set_visible(false);
-        let old = gtk::Box::builder().orientation(gtk::Orientation::Vertical).visible(false).build();
-        old.add_css_class("card");
-        body.append(&old_head);
-        body.append(&old);
+        repo.append(&icons::image("download"));
+        repo.append(&group::value_line("Add a repo", "One you already have on GitHub or Forgejo", &gtk::Label::new(None), false));
+        let add_repo = gtk::Button::builder().child(&repo).build();
+        add_repo.add_css_class("row");
+        new.body.append(&add_repo);
+        body.append(&new.root);
+        let yours = Group::new("Your projects");
+        yours.body.append(&empty);
+        yours.body.append(&list);
+        body.append(&yours.root);
+        let archived = Group::new("Archived");
+        archived.root.set_visible(false);
+        body.append(&archived.root);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_head, old }
+        AllProjects { root, menu_button, list, ids: RefCell::new(Vec::new()), name, create, add_repo, problem, empty, old_group: archived.root, old: archived.body }
     }
 
     pub fn show(&self, app: &Rc<App>, all: &[Project], archived: &[Project]) {
@@ -1468,11 +1492,10 @@ impl AllProjects {
             line.append(&restore);
             self.old.append(&line);
         }
-        self.old_head.set_visible(!archived.is_empty());
-        self.old.set_visible(!archived.is_empty());
+        self.old_group.set_visible(!archived.is_empty());
         let (now, offset) = clock();
         for p in all {
-            self.list.append(&gtk::ListBoxRow::builder().child(&project_row(p, now, offset)).build());
+            self.list.append(&group::row(&project_row(p, now, offset)));
         }
         *self.ids.borrow_mut() = all.iter().map(|p| p.id.clone()).collect();
         self.empty.set_visible(all.is_empty());
@@ -1529,5 +1552,9 @@ pub fn project_row(p: &Project, now: i64, offset: i64) -> gtk::Box {
     let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(1).build();
     row.append(&top);
     row.append(&state);
-    row
+    row.set_hexpand(true);
+    let line_up = gtk::Box::builder().spacing(10).build();
+    line_up.append(&icons::folder_tile(false));
+    line_up.append(&row);
+    line_up
 }

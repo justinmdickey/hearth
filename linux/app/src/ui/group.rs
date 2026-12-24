@@ -3,6 +3,7 @@
 
 use adw::prelude::*;
 
+use super::icons;
 use super::projects::label;
 
 /// A section: its heading, what belongs at the end of the heading's line, and its parts, one
@@ -57,9 +58,17 @@ pub fn rows() -> gtk::ListBox {
     list
 }
 
+/// A group without a heading, for rows that need none.
+pub fn plain() -> gtk::Box {
+    let b = column();
+    b.add_css_class("group");
+    b.set_overflow(gtk::Overflow::Hidden);
+    b
+}
+
 /// The mark at the end of a row that opens something.
 fn chevron(icon: &str) -> gtk::Image {
-    let i = gtk::Image::from_icon_name(icon);
+    let i = icons::image(icon);
     i.add_css_class("chevron");
     i
 }
@@ -69,7 +78,7 @@ pub fn row(inside: &impl IsA<gtk::Widget>) -> gtk::ListBoxRow {
     let line = gtk::Box::builder().spacing(8).build();
     inside.as_ref().set_hexpand(true);
     line.append(inside);
-    line.append(&chevron("go-next-symbolic"));
+    line.append(&chevron("chevron"));
     gtk::ListBoxRow::builder().child(&line).build()
 }
 
@@ -86,6 +95,6 @@ pub fn value_line(name: &str, note: &str, value: &gtk::Label, down: bool) -> gtk
     let line = gtk::Box::builder().spacing(8).build();
     line.append(&words);
     line.append(value);
-    line.append(&chevron(if down { "pan-down-symbolic" } else { "go-next-symbolic" }));
+    line.append(&chevron(if down { "chevron-down" } else { "chevron" }));
     line
 }
