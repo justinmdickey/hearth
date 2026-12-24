@@ -1,5 +1,6 @@
 //! What the app remembers between runs, apart from the token (which lives in the keyring).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -21,6 +22,8 @@ pub struct Settings {
     pub panel: u32,
     /// How the Files page is sorted (`files::Sort`). Empty = newest first.
     pub files_sort: String,
+    /// What each profile dictates with (`hearth_core::speech::Choice`).
+    pub speech: BTreeMap<String, Value>,
 }
 
 fn default_path() -> Option<PathBuf> {
@@ -38,7 +41,16 @@ impl Settings {
         let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
         let number = |k: &str| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-        Settings { server: text("server"), theme: text("theme"), profile: text("profile"), accent: text("accent"), size: number("size"), panel: number("panel"), files_sort: text("files_sort") }
+        Settings {
+            server: text("server"),
+            theme: text("theme"),
+            profile: text("profile"),
+            accent: text("accent"),
+            size: number("size"),
+            panel: number("panel"),
+            files_sort: text("files_sort"),
+            speech: v.get("speech").and_then(Value::as_object).map(|m| m.clone().into_iter().collect()).unwrap_or_default(),
+        }
     }
 
     /// Writes the settings to the usual place. Failures are silent.
@@ -53,7 +65,8 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort}).to_string());
+        let _ =
+            std::fs::write(path, json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech}).to_string());
     }
 
     /// The theme's name, with the default spelled out.
@@ -84,7 +97,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deep").join("config.json");
         assert_eq!(Settings::load_from(&path), Settings::default());
-        let s = Settings { server: "https://hearth.example.com".into(), theme: "light".into(), profile: "work".into(), accent: "Teal".into(), size: 150, panel: 520, files_sort: "Size".into() };
+        let s = Settings {
+            server: "https://hearth.example.com".into(),
+            theme: "light".into(),
+            profile: "work".into(),
+            accent: "Teal".into(),
+            size: 150,
+            panel: 520,
+            files_sort: "Size".into(),
+            speech: [("work".to_owned(), json!({"id": "example:quill"}))].into(),
+        };
         s.save_to(&path);
         assert_eq!(Settings::load_from(&path), s);
         std::fs::write(&path, "not json").unwrap();

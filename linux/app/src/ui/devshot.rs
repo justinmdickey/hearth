@@ -11,6 +11,7 @@ mod auto;
 mod brain;
 mod connectors;
 mod controls;
+mod dictate;
 mod edges;
 mod files;
 mod inbox;
@@ -1331,6 +1332,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "again" => again::walk(app, dir).await,
             "attach" => attach::walk(app, dir).await,
             "connectors" => connectors::walk(app, dir).await,
+            "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

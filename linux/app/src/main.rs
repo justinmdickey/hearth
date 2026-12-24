@@ -1,6 +1,7 @@
 //! Hearth for the Linux desktop. Everything that is not a window lives in `hearth-core`;
 //! this crate only draws and forwards what the person does.
 
+mod mic;
 mod rt;
 mod settings;
 mod style;

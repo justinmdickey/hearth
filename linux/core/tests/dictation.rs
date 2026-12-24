@@ -78,9 +78,10 @@ fn recorded(id: &str) -> Choice {
 }
 
 async fn until(d: &Dictation, what: impl FnMut(&Heard) -> bool) -> Heard {
-    let mut rx = d.heard.clone();
-    let got = tokio::time::timeout(Duration::from_secs(5), rx.wait_for(what)).await;
-    let h = got.expect("in time").expect("a state").clone();
+    let mut heard = d.heard.clone();
+    tokio::time::timeout(Duration::from_secs(5), heard.wait_for(what)).await.expect("in time").expect("a state");
+    let h = heard.borrow().clone();
+    drop(heard);
     h
 }
 

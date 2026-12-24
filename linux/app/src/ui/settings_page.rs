@@ -32,6 +32,7 @@ pub struct SettingsPage {
     update_button: gtk::Button,
     changed_button: gtk::Button,
     update_line: gtk::Label,
+    pub speech: Rc<super::speech_page::SpeechPage>,
     /// What the page shows as picked: theme and accent.
     shown: RefCell<(String, String)>,
 }
@@ -128,13 +129,15 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        // Server beside Appearance, and Update always last, under both.
-        let column = Columns::new(1).below(2);
+        // Server and Speech beside Appearance, and Update always last, under both.
+        let column = Columns::new(2).below(3);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
         column.set_margin_start(16);
         column.set_margin_end(16);
         column.append(&srv);
+        let speech = Rc::new(super::speech_page::SpeechPage::new());
+        column.append(&speech.root);
         column.append(&look);
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
@@ -143,7 +146,7 @@ impl SettingsPage {
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&scroller));
-        SettingsPage { root, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, shown: RefCell::new((String::new(), String::new())) }
+        SettingsPage { root, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, speech, shown: RefCell::new((String::new(), String::new())) }
     }
 
     /// Marks what is in use.

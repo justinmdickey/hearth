@@ -34,6 +34,8 @@ pub(crate) struct Voice {
     written: Vec<(String, usize)>,
     /// Refuse that many recordings, with this sentence.
     fail: (u32, String),
+    /// Quill Large is busy the first time.
+    was_busy: bool,
 }
 
 impl FakeHost {
@@ -92,6 +94,9 @@ pub(crate) async fn write_down(State((st, _)): State<AppState>, headers: HeaderM
     let mut g = st.lock().unwrap();
     if all()["models"].as_array().unwrap().iter().all(|m| m["id"] != json!(model)) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "bad_request", "reason": "unknown_model", "message": "That model does not exist."}))).into_response();
+    }
+    if model == "example:quill-large" && !std::mem::replace(&mut g.voice.was_busy, true) {
+        return no(StatusCode::BAD_GATEWAY, "unavailable", "Example is busy. Try again in a minute.");
     }
     if g.voice.fail.0 > 0 {
         g.voice.fail.0 -= 1;

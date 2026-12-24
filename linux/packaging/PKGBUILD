@@ -10,7 +10,7 @@ arch=('x86_64')
 url="https://github.com/justinmdickey/hearth"
 license=('MIT')
 # webkitgtk-6.0 draws the pages and diagrams in a reply; it brings bubblewrap and xdg-dbus-proxy, its sandbox.
-depends=('gtk4' 'libadwaita' 'webkitgtk-6.0' 'bubblewrap' 'xdg-dbus-proxy' 'gcc-libs' 'glibc')
+depends=('gtk4' 'libadwaita' 'webkitgtk-6.0' 'bubblewrap' 'xdg-dbus-proxy' 'libpulse' 'gcc-libs' 'glibc')
 optdepends=('gnome-keyring: keeps the server token (any Secret Service provider works)'
             'polkit: the in-app update asks for the password through pkexec')
 makedepends=('rust' 'pkgconf')

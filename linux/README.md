@@ -14,7 +14,7 @@ packaging/  the Arch package: PKGBUILD, desktop file, icon
 
 ## Build and test
 
-Needs Rust 1.95 or newer, gtk4, libadwaita and WebKitGTK 6 (Arch: `pacman -S rust gtk4 libadwaita webkitgtk-6.0 libsecret`).
+Needs Rust 1.95 or newer, gtk4, libadwaita and WebKitGTK 6 (Arch: `pacman -S rust gtk4 libadwaita webkitgtk-6.0 libpulse libsecret`).
 
 ```sh
 cargo test --workspace          # no server, no display needed
@@ -114,6 +114,15 @@ offline the last list is shown and nothing can be changed. A sign-in opens in th
 `https://claude.ai` or `https://claude.com` and only while Hearth is in front; back in the window
 the connector is checked once. `HEARTH_WALK=connectors` walks through it against the pretend server,
 which only notes the address and opens nothing.
+
+## Dictation
+
+The microphone in the message box, or Ctrl+D. Esc or the button again stops it. Words come while you
+speak where the chosen model can do that, else after you stop. The model is chosen in Settings, for
+each profile. A recording that could not be written down waits in its chat with "Try again" and
+"Delete". The rules are in `core/src/dictation.rs`, `speech.rs` and `recordings.rs`; the sound comes
+through libpulse (`app/src/mic.rs`), which PipeWire serves as well. `HEARTH_WALK=dictate` walks
+through it with a tone in place of the microphone.
 
 ## Selecting and copying
 
