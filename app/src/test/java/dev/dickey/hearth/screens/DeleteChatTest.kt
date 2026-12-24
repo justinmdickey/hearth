@@ -67,7 +67,7 @@ class DeleteChatTest {
         rule.onNodeWithText("Delete…").performClick(); rule.waitForIdle()
         assertEquals(0, deleted); assertTrue(onScreen("Delete this chat?")); assertTrue(onScreen("Dinner ideas for Friday")); assertTrue(onScreen(DELETE_CHAT_NOTE))
         assertEquals("nothing else in this step", false, onScreen("Rename…"))
-        for ((t, f, n) in listOf(Triple(ThemeChoice.Dark, 1f, "dark"), Triple(ThemeChoice.Light, 1f, "light"), Triple(ThemeChoice.Dark, 2f, "large-dark"))) { theme = t; scale = f; rule.waitForIdle(); rule.onRoot().captureRoboImage("../docs/screenshots/1.36.1/delete-chat-$n.png", RoborazziOptions()) }
+        for ((t, f, n) in listOf(Triple(ThemeChoice.Dark, 1f, "dark"), Triple(ThemeChoice.Light, 1f, "light"), Triple(ThemeChoice.Dark, 2f, "large-dark"))) { theme = t; scale = f; rule.waitForIdle(); rule.onRoot().captureRoboImage("../docs/screenshots/1.36.2/delete-chat-$n.png", RoborazziOptions()) }
         rule.onNodeWithText("Cancel").performClick(); assertEquals(0 to 1, deleted to left)
         rule.onNodeWithText("Delete").performClick(); assertEquals(1, deleted)
         key = "k2"; rule.waitForIdle(); assertTrue("another chat starts with its rows", onScreen("Rename…"))
