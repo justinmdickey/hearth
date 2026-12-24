@@ -1,0 +1,226 @@
+# What the real server sends and takes, field by field: the pretend one may use no other name.
+# Written down from the server's code (1.38, eedfd14). When the server changes, this list changes
+# first, then the pretend server, then the app.
+#
+#   @name = fields            a shape used in more than one place
+#   GET /path ? query < body -> answer
+#   WS type : fields          a frame the server sends
+#   CMD type : fields         a frame the app sends, or a command inside pi.command
+#   RES type : fields         `data` of the answer to one
+#   EV type : fields          an event inside pi.event
+#
+# A field: `name` (text, number, yes/no, nothing, or a list of these), `name{…}` or `name:@shape`
+# (an object or a list of objects), `name=a|b` (one of these words or nothing), `name*`
+# (anything; its keys are data). `+@shape` puts a shape's fields here. `-> raw`: not JSON.
+
+@modelref = provider modelId name
+@mark = state=needs_you|working|unseen|snoozed reason since snoozedUntil
+@reminder = text at due late
+@chat = id title titleSource profile kind=chat|auto|live pinned unread lastReadAt createdAt updatedAt preview previewRole model:@modelref automationId messageCount deletedAt running inbox:@mark reminder:@reminder projectId archived engine=durable|claude-code sessionId engineSwitches
+@error = error=bad_request|gone|unsupported|not_answered|not_available|request_id_used|conflict|not_found|too_large|payload_too_large|busy|forbidden|unauthorized|ha_unavailable|engine_unavailable|upstream_failed|builtin|slow_down|model_not_allowed|internal|unknown_model|rate_limited|plan_expired|offline|not_signed_in|not_accepted|no_plan|no_link|force_push|denied|unavailable|tree_changed|provider_unavailable|checks_failed|checks_running|checks_stale|version_needed message reason received projectId current{text version exists lines bytes} question:@question releaseFiles:@releasefiles command kind
+@profile = id name icon template archived active engine model:@modelref thinking autocompactPercent permissions* ask permissionLevels* tools headless brainDir knowledgeDirs notifications{enabled quietHours{from to}} customInstructions topicCount activeTopic createdAt
+@provider = id name kind builtin baseUrl configured enabled modelCount status=no_key|error|ok error keyHint fetchedAt
+@limit = usedPercent resetsAt exhausted
+@access = profile providers{id name kind=claude|builtin|custom enabled status=ready|unavailable|no_key|unreachable|not_signed_in message modelCount keyHint account{shared signedIn expiresAt plan limits{fiveHour:@limit weekly:@limit exhausted at}} signIn{how message}} logins{id name usedFor status=signed_in|not_set|error account message} defaultModel:@modelref defaultModelBlocked accountConnectors chatsUsing*
+@model = id provider name versionName description input reasoning thinkingLevels engine usable reasonCode=off_for_profile|unavailable|no_key|unreachable|not_signed_in reason contextWindow maxTokens api cost* resolvedModel
+@question = id chatId question answers createdAt status answer settledAt
+@side = id chatId question status=running|done|failed answer cut error at doneAt becameChat
+@file = id name size type
+@attachment = +@file received status=uploading|ready|sent chatId
+@connectorref = id name tool canAlwaysAllow
+@approval = id sessionId tool risk summary detail truncated detailLength connector:@connectorref createdAt expiresAt expiresInMs
+@releasefiles = version changed
+@project = id profile name slug folder folderLabel archived createdAt updatedAt state=cloning|working|needs_you|ready_to_ship|idle stateSince stateDetail=approval|clone_failed|checks_failed|ship_failed|ship_stopped|ship_interrupted lastWorkedAt lastChatId chatCount model:@modelref repo{source=github|forgejo|other fullName private url defaultBranch} clone{status=cloning|failed stage percent message} changes{files additions deletions untracked at} checks{status=passed|failed|running|unknown source=command|ci|none summary at} lastShipped{version at} ship{id status=running|done|failed|stopped|interrupted version startedAt finishedAt} agents{exists version lines} autoShip autoShipPaused releaseFiles:@releasefiles
+@ship = id planId version status=running|done|failed|stopped|interrupted startedAt finishedAt stopRequested steps{n title kind=command|wait status=pending|running|done|failed|skipped startedAt finishedAt output message} message startedBy=app|auto|chat chatId
+@checks = status=passed|failed|running|unknown source=command|ci|none stale reason accepted summary command failures output startedAt finishedAt fingerprint url last* testBuild{status source version url installUrl message command accepted}
+@agents = exists text version lines bytes
+@brain = id kind name description type body enabled schedule whenText prompt tell once onceAt action done chatId lastStatus lastRun updated from ref tz version
+@home = connected url user error
+@device = entity_id domain name state display available readonly readonly_reason=domain|safety updated controls{type on key label min max step unit value action field scale buttons{label action}} details{label value}
+@origin = id name
+@artifact = id title created pinned session message automation:@origin
+@libfile = path name type mime size modified pinned session message automation:@origin
+@connector = id name state message on followsDefault toolCount readOnlyToolCount lastSeenAt canSignIn alwaysAllowed tools{name readOnly destructive asks alwaysAllowed canAlwaysAllow}
+@connectors = profile available reason message newConnectors=on|off checkedAt checking connectors:@connector
+@can = ok reason
+@session = id cwd name parentSessionId created modified messageCount firstMessage running status approvals scope toolsProfile engine path
+@handoffside = engine provider modelId name sessionId
+@handoff = id at pending from:@handoffside to:@handoffside resumed carried{kind label lines files checks count} notCarried{kind label}
+@voicemodel = id label provider live transcribes
+@ratelimit = status rateLimitType utilization resetsAt fiveHour{utilization resetsAt} sevenDay{utilization resetsAt} overageStatus isUsingOverage at
+@uirequest = type id method=select|confirm|input|editor|notify|setStatus|setWidget|setTitle|set_editor_text title message timeout tool risk truncated detailLength connector:@connectorref options default kind placeholder prefill notifyType
+@message = role content* timestamp api provider model responseModel responseId usage* stopReason errorMessage rawStopReason toolCallId toolName details* addedToolNames isError customType display command output exitCode cancelled truncated fullOutputPath excludeFromContext summary fromId tokensBefore attachments:@file id
+@entry = type id parentId timestamp message:@message thinkingLevel provider modelId kind model usage* note targetId replacement* summary firstKeptEntryId tokensBefore details* fromHook fromId customType data* content* display label name
+
+GET /health -> *
+GET /api/server-info -> version piVersion profiles{count active} engines{id name available installed loggedIn version reason} uptimeSeconds errors features* attachments{maxBytes perMessage} shipChatEngines projectsReady projectsReason
+
+GET /api/profiles ? archived -> profiles:@profile active activeTopic
+POST /api/profiles < name icon template engine model:@modelref permissions* knowledgeDirs notifications* thinking tools headless ask permissionLevels* id -> profile:@profile
+PATCH /api/profiles/{id} < name icon engine model{provider modelId} thinking autocompactPercent permissions* ask permissionLevels* tools headless knowledgeDirs notifications{enabled quietHours{from to}} brainDir instructionsAddendum workspaceDir archived -> profile:@profile
+DELETE /api/profiles/{id} -> profile:@profile
+GET /api/profiles/{id}/instructions -> text version addendum shared
+PUT /api/profiles/{id}/instructions < text baseVersion -> profile:@profile version
+GET /api/providers -> providers:@provider
+POST /api/providers < id name baseUrl apiKey enabled -> +@provider
+PUT /api/providers/{id} < apiKey enabled name baseUrl -> +@provider
+DELETE /api/providers/{id} -> empty
+GET /api/models ? chat profile allowed refresh -> models:@model cachedAt
+POST /api/models/refresh ? chat profile allowed < -> models:@model cachedAt
+GET /api/profiles/{id}/access ? logins refresh -> +@access
+PATCH /api/profiles/{id}/access < providers* accountConnectors -> +@access
+
+GET /api/chats ? project limit before profile kind pinned deleted hidden -> chats:@chat nextBefore unreadCount
+POST /api/chats < text profile kind model{provider modelId} thinking title project perChatModel -> chat:@chat session:@session draft
+GET /api/chats/search ? q limit before profile kind project -> results{chatId chatTitle profile kind messageId role ts snippet ranges match projectId archived} nextBefore
+GET /api/chats/{id} -> chat:@chat draft
+PATCH /api/chats/{id} < title pinned lastRead -> chat:@chat
+DELETE /api/chats/{id} ? purge -> chat:@chat ok
+POST /api/chats/{id}/restore < -> chat:@chat
+POST /api/chats/{id}/settle ? profile < -> chat:@chat
+POST /api/chats/{id}/snooze ? profile < until -> chat:@chat
+GET /api/chats/{id}/sessions -> sessions{sessionId engine startedAt endedAt active} handoffs:@handoff
+POST /api/chats/{id}/model < provider modelId -> chat:@chat switched session:@session handoff:@handoff
+GET /api/chats/{id}/can ? profile -> questions:@can chatLookup:@can reminders:@can again:@can sideQuestions:@can files{ok reason pdf}
+GET /api/chats/{id}/again ? profile message -> ok reason message messageId version replaces{messages answers} mayHaveChanged tools text
+POST /api/chats/{id}/again ? profile < messageId text attachments keepImages requestId -> sent again version mayHaveChanged tools
+GET /api/chats/{id}/side-questions ? profile -> sideQuestions:@side
+POST /api/chats/{id}/side-questions ? profile < text requestId -> sideQuestion:@side again
+GET /api/side-questions/{id} ? profile -> sideQuestion:@side
+DELETE /api/side-questions/{id} ? profile -> ok
+POST /api/side-questions/{id}/chat ? profile < -> chat:@chat session:@session carried* again
+POST /api/chats/{id}/project-draft < -> name slug folderLabel agentsMd drafted=model|template files{count paths truncated folder skipped complete agentsMd}
+GET /api/inbox ? profile limit -> at items{id chat:@chat project{id name} approval:@approval question:@question approvalIndex approvalCount} counts{needs_you working unseen snoozed} more
+GET /api/questions ? profile chat -> questions:@question
+POST /api/questions/{id}/answer ? profile < answer text requestId -> question:@question again
+POST /api/questions/{id}/dismiss ? profile < -> question:@question
+GET /api/approvals/log ? limit before chatId result profile -> entries{id chatId chatTitle messageId tool what where risk result by askedAt decidedAt} nextBefore
+
+GET /api/projects ? profile archived -> projects:@project
+POST /api/projects < profile name slug agentsMd repo* fromChat createRepo copyFiles -> project:@project chat:@chat repoError filesCopied{count skipped} filesError
+GET /api/projects/{id} -> project:@project chats:@chat git*
+PATCH /api/projects/{id} < name archived model{provider modelId} autoShip releaseFiles -> project:@project
+DELETE /api/projects/{id} -> ok removed
+POST /api/projects/{id}/clone/retry < -> project:@project
+GET /api/projects/{id}/agents -> +@agents
+PUT /api/projects/{id}/agents < text baseVersion -> +@agents
+POST /api/projects/{id}/agents-draft < -> agentsMd drafted=model|template exists version
+POST /api/projects/{id}/repo < -> project:@project
+GET /api/profiles/{id}/repos ? q limit -> sources{id name status=ok|not_signed_in|error account message} repos{source fullName name private updatedAt defaultBranch description projectId}
+GET /api/projects/{id}/changes ? worktree -> isRepo message branch detached head base files{path status additions deletions binary oldPath} totals{files additions deletions untracked} truncated worktrees* fingerprint at
+GET /api/projects/{id}/diff ? path worktree context -> path status binary truncated diff additions deletions oldPath
+GET /api/projects/{id}/checks -> +@checks
+POST /api/projects/{id}/checks/run < -> +@checks
+POST /api/projects/{id}/checks/accept < kind command -> +@checks
+POST /api/projects/{id}/to-chats < -> project:@project chats:@chat
+GET /api/projects/{id}/ship -> ship:@ship
+POST /api/projects/{id}/ship/plan < version -> planId canShip blockers{code message} version versionSource source steps{n title command kind=command|wait files untitled} alreadyDone{title why} fingerprint checks* warnings createdAt expiresAt
+POST /api/projects/{id}/ship/run < planId -> ship:@ship
+POST /api/projects/{id}/ship/stop < -> ship:@ship
+
+GET /api/brain/access -> *
+PUT /api/brain/access < * -> *
+GET /api/brain/ha -> +@home
+PUT /api/brain/ha < token url -> +@home
+DELETE /api/brain/ha -> +@home
+GET /api/brain/checks ? session -> checks*
+PUT /api/brain/checks < session entry list index checked -> ok
+POST /api/brain/approvals/{id} < decision=allow|deny -> ok decision
+POST /api/brain/automations/{id}/run ? profile < -> ok sessionId chatId
+GET /api/brain/{kind} ? profile q -> items:@brain
+POST /api/brain/{kind} ? profile < name description type body enabled schedule prompt tell once action -> +@brain
+GET /api/brain/{kind}/{id} ? profile -> +@brain
+PUT /api/brain/{kind}/{id} ? profile < name description type body enabled schedule prompt tell once action baseVersion -> +@brain
+DELETE /api/brain/{kind}/{id} ? profile -> ok
+
+GET /api/artifacts ? q sort cursor limit session message deleted profile -> items:@artifact next
+GET /api/artifacts/{id} -> raw
+PATCH /api/artifacts/{id} < title pinned -> +@artifact
+DELETE /api/artifacts/{id} -> ok
+GET /api/files ? q sort cursor limit session message deleted profile -> items:@libfile next
+GET /api/files/{*path} ? thumb -> raw
+PATCH /api/files/{*path} < name pinned -> +@libfile
+DELETE /api/files/{*path} -> ok
+POST /api/attachments ? profile < uploadId name size -> attachment:@attachment
+PUT /api/attachments/{id} ? profile offset < raw -> attachment:@attachment
+DELETE /api/attachments/{id} ? profile -> ok
+GET /api/attachments/{id}/file ? profile -> raw
+GET /api/devices/{entity} -> +@device
+POST /api/devices/{entity}/action < action data* session -> ok state:@device
+
+GET /api/profiles/{id}/connectors ? refresh -> +@connectors
+PATCH /api/profiles/{id}/connectors < newConnectors=on|off -> +@connectors
+GET /api/profiles/{id}/connectors/{connector} -> connector:@connector
+PATCH /api/profiles/{id}/connectors/{connector} < on -> connector:@connector applies=now|next_message
+POST /api/profiles/{id}/connectors/{connector}/sign-in < -> url message
+POST /api/profiles/{id}/connectors/{connector}/check < -> connector:@connector message
+PUT /api/profiles/{id}/connectors/{connector}/always < tool allow -> connector:@connector
+
+GET /api/profiles/{id}/layout -> layout* rev revs{rev at note by{chatId entryId} before}
+POST /api/profiles/{id}/layout/restore < rev -> layout* rev previous
+POST /api/profiles/{id}/layout/reset < -> layout* rev previous
+GET /api/commands ? profile chat -> engine commands{name aliases description argumentHint source=hearth|claude|skill|command|plugin run=client|picker|panel|prompt target}
+GET /api/panels/usage ? profile chat tz -> title text ui*
+GET /api/voice/models ? profile refresh -> models:@voicemodel unknown:@voicemodel unreachable
+POST /api/voice/transcriptions ? profile < raw -> text
+
+WS hello.ok : id daemonVersion piVersion user{login displayName} workspaces chatsDir assistantDir features* vapidPublicKey
+WS result : id sessionId ok data* error{code=bad_request|unauthorized|forbidden|not_found|conflict|not_attached|blocked|unsupported|version_mismatch|pi_error|pi_unavailable|timeout|payload_too_large|internal message details}
+WS pi.event : sessionId event* coalesced synthesized
+WS pi.ui_request : sessionId request:@uirequest
+WS pending_ui : sessionId pending:@uirequest changedId reason=added|answered|timeout|cancelled|snapshot
+WS sessions.status : sessionId status=idle|streaming|needs_input|error running queue{steering followUp} detail at
+WS sessions.changed :
+WS chats.changed : change=created|updated|title|read|deleted|restored|purged chatId chat:@chat
+WS inbox.changed : profile counts{needs_you working unseen snoozed}
+WS side.changed : profile chatId id status=running|done|failed|discarded
+WS projects.changed : change=created|updated|archived|restored|state|clone|changes|checks|agents|chats|removed projectId profile project:@project by=person|chat at
+WS projects.ship : projectId profile ship:@ship
+WS library.changed : kind=artifact|file id path change=added|renamed|deleted|updated from
+WS layout.changed : profile rev layout*
+
+# The frame `result` answers by id; what is in it follows from what was asked.
+RES sessions.attach : sessionId entries* leafId state{model* thinkingLevel isStreaming isCompacting steeringMode followUpMode sessionFile sessionId sessionName autoCompactionEnabled messageCount pendingMessageCount} pendingUi:@uirequest queue{steering followUp} status=idle|streaming|needs_input|error replacedHistory
+RES sessions.detach : sessionId
+RES sessions.list : sessions:@session
+RES pi.ui_response : accepted answeredBy
+RES pi.command : response{id type command success error data*}
+RES abort : response{id type command success error data{queueKept}}
+RES get_session_stats : response{id type command success error data{sessionFile sessionId userMessages assistantMessages toolCalls toolResults totalMessages tokens{input output cacheRead cacheWrite total} cost contextUsage{tokens contextWindow maxTokens percent breakdown{kind tokens}} model{provider modelId name resolvedModel} thinkingLevel rateLimit{+@ratelimit at}}}
+
+# What is in `event` of a pi.event. One of a type that is not here is let through: the app must live with new ones.
+EV agent_start :
+EV agent_end : messages* willRetry
+EV agent_settled : subagentsRunning
+EV turn_start :
+EV turn_end : message* toolResults*
+EV message_start : message:@message
+EV message_update : usage* assistantMessageEvent* message*
+EV message_end : message:@message
+EV tool_execution_start : toolCallId toolName args*
+EV tool_execution_update : toolCallId toolName args* partialResult*
+EV tool_execution_end : toolCallId toolName result{content* details*} isError
+EV queue_update : steering followUp
+EV compaction_start : reason
+EV compaction_end : reason result* aborted willRetry errorMessage
+EV entry_appended : entry:@entry
+EV session_info_changed : name
+EV thinking_level_changed : level
+EV claude_rate_limit : info:@ratelimit at
+EV subagent_status : sessionId callId description state=queued|running|done|failed elapsedMs step result error
+
+CMD hello : clientVersion capabilities{protocolVersions reducedData wantsThinkingDeltas features}
+CMD sessions.attach : since
+CMD sessions.detach :
+CMD sessions.list : cwd query limit
+CMD pi.ui_response : response{type id value confirmed cancelled}
+CMD pi.command : command*
+CMD prompt : id message images{type data mimeType} attachments streamingBehavior=steer|followUp
+CMD steer : id message images{type data mimeType} attachments
+CMD follow_up : id message images{type data mimeType} attachments
+CMD abort : id dropQueue
+CMD clear_queue : id
+CMD set_model : id provider modelId
+CMD set_thinking_level : id level
+CMD compact : id customInstructions
+CMD get_session_stats : id

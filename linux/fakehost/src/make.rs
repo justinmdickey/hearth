@@ -120,8 +120,7 @@ pub(crate) fn create(st: &Shared, body: &Value) -> Option<Response> {
         s.project = Some(id.clone());
     }
     g.project_changed(&id);
-    let view = g.chat_view(&chat);
-    g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
+    let view = g.chat_told(&chat, "updated");
     let mut out = json!({"project": g.project_view(&id), "chat": view});
     // The pretend GitHub makes no repos: the project is there all the same.
     if body.get("createRepo") == Some(&json!(true)) {
@@ -188,9 +187,9 @@ pub(crate) async fn remove(State((st, _)): State<AppState>, headers: HeaderMap, 
         Some(p) if p.clone.as_ref().is_some_and(|c| c["status"] == "failed") => {}
         Some(_) => return conflict("conflict", "Only a project whose download never finished can be removed. Archive it instead."),
     }
-    g.projects.remove(&id);
+    let profile = g.projects.remove(&id).map(|p| p.profile);
     g.project_order.retain(|p| *p != id);
-    g.push_all(json!({"v":1,"type":"projects.changed","change":"removed","projectId":id,"project":null}));
+    g.push_all(json!({"v":1,"type":"projects.changed","change":"removed","projectId":id,"profile":profile,"project":null}));
     Json(json!({"ok": true, "removed": id})).into_response()
 }
 

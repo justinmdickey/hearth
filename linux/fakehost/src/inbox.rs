@@ -44,7 +44,7 @@ impl Inner {
         let s = &self.sessions[chat];
         let mark = |state: &str, reason: Option<&str>, since: i64, until: Option<i64>| json!({"state": state, "reason": reason, "since": since, "snoozedUntil": until});
         if let Some(first) = s.pending_ui.first() {
-            mark("needs_you", Some("approval"), first["askedAt"].as_i64().unwrap_or(s.updated), None)
+            mark("needs_you", Some("approval"), s.asked(first), None)
         } else if let Some(q) = self.waits(chat).filter(|_| s.kept.snoozed.is_none()) {
             mark("needs_you", Some("question"), q["createdAt"].as_i64().unwrap_or(s.updated), None)
         } else if let Some(r) = s.kept.reminder.as_ref().filter(|_| s.kept.snoozed.is_none()) {
@@ -80,7 +80,7 @@ impl Inner {
                 vec![item(id.clone(), Value::Null, 0)]
             } else {
                 let approval = |r: &Value| {
-                    let at = r["askedAt"].as_i64().unwrap_or(s.updated);
+                    let at = s.asked(r);
                     let detail = r["message"].as_str().unwrap_or("");
                     json!({"id": r["id"], "sessionId": self.wire_id(id), "tool": r["tool"], "risk": r["risk"], "summary": r["summary"], "detail": detail, "truncated": r["truncated"], "connector": r["connector"],
                         "detailLength": r["detailLength"], "createdAt": iso(at), "expiresAt": iso(at + r["timeout"].as_i64().unwrap_or(300_000)), "expiresInMs": 300_000})
@@ -127,8 +127,7 @@ impl Inner {
     }
 
     pub(crate) fn moved(&mut self, chat: &str, change: &str) {
-        let view = self.chat_view(chat);
-        self.push_all(json!({"v": 1, "type": "chats.changed", "change": change, "chat": view}));
+        self.chat_told(chat, change);
         let profile = self.sessions[chat].profile.clone();
         self.inbox_changed(&profile);
     }

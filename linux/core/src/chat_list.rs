@@ -137,7 +137,18 @@ pub enum Mark {
 
 /// The mark for a chat, given the newest status known for it (`idle`, `streaming`, `needs_input`, `error`).
 pub fn mark(chat: &ChatSummary, status: Option<&str>) -> Mark {
-    match status.unwrap_or(chat.status.as_str()) {
+    // The list says only that a chat runs; that it waits for a yes is in its place in the Inbox.
+    let asks = || chat.inbox.as_ref().is_some_and(|i| i.state == "needs_you" && i.reason == "approval");
+    let listed = || {
+        if !chat.running {
+            "idle"
+        } else if asks() {
+            "needs_input"
+        } else {
+            "streaming"
+        }
+    };
+    match status.unwrap_or_else(listed) {
         "needs_input" => Mark::NeedsYou,
         "streaming" => Mark::Working,
         _ if chat.unread => Mark::Unread,
@@ -235,7 +246,11 @@ mod tests {
         assert_eq!(mark(&c, Some("streaming")), Mark::Working);
         assert_eq!(mark(&c, Some("needs_input")), Mark::NeedsYou);
         assert_eq!(mark(&c, Some("idle")), Mark::Unread);
-        c.status = "streaming".to_owned();
+        // As the server's list says it.
+        let listed = |v| ChatSummary::from_json(&v).unwrap();
+        assert_eq!(mark(&listed(json!({"id":"a","running":true,"inbox":{"state":"working","reason":"running","since":1}})), None), Mark::Working);
+        assert_eq!(mark(&listed(json!({"id":"a","running":true,"inbox":{"state":"needs_you","reason":"approval","since":1}})), None), Mark::NeedsYou);
+        c.running = true;
         assert_eq!(mark(&c, None), Mark::Working);
         // The newest status known beats the one the list came with.
         assert_eq!(mark(&c, Some("idle")), Mark::Unread);

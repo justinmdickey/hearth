@@ -22,6 +22,8 @@ pub(crate) struct Again {
     /// The next calls are done, and their answer is lost.
     lose: u32,
     sides: Vec<Value>,
+    /// The side question each request made.
+    pub(crate) made: std::collections::HashMap<String, String>,
     /// What was asked on the side, with its request id.
     asked: Vec<(String, String)>,
 }
@@ -150,15 +152,15 @@ pub(crate) async fn side_ask(State((st, _)): State<AppState>, headers: HeaderMap
             return no(404, "not_found", "No such chat");
         }
         g.again.asked.push((text.clone(), request.clone()));
-        if let Some(q) = g.again.sides.iter().find(|q| q["requestId"] == *request) {
+        if let Some(q) = g.again.made.get(&request).and_then(|id| g.again.sides.iter().find(|q| q["id"] == *id)) {
             return Json(json!({"sideQuestion": q, "again": true})).into_response();
         }
         if g.again.sides.iter().any(|q| q["chatId"] == *chat && q["status"] == "running") {
             return no(409, "busy", "One question at a time. Wait for the answer.");
         }
         let at = g.tick();
-        let q =
-            json!({"id": format!("side_{}", g.again.sides.len() + 1), "requestId": request, "chatId": chat, "question": text, "status": "running", "answer": "", "cut": false, "error": null, "at": at, "doneAt": null, "becameChat": null});
+        let q = json!({"id": format!("side_{}", g.again.sides.len() + 1), "chatId": chat, "question": text, "status": "running", "answer": "", "cut": false, "error": null, "at": at, "doneAt": null, "becameChat": null});
+        g.again.made.insert(request, q["id"].as_str().unwrap_or("").to_owned());
         g.again.sides.push(q.clone());
         tell(&g, &q, "running");
         (q, Duration::from_millis(g.chunk_ms * 40))
@@ -236,9 +238,8 @@ pub(crate) async fn side_chat(State((st, _)): State<AppState>, headers: HeaderMa
     g.order.push(chat.clone());
     g.add_entry(&chat, "assistant", &format!("**{asked}**\n\n{}", q["answer"].as_str().unwrap_or("")), Some("stop"));
     g.again.sides[i]["becameChat"] = json!(chat);
-    let view = g.chat_view(&chat);
-    g.push_all(json!({"v": 1, "type": "chats.changed", "reason": "created", "chat": view}));
-    (StatusCode::CREATED, Json(json!({"chat": view, "session": chat, "carried": {"messages": 1, "answer": true}, "again": false}))).into_response()
+    let view = g.chat_told(&chat, "created");
+    (StatusCode::CREATED, Json(json!({"chat": view, "session": {"id": chat}, "carried": {"messages": 1, "answer": true}, "again": false}))).into_response()
 }
 
 impl FakeHost {

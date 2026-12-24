@@ -960,14 +960,13 @@ pub enum Pushed {
 pub struct Projects {
     pub profile: String,
     pub list: Vec<Project>,
-    seqs: std::collections::HashMap<String, i64>,
 }
 
 impl Projects {
     pub fn new(profile: &str, mut list: Vec<Project>) -> Projects {
         list.retain(|p| !p.archived);
         order(&mut list);
-        Projects { profile: profile.to_owned(), list, seqs: Default::default() }
+        Projects { profile: profile.to_owned(), list }
     }
 
     pub fn by_id(&self, id: &str) -> Option<&Project> {
@@ -998,12 +997,6 @@ impl Projects {
                     return Some(self.list.len() != before);
                 }
                 let p = frame.get("project").and_then(Project::from_json)?;
-                if let Some(seq) = frame.i64_at("seq") {
-                    if self.seqs.get(&p.id).is_some_and(|had| seq < *had) {
-                        return Some(false);
-                    }
-                    self.seqs.insert(p.id.clone(), seq);
-                }
                 // Another profile's project is not this list's.
                 if p.profile.as_deref().is_some_and(|pr| !self.profile.is_empty() && pr != self.profile) {
                     return Some(false);
@@ -1030,6 +1023,18 @@ impl Projects {
             // A push may not carry the ship run in full; the one held is kept while it runs.
             if p.ship.is_none() && p.state == State::Working && h.ship.as_ref().is_some_and(ShipRun::running) {
                 p.ship = h.ship.clone();
+            }
+            // A project says how its ship stands and nothing of the steps; those come on their own.
+            if let (Some(new), Some(had)) = (p.ship.as_mut(), h.ship.as_ref()) {
+                if new.id == had.id && new.steps.is_empty() {
+                    if had.ended() && new.running() {
+                        *new = had.clone();
+                    } else {
+                        new.steps.clone_from(&had.steps);
+                        new.stop_requested |= had.stop_requested;
+                        new.message = new.message.take().or_else(|| had.message.clone());
+                    }
+                }
             }
             if *h == p {
                 return false;
@@ -1226,9 +1231,10 @@ mod tests {
         assert_eq!(all.list[0].state, State::ReadyToShip);
         assert!(all.apply(project(json!({"state": "working", "updatedAt": 60}))));
         assert_eq!(all.list[0].state, State::Working);
-        // A push older by its number is dropped too; another profile's project stays out.
+        // `seq` counts one connection's frames and begins again with the next: it orders nothing here.
+        // Another profile's project stays out.
         assert_eq!(all.on_push(&json!({"type": "projects.changed", "seq": 7, "project": {"id": "p1", "profile": "personal", "state": "needs_you", "updatedAt": 70}})), Pushed::Changed);
-        assert_eq!(all.on_push(&json!({"type": "projects.changed", "seq": 6, "project": {"id": "p1", "profile": "personal", "state": "idle", "updatedAt": 80}})), Pushed::Same);
+        assert_eq!(all.on_push(&json!({"type": "projects.changed", "seq": 1, "project": {"id": "p1", "profile": "personal", "state": "idle", "updatedAt": 80}})), Pushed::Changed);
         assert_eq!(all.on_push(&json!({"type": "projects.changed", "project": {"id": "w1", "profile": "work", "updatedAt": 80}})), Pushed::Same);
         assert_eq!(all.list.len(), 1);
         assert_eq!(all.on_push(&json!({"type": "projects.changed", "project": "nonsense"})), Pushed::Unreadable);
@@ -1249,6 +1255,23 @@ mod tests {
         assert!(!odd.done() && !odd.running());
         assert_eq!(ship_title(&odd, 0).0, "Ship: paused");
         assert_eq!(odd.steps[0].word(), "Waiting");
+    }
+
+    #[test]
+    fn a_project_without_the_steps_keeps_the_ones_that_are_known() {
+        let mut all = Projects::new("personal", vec![project(json!({"state": "working"}))]);
+        let run = json!({"id": "s1", "status": "running", "stopRequested": true, "steps": [{"n": 1, "title": "Tag", "status": "running"}]});
+        assert_eq!(all.on_push(&json!({"type": "projects.ship", "projectId": "p1", "ship": run})), Pushed::Changed);
+        let says = |status: &str, id: &str, at: i64| json!({"type": "projects.changed", "project": {"id": "p1", "profile": "personal", "name": "Recipe box", "updatedAt": at, "ship": {"id": id, "status": status, "version": "1.0", "finishedAt": null}}});
+        all.on_push(&says("running", "s1", 20));
+        let held = all.list[0].ship.clone().unwrap();
+        assert_eq!((held.steps.len(), held.stop_requested), (1, true));
+        all.on_push(&says("stopped", "s1", 30));
+        let held = all.list[0].ship.clone().unwrap();
+        assert_eq!((held.status.as_str(), held.steps.len()), ("stopped", 1));
+        // The next ship begins with none.
+        all.on_push(&says("running", "s2", 40));
+        assert!(all.list[0].ship.as_ref().unwrap().steps.is_empty());
     }
 
     #[test]
@@ -1355,8 +1378,8 @@ mod tests {
         // The newest status counts, not the one of the list; a question is as good as work.
         let list = vec![
             chat("a", Some("p1"), 9),
-            ChatSummary { status: "streaming".into(), ..chat("b", Some("p1"), 5) },
-            ChatSummary { status: "needs_input".into(), ..chat("c", Some("p1"), 3) },
+            ChatSummary { running: true, ..chat("b", Some("p1"), 5) },
+            ChatSummary { running: true, inbox: crate::inbox::Mark::from_json(Some(&json!({"state": "needs_you", "reason": "approval"}))), ..chat("c", Some("p1"), 3) },
             ChatSummary { unread: true, ..chat("d", Some("p1"), 7) },
         ];
         let order = |heard: &[(&str, &str)]| page_chats(&[], &list, "p1", &heard.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).iter().map(|c| c.id.clone()).collect::<Vec<_>>();

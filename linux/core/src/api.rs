@@ -69,8 +69,8 @@ pub struct ChatSummary {
     pub session_id: String,
     /// The model it runs on, when the server said.
     pub model: Option<ModelRef>,
-    /// What it was doing when the list was read: `idle`, `streaming`, `needs_input`, `error`, or empty.
-    pub status: String,
+    /// It was at work (or waited for a person) when this was read.
+    pub running: bool,
     /// Where it stands in the Inbox; `None` when it is not in it.
     pub inbox: Option<crate::inbox::Mark>,
     /// The newest reminder that came into it and was not seen yet.
@@ -100,10 +100,10 @@ impl ChatSummary {
             unread: v.bool_at("unread").unwrap_or(false),
             updated_at: v.i64_at("updatedAt").unwrap_or(0),
             preview: v.str_at("preview").unwrap_or("").to_owned(),
-            status: v.str_at("status").unwrap_or("").to_owned(),
             session_id: v.str_at("sessionId").or_else(|| v.str_at("id")).unwrap_or("").to_owned(),
             model: v.get("model").and_then(ModelRef::from_json),
             project_id: v.str_at("projectId").map(str::to_owned),
+            running: v.bool_at("running") == Some(true),
             inbox: crate::inbox::Mark::from_json(v.get("inbox")),
             switches: v.i64_at("engineSwitches").unwrap_or(0),
             reminder: v.get("reminder").and_then(crate::reminders::Reminder::from_json),
@@ -393,12 +393,17 @@ impl Profile {
 }
 
 /// Applies a `chats.changed` push to a list held in memory: the changed chat is replaced, added
-/// or (when deleted) removed, and the list stays newest first with pinned chats on top.
+/// or (when deleted) removed, and the list stays newest first with pinned chats on top. A chat
+/// that was deleted for good comes with its id alone.
 pub fn apply_chat_change(list: &mut Vec<ChatSummary>, push: &Value, profile: &str) {
+    if push.str_at("change") == Some("purged") {
+        list.retain(|c| push.str_at("chatId") != Some(c.id.as_str()));
+        return;
+    }
     let Some(chat) = push.get("chat") else { return };
     let Some(summary) = ChatSummary::from_json(chat) else { return };
     list.retain(|c| c.id != summary.id);
-    let gone = push.str_at("reason") == Some("deleted") || chat.val_at("deletedAt").is_some();
+    let gone = push.str_at("change") == Some("deleted") || chat.val_at("deletedAt").is_some();
     if !gone && (profile.is_empty() || summary.profile == profile) {
         list.push(summary);
     }
@@ -941,6 +946,11 @@ impl Api {
         projects::ShipRun::from_json(v.get("ship")).ok_or(ApiError::NotHearth)
     }
 
+    /// The project's last ship with its steps: a project itself only says how it stands.
+    pub async fn ship(&self, id: &str) -> Result<Option<projects::ShipRun>, ApiError> {
+        Ok(projects::ShipRun::from_json(self.get(&format!("/api/projects/{}/ship", seg(id)), &[]).await?.get("ship")))
+    }
+
     /// Stops a ship between steps.
     pub async fn ship_stop(&self, id: &str) -> Result<(), ApiError> {
         self.post(&format!("/api/projects/{}/ship/stop", seg(id)), json!({})).await.map(|_| ())
@@ -1183,7 +1193,7 @@ mod tests {
     #[test]
     fn a_changed_chat_moves_to_the_top_and_pinned_stay_above() {
         let mut list = vec![chat("pinned", 10, true), chat("a", 30, false), chat("b", 20, false)];
-        apply_chat_change(&mut list, &json!({"type":"chats.changed","reason":"updated","chat":{"id":"b","title":"b","profile":"personal","updatedAt":40}}), "personal");
+        apply_chat_change(&mut list, &json!({"type":"chats.changed","change":"updated","chat":{"id":"b","title":"b","profile":"personal","updatedAt":40}}), "personal");
         assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["pinned", "b", "a"]);
     }
 
@@ -1198,11 +1208,18 @@ mod tests {
     #[test]
     fn a_deleted_chat_leaves_and_another_profiles_chat_is_not_added() {
         let mut list = vec![chat("a", 30, false), chat("b", 20, false)];
-        apply_chat_change(&mut list, &json!({"reason":"deleted","chat":{"id":"a","profile":"personal"}}), "personal");
+        apply_chat_change(&mut list, &json!({"change":"deleted","chat":{"id":"a","profile":"personal"}}), "personal");
         assert_eq!(list.len(), 1);
-        apply_chat_change(&mut list, &json!({"reason":"created","chat":{"id":"w","profile":"work","updatedAt":99}}), "personal");
+        apply_chat_change(&mut list, &json!({"change":"created","chat":{"id":"w","profile":"work","updatedAt":99}}), "personal");
         assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
-        apply_chat_change(&mut list, &json!({"reason":"nothing"}), "personal");
+        apply_chat_change(&mut list, &json!({"change":"nothing"}), "personal");
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn a_chat_deleted_for_good_leaves_by_its_id_alone() {
+        let mut list = vec![chat("a", 30, false), chat("b", 20, false)];
+        apply_chat_change(&mut list, &json!({"type":"chats.changed","change":"purged","chatId":"a"}), "personal");
+        assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
     }
 }
