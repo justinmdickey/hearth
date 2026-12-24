@@ -150,9 +150,16 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pause(300).await;
     shot(&app, &dir, "about").await;
     app.settings.profile_rows[3].0.emit_clicked();
-    until("the licenses", || has_text(&root, "Licenses") && has_text(&root, "Mermaid") && has_text(&root, "LGPL and BSD")).await;
+    until("the licenses", || has_text(&root, "Licenses") && has_text(&root, "Mermaid") && has_text(&root, "LGPL and BSD · part of your system")).await;
     pause(300).await;
     shot(&app, &dir, "licenses").await;
+    let ring = crate::licenses::all().iter().position(|l| l.name == "ring").unwrap_or_default();
+    open(&root, &format!("license-{ring}"));
+    until("a library's own text", || has_text(&root, "ring") && has_text(&root, "github.com/briansmith/ring") && has_text(&root, "Permission to use, copy, modify")).await;
+    pause(300).await;
+    shot(&app, &dir, "license").await;
+    app.settings_back();
+    until("back in the list", || by_name(&root, &format!("license-{ring}")).is_some()).await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);

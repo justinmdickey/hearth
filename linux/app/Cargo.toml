@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+build = "build.rs"
 
 [dependencies]
 hearth-core = { path = "../core" }
@@ -17,6 +18,9 @@ serde_json = { workspace = true }
 dirs = "6"
 pulse = { package = "libpulse-binding", version = "2.30" }
 psimple = { package = "libpulse-simple-binding", version = "2.29" }
+
+[build-dependencies]
+serde_json = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = "1"

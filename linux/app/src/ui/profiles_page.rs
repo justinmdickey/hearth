@@ -19,6 +19,7 @@ use super::group::{plain, value_line, Group};
 use super::projects::{asleep_at_first, clear, label, pill};
 use super::shell::clock;
 use super::{icons, rt, App};
+use crate::licenses;
 
 /// Where the page is.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +34,8 @@ pub enum At {
     AddProvider,
     Server,
     Licenses,
+    /// One of them, by its place.
+    License(usize),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -156,22 +159,52 @@ impl ProfilesPage {
 }
 
 /// What the app is made of. The full texts of Hearth's and Mermaid's come with the package.
-fn draw_licenses(groups: &Columns) -> String {
-    let g = plain();
-    for (name, under, license) in [
-        ("Hearth", "", "MIT"),
-        ("GTK and libadwaita", "The window and everything in it", "LGPL 2.1 or later"),
-        ("WebKitGTK", "Pages the assistant wrote", "LGPL and BSD"),
-        ("Mermaid", "Diagrams", "MIT"),
-        ("Rust libraries", "The others: Apache 2.0, ISC, BSD, Unicode, MPL 2.0", "Mostly MIT"),
-    ] {
-        g.append(&says(name, under, license));
+fn links_to(source: &str) -> impl Fn(&gtk::Button) + 'static {
+    let source = source.to_owned();
+    move |b| {
+        let window = b.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new(&source).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
     }
+}
+
+/// One of [`licenses::all`]: where it is from, and its texts.
+fn draw_license(groups: &Columns, at: usize) -> String {
+    let Some(l) = licenses::all().get(at) else { return "Licenses".to_owned() };
+    let g = plain();
+    // The terms can be long, so they stand under their name.
+    g.append(&says("License", &l.license, ""));
+    if !l.version.is_empty() {
+        g.append(&says("Version", "", &l.version));
+    }
+    g.append(&opens("source", "Source", l.source.trim_start_matches("https://"), "", links_to(&l.source)));
     groups.append(&g);
-    "Licenses".to_owned()
+    for text in &l.texts {
+        let g = plain();
+        let words = note(text);
+        words.set_selectable(true);
+        let into = column();
+        into.append(&words);
+        g.append(&into);
+        groups.append(&g);
+    }
+    l.name.clone()
 }
 
 impl App {
+    fn draw_licenses(self: &Rc<Self>, groups: &Columns) -> String {
+        let row = |at: usize, l: &licenses::Library, under: &str| opens(&format!("license-{at}"), &l.name, under, "", self.goes(At::License(at)));
+        let all = licenses::all();
+        let g = plain();
+        all.iter().take(2).enumerate().for_each(|(at, l)| g.append(&row(at, l, &l.license)));
+        g.append(&says("GTK and libadwaita", "LGPL 2.1 or later · part of your system", ""));
+        g.append(&says("WebKitGTK", "LGPL and BSD · part of your system", ""));
+        groups.append(&g);
+        let rust = Group::new("Libraries");
+        all.iter().enumerate().skip(2).for_each(|(at, l)| rust.body.append(&row(at, l, &l.license)));
+        groups.append(&rust.root);
+        "Licenses".to_owned()
+    }
+
     pub fn open_profiles(self: &Rc<Self>, at: At) {
         let page = &self.settings.profiles;
         page.way.borrow_mut().push(at);
@@ -354,7 +387,8 @@ impl App {
             At::Provider(id) => self.draw_provider(&groups, id),
             At::AddProvider => self.draw_add_provider(&groups),
             At::Server => self.draw_server(&groups),
-            At::Licenses => draw_licenses(&groups),
+            At::Licenses => self.draw_licenses(&groups),
+            At::License(at) => draw_license(&groups, *at),
         };
         page.title.set_label(&title);
         page.list.append(&groups);
