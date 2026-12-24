@@ -146,10 +146,11 @@ class ProjectsRepository(
                 val list = api.list(p)
                 // A push arrived while the list was on its way: the list may be older than the push. Ask again.
                 if (pushes != before && attempt < 2) continue
+                val ran = _state.value.projects.filter { it.ship?.running == true }.map { it.id }
                 _state.update { ProjectsState(available = true, features = feats, profile = p, projects = list.filter { !it.archived }.map { n -> n.told(it.byId(n.id)) }, archived = if (it.profile == p) it.archived else null, loaded = true) }
                 cache?.save(p, feats, list)
                 // Steps that went by while nobody was connected were not pushed to this phone.
-                _state.value.projects.forEach { if (it.ship?.running == true || lacksSteps(it)) askSteps(it.id) }
+                _state.value.projects.forEach { if (it.ship?.running == true || it.id in ran || lacksSteps(it)) askSteps(it.id) }
                 p?.let { cache?.setLast(it) }
                 return true
             } catch (e: ProjectsException) {
