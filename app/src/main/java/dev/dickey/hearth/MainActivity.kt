@@ -1,5 +1,6 @@
 package dev.dickey.hearth
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import android.content.Intent
 import android.graphics.Color
@@ -129,9 +130,11 @@ class MainActivity : ComponentActivity() {
 fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.MutableState<String?>) {
     val nav = rememberNavController()
     val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = androidx.compose.runtime.rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
     val start = androidx.compose.runtime.remember { if (kotlinx.coroutines.runBlocking { container.settings.serverNow() } != null) "chat" else "server/first" }
-    LaunchedEffect(pending.value) { if (pending.value != null) { nav.popBackStack("chat", false); drawer.close(); pending.value = null } }
+    // The chat screen under a project's page is to show this again (see fromProject).
+    var under by androidx.compose.runtime.remember { mutableStateOf<dev.dickey.hearth.feature.projects.ProjectReturn.Under?>(null) }
+    LaunchedEffect(pending.value) { if (pending.value != null) { under = null; container.projectReturn.value = null; nav.popBackStack("chat", false); drawer.close(); pending.value = null } }
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val chats by container.chatIndex.chats.collectAsState()
     val current by container.sessions.current.collectAsState()
@@ -151,7 +154,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
     val inboxNow by container.inbox.state.collectAsState()
     val inboxReturn by container.inboxReturn.collectAsState()
-    fun openChat(id: String, message: String?, fromInbox: Boolean = false) { container.inboxReturn.value = if (fromInbox) id else null; scope.launch { container.sessions.openChat(id); container.chatFocus.value = message?.let { dev.dickey.hearth.feature.chat.ChatLink(id, it) }; nav.popBackStack("chat", false); drawer.close() } }
+    val projectReturn by container.projectReturn.collectAsState()
+    val blanks by container.sessions.blanks.collectAsState()
+    fun openChat(id: String, message: String?, fromInbox: Boolean = false) { under = null; container.projectReturn.value = null; container.inboxReturn.value = if (fromInbox) id else null; scope.launch { container.sessions.openChat(id); container.chatFocus.value = message?.let { dev.dickey.hearth.feature.chat.ChatLink(id, it) }; nav.popBackStack("chat", false); drawer.close() } }
     // 1.13.1: the keyboard never follows you out of the chat or into the drawer. Focus is cleared on every page change and when the drawer opens.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -170,18 +175,28 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         val items = profileState.profiles.filter { !it.archived }.map(::item)
         profileState.current?.let { cur ->
             dev.dickey.hearth.feature.profiles.ProfileUi(item(cur), items,
-                onSwitch = { id -> scope.launch { if (container.switchProfile(id)) { nav.popBackStack("chat", false); drawer.close() } } },
+                onSwitch = { id -> scope.launch { if (container.switchProfile(id)) { under = null; nav.popBackStack("chat", false); drawer.close() } } },
                 onManage = { page("profiles") }, needs = if (inboxState.available) inboxState.otherNeeds else emptySet())
         }
     } else null
 
-    fun openProject(p: dev.dickey.hearth.model.Project) {
-        val chat = dev.dickey.hearth.feature.projects.projectTarget(p)
-        when {
-            p.archived || p.state == dev.dickey.hearth.model.ProjectState.Cloning || p.clone?.failed == true || p.stateDetail == "clone_failed" -> page("project/${p.id}")
-            chat != null -> openChat(chat, null)
-            else -> scope.launch { container.newProjectChat(p.id); nav.popBackStack("chat", false); drawer.close() }
-        }
+    // A tap on a project opens its page, with its chats and New chat.
+    fun openProject(p: dev.dickey.hearth.model.Project) = page("project/${p.id}")
+    /** From the project's page into a chat ([chat] null = a new one). What lay under the page is kept for Back. */
+    fun fromProject(project: String, chat: String?) {
+        val trail = listOf("inbox", "projects", "projects/archived").filter { r -> runCatching { nav.getBackStackEntry(r) }.isSuccess } + "project/$project"
+        val was = under ?: dev.dickey.hearth.feature.projects.ProjectReturn.Under(current, draftProject, inboxReturn)
+        val back = dev.dickey.hearth.feature.projects.ProjectReturn(project, chat, trail, was)
+        if (chat != null) { openChat(chat, null); container.projectReturn.value = back; return }
+        under = null; container.inboxReturn.value = null
+        scope.launch { container.newProjectChat(project); container.projectReturn.value = back.copy(blanks = container.sessions.blanks.value); nav.popBackStack("chat", false); drawer.close() }
+    }
+    // Back on the project's page: under it lies again what the menu was opened from. Changed once the chat is out of sight.
+    LaunchedEffect(under, route) {
+        val was = under ?: return@LaunchedEffect
+        if (route != "chat") nav.currentBackStackEntry?.lifecycle?.currentStateFlow?.first { it == androidx.lifecycle.Lifecycle.State.RESUMED }
+        if (was.id != null) container.sessions.openChat(was.id) else if (was.draft != null) container.newProjectChat(was.draft) else container.sessions.blank()
+        container.inboxReturn.value = was.inbox; under = null
     }
     val plainChats = if (projectsState.available) chats.filter { it.projectId == null } else chats
     val drawerProjects = if (projectsState.available) {
@@ -238,6 +253,10 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
                 androidx.activity.compose.BackHandler(enabled = !drawer.isOpen && dev.dickey.hearth.feature.inbox.InboxLogic.backToInbox(inboxReturn != null && inboxReturn == current, inboxState.available)) {
                     container.inboxReturn.value = null; nav.navigate("inbox") { launchSingleTop = true }
                 }
+                val toProject = projectReturn?.takeIf { it.holds(current, draftProject, blanks, chats.firstOrNull { c -> c.id == current }) }
+                androidx.activity.compose.BackHandler(enabled = !drawer.isOpen && toProject != null) {
+                    toProject?.let { r -> container.projectReturn.value = null; under = r.under; r.trail.forEach { nav.navigate(it) { launchSingleTop = true } } }
+                }
                 ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it }, openChat = { cid, inbox -> openChat(cid, null, fromInbox = inbox) }, openProject = { openProject(it) })) } }
             composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
@@ -256,15 +275,16 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("profile/{id}/connectors/{connector}") { e -> Page { dev.dickey.hearth.feature.profiles.ConnectorScreen(container, e.arguments?.getString("id").orEmpty(), e.arguments?.getString("connector").orEmpty(), { nav.popBackStack() }) } }
             composable("projects") { Page { dev.dickey.hearth.feature.projects.AllProjectsRoute(container, { nav.popBackStack() }, { openProject(it) }, { newProject = "menu" }) { nav.navigate(it) } } }
             composable("projects/archived") { Page { dev.dickey.hearth.feature.projects.ArchivedRoute(container, { nav.popBackStack() }) { nav.navigate(it) } } }
-            composable("project/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ProjectRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { openChat(it, null) }, { p -> scope.launch { container.newProjectChat(p.id); nav.popBackStack("chat", false); drawer.close() } }) { nav.navigate(it) } } }
+            composable("project/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ProjectRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { fromProject(e.arguments?.getString("id").orEmpty(), it) }, { p -> fromProject(p.id, null) }) { nav.navigate(it) } } }
             composable("project/{id}/agents") { e -> Page { dev.dickey.hearth.feature.projects.AgentsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
             composable("changes/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ChangesRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("changes/{id}/file?path={path}", arguments = listOf(androidx.navigation.navArgument("path") { defaultValue = "" })) { e -> Page { dev.dickey.hearth.feature.projects.ChangeFileRoute(container, e.arguments?.getString("id").orEmpty(), e.arguments?.getString("path").orEmpty()) { nav.popBackStack() } } }
             composable("checks/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ChecksRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("profile/{id}/instructions") { e -> Page { dev.dickey.hearth.feature.projects.InstructionsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
-            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onHidden = { nav.navigate("hidden") }, onProfiles = { nav.navigate("profiles") }) } }
+            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onHidden = { nav.navigate("hidden") }, onProfiles = { nav.navigate("profiles") }, onDeleted = { nav.navigate("deleted") }) } }
             composable("hidden") { Page { dev.dickey.hearth.feature.shell.HiddenMenuPage(layoutNow.shown?.menu?.hidden.orEmpty().sorted(), { nav.navigate(it.name.lowercase()) }) { nav.popBackStack() } } }
             composable("chats") { Page { dev.dickey.hearth.feature.shell.ChatsPage(plainChats, current, drawerActions, notSent) { nav.popBackStack() } } }
+            composable("deleted") { Page { dev.dickey.hearth.feature.settings.DeletedChatsRoute(container) { nav.popBackStack() } } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }
             composable("provider/{id}") { e -> Page { dev.dickey.hearth.feature.profiles.ProviderEditScreen(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
@@ -299,7 +319,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         afterArchive = { val gone = longProject; if (gone != null && (chats.firstOrNull { it.id == current }?.projectId == gone || draftProject == gone)) scope.launch { container.sessions.blank() } })
     newProject?.let { step ->
         if (projectsState.available) dev.dickey.hearth.feature.projects.NewProjectSheets(container, step, onStep = { newProject = it },
-            onIdea = { scope.launch { container.sessions.blank(); nav.popBackStack("chat", false); drawer.close() } }, onArchived = { page("projects/archived") }, onOpenProject = { openProject(it) })
+            onIdea = { scope.launch { container.sessions.blank(); nav.popBackStack("chat", false); drawer.close() } }, onArchived = { page("projects/archived") }, onOpenProject = { openProject(it) },
+            onAdded = { p -> if (dev.dickey.hearth.feature.projects.startsInChat(p)) scope.launch { container.projectReturn.value = null; container.newProjectChat(p.id); nav.popBackStack("chat", false); drawer.close() } else openProject(p) })
     }
     makingId?.let { cid -> chats.firstOrNull { it.id == cid }?.let { c -> dev.dickey.hearth.feature.projects.MakeProjectSheet(container, c, onDismiss = { makingId = null }, onMade = { openChat(cid, null) }) } }
     renaming?.let { c -> dev.dickey.hearth.ui.components.EditDialog("Rename", c.title, onSave = { t -> renaming = null; scope.launch { container.chatIndex.rename(c.id, t) } }, onDismiss = { renaming = null }) }

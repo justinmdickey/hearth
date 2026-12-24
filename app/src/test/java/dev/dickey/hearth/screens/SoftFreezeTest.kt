@@ -16,12 +16,16 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import dev.dickey.hearth.data.ChecksStore
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.ChatActions
 import dev.dickey.hearth.feature.chat.ChatContent
 import dev.dickey.hearth.feature.chat.ChatItem
+import dev.dickey.hearth.feature.chat.ChatLogic
 import dev.dickey.hearth.feature.chat.ChatState
 import dev.dickey.hearth.feature.chat.ComposerState
 import dev.dickey.hearth.feature.chat.MarkdownText
@@ -35,6 +39,9 @@ import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.HearthTheme
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import dev.dickey.hearth.net.parseObject
+import dev.dickey.hearth.reply.ReplyEnv
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -144,6 +151,17 @@ class SoftFreezeTest {
         // The next message, and one without a time, start as always.
         for (m in listOf("""{"role":"assistant","timestamp":1798003000900,"content":[{"type":"text","text":"More"}]}""", """{"role":"assistant","content":[{"type":"text","text":"More"}]}"""))
             assertEquals("a:live:0", TranscriptReducer.applyEvent(t, ev("""{"type":"message_start","message":$m}""")).items.last().key)
+    }
+
+    /** Ticks are saved, a deleted page is marked and a link lands by this id. */
+    @Test fun `an answer that ended live keeps the id it was stored under`() {
+        var t = Transcript(); (beginning + ending("- [ ] Carrots\\n- [ ] Celery")).forEach { t = TranscriptReducer.applyEvent(t, it) }
+        assertEquals("e1", (t.items.single() as AssistantItem).entryId)
+        assertTrue("a link to it lands", ChatLogic.place("e1", ChatLogic.rows(t, null), emptySet()) is ChatLogic.Place.At)
+        val checks = ChecksStore(null, "s1", CoroutineScope(Dispatchers.Unconfined))
+        show { ChatContent(null, ChatState(attached = true, transcript = t), 0L, ComposerState(), ChatActions(), ReplyEnv(checks = checks)) }; run(320)
+        rule.onNodeWithText("Carrots", useUnmergedTree = true).performClick(); run(32)
+        assertEquals(mapOf("e1:0" to listOf(true, false)), checks.state.value)
     }
 
     @Test fun `the end of an answer as the server sends it, with frames between`() {

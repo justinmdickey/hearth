@@ -32,7 +32,7 @@ object ChatLinks {
         }
         // Another profile was chosen while the server was asked.
         if (c.profiles.state.value.active != me) return ELSEWHERE
-        c.inboxReturn.value = null
+        c.inboxReturn.value = null; c.projectReturn.value = null
         c.chatFocus.value = l.takeIf { it.message != null }
         c.sessions.openChat(l.chat)
         return null

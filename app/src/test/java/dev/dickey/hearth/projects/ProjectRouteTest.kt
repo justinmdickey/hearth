@@ -79,7 +79,7 @@ class ProjectRouteTest {
     @After fun tearDown() { container.client.disconnect(); container.scope.cancel(); host.stop() }
 
     private fun open() = rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { ProjectRoute(container, "p1", {}, { opened += it }, {}, {}) } }
-    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { cond() }
+    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
     private fun onScreen(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun `Fix the checks is sent once, however often it is tapped before the chat is there`() {

@@ -56,7 +56,7 @@ Source under `app/src/main/java/dev/dickey/hearth/`:
 | `feature/chat/` | The core: `ChatController` (state machine over the WebSocket), `ChatLogic`/`Transcript` (pure logic), `ChatScreen`, reply blocks (`RichBlocks`, `Blocks18`, `UiView`, `UiGuard` for the server-sent `ui` layout block), slash commands, `VoiceMode` |
 | `feature/shell/` | Drawer, chat header, Controls pages |
 | `feature/profiles/` | `ProfileSwitcher`, `ModelPicker`, profile screens |
-| `feature/brain/`, `library/`, `settings/`, `server/`, `sessions/` | Brain screens and schedules; Files/Artifacts; Settings (the app update is its last section, `UpdateSection.kt`), endpoint config, Home Assistant; first-run server screen; "Earlier" list |
+| `feature/brain/`, `library/`, `settings/`, `server/`, `sessions/` | Brain screens and schedules; Files/Artifacts; Settings (the app update is its last section, `UpdateSection.kt`; Data has Deleted chats, `DeletedChats.kt`), endpoint config, Home Assistant; first-run server screen; "Earlier" list |
 | `reply/` | Rendering of reply blocks: Mermaid (WebView; assets in `app/src/main/assets/mermaid`), TeX, highlight, calc, speech |
 | `notify/` | `RunService`/`RunWatcher` (foreground run), `Notifier`, `ApprovalReceiver`, `ListenService`, `LiveService` |
 | `voice/`, `widget/`, `update/` | Live STT + audio; Glance home-screen widgets; in-app updater (`UpdateConfig.REPO` names the repo it polls) |

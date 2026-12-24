@@ -6,6 +6,7 @@ import dev.dickey.hearth.data.PlainSecretBox
 import dev.dickey.hearth.data.SessionsRepository
 import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.data.TranscriptCache
+import dev.dickey.hearth.diskNow
 import dev.dickey.hearth.eventually
 import dev.dickey.hearth.feature.chat.ChatController
 import dev.dickey.hearth.feature.chat.ChatLogic
@@ -27,14 +28,12 @@ import dev.dickey.hearth.net.str
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,6 +59,7 @@ class SendReviewTest {
     private lateinit var sessions: SessionsRepository
     private lateinit var cache: TranscriptCache
     private lateinit var dir: File
+    private lateinit var cacheDir: File
     private var runs = 0
 
     @Before fun setUp() {
@@ -68,7 +68,7 @@ class SendReviewTest {
         host.entries["s1"] = host.fixture("entries-search.json").toMutableList()
         host.session("s2", "Garden")
         host.acceptNext(8)
-        cache = TranscriptCache(tmp.newFolder("tc"))
+        cacheDir = tmp.newFolder("tc"); cache = TranscriptCache(cacheDir)
         dir = tmp.newFolder("outbox")
         boot()
     }
@@ -81,8 +81,11 @@ class SendReviewTest {
         client = PiHostClient(OkHttpClient(), scope, Backoff(10, 50), sleep = { delay(20) })
         sessions = SessionsRepository(client, settings, scope)
     }
-    /** Android kills the app: nothing is closed or saved. The coroutines go first, so that no code of the dead process reacts to its socket closing. */
-    private fun kill() { runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext.job.cancelAndJoin() } }; client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot() }
+    /** Android kills the app: nothing is closed or saved, and nothing it still does reaches the next one's disk. */
+    private fun kill() {
+        dir = diskNow(dir, tmp.newFolder("outbox${runs + 1}")); cache = TranscriptCache(diskNow(cacheDir, tmp.newFolder("tc${runs + 1}")).also { cacheDir = it })
+        scope.cancel(); client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot()
+    }
     private fun connect() = client.connect(ServerConfig(host.address, host.token))
 
     private fun controller(ledger: SendLedger, chat: String = "s1", server: String? = null) =
@@ -272,6 +275,49 @@ class SendReviewTest {
         assertTrue(c.send("send the invoice", id = "m-1"))
         assertTrue("it is not sent blind", prompts().isEmpty())
         eventually(what = "it is somewhere the person sees it") { c.unsentRows() == listOf("send the invoice") }
+        c.stop()
+    }
+
+    /**
+     * The order that lost it from the screen, forced: the ledger says the message changed while its send still runs, another
+     * thread looks what to show ("it is on its way: nothing"), the send ends and shows "Not sent", and only then that look is
+     * written down. The chat asks for its server between the look and the writing: that is where the other thread is held.
+     */
+    @Test fun `a message that ends as not sent stays on the screen, whoever looked before the send had ended`() = runBlocking {
+        host.storePrompts = true
+        val ledger = SendLedger(dir)
+        ledger.put(KeptSend("m-1", "s1", "s1", host.address, text = "send the invoice", state = KeptSend.BOX, tried = true, after = "not-in-this-chat"))
+        val looked = java.util.concurrent.CountDownLatch(1)
+        val sender = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "the-send") }
+        val server = {
+            if (ledger.get("m-1")?.state == KeptSend.UNSENT && ledger.isFlying("m-1")) {
+                val by = Thread.currentThread().stackTrace.map { it.methodName }
+                if (Thread.currentThread().name.startsWith("the-send")) { if ("showKept" !in by) looked.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+                else if ("showKept" in by && "foreign" in by) {
+                    looked.countDown()
+                    val end = System.currentTimeMillis() + 10_000
+                    while (ledger.isFlying("m-1") && System.currentTimeMillis() < end) Thread.sleep(2)
+                    Thread.sleep(300)
+                }
+            }
+            host.address
+        }
+        connect()
+        val c = ChatController("s1", client, sessions, cache, scope, sends = ChatSends(ledger, "s1", "s1", server)); c.start()
+        eventually(what = "attached") { c.state.value.attached }
+        kotlinx.coroutines.withContext(sender.asCoroutineDispatcher()) { assertTrue(c.keep("m-1", "send the invoice")); assertTrue(c.send("send the invoice", id = "m-1")) }
+        assertEquals("the order was forced", 0L, looked.count)
+        delay(800)
+        assertEquals("it is where the person sees it", listOf("send the invoice"), c.unsentRows())
+        c.stop(); sender.shutdown()
+    }
+
+    @Test fun `a message another sender leaves as not sent shows in the open chat`() = runBlocking {
+        val ledger = SendLedger(dir); val c = open(ledger)
+        ledger.fly("m-1"); ledger.put(KeptSend("m-1", "s1", "s1", host.address, text = "call the roofer", state = KeptSend.UNSENT))
+        delay(300); assertTrue("not while it is on the wire", c.unsentRows().isEmpty())
+        ledger.landed("m-1")
+        eventually(what = "it shows") { c.unsentRows() == listOf("call the roofer") }
         c.stop()
     }
 

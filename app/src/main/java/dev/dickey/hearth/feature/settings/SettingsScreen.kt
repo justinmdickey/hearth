@@ -71,12 +71,12 @@ class SettingsActions(
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
     val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onStandardHome: () -> Unit = {}, val onHidden: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onDeleted: () -> Unit = {}, val onStandardHome: () -> Unit = {}, val onHidden: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
 
-/** Settings: Connection, Voice, Notifications, Appearance, About. What the agent may reach lives in Controls. */
+/** Settings: Connection, Voice, Notifications, Appearance, Data, About. What the agent may reach lives in Controls. */
 @Composable
 fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
     var themeDialog by remember { mutableStateOf(false) }
@@ -107,6 +107,9 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
                 if (ui.hiddenInMenu != null) dev.dickey.hearth.ui.components.GroupRow(dev.dickey.hearth.feature.home.LayoutLogic.HIDDEN, second = ui.hiddenInMenu, onClick = a.onHidden)
                 if (ui.customHome != null) StandardHomeRow(ui.customHome, a.onStandardHome)
             }
+            SettingsSection("Data") {
+                OpenRow("Deleted chats", onClick = a.onDeleted)
+            }
             SettingsSection("About") {
                 OpenRow("Licenses", onClick = a.onLicences)
             }
@@ -125,7 +128,7 @@ private fun StandardHomeRow(custom: Boolean, onReset: () -> Unit) = dev.dickey.h
 )
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onHidden: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onHidden: () -> Unit = {}, onDeleted: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -161,6 +164,6 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
         { scope.launch { s.setTheme(it); container.layout.chose(theme = true) } }, { scope.launch { s.setAccent(it); container.layout.chose(accent = true) } }, onLicences,
-        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) }, onHidden = onHidden,
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onDeleted, onStandardHome = { dev.dickey.hearth.feature.home.resetHome(container) }, onHidden = onHidden,
     ))
 }

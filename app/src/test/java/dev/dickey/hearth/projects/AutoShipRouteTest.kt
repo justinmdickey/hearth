@@ -55,7 +55,7 @@ class AutoShipRouteTest {
     }
     @After fun tearDown() { container.client.disconnect(); container.scope.cancel(); host.stop() }
 
-    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { cond() }
+    private fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
     private fun onScreen(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
     private fun yeses() = fake.bodies.filter { it.bool("autoShip") == true }.map { it.str("releaseFiles") }
     private fun open(feature: Boolean = true, on: Boolean = false, changed: List<String> = emptyList()) {
@@ -64,7 +64,8 @@ class AutoShipRouteTest {
         fake.autoShip("p1", on, "rf1", changed)
         runBlocking { container.projects.refresh() }
         rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { ProjectRoute(container, "p1", {}, {}, {}, {}) } }
-        until { onScreen("WHERE IT LIVES") }
+        // The changes and the checks too: they come a moment later and move what is under them, the switch included.
+        until { onScreen("WHERE IT LIVES") && !container.projectWork("p1").state.value.loading }; rule.waitForIdle()
     }
 
     @Test fun `off, asked, on, and off again`() {

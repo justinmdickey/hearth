@@ -250,7 +250,7 @@ fun AllProjectsRoute(container: AppContainer, onBack: () -> Unit, onOpen: (Proje
 
 /** The "New project" sheet and the "Add a repo" sheet after it. [step]: "menu" or "repo". */
 @Composable
-fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) -> Unit, onIdea: () -> Unit, onArchived: () -> Unit, onOpenProject: (Project) -> Unit) {
+fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) -> Unit, onIdea: () -> Unit, onArchived: () -> Unit, onAdded: (Project) -> Unit, onOpenProject: (Project) -> Unit) {
     val profiles by container.profiles.state.collectAsState()
     val scope = rememberCoroutineScope()
     val profile = profiles.current
@@ -261,7 +261,7 @@ fun NewProjectSheets(container: AppContainer, step: String, onStep: (String?) ->
     HSheet(close) {
         AddRepoContent(ui, AddRepoActions(
             onQuery = ctl::query, onRetry = ctl::retry, onPick = ctl::pick, onUnpick = ctl::unpick, onName = ctl::name, onCancel = close,
-            onAdd = { scope.launch { ctl.add()?.let { p -> close(); onOpenProject(p) } } },
+            onAdd = { scope.launch { ctl.add()?.let { p -> close(); onAdded(p) } } },
             onOpenProject = { pid -> container.projects.state.value.byId(pid)?.let { p -> close(); onOpenProject(p) } },
         ))
     }
@@ -292,5 +292,22 @@ fun MakeProjectSheet(container: AppContainer, chat: ChatSummary, onDismiss: () -
     }
 }
 
-/** Where a tap on a project goes: its page while it downloads, failed or is archived; else its last chat; else a new chat in it. */
-fun projectTarget(p: Project): String? = if (p.archived || p.state == ProjectState.Cloning || p.clone?.failed == true || p.stateDetail == "clone_failed") null else p.lastChatId
+/** A project that was just added opens on a new chat in it; one that is still downloading, failed or already has chats opens on its page. */
+fun startsInChat(p: Project): Boolean = ProjectLogic.canNewChat(p) && p.stateDetail != "clone_failed" && p.lastChatId == null
+
+/**
+ * A chat that was opened from a project's page: Back leads there again. [chat] null = the new chat that was started there, whatever its id becomes;
+ * [blanks] tells it from a later new chat. [trail] = the pages that lay over the chat screen, the project's page last. [under] = what lay under them.
+ */
+data class ProjectReturn(val project: String, val chat: String?, val trail: List<String>, val under: Under, val blanks: Int = 0) {
+    /** The chat screen as it was when the page was opened: the chat ([id] null = the empty new one, in [draft]) and where its own Back leads. */
+    data class Under(val id: String?, val draft: String?, val inbox: String?)
+
+    /** Whether the chat on the screen ([current] null = the empty new one, in [draft]) is still that chat. [known] = its row in the list, if it has one yet. */
+    fun holds(current: String?, draft: String?, blanks: Int, known: ChatSummary?): Boolean = when {
+        chat != null -> current == chat
+        blanks != this.blanks -> false
+        current == null -> draft == project
+        else -> known == null || known.projectId == project
+    }
+}

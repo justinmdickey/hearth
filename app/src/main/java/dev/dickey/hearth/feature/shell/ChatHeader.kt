@@ -16,6 +16,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.data.ChatKind
@@ -99,22 +103,44 @@ fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructiv
     )
 }
 
-/** Pin / Rename / Delete for one chat, with its profile and model underneath its name. */
+/** Pin / Rename / Delete for one chat, with its profile and model underneath its name. Delete asks first, in this sheet, wherever it was opened. */
 @Composable
-fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) {
+fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) =
+    HSheet(onDismiss) { ChatActionsContent(chat, detail, onPin, onRename, onDelete, onDismiss, onMakeProject, onProject) }
+
+@Composable
+fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) {
     val c = Hearth.colors
-    HSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            Text(chat.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-            if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
-            Group(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 8.dp)) {
+    var asking by androidx.compose.runtime.saveable.rememberSaveable(chat.id) { mutableStateOf(false) }
+    if (asking) { DeleteChatStep(chat.title, onDelete, onDismiss); return }
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text(chat.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
+        Group(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 8.dp)) {
             if (onProject != null) SheetItem(HIcons.Folder, "Project page", onProject)
             SheetItem(HIcons.Pin, if (chat.pinned) "Unpin" else "Pin", onPin)
             SheetItem(HIcons.Edit, "Rename…", onRename)
             // 1.29: only a plain chat can become a project.
             if (onMakeProject != null) SheetItem(HIcons.Folder, "Make this a project", onMakeProject)
-            SheetItem(HIcons.Trash, "Delete", onDelete, destructive = true)
-            }
+            SheetItem(HIcons.Trash, "Delete…", { asking = true }, destructive = true)
+        }
+    }
+}
+
+/** What is true of a deleted chat: Undo at once, and Settings, Deleted chats until the server removes it for good. */
+const val DELETE_CHAT_NOTE = "You can restore it for 30 days."
+
+@Composable
+private fun DeleteChatStep(title: String, onDelete: () -> Unit, onCancel: () -> Unit) {
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 16.dp)) {
+        // Said by TalkBack when it takes the place of the rows.
+        Text("Delete this chat?", style = HearthType.title, color = c.text, modifier = Modifier.semantics { heading(); liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+        Text(title, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
+        Text(DELETE_CHAT_NOTE, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            dev.dickey.hearth.ui.components.PillButton("Cancel", onCancel, Modifier.weight(1f), quiet = true)
+            dev.dickey.hearth.ui.components.PillButton("Delete", onDelete, Modifier.weight(1f), danger = true)
         }
     }
 }

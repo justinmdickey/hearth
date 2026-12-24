@@ -150,16 +150,17 @@ class ChangesScreensTest {
         ui = ui.copy(fixIn = null); rule.waitForIdle(); gone("Fix the checks")
     }
 
-    @Test fun `project page - what changed goes above the chats only when there is something`() {
+    @Test fun `project page - the chats stay above what changed, and only a ship run comes before them`() {
         fun top(text: String) = rule.onNode(hasText(text, ignoreCase = true)).getUnclippedBoundsInRoot().top
         var ui by mutableStateOf(page(ready(), fake.checksOf("p1")))
         show(height = 980, pad = false) { ProjectPage(ui, ProjectPageActions()) }
         rule.onNodeWithText("Shows the plan first").assertIsDisplayed()
-        assertTrue(top("5 files changed") < top("One-page layout"))
+        assertTrue(top("New chat") < top("One-page layout")); assertTrue(top("One-page layout") < top("5 files changed"))
         ui = page(p(fake.project("p1", "Soda tracker", files = 0, shipped = "1.3.2"))); rule.waitForIdle()
         assertTrue(top("One-page layout") < top("Last shipped"))
         ui = page(p(fake.project("p1", "Soda tracker", state = "working", files = 0, shipped = "1.3.2", ship = run("running", four[0] to "running")))); rule.waitForIdle()
-        assertTrue("a ship run is something", top("Last shipped") < top("One-page layout"))
+        val stop = rule.onNodeWithContentDescription("Stop shipping after the current step.").getUnclippedBoundsInRoot().top
+        assertTrue("a ship run is seen at once", stop < top("One-page layout")); assertTrue(top("One-page layout") < top("Last shipped"))
     }
 
     // ---- ship

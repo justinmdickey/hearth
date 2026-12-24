@@ -6,6 +6,7 @@ import dev.dickey.hearth.data.PlainSecretBox
 import dev.dickey.hearth.data.SessionsRepository
 import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.data.TranscriptCache
+import dev.dickey.hearth.diskNow
 import dev.dickey.hearth.eventually
 import dev.dickey.hearth.feature.chat.ChatController
 import dev.dickey.hearth.feature.chat.ChatLogic
@@ -31,9 +32,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -62,6 +60,7 @@ class SendRetryTapTest {
     private lateinit var sessions: SessionsRepository
     private lateinit var cache: TranscriptCache
     private lateinit var dir: File
+    private lateinit var cacheDir: File
     private var runs = 0
 
     @Before fun setUp() {
@@ -70,7 +69,7 @@ class SendRetryTapTest {
         host.entries["s1"] = host.fixture("entries-search.json").toMutableList()
         host.session("s2", "Garden")
         host.acceptNext(8)
-        cache = TranscriptCache(tmp.newFolder("tc"))
+        cacheDir = tmp.newFolder("tc"); cache = TranscriptCache(cacheDir)
         dir = tmp.newFolder("outbox")
         boot()
     }
@@ -83,8 +82,11 @@ class SendRetryTapTest {
         client = PiHostClient(OkHttpClient(), scope, Backoff(10, 50), sleep = { delay(20) })
         sessions = SessionsRepository(client, settings, scope)
     }
-    /** Android kills the app: nothing is closed or saved. The coroutines go first, so that no code of the dead process reacts to its socket closing. */
-    private fun kill() { runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext.job.cancelAndJoin() } }; client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot() }
+    /** Android kills the app: nothing is closed or saved, and nothing it still does reaches the next one's disk. */
+    private fun kill() {
+        dir = diskNow(dir, tmp.newFolder("outbox${runs + 1}")); cache = TranscriptCache(diskNow(cacheDir, tmp.newFolder("tc${runs + 1}")).also { cacheDir = it })
+        scope.cancel(); client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot()
+    }
     private fun connect() = client.connect(ServerConfig(host.address, host.token))
 
     private fun controller(ledger: SendLedger, chat: String = "s1", server: String? = null) =
