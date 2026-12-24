@@ -219,16 +219,21 @@ class Release18ParsersTest {
     @Test fun `a ui block parses from json and from tags to the same kind of tree`() {
         val b = ui(uiJson, "Dashboard") as UiBlock
         assertEquals("Dashboard", b.title); assertEquals("stack", b.root.type); assertEquals(6, b.root.kids.size)
-        assertEquals("text", b.root.kids[0].type); assertEquals("fallback text", b.root.kids[5].s("text")); assertEquals("text", b.root.kids[5].type)   // unknown node: its text, children dropped
+        assertEquals("text", b.root.kids[0].type); assertEquals("fallback text\n\nx · 1", b.root.kids[5].s("text")); assertEquals("text", b.root.kids[5].type)   // unknown node: its words and those of what it holds
         val t = ui("<stack><stat label=\"Steps\" value=\"8,200\"/><tags items=\"a|b\"/><notice level=\"info\">Hello &amp; bye</notice></stack>") as UiBlock
         assertEquals(listOf("stat", "tags", "notice"), t.root.kids.map { it.type }); assertEquals("Hello & bye", t.root.kids[2].s("text")); assertEquals(2, t.root.kids[1].arr("items")!!.size)
     }
 
     @Test fun `a bad ui block is shown as code`() {
-        listOf("""{"type":"stat","label":"x"}""", """{"type":"notice","level":"loud","text":"x"}""", """{"type":"card","children":[{"type":"stat","label":"x","value":"#ff0000"}]}""",
+        listOf("""{"type":"stat","label":"x"}""", """{"type":"notice","level":"loud","text":"x"}""", """{"type":"card","title":"#ff0000","children":["x"]}""",
             """{"type":"tabs","tabs":[{"title":"a","children":[]}]}""", """{"type":"choices","options":["only"]}""", """{"type":"sources","items":[{"title":"x","url":"http://x"}]}""",
-            """{"type":"form","children":[{"type":"form","children":[]}]}""", """{"type":"field","name":"a","label":"A","kind":"text"}""", "not json", """{"type":"stack","children":[""" + (1..13).joinToString(",") { "\"t\"" } + "]}",
+            """{"type":"form","children":[{"type":"form","children":[]}]}""", """{"type":"field","name":"a","label":"A","kind":"text"}""", "not json",
             """{"type":"image","src":"files/../x.png","alt":"a"}""").forEach { assertTrue(it, ui(it) is dev.dickey.hearth.feature.chat.UiFailed) }
+    }
+
+    @Test fun `too many children are cut to twelve, not refused`() {
+        val b = ui("""{"type":"stack","children":[""" + (1..13).joinToString(",") { "\"t$it\"" } + "]}") as UiBlock
+        assertEquals(12, b.root.kids.size); assertEquals("t12", b.root.kids.last().s("text")); assertEquals(false, b.partial)
     }
 
     @Test fun `ui form and choices answers`() {

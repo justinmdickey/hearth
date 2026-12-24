@@ -49,10 +49,13 @@ class Release192Test {
         assertNull(LenientJson.parse("just words"))
     }
 
-    @Test fun `a block with one bad child draws the sound children and says so`() {
-        // The stat has no value (invalid) and cannot be mended; the text beside it is fine.
+    @Test fun `a block with one bad child draws the sound children, the words of the bad one, and says so`() {
+        // The stat has no value (invalid) and cannot be mended; the text beside it is fine. Its label is still shown, as words.
         val b = Ui18.parse("", """{"type":"stack","children":[{"type":"text","text":"Fine"},{"type":"stat","label":"Broken"}]}""")
-        assertNotNull(b); assertEquals(listOf("text"), kinds(b!!)); assertTrue(b.partial)
+        assertNotNull(b); assertEquals(listOf("text", "text"), kinds(b!!)); assertEquals("Broken", b.root.kids[1].s("text")); assertTrue(b.partial)
+        // A bad child with no words at all is left out.
+        val c = Ui18.parse("", """{"type":"stack","children":[{"type":"text","text":"Fine"},{"type":"image","src":"nowhere"}]}""")
+        assertNotNull(c); assertEquals(listOf("text"), kinds(c!!)); assertTrue(c.partial)
     }
 
     @Test fun `nothing drawable becomes a compact card holding the source`() {
