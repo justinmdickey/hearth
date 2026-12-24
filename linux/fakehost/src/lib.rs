@@ -1391,6 +1391,8 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
             g.fill_inbox();
         } else if text == "a connector asks" {
             g.connector_asks();
+            // The next answer in a chat is refused once, whatever was refused before.
+            g.fail_answers = 1;
         } else if text == "the inbox runs out" {
             g.run_out();
         } else if text == "empty the inbox" {
