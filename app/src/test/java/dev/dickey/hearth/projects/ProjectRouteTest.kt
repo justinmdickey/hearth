@@ -13,9 +13,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.FakePiHost
 import dev.dickey.hearth.HearthNav
@@ -181,6 +183,24 @@ class ProjectRouteTest {
         until { onScreen("Project page") }
         rule.onNodeWithText("Project page").performClick()
         until { onScreen("5 files changed") }
+    }
+
+    @Test fun `the steps of a ship are on the page, and still there after the project changed`() {
+        val p = fake.project("p1", "Soda tracker", state = "working", files = 5, ship = fake.shipRun("s1", "1.4.0", "running", "Merge the changed files" to "done", "Build the release" to "running", "Publish it" to "pending"))
+        runBlocking { container.projects.refresh() }
+        var theme by mutableStateOf(ThemeChoice.Dark)
+        rule.setContent { HearthTheme(theme, AccentChoice.Gold) { ProjectRoute(container, "p1", {}, {}, {}, {}) } }
+        fun step() = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Step 2 of 3: Build the release", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        until { step() }
+        // What the server pushes when a file changes: the project, with its ship in the short form.
+        val change = kotlinx.serialization.json.JsonObject(fake.brief(p) + mapOf("chatCount" to kotlinx.serialization.json.JsonPrimitive(7), "updatedAt" to kotlinx.serialization.json.JsonPrimitive(1_798_003_900_000)))
+        container.projects.apply(dev.dickey.hearth.model.ProjectParse.project(change)!!)
+        rule.waitForIdle(); assertEquals(7, container.projects.state.value.byId("p1")!!.chatCount)
+        assertEquals("the steps are gone", true, step())
+        for ((t, n) in listOf(ThemeChoice.Light to "light", ThemeChoice.Dark to "dark")) {
+            theme = t; rule.waitForIdle()
+            rule.onRoot().captureRoboImage("../docs/screenshots/1.37.3/ship-steps-after-change-$n.png", com.github.takahirom.roborazzi.RoborazziOptions())
+        }
     }
 
     @Test fun `a stop that did not work says so on the page`() {
