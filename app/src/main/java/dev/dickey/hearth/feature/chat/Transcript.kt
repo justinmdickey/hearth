@@ -244,7 +244,8 @@ object TranscriptReducer {
                 var began = millis(entryTs)
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop, server = server))
+                        // Stored first and ended after that (Hearth's own engine): the id it was stored under stays.
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId ?: (t.items.firstOrNull { it.key == "a:$ts:$i" } as? AssistantItem)?.entryId, stop = stop, server = server))
                         // Thinking with nothing in it (Claude Code keeps its own) would be an empty "Thought" row: left out.
                         is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
