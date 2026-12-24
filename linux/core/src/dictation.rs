@@ -620,6 +620,9 @@ mod tests {
         let h = after(&[half.clone(), json!({"type": "error", "code": "model_dropped", "fallback": false})]);
         assert_eq!((h.settled.as_str(), h.done, h.error.as_deref()), ("half a sent", false, Some("The speech model stopped answering. What it heard so far is kept.")));
         assert!(after(&[json!({"type": "error", "code": "bad_request", "message": " No. "})]).done);
+        // A server that gives no words.
+        let h = after(&[json!({"type": "error", "code": "model_unavailable", "fallback": false})]);
+        assert_eq!(h.error.as_deref(), Some("That speech model isn’t answering. Try again or choose another."));
         let mut h = after(std::slice::from_ref(&half));
         h.closed();
         assert_eq!((h.settled.as_str(), h.error.as_deref()), ("half a sent", Some(DROPPED)));
