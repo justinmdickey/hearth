@@ -49,8 +49,11 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     let whole = |id: &str| app.shell.inbox.drawn().into_iter().find(|(k, _)| k.ends_with(id)).and_then(|r| r.1);
     until("Ctrl+I opens the Inbox", || app.shows(&View::Inbox) && app.shell.inbox.drawn().len() >= 7).await;
     until("a short text is all there, a long one is not", || whole("inb-1") == Some(false) && whole("inb-2") == Some(true)).await;
-    if !row("chat-beds:inb-1").is_some_and(|r| seen(&r, "Open") && seen(&r, "Allow") && has_text(&r, "3 more lines")) {
-        fail("a long text has no Allow, no Open, or does not say that it goes on");
+    // Three lines of the command are left; in a narrow window one of them can take two.
+    let said = row("chat-beds:inb-1").map(|r| (seen(&r, "Open"), seen(&r, "Allow"), (0..60).find(|n| has_text(&r, &format!("{n} more lines")))));
+    let wide = app.window.width() >= 720;
+    if !matches!(said, Some((true, true, Some(n))) if n == 3 || (!wide && (3..=6).contains(&n))) {
+        fail(&format!("a long text has no Allow, no Open, or does not say that it goes on: {said:?}"));
     }
     until("Allow of a long text wakes too", || row("chat-beds:inb-1").is_some_and(|r| pressable(&r, "Allow"))).await;
     until("its buttons wake", || row("chat-beds:inb-2").is_some_and(|r| pressable(&r, "Allow"))).await;
