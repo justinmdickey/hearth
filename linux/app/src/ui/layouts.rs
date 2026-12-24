@@ -69,8 +69,7 @@ impl ListPage {
         let header = adw::HeaderBar::builder().title_widget(&gtk::Label::builder().label(title).css_classes(["title"]).build()).build();
         header.pack_start(&back);
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(16).margin_bottom(32).margin_start(16).margin_end(16).spacing(12).build();
-        // Names only: no wider than they read.
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(960).tightening_threshold(960).child(&list).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&list).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();

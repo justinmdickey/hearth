@@ -98,7 +98,8 @@ fn table(env: &Rc<Env>, head: &[String], rows: &[Vec<String>]) -> gtk::Widget {
     }
     for (r, row) in rows.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
-            let l = rich::marked(env, cell, &["td"]);
+            let empty = cell.trim().is_empty();
+            let l = rich::marked(env, if empty { "–" } else { cell }, if empty { &["td", "muted"] } else { &["td"] });
             l.set_wrap(false);
             grid.attach(&l, c as i32, r as i32 + 1, 1, 1);
         }

@@ -593,7 +593,9 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
                 .take(cols)
                 .enumerate()
                 .map(|(c, x)| {
-                    let l = marked(&ctx.env, &x.markup, &["cell"]);
+                    // An empty cell gets a dash, or it looks like something is missing.
+                    let empty = x.text.trim().is_empty();
+                    let l = marked(&ctx.env, if empty { "–" } else { &x.markup }, if empty { &["cell", "muted"] } else { &["cell"] });
                     // A long text wraps in its column; a short one is never broken.
                     l.set_width_chars(len(c).clamp(1, 18));
                     l.set_max_width_chars(44);

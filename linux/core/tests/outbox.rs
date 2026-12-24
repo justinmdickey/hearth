@@ -458,3 +458,32 @@ async fn a_chat_opened_again_at_once_stays_attached() {
         again.stopped().await;
     }
 }
+
+/// The same, forced: the hello goes into the line the moment the chat counts as gone, from a
+/// thread that does nothing but wait for that. Red on an idle machine too when the goodbye comes
+/// any later than that moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_goodbye_is_in_the_line_before_a_chat_counts_as_gone() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let link = link_to(&host, TOKEN);
+    let session = host.session_of("chat-week");
+    for round in 0..20 {
+        let chat = hub(&link, &host, &cache).open(&session, "chat-week");
+        until(&mut chat.view(), "attached", |v| v.source == Source::Server).await;
+        let (link2, session2, chat2) = (link.clone(), session.clone(), chat.clone());
+        let hello = std::thread::spawn(move || {
+            while chat2.is_alive() {
+                std::hint::spin_loop();
+            }
+            link2.request_ordered("sessions.attach", Some(&session2), serde_json::json!({}), WAIT);
+        });
+        chat.close();
+        tokio::task::spawn_blocking(move || hello.join().unwrap()).await.unwrap();
+        chat.stopped().await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let _ = link.request("sessions.list", None, serde_json::json!({})).await;
+        assert!(host.is_attached(&session), "cut off in round {round}");
+    }
+}
