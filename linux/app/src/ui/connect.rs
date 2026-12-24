@@ -120,6 +120,16 @@ impl ConnectPage {
         self.address.set_text(address);
     }
 
+    /// The address as typed (dev walk).
+    pub fn address_text(&self) -> String {
+        self.address.text().to_string()
+    }
+
+    /// Whether the keyboard is in the address (dev walk).
+    pub fn in_address(&self) -> bool {
+        self.address.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&self.address))
+    }
+
     /// The token does not stay in the window once it is in the keyring.
     pub fn clear_token(&self) {
         self.token.set_text("");

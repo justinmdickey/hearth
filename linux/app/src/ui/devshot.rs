@@ -17,6 +17,7 @@ mod controls;
 mod dictate;
 mod edges;
 mod files;
+mod first;
 mod inbox;
 mod making;
 mod new_chat;
@@ -1328,6 +1329,7 @@ pub fn start(app: &Rc<App>) -> bool {
     glib::spawn_future_local(async move {
         pause(600).await;
         match std::env::var("HEARTH_WALK").unwrap_or_default().as_str() {
+            which @ ("first" | "first-again" | "first-no-keyring") => first::walk(app, dir, which.to_owned()).await,
             "sizes" => sizes::walk(app, dir).await,
             "rich" => rich::walk(app, dir).await,
             "rich-again" => rich::again(app, dir).await,

@@ -10,7 +10,8 @@ use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
 use super::columns::{Columns, WIDEST};
-use super::group::Group;
+use super::deleted_chats::DeletedPage;
+use super::group::{value_line, Group};
 use super::icons;
 use super::update::UpState;
 use super::{scale, App, SizeKey};
@@ -20,7 +21,10 @@ use crate::style;
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("dark", "Dark"), ("light", "Light")];
 
 pub struct SettingsPage {
-    pub root: adw::ToolbarView,
+    /// The page, and the one that opens from it.
+    pub root: gtk::Stack,
+    pub deleted: DeletedPage,
+    deleted_row: gtk::Button,
     back: gtk::Button,
     themes: Vec<gtk::Button>,
     swatches: Vec<gtk::Button>,
@@ -108,6 +112,10 @@ impl SettingsPage {
         line.append(&disconnect);
         srv_card.append(&line);
 
+        let (data, data_card) = group("Data");
+        let deleted_row = gtk::Button::builder().child(&value_line("Deleted chats", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
+        data_card.append(&deleted_row);
+
         // The app's own update is always the last section, and the version is in it.
         let (update, update_card) = group("Update");
         let update_button = gtk::Button::with_label("Check for updates");
@@ -130,8 +138,8 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        // Server and Speech beside Appearance, and Update always last, under both.
-        let column = Columns::new(3).below(4);
+        // Server, Speech, Read aloud and Data beside Appearance, and Update always last, under both.
+        let column = Columns::new(4).below(5);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
         column.set_margin_start(16);
@@ -141,15 +149,34 @@ impl SettingsPage {
         column.append(&speech.root);
         let aloud = Rc::new(super::aloud_page::AloudPage::new());
         column.append(&aloud.root);
+        column.append(&data);
         column.append(&look);
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         super::rubber::band(&scroller);
-        let root = adw::ToolbarView::new();
-        root.add_top_bar(&header);
-        root.set_content(Some(&scroller));
-        SettingsPage { root, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, speech, aloud, shown: RefCell::new((String::new(), String::new())) }
+        let page = adw::ToolbarView::new();
+        page.add_top_bar(&header);
+        page.set_content(Some(&scroller));
+        let deleted = DeletedPage::new();
+        let root = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
+        root.add_named(&page, Some("settings"));
+        root.add_named(&deleted.root, Some("deleted"));
+        SettingsPage { root, deleted, deleted_row, back, themes, swatches, smaller, larger, size, server, disconnect, update_button, changed_button, update_line, speech, aloud, shown: RefCell::new((String::new(), String::new())) }
+    }
+
+    /// Goes to "Deleted chats", or back from there.
+    pub fn show_deleted(&self, open: bool) {
+        self.root.set_visible_child_name(if open { "deleted" } else { "settings" });
+    }
+
+    /// The keyboard goes back to the row it came from.
+    pub fn focus_deleted(&self) {
+        self.deleted_row.grab_focus();
+    }
+
+    pub fn deleted_open(&self) -> bool {
+        self.root.visible_child_name().as_deref() == Some("deleted")
     }
 
     /// Marks what is in use.
@@ -229,6 +256,10 @@ pub fn wire(app: &Rc<App>) {
     let page = &app.settings;
     let app2 = app.clone();
     page.back.connect_clicked(move |_| app2.close_settings());
+    let app2 = app.clone();
+    page.deleted_row.connect_clicked(move |_| app2.open_deleted());
+    let app2 = app.clone();
+    page.deleted.back.connect_clicked(move |_| app2.settings_back());
     for (button, (id, _)) in page.themes.iter().zip(THEMES) {
         let app2 = app.clone();
         button.connect_clicked(move |_| app2.set_theme(id));

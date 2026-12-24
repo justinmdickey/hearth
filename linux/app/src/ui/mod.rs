@@ -20,6 +20,7 @@ mod commands;
 mod connect;
 mod connectors_page;
 mod controls;
+mod deleted_chats;
 pub(crate) mod devshot;
 mod dictate;
 mod files;
@@ -506,7 +507,7 @@ fn shortcuts(app: &Rc<App>) {
         if app2.settings_open() {
             return match key {
                 gdk::Key::Escape => {
-                    app2.close_settings();
+                    app2.settings_back();
                     glib::Propagation::Stop
                 }
                 gdk::Key::q if ctrl => {
@@ -775,6 +776,9 @@ impl App {
                 }
                 match push {
                     Ok(Push::ChatsChanged(frame)) => {
+                        if app.settings.deleted_open() && frame.str_at("change") == Some("deleted") {
+                            app.read_deleted();
+                        }
                         if let Some(s) = app.session.borrow_mut().as_mut() {
                             let profile = s.profile.clone();
                             // Before the profile is known nothing is listed, so nothing is added.
@@ -1542,12 +1546,23 @@ impl App {
         // The size can change in there, while the conversation is not laid out.
         self.shell.pane.hold_place();
         self.settings.show(&current_settings(), &server);
+        self.settings.show_deleted(false);
         self.stack.set_visible_child_name("settings");
         self.settings.speech.open(self, false);
         self.settings.aloud.open(self);
         // Opening Settings is an ask too, as on the phone.
         if self.update.auto {
             self.quiet_check();
+        }
+    }
+
+    /// One step back in Settings, and out of it from its first page.
+    pub fn settings_back(&self) {
+        if self.settings.deleted_open() {
+            self.settings.show_deleted(false);
+            self.settings.focus_deleted();
+        } else {
+            self.close_settings();
         }
     }
 

@@ -2,12 +2,40 @@
 //! deleted chat for 30 days, so it is told right away. Undo before it has answered waits for the
 //! answer: a chat brought back too early would be deleted after.
 
+use serde_json::Value;
+
 use crate::api::{order_chats, ChatSummary};
+use crate::chat_list::day_word;
+use crate::json::JsonExt;
 
 pub const ASK: &str = "Delete this chat?";
 pub const KEPT: &str = "You can restore it for 30 days.";
+/// Over the list of deleted chats.
+pub const KEPT_ANY: &str = "You can restore a chat for 30 days.";
+/// Instead of that list.
+pub const NONE_GONE: &str = "No deleted chats";
 /// How long "Chat deleted" stays, with its Undo.
 pub const HOLD: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// A deleted chat the server still has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gone {
+    pub chat: ChatSummary,
+    /// When it was deleted, in ms since 1970.
+    pub at: i64,
+}
+
+impl Gone {
+    pub fn from_json(v: &Value) -> Option<Gone> {
+        // Without its time it is not known to be deleted.
+        Some(Gone { chat: ChatSummary::from_json(v)?, at: v.i64_at("deletedAt")? })
+    }
+}
+
+/// "Deleted yesterday"
+pub fn when_deleted(at: i64, now: i64, offset_secs: i64) -> String {
+    format!("Deleted {}", day_word(at, now, offset_secs))
+}
 
 /// What is to be done after a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +154,15 @@ mod tests {
         assert_eq!(d.answer(false), Next::Back);
         d.hide(&mut list);
         assert_eq!(ids(&list), ["b"], "refused: the list that is read next has it");
+    }
+
+    #[test]
+    fn a_deleted_chat_has_its_day_and_is_read_only_with_its_time() {
+        let day = 86_400_000;
+        let now = 20_000 * day + 1000;
+        assert_eq!((when_deleted(now, now, 0), when_deleted(now - day, now, 0), when_deleted(now - 20 * day, now, 0)), ("Deleted today".into(), "Deleted yesterday".into(), "Deleted Sep 14".into()));
+        assert_eq!(Gone::from_json(&serde_json::json!({"id": "a", "title": "Beds", "deletedAt": 5})).map(|g| (g.chat.title, g.at)), Some(("Beds".into(), 5)));
+        assert_eq!(Gone::from_json(&serde_json::json!({"id": "a", "deletedAt": null})), None);
     }
 
     #[test]

@@ -41,6 +41,10 @@ async fn a_deleted_chat_is_in_no_list_and_comes_back_whole() {
     assert_eq!((was.title.as_str(), was.pinned), ("Which lens", true));
     api.delete_chat("chat-lens").await.unwrap();
     assert_eq!(find().await, None);
+    let gone = api.deleted_chats("personal").await.unwrap();
+    assert_eq!(gone.iter().map(|g| (g.chat.id.as_str(), g.chat.title.as_str(), g.at > 0)).collect::<Vec<_>>(), [("chat-lens", "Which lens", true)]);
+    assert_eq!(api.deleted_chats("work").await.unwrap(), [], "each profile has its own");
     api.restore_chat("chat-lens").await.unwrap();
     assert_eq!(find().await, Some(was));
+    assert_eq!(api.deleted_chats("personal").await.unwrap(), []);
 }

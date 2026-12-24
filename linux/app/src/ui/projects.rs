@@ -1045,7 +1045,7 @@ impl ProjectPage {
         let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
         let model_pop = gtk::Popover::builder().child(&scaled(&model_scroll)).has_arrow(false).halign(gtk::Align::End).build();
         model_pop.add_css_class("picker");
-        let model = gtk::MenuButton::builder().child(&group::value_line("Model", "What new chats here start with", &model_name, true)).popover(&model_pop).build();
+        let model = gtk::MenuButton::builder().child(&group::value_below("Model", "What new chats here start with", &model_name)).popover(&model_pop).build();
         model.add_css_class("row");
         let auto = AutoShip::new();
         let agents_value = gtk::Label::new(None);

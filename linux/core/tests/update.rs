@@ -186,3 +186,93 @@ async fn failures_are_said_and_change_nothing() {
     let gone = Updater::at("http://127.0.0.1:9", "someone/hearth", false, dir.path().join("updates"), Key::from_hex(&release_key()));
     assert_eq!(gone.check("0.1.0").await, Err(UpdateError::Offline));
 }
+
+/// The real `hearth-install`, as pkexec would start it, with a stand-in for pacman alone.
+struct AsRoot {
+    work: PathBuf,
+    /// What is on this computer: what pacman says of the installed package.
+    on_disk: Mutex<String>,
+    /// Something that happens to the download while the password is typed.
+    meanwhile: Box<dyn Fn(&Path) + Send + Sync>,
+}
+
+impl AsRoot {
+    fn new(dir: &Path, installed: &str, meanwhile: impl Fn(&Path) + Send + Sync + 'static) -> Arc<AsRoot> {
+        Arc::new(AsRoot { work: dir.join("private"), on_disk: Mutex::new(installed.to_owned()), meanwhile: Box::new(meanwhile) })
+    }
+}
+
+impl hearth_install::Pacman for AsRoot {
+    fn of_file(&self, package: &Path) -> Result<String, String> {
+        // The pretend package holds what pacman says of it.
+        std::fs::read_to_string(package).map_err(|e| e.to_string())
+    }
+    fn installed(&self) -> Result<String, String> {
+        Ok(self.on_disk.lock().unwrap().clone())
+    }
+    fn install(&self, package: &Path) -> Result<(), String> {
+        assert!(package.starts_with(&self.work), "only the private copy is installed");
+        let holds = self.of_file(package)?;
+        *self.on_disk.lock().unwrap() = holds;
+        Ok(())
+    }
+}
+
+impl Installer for AsRoot {
+    fn available(&self) -> bool {
+        true
+    }
+    fn install(&self, package: &Path) -> Result<(), String> {
+        let package = package.canonicalize().unwrap();
+        (self.meanwhile)(&package);
+        hearth_install::run(Key::from_hex(&release_key()).as_ref(), &[package.into_os_string()], &self.work, self)
+    }
+}
+
+async fn press_update(u: &Updater, current: &str, root: &Arc<AsRoot>) -> Result<(), UpdateError> {
+    let found = u.check(current).await?.expect("something newer");
+    let path = u.download(&found, root.as_ref(), |_, _| {}).await?;
+    u.install(path, root.clone()).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn from_the_release_list_to_the_installed_package() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let u = updater(&host, dir.path());
+    host.add_desktop_release("0.1.0", b"hearth 0.1.0-1", ReleaseSha::Right);
+    // A test build becomes the release it was a test of, and that one the next.
+    let root = AsRoot::new(dir.path(), "hearth 0.1.0test57-1", |_| ());
+    press_update(&u, "0.1.0test57", &root).await.unwrap();
+    assert_eq!(*root.on_disk.lock().unwrap(), "hearth 0.1.0-1");
+    assert_eq!(u.check("0.1.0").await, Ok(None), "and now it is up to date");
+    host.add_desktop_release("0.2.0", b"hearth 0.2.0-1", ReleaseSha::Right);
+    press_update(&u, "0.1.0", &root).await.unwrap();
+    assert_eq!(*root.on_disk.lock().unwrap(), "hearth 0.2.0-1");
+    assert!(left_on_disk(dir.path()).is_empty() && !root.work.exists(), "nothing is left behind");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_installer_trusts_nothing_the_app_checked() {
+    let host = FakeHost::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let u = updater(&host, dir.path());
+    host.add_desktop_release("0.2.0", b"hearth 0.2.0-1", ReleaseSha::Right);
+    let said = |e: UpdateError| e.plain();
+    // Another file is put in its place while the password is typed.
+    let swapped = AsRoot::new(dir.path(), "hearth 0.1.0-1", |p| std::fs::write(p, b"hearth 0.2.0-1 and more").unwrap());
+    let e = press_update(&u, "0.1.0", &swapped).await.unwrap_err();
+    assert_eq!(said(e), "The update was not installed. The package is not signed with Hearth's key.");
+    // The signature is taken away.
+    let bare = AsRoot::new(dir.path(), "hearth 0.1.0-1", |p| std::fs::remove_file(format!("{}.sha256.sig", p.display())).unwrap());
+    assert!(matches!(press_update(&u, "0.1.0", &bare).await, Err(UpdateError::Install(_))));
+    // The computer has it already: installed in a terminal while this window stayed open.
+    let already = AsRoot::new(dir.path(), "hearth 0.2.0-1", |_| ());
+    let e = press_update(&u, "0.1.0", &already).await.unwrap_err();
+    assert_eq!(said(e), "The update was not installed. This version is not newer than the installed one.");
+    for (root, still) in [(swapped, "hearth 0.1.0-1"), (bare, "hearth 0.1.0-1"), (already, "hearth 0.2.0-1")] {
+        assert_eq!(*root.on_disk.lock().unwrap(), still, "nothing was installed");
+        assert!(!root.work.exists());
+    }
+    assert!(left_on_disk(dir.path()).is_empty());
+}
