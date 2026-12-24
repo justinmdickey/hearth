@@ -28,6 +28,7 @@ class LayoutLogicTest {
     private fun home(vararg s: String) = read("""{"v":1,"home":[${s.joinToString(",")}]}""")
     private fun card(ui: String, id: String = "a") = """{"type":"card","id":"$id","title":"Water","ui":$ui}"""
     private fun types(n: UiNode): List<String> = listOf(n.type) + n.kids.flatMap(::types)
+    private fun texts(n: UiNode): List<String> = listOfNotNull(n.s("text")) + n.kids.flatMap(::texts)
 
     @Test fun `a whole layout is read in its order`() {
         val l = read("""{"v":1,"theme":"light","accent":"teal","home":[
@@ -73,13 +74,18 @@ class LayoutLogicTest {
         for (bad in listOf("""{"type":"button","label":"Pay"}""", """{"type":"stack","children":[{"type":"map","place":"x"}]}""", """{"type":"stat"}""", "7", """"text"""")) assertNull(bad, home(card(bad)))
         // Deeper than a card may be: the deep part goes, not the app.
         fun deep(n: Int): String = if (n == 0) """{"type":"text","text":"bottom"}""" else """{"type":"stack","children":[${deep(n - 1)},{"type":"text","text":"$n"}]}"""
-        assertTrue("bottom" in home(card(deep(4)))!!.sections.toString()); assertFalse("bottom" in home(card(deep(9)))!!.sections.toString()); assertNotNull(home(card(deep(9))))
+        fun shown(n: Int) = texts((home(card(deep(n)))!!.sections.single() as HomeSection.Card).ui.root)
+        assertTrue("bottom" in shown(4)); assertFalse("bottom" in shown(9)); assertTrue("the rest stays", "9" in shown(9))
     }
 
     @Test fun `a table with empty cells and yes or no is a table`() {
         val ui = (home(card("""{"type":"table","columns":["Day","Ran","Left"],"rows":[["Mon",true,3],["Tue",null,false]]}"""))!!.sections.single() as HomeSection.Card).ui
         val t = dev.dickey.hearth.feature.chat.Ui18.tableOf(ui.root)!!
         assertEquals(listOf(listOf("Mon", "Yes", "3"), listOf("Tue", "", "No")), t.rows.map { r -> r.map { cell -> cell.joinToString("") { it.text } } })
+    }
+
+    @Test fun `a gap in a chart has no unit`() {
+        assertEquals("–", dev.dickey.hearth.feature.chat.chartValue(Double.NaN, "mi")); assertEquals("3 mi", dev.dickey.hearth.feature.chat.chartValue(3.0, "mi"))
     }
 
     @Test fun `a shortcut keeps what was typed`() {
