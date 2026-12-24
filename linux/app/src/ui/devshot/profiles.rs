@@ -1,5 +1,6 @@
 //! `HEARTH_WALK=profiles`: the pages behind "Profiles", "Providers" and "Server details" in Settings.
 
+use super::super::controls::Part;
 use super::*;
 
 fn by_name(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
@@ -58,6 +59,17 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("models and logins", || has_text(&root, "4 models · key ends a1b2") && has_text(&root, "Signed in · one account for every profile") && has_text(&root, "example-person") && has_text(&root, "10 PM to 7 AM")).await;
     pause(300).await;
     shot(&app, &dir, "profile").await;
+    open(&root, "instructions");
+    let page = &app.shell.agents;
+    until("the instructions", || !app.settings_open() && page.edit().text.starts_with("Answer in plain words.")).await;
+    page.text.buffer().set_text("Answer in plain words.\nKeep it short.\n");
+    until("they can be saved", || pressable(page.root.upcast_ref(), "Save")).await;
+    pause(300).await;
+    shot(&app, &dir, "instructions").await;
+    click(page.root.upcast_ref(), "Save");
+    until("they are saved", || has_text(page.root.upcast_ref(), "Saved") || (!page.edit().dirty() && !page.edit().saving)).await;
+    page.back.emit_clicked();
+    until("back on the profile", || app.settings_open() && has_text(&root, "Knowledge folders")).await;
     let example = by_name(&root, "switch-example").and_downcast::<gtk::Switch>().unwrap_or_else(|| fail("no switch"));
     example.set_active(false);
     until("it says what that does", || has_text(app.window.upcast_ref(), "Example AI is off in Personal. 2 chats were using it.")).await;
@@ -82,6 +94,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the Claude account", || has_text(&root, "Team plan") && has_text(&root, "62% used") && has_text(&root, "Starts again")).await;
     pause(300).await;
     shot(&app, &dir, "claude").await;
+    open(&root, "connectors");
+    let controls = app.shell.controls.clone();
+    until("the connectors of the profile", || !app.settings_open() && controls.part() == Part::Connectors && idle(&app)).await;
+    controls.leave();
+    until("back at the account", || app.settings_open() && has_text(&root, "Team plan")).await;
     app.settings_back();
     app.settings_back();
     app.settings_back();
@@ -127,6 +144,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the server's details", || has_text(&root, "0.0.0-fake") && has_text(&root, "1 d 2 h") && has_text(&root, "The shed models did not answer")).await;
     pause(300).await;
     shot(&app, &dir, "server").await;
+    app.settings_back();
+    app.settings.profile_rows[3].0.emit_clicked();
+    until("the licenses", || has_text(&root, "Licenses") && has_text(&root, "Mermaid") && has_text(&root, "LGPL and BSD")).await;
+    pause(300).await;
+    shot(&app, &dir, "licenses").await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);

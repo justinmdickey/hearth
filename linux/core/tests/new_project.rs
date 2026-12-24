@@ -117,6 +117,27 @@ async fn two_people_write_in_agents_md() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_of_a_profile_are_saved_by_the_same_rule() {
+    let host = FakeHost::start().await;
+    let api = api(&host);
+    let mut e = Edit::open(&Draft::default());
+    e.read(api.instructions("work").await.unwrap());
+    assert!(e.text.starts_with("Answer in plain words."));
+    e.typed("Be brief.");
+    host.write_instructions("work", "theirs");
+    let (text, base) = e.save().unwrap();
+    let answer = api.save_instructions("work", &text, &base).await;
+    assert!(matches!(&answer, Ok(Saved::Changed(d)) if d.text == "theirs"));
+    e.saved(&text, answer);
+    let (text, base) = e.keep_mine().unwrap();
+    let answer = api.save_instructions("work", &text, &base).await;
+    e.saved(&text, answer);
+    assert!(e.text == "Be brief." && !e.dirty(), "what was saved is what is known now");
+    assert_eq!(api.instructions("work").await.unwrap().text, "Be brief.");
+    assert!(api.instructions("personal").await.unwrap().text.starts_with("Answer in plain words."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_has_a_model_of_its_own_or_the_profiles() {
     let host = FakeHost::start().await;
     let api = api(&host);

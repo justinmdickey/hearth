@@ -884,11 +884,33 @@ impl Api {
     /// overwritten: it comes back instead.
     pub async fn save_agents(&self, id: &str, text: &str, base: &str) -> Result<Saved, ApiError> {
         let request = self.http.put(self.server.rest(&Api::agents_path(id))).json(&json!({ "text": text, "baseVersion": base }));
+        self.save_doc(request).await
+    }
+
+    async fn save_doc(&self, request: reqwest::RequestBuilder) -> Result<Saved, ApiError> {
         let (status, json) = self.exchange(request).await?;
         if let Some(current) = json.as_ref().filter(|_| status == 409).and_then(|j| j.get("current")).filter(|c| c.is_object()) {
             return Ok(Saved::Changed(Doc::from_json(current)));
         }
         Ok(Saved::Done(Doc::from_json(&read_reply(status, json)?)))
+    }
+
+    fn instructions_path(profile: &str) -> String {
+        format!("/api/profiles/{}/instructions", seg(profile))
+    }
+
+    /// What is read at the start of every chat of a profile.
+    pub async fn instructions(&self, profile: &str) -> Result<Doc, ApiError> {
+        Ok(Doc::from_json(&self.get(&Api::instructions_path(profile), &[]).await?))
+    }
+
+    /// Saves them by the same rule as AGENTS.md. The answer has the new version and not the text.
+    pub async fn save_instructions(&self, profile: &str, text: &str, base: &str) -> Result<Saved, ApiError> {
+        let request = self.http.put(self.server.rest(&Api::instructions_path(profile))).json(&json!({ "text": text, "baseVersion": base }));
+        Ok(match self.save_doc(request).await? {
+            Saved::Done(doc) => Saved::Done(Doc { text: text.to_owned(), ..doc }),
+            theirs => theirs,
+        })
     }
 
     /// A first AGENTS.md from what is in the project: the text, and whether a model wrote it.

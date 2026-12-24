@@ -192,7 +192,9 @@ impl ControlsPage {
 
     pub fn open(self: &Rc<Self>, app: &Rc<App>, part: Part) {
         self.connectors.opened(app, &part);
-        self.part.replace(part);
+        if self.part.replace(part) == Part::List {
+            self.connectors.from_list();
+        }
         self.drawn.replace(None);
         app.draw_controls();
         self.one.child_focus(gtk::DirectionType::TabForward);
@@ -211,6 +213,11 @@ impl ControlsPage {
             let to = match was {
                 Part::Home => Part::Tool(Tool::Home),
                 Part::Connector(_) => Part::Connectors,
+                Part::Connectors if self.connectors.leads_to_settings() => {
+                    self.part.replace(Part::List);
+                    app.back_to_settings();
+                    return true;
+                }
                 Part::Connectors if self.connectors.leads_to_chat() => {
                     self.part.replace(Part::List);
                     app.back_to_chat();

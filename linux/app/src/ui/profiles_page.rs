@@ -32,6 +32,7 @@ pub enum At {
     Provider(String),
     AddProvider,
     Server,
+    Licenses,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -101,7 +102,7 @@ fn entry(text: &str, hint: &str) -> gtk::Entry {
     gtk::Entry::builder().text(text).placeholder_text(hint).hexpand(true).css_classes(["field"]).build()
 }
 
-fn named(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+pub(super) fn named(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     if root.widget_name() == name {
         return Some(root.clone());
     }
@@ -152,6 +153,22 @@ impl ProfilesPage {
     fn edits(&self, what: &str) -> bool {
         *self.editing.borrow() == what
     }
+}
+
+/// What the app is made of. The full texts of Hearth's and Mermaid's come with the package.
+fn draw_licenses(groups: &Columns) -> String {
+    let g = plain();
+    for (name, under, license) in [
+        ("Hearth", "", "MIT"),
+        ("GTK and libadwaita", "The window and everything in it", "LGPL 2.1 or later"),
+        ("WebKitGTK", "Pages the assistant wrote", "LGPL and BSD"),
+        ("Mermaid", "Diagrams", "MIT"),
+        ("Rust libraries", "The others: Apache 2.0, ISC, BSD, Unicode, MPL 2.0", "Mostly MIT"),
+    ] {
+        g.append(&says(name, under, license));
+    }
+    groups.append(&g);
+    "Licenses".to_owned()
 }
 
 impl App {
@@ -337,6 +354,7 @@ impl App {
             At::Provider(id) => self.draw_provider(&groups, id),
             At::AddProvider => self.draw_add_provider(&groups),
             At::Server => self.draw_server(&groups),
+            At::Licenses => draw_licenses(&groups),
         };
         page.title.set_label(&title);
         page.list.append(&groups);
@@ -489,6 +507,8 @@ impl App {
         let own = Group::new("Profile");
         let of = id.to_owned();
         self.typed_row(&own.body, "Name", &p.name, move |app, name| app.change_this(&of, json!({ "name": name })));
+        let (app, of, name) = (Rc::downgrade(self), id.to_owned(), p.name.clone());
+        own.body.append(&opens("instructions", "Instructions", "Read at the start of every chat", "", move |_| app.upgrade().iter().for_each(|app| app.open_instructions(&of, &name))));
         groups.append(&own.root);
         self.draw_access(groups, &p);
 
@@ -760,6 +780,12 @@ impl App {
         foot.append(&note(rules::CLAUDE_FOOT));
         account.body.append(&foot);
         groups.append(&account.root);
+        if self.features().connectors {
+            let g = plain();
+            let (app, of) = (Rc::downgrade(self), id.to_owned());
+            g.append(&opens("connectors", "Connectors", "What Claude can reach in this profile’s chats", "", move |_| app.upgrade().iter().for_each(|app| app.connectors_of(&of))));
+            groups.append(&g);
+        }
         let limits: Vec<(&str, &Limit)> = [("This week", &a.week), ("These 5 hours", &a.hours)].into_iter().filter_map(|(t, l)| Some((t, l.as_ref()?))).collect();
         if !limits.is_empty() {
             let g = Group::new("Limits");

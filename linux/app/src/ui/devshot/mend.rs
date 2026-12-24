@@ -82,6 +82,22 @@ pub async fn walk(app: Rc<App>, dir: String) {
     .await;
     pause(300).await;
     shot(&app, &dir, "to-chats-done").await;
+
+    // The same from the archive.
+    app.archive_project("proj-garden", true);
+    let all_root: gtk::Widget = app.shell.all_projects.root.clone().upcast();
+    let away = || app.session.borrow().as_ref().is_some_and(|s| s.projects.by_id("proj-garden").is_none());
+    until("an archived one can still be turned back", || away() && pressable(&all_root, "Turn back into chats")).await;
+    click(&all_root, "Turn back into chats");
+    until("it asks there too", || has_text(&all_root, "The files stay on the server.") && !has_text(&all_root, "goes to the archive")).await;
+    pause(300).await;
+    app.show_chats();
+    until("and still asks after news", || pressable(&all_root, "Turn back")).await;
+    pause(300).await;
+    shot(&app, &dir, "archived-to-chats").await;
+    click(&all_root, "Turn back");
+    until("its chats are plain", || app.session.borrow().as_ref().is_some_and(|s| !s.chats.iter().any(|c| c.project_id.as_deref() == Some("proj-garden")))).await;
+    until("and nothing is left to turn back", || !pressable(&all_root, "Turn back into chats")).await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);
