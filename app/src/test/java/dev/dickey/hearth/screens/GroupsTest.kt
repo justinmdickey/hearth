@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -164,12 +165,12 @@ class GroupsTest {
     @Test fun `a button grows with its words`() {
         var big by mutableStateOf(1f)
         show { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, big)) { Column { PillButton("Delete", {}, Modifier.testTag("b"), danger = true) } } }
-        // The room above the words inside the drawn pill, which stands 7 dp inside its target.
+        // At the largest size the pill is taller than 48 dp, so its target is the pill itself.
         fun room(): Float { val b = rule.onNodeWithTag("b").fetchSemanticsNode().boundsInRoot; val t = rule.onNodeWithText("Delete", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            return with(rule.density) { (t.top - b.top).toDp().value } - 7f }
-        assertEquals("as it was at the usual size", 7f, room(), 0.7f); rule.onNodeWithTag("b").assertHeightIsAtLeast(48.dp)
+            return with(rule.density) { (t.top - b.top).toDp().value } }
+        rule.onNodeWithTag("b").assertHeightIsEqualTo(48.dp)
         big = 2f; rule.waitForIdle()
-        assertTrue("only ${room()} dp above large words", room() >= 11f)
+        assertTrue("only ${room()} dp above large words", room() >= 13f)
     }
 
     // ---- the pages no other test draws, at the size of a common phone, and narrow with large type

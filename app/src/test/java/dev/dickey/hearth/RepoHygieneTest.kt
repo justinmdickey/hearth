@@ -31,7 +31,7 @@ class RepoHygieneTest {
     @Test fun `visible text is spelled the American way`() {
         val british = Regex("""(?i)\b\w*(colour|favour|behaviour|centre|cancell(ed|ing)|(organ|recogn|summar|personal|custom|optim|normal|synchron|author|apolog|priorit|categor|real|final|minim|maxim|initial)is(e|ed|es|ing|ation)\b|analyse|licence|dialogue|catalogue|labell|travell|neighbour|labour|honour|judgement|artefact|fulfil\b|grey|tyre)\w*""")
         val known = setOf("cancelled", "colour", "licences")
-        val said = Regex(""""((?:[^"\\]|\\.)*)"""")
+        val said = Regex(""""([^"\\]*+(?:\\.[^"\\]*+)*+)"""")
         val bad = src.flatMap { f -> f.readLines().filter { l -> l.trim().let { !it.startsWith("*") && !it.startsWith("//") && !it.startsWith("/*") } }
             .flatMap { l -> (if (f.extension == "kt") said.findAll(l.substringBefore(" // ")).map { it.groupValues[1] }.toList() else listOf(l)).filter { it !in known }.mapNotNull { british.find(it)?.value } }.map { "${f.name}: $it" } }
         assertTrue("$bad", bad.isEmpty())
