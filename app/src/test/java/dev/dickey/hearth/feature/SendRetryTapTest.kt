@@ -31,6 +31,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -81,7 +84,7 @@ class SendRetryTapTest {
         sessions = SessionsRepository(client, settings, scope)
     }
     /** Android kills the app: nothing is closed or saved. The coroutines go first, so that no code of the dead process reacts to its socket closing. */
-    private fun kill() { scope.cancel(); client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot() }
+    private fun kill() { runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext.job.cancelAndJoin() } }; client.disconnect(); scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); boot() }
     private fun connect() = client.connect(ServerConfig(host.address, host.token))
 
     private fun controller(ledger: SendLedger, chat: String = "s1", server: String? = null) =
