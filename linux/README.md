@@ -8,7 +8,7 @@ its own update. It has its own version number, apart from the phone app's.
 core/       everything that is not a window: connection, chat model, saved copies, keyring, markdown
 app/        the window (binary `hearth`); it only draws what core hands it
 fakehost/   a pretend server with invented data, for tests and screenshots
-scripts/    shots.sh: the headless screenshot walk
+scripts/    shots.sh: the headless screenshot walks
 packaging/  the Arch package: PKGBUILD, desktop file, icon
 ```
 
@@ -39,13 +39,11 @@ message pick the pretend answer: `table`, `code`, `long`, `delete` (asks first),
 ## Screenshots
 
 `scripts/shots.sh target/debug <folder>` walks the app against the pretend server without
-opening a window (GTK's Broadway backend), in dark and light, wide and narrow, checks each step
-and saves a picture of it. CI runs it on every push and keeps the pictures as the artifact
-`linux-screens`.
-
-`scripts/shots-rich.sh` (run by it, or alone) draws and presses everything a reply can hold:
-cards, charts, forms, devices, layouts. `HEARTH_FAKE_RICH=1` gives the pretend server that chat.
-The walk also runs at 1600 wide inside a headless Weston when `weston` is installed.
+opening a window (in a headless Weston, which has to be installed), checks each step and saves a
+picture of it. With a name behind the folder it does one walk, `--list` prints the names: the
+whole app in dark and light at three widths, the sizes of the interface, everything a reply can
+hold (`rich-dark`), chats, pages, a long chat. CI runs every walk of the list as a job of its own
+and keeps its pictures as `screens-<walk>`; a walk that did not get to its end fails the run.
 
 ## Sizes
 

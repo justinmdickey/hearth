@@ -132,6 +132,7 @@ pub async fn unsafe_walk(app: Rc<App>, dir: String) {
         fail("the web engine runs without its sandbox");
     }
     println!("check ok: and the web engine is not started");
+    println!("walk done");
     std::process::exit(0);
 }
 
@@ -374,5 +375,6 @@ async fn diagrams(app: &Rc<App>, dir: &str, base: &ChatView) {
 pub async fn diagrams_walk(app: Rc<App>, dir: String) {
     let base = open(&app).await;
     diagrams(&app, &dir, &base).await;
+    println!("walk done");
     std::process::exit(0);
 }

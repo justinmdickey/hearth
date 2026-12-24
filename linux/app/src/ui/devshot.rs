@@ -1,6 +1,6 @@
 //! Dev only: `HEARTH_SHOTS=<dir>` walks the app against the pretend server
 //! (`HEARTH_DEV_SERVER`, `HEARTH_DEV_TOKEN`), saves a PNG of every step and checks a few
-//! things on the way. `HEARTH_WINDOW=WxH` sets the window size. It runs headless (Broadway) on
+//! things on the way. `HEARTH_WINDOW=WxH` sets the window size. It runs headless (Weston) on
 //! the build box and in CI; the pictures are what gets looked at before a change ships.
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
@@ -1339,7 +1339,8 @@ pub fn start(app: &Rc<App>) -> bool {
             "brain" => brain::alone(app, dir).await,
             "controls" => controls::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
-            _ => walk(app, dir).await,
+            "" => walk(app, dir).await,
+            other => fail(&format!("no walk is named {other}")),
         }
     });
     true

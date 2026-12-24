@@ -507,5 +507,6 @@ pub async fn again(app: Rc<App>, dir: String) {
     }
     card(&app, &dir, "form-after-restart", &form).await;
     println!("check ok: answers are still there after a restart");
+    println!("walk done");
     std::process::exit(0);
 }
