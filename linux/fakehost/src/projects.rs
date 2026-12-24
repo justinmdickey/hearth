@@ -78,7 +78,7 @@ impl Inner {
             "id": id, "profile": p.profile, "name": p.name, "folderLabel": format!("{} / {}", if p.profile == "work" { "Work" } else { "Personal" }, p.name.to_lowercase().replace(' ', "-")),
             "archived": p.archived, "createdAt": p.created, "updatedAt": p.updated,
             "state": p.state, "stateSince": p.since, "stateDetail": p.detail, "lastWorkedAt": p.worked,
-            "chatCount": self.sessions.values().filter(|s| s.project.as_deref() == Some(id)).count(),
+            "chatCount": self.order.iter().filter(|c| self.sessions[*c].project.as_deref() == Some(id)).count(),
             // Checks that ran on other files are not passed checks.
             "checks": {"status": if p.checks["stale"] == true { &Value::Null } else { &p.checks["status"] }, "source": p.checks["source"], "summary": p.checks["summary"]},
             "ship": p.ship,

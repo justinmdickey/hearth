@@ -123,6 +123,8 @@ pub struct ChatPane {
     pub project_open: gtk::Button,
     pub project_stop: gtk::Button,
     title: gtk::Label,
+    pub title_button: gtk::MenuButton,
+    title_arrow: gtk::Image,
     scroller: gtk::ScrolledWindow,
     page: gtk::Box,
     rows: RefCell<Vec<Row>>,
@@ -225,7 +227,15 @@ impl ChatPane {
         menu_button.set_visible(false);
         let title = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).single_line_mode(true).build();
         title.add_css_class("chat-title");
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        // The name opens what can be done with the chat.
+        let title_line = gtk::Box::builder().spacing(4).build();
+        title_line.append(&title);
+        let title_arrow = icons::image("chevron-down");
+        title_arrow.add_css_class("pill-arrow");
+        title_line.append(&title_arrow);
+        let title_button = gtk::MenuButton::builder().child(&title_line).tooltip_text("Pin, rename or delete").valign(gtk::Align::Center).build();
+        title_button.add_css_class("title-button");
+        let header = adw::HeaderBar::builder().title_widget(&title_button).build();
         header.pack_start(&menu_button);
         let back_button = icons::button("back", "Back to the project");
         back_button.set_visible(false);
@@ -359,6 +369,8 @@ impl ChatPane {
             project_open,
             project_stop,
             title,
+            title_button,
+            title_arrow,
             scroller,
             page,
             rows: RefCell::new(Vec::new()),
@@ -665,6 +677,14 @@ impl ChatPane {
             self.project_stop.set_label(if stopping { "Stopping" } else { "Stop" });
             self.project_stop.set_sensitive(!stopping);
         }
+    }
+
+    /// Whether the open chat has a menu: an empty one has none, and its name is only a name.
+    pub fn set_title_menu(&self, on: bool) {
+        self.title_arrow.set_visible(on);
+        self.title_button.set_can_target(on);
+        self.title_button.set_can_focus(on);
+        self.title_button.set_has_tooltip(on);
     }
 
     pub fn set_title(&self, title: &str) {

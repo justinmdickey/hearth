@@ -696,7 +696,7 @@ fn outside_words(item: &Item) -> &'static str {
 }
 
 /// A row of a menu. `icon` may be empty: the phone has none for it, and the words stay in line.
-fn menu_row(name: &str, icon: Option<&str>) -> gtk::Button {
+pub(super) fn menu_row(name: &str, icon: Option<&str>) -> gtk::Button {
     let line = gtk::Box::builder().spacing(10).build();
     if let Some(icon) = icon {
         line.append(&icons::in_column(Some(icon).filter(|i| !i.is_empty())));

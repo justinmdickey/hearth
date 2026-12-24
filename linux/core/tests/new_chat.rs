@@ -27,5 +27,20 @@ async fn a_chat_lands_where_it_was_asked_for_with_what_was_picked() {
     assert_eq!(count().await, before - 1);
     assert!(!api.drop_empty_chat("chat-shopping").await.unwrap());
     assert_eq!(count().await, before - 1);
-    assert!(matches!(api.drop_empty_chat(&moved.id).await, Err(ApiError::Server { status: 404, .. })));
+    assert!(matches!(api.drop_empty_chat("chat-nowhere").await, Err(ApiError::Server { status: 404, .. })));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_chat_is_in_no_list_and_comes_back_whole() {
+    let host = FakeHost::start().await;
+    let api = Api::new(ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned());
+    let find = || async { api.chats("personal").await.unwrap().into_iter().find(|c| c.id == "chat-lens") };
+    api.change_chat("chat-lens", serde_json::json!({ "pinned": true })).await.unwrap();
+    api.change_chat("chat-lens", serde_json::json!({ "title": "Which lens" })).await.unwrap();
+    let was = find().await.unwrap();
+    assert_eq!((was.title.as_str(), was.pinned), ("Which lens", true));
+    api.delete_chat("chat-lens").await.unwrap();
+    assert_eq!(find().await, None);
+    api.restore_chat("chat-lens").await.unwrap();
+    assert_eq!(find().await, Some(was));
 }

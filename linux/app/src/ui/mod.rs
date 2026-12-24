@@ -11,6 +11,7 @@ mod attach;
 mod auto_ship;
 mod blocks;
 mod brain;
+mod chat_menu;
 mod chat_pane;
 mod columns;
 mod connect;
@@ -137,6 +138,8 @@ pub struct Session {
     pub open_id: Option<String>,
     /// The new chat made here last, while nothing was sent in it.
     pub fresh: Option<hearth_core::new_chat::Fresh>,
+    /// The chat that was deleted last, for its Undo.
+    pub deleted: Option<hearth_core::delete_chat::Deleted>,
     /// The session the open chat is attached to. A chat can move to another one.
     pub open_session: Option<String>,
     /// The chat tasks of this connection: they outlive the pane's interest in them while
@@ -238,6 +241,9 @@ pub struct App {
     questions_due: RefCell<questions::Due>,
     /// A new chat is being made on the server.
     making_chat: Cell<bool>,
+    /// "Chat deleted", with Undo, over every page.
+    pub chat_gone: chat_menu::UndoBar,
+    chat_gone_serial: Cell<u64>,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -285,6 +291,8 @@ pub fn activate(application: &adw::Application) {
     size_note.add_css_class("size-note");
     let over = gtk::Overlay::builder().child(&bin).build();
     over.add_overlay(&size_note);
+    let chat_gone = chat_menu::UndoBar::new();
+    over.add_overlay(&chat_gone.root);
     window.set_content(Some(&scale::scaled_window(&over)));
 
     let connect = connect::ConnectPage::new();
@@ -328,6 +336,8 @@ pub fn activate(application: &adw::Application) {
         inbox_ticks: Cell::new(false),
         questions_due: Default::default(),
         making_chat: Cell::new(false),
+        chat_gone,
+        chat_gone_serial: Cell::new(0),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -338,6 +348,7 @@ pub fn activate(application: &adw::Application) {
     notes::wire(&app, application);
     app.wire_questions();
     app.wire_project_pick();
+    app.wire_chat_menu();
     let back = Rc::downgrade(&app);
     app.shell.pane.back_button.connect_clicked(move |_| {
         back.upgrade().iter().for_each(|app| _ = app.back_to_project());
@@ -502,7 +513,7 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::i if ctrl => app2.show_inbox(),
             gdk::Key::j if ctrl && app2.in_chat_view() => app2.shell.pane.toggle_newest_steps(),
             gdk::Key::w if ctrl && panel::get().is_some_and(|p| p.has_focus()) => panel::get().iter().for_each(|p| p.close_shown()),
-            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget()) => {}
+            gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget() || app2.undo_chat_delete()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.redo.escape(&app2.shell.pane) => {}
             gdk::Key::Escape => match app2.escape() {
@@ -685,6 +696,7 @@ impl App {
             hub,
             statuses: HashMap::new(),
             fresh: None,
+            deleted: None,
             features: Features::default(),
             projects: Projects::default(),
             view: View::Chat,
@@ -916,6 +928,7 @@ impl App {
             }
             s.chats = chats;
             s.keep_fresh();
+            s.deleted.iter().for_each(|d| d.hide(&mut s.chats));
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
@@ -1002,6 +1015,7 @@ impl App {
             if let Some(open) = open {
                 self.shell.pane.set_title(&open.display_title());
             }
+            self.shell.pane.set_title_menu(open.is_some_and(|c| s.fresh.as_ref().is_none_or(|f| f.chat.id != c.id)));
             let back = &self.shell.pane.back_button;
             back.set_visible(chat_project.is_some());
             if let Some(p) = &chat_project {
@@ -1121,6 +1135,7 @@ impl App {
                         return;
                     }
                     s.page_chats = detail.chats;
+                    s.deleted.iter().for_each(|d| d.hide(&mut s.page_chats));
                     s.projects.apply(detail.project);
                 }
                 app.show_chats();

@@ -353,6 +353,11 @@ pub fn apply_chat_change(list: &mut Vec<ChatSummary>, push: &Value, profile: &st
     if !gone && (profile.is_empty() || summary.profile == profile) {
         list.push(summary);
     }
+    order_chats(list);
+}
+
+/// Pinned chats first, then the newest.
+pub fn order_chats(list: &mut [ChatSummary]) {
     list.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)).then(a.id.cmp(&b.id)));
 }
 
@@ -461,6 +466,20 @@ impl Api {
         }
         let v = self.get("/api/chats", &query).await?;
         Ok(v.arr_at("chats").iter().filter_map(ChatSummary::from_json).collect())
+    }
+
+    /// Changes the title or the pin of a chat. What it answers has no project in it: the push has.
+    pub async fn change_chat(&self, chat: &str, body: Value) -> Result<(), ApiError> {
+        self.send(self.http.patch(self.server.rest(&format!("/api/chats/{}", seg(chat)))).json(&body)).await.map(|_| ())
+    }
+
+    /// Deletes a chat. The server keeps it for a while; [`restore_chat`](Self::restore_chat) brings it back.
+    pub async fn delete_chat(&self, chat: &str) -> Result<(), ApiError> {
+        self.send(self.http.delete(self.server.rest(&format!("/api/chats/{}", seg(chat))))).await.map(|_| ())
+    }
+
+    pub async fn restore_chat(&self, chat: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/chats/{}/restore", seg(chat)), json!({})).await.map(|_| ())
     }
 
     /// The chat was seen: it is not unread any more.

@@ -351,6 +351,12 @@ pub(crate) async fn patch_chat(State((st, _)): State<AppState>, headers: HeaderM
         s.unread = false;
         s.kept.reminder = None;
     }
+    if let Some(on) = body["pinned"].as_bool() {
+        s.pinned = on;
+    }
+    if let Some(title) = body["title"].as_str() {
+        s.title = title.to_owned();
+    }
     g.moved(&chat, "read");
     Json(json!({"chat": g.chat_view(&chat)})).into_response()
 }

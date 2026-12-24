@@ -1311,7 +1311,12 @@ mod tests {
         let list = vec![chat("a", Some("p1"), 9), chat("b", Some("p1"), 5), chat("gone", Some("p2"), 7), chat("plain", None, 8)];
         assert_eq!(page_chats(&page, &list, "p1", &Default::default()).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["a", "b", "old"]);
         // The newest status counts, not the one of the list; a question is as good as work.
-        let list = vec![chat("a", Some("p1"), 9), ChatSummary { status: "streaming".into(), ..chat("b", Some("p1"), 5) }, ChatSummary { status: "needs_input".into(), ..chat("c", Some("p1"), 3) }, ChatSummary { unread: true, ..chat("d", Some("p1"), 7) }];
+        let list = vec![
+            chat("a", Some("p1"), 9),
+            ChatSummary { status: "streaming".into(), ..chat("b", Some("p1"), 5) },
+            ChatSummary { status: "needs_input".into(), ..chat("c", Some("p1"), 3) },
+            ChatSummary { unread: true, ..chat("d", Some("p1"), 7) },
+        ];
         let order = |heard: &[(&str, &str)]| page_chats(&[], &list, "p1", &heard.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).iter().map(|c| c.id.clone()).collect::<Vec<_>>();
         assert_eq!(order(&[]), ["b", "c", "a", "d"]);
         assert_eq!(order(&[("b", "idle"), ("d", "streaming")]), ["d", "c", "a", "b"]);
