@@ -20,6 +20,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod again;
+mod attach;
 mod brain;
 mod controls;
 mod files;
@@ -63,6 +65,8 @@ struct Sess {
     run: Option<Run>,
     pending_ui: Vec<Value>,
     queue: Vec<(String, String)>,
+    /// The files of messages that wait, by the message's id.
+    queued_files: HashMap<String, Vec<Value>>,
     updated: i64,
     unread: bool,
     /// The model id it runs on (empty = the first one) and its effort level (empty = medium).
@@ -134,6 +138,8 @@ struct Inner {
     brain: brain::Brain,
     controls: controls::Controls,
     rich: rich::Rich,
+    attachments: attach::Attachments,
+    again: again::Again,
 }
 
 impl Inner {
@@ -325,6 +331,14 @@ impl FakeHost {
             .route("/api/artifacts/{id}", get(files::page).patch(files::change_page).delete(files::delete_page))
             .route("/api/files", get(files::files))
             .route("/api/files/{*path}", get(files::file).patch(files::change_file).delete(files::delete_file))
+            .route("/api/attachments", post(attach::start))
+            .route("/api/attachments/{id}", put(attach::part).delete(attach::remove).layer(axum::extract::DefaultBodyLimit::max(8_000_000)))
+            .route("/api/attachments/{id}/file", get(attach::file))
+            .route("/api/chats/{id}/can", get(attach::can))
+            .route("/api/chats/{id}/again", get(again::ask).post(again::again))
+            .route("/api/chats/{id}/side-questions", get(again::side_list).post(again::side_ask))
+            .route("/api/side-questions/{id}", get(again::side_one).delete(again::side_drop))
+            .route("/api/side-questions/{id}/chat", post(again::side_chat))
             .route("/api/devices/{entity}", get(rich::device))
             .route("/api/devices/{entity}/action", post(rich::device_act))
             .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
@@ -711,11 +725,11 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let (on, ship_chat, inbox) = {
+    let (on, ship_chat, inbox, files) = {
         let g = st.lock().unwrap();
-        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox))
+        (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off))
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"perChatModel":false}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -947,7 +961,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                 },
             };
             let leaf = s.entries.last().map(|e| e["id"].clone()).unwrap_or(Value::Null);
-            let queue: Vec<&String> = s.queue.iter().map(|(_, t)| t).collect();
+            let queue = waiting_texts(s);
             let stale = s.run.is_none() && g.stale_snapshots > 0;
             let status = if stale { "streaming" } else { s.status.as_str() };
             let snapshot = json!({"sessionId":wire,"entries":entries,"leafId":leaf,"state":{"model":model_json(&s.model),"thinkingLevel": if s.effort.is_empty() { "medium" } else { s.effort.as_str() }},
@@ -1053,6 +1067,10 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         let r = json!({"id":cid,"type":"response","command":ctype,"success":false,"error":"already streaming"});
                         return ok(tx, &id, json!({"response": r}));
                     }
+                    let files = match attach::take(&mut g, &sid, c["attachments"].as_array().map_or(&[][..], Vec::as_slice)) {
+                        Ok(files) => files,
+                        Err(why) => return fail(tx, &id, "conflict", why),
+                    };
                     g.seen_prompt_ids.insert(cid.clone());
                     let text = c["message"].as_str().unwrap_or("").to_owned();
                     let images = c["images"].as_array().cloned().unwrap_or_default();
@@ -1072,10 +1090,12 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         g.conns.clear();
                     }
                     if g.sessions[&sid].run.is_some() {
-                        g.sessions.get_mut(&sid).unwrap().queue.push((cid.clone(), text));
+                        let s = g.sessions.get_mut(&sid).unwrap();
+                        s.queue.push((cid.clone(), text));
+                        s.queued_files.insert(cid.clone(), files);
                         queue_update(&g, &sid);
                     } else {
-                        begin_turn(&mut g, st, wake, &sid, &text, images);
+                        begin_turn(&mut g, st, wake, &sid, &text, images, files);
                     }
                 }
                 "set_thinking_level" => {
@@ -1109,8 +1129,14 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
     }
 }
 
+/// What waits, in words: a message without any reads as the names of its files.
+fn waiting_texts(s: &Sess) -> Vec<String> {
+    let names = |id: &str| s.queued_files.get(id).into_iter().flatten().filter_map(|f| f["name"].as_str()).collect::<Vec<_>>().join(", ");
+    s.queue.iter().map(|(id, t)| if t.trim().is_empty() { names(id) } else { t.clone() }).collect()
+}
+
 fn queue_update(g: &Inner, sid: &str) {
-    let texts: Vec<&String> = g.sessions[sid].queue.iter().map(|(_, t)| t).collect();
+    let texts = waiting_texts(&g.sessions[sid]);
     g.event(sid, json!({"type":"queue_update","steering":texts,"followUp":[]}));
 }
 
@@ -1155,7 +1181,7 @@ fn take_one(count: &std::sync::atomic::AtomicU32) -> bool {
     false
 }
 
-fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str, images: Vec<Value>) {
+fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &str, images: Vec<Value>, files: Vec<Value>) {
     let n = images.len();
     let mut user = g.add_entry(sid, "user", text, None);
     if n > 0 {
@@ -1163,6 +1189,13 @@ fn begin_turn(g: &mut Inner, st: &Shared, wake: &Arc<Notify>, sid: &str, text: &
         let s = g.sessions.get_mut(sid).unwrap();
         if let Some(parts) = s.entries.last_mut().and_then(|e| e.pointer_mut("/message/content")).and_then(Value::as_array_mut) {
             parts.extend(images);
+        }
+        user = s.entries.last().cloned().unwrap_or(user);
+    }
+    if !files.is_empty() {
+        let s = g.sessions.get_mut(sid).unwrap();
+        if let Some(message) = s.entries.last_mut().and_then(|e| e.pointer_mut("/message")) {
+            message["attachments"] = json!(files);
         }
         user = s.entries.last().cloned().unwrap_or(user);
     }
@@ -1432,9 +1465,10 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
     };
     // A waiting message goes on as the next turn, once.
-    if let Some((_, text)) = next {
+    if let Some((id, text)) = next {
         let mut g = st.lock().unwrap();
         queue_update(&g, &sid);
-        begin_turn(&mut g, &st, &wake, &sid, &text, Vec::new());
+        let files = g.sessions.get_mut(&sid).and_then(|s| s.queued_files.remove(&id)).unwrap_or_default();
+        begin_turn(&mut g, &st, &wake, &sid, &text, Vec::new(), files);
     }
 }

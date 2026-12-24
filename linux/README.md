@@ -96,6 +96,22 @@ window when that is narrow.
 | Left, Right on its edge | Narrower, wider |
 | Ctrl+wheel, + and −, 0 on a diagram | Larger, smaller, its own size; drag to move |
 
+## Files on a message
+The + offers Photo and File; files can also be dropped on the chat or pasted. They go up in parts
+while the message is written and go on after a break; a message waits for its files. A file is
+read where it lies: one that changes meanwhile stops with a line that says so. What goes where is
+in `core/src/attach.rs`, the drawing in `app/src/ui/attach.rs`.
+
+## Changing a message and trying again
+Beside each of your own messages, under the pointer and in its menu: "Change message" and "Try
+again". The chat goes back to that message and on from there; "2 of 2" under it opens the versions
+before in the panel, to read only. It asks first only where the old answer used a tool that may
+have changed something (`core/src/again.rs`, `app/src/ui/again.rs`).
+
+"Ask on the side" in the + asks about the chat without a trace in it. The answer comes in a tab of
+the panel, or waits as a line above the message box (`core/src/side.rs`, `app/src/ui/aside.rs`).
+All of this shows only when the server says the chat can.
+
 ## Selecting and copying
 
 One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text

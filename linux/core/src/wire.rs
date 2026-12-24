@@ -58,6 +58,8 @@ pub enum Push {
     Projects(Value),
     /// The Inbox of a profile changed (`inbox.changed`); the whole frame.
     Inbox(Value),
+    /// A question on the side of a chat changed (`side.changed`); the whole frame.
+    Side(Value),
     /// A page or a file was made, changed or deleted (`library.changed`).
     Library,
     /// The answer to a request made with `Link::request_ordered`, in its place among the
@@ -111,6 +113,7 @@ pub fn parse(text: &str) -> Option<(u64, Incoming)> {
         "chats.changed" => Incoming::Push(Push::ChatsChanged(v.clone())),
         "sessions.changed" => Incoming::Push(Push::SessionsChanged),
         "library.changed" => Incoming::Push(Push::Library),
+        "side.changed" => Incoming::Push(Push::Side(v.clone())),
         "inbox.changed" => Incoming::Push(Push::Inbox(v.clone())),
         "projects.changed" | "projects.ship" => Incoming::Push(Push::Projects(v.clone())),
         _ => Incoming::Push(Push::Other(v.clone())),

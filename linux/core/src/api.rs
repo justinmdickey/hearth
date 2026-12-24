@@ -395,7 +395,7 @@ fn read_reply(status: u16, json: Option<Value>) -> Result<Value, ApiError> {
 pub struct Api {
     pub(crate) server: ServerUrl,
     pub(crate) token: String,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
 }
 
 impl Api {
@@ -405,14 +405,14 @@ impl Api {
         Api { server, token, http }
     }
 
-    async fn exchange(&self, request: reqwest::RequestBuilder) -> Result<(u16, Option<Value>), ApiError> {
+    pub(crate) async fn exchange(&self, request: reqwest::RequestBuilder) -> Result<(u16, Option<Value>), ApiError> {
         let response = request.bearer_auth(&self.token).send().await.map_err(|_| ApiError::Unreachable)?;
         let status = response.status().as_u16();
         let body = response.text().await.map_err(|_| ApiError::Unreachable)?;
         Ok((status, crate::json::parse_object(&body)))
     }
 
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
+    pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
         let (status, json) = self.exchange(request).await?;
         read_reply(status, json)
     }
@@ -446,7 +446,11 @@ impl Api {
         if info.get("version").is_none() && info.get("features").is_none() {
             return Err(ApiError::NotHearth);
         }
-        Ok(info.get("features").cloned().unwrap_or_else(|| json!({})))
+        let mut features = info.get("features").filter(|f| f.is_object()).cloned().unwrap_or_else(|| json!({}));
+        if let Some(limits) = info.get("attachments") {
+            features["attachmentLimits"] = limits.clone();
+        }
+        Ok(features)
     }
 
     /// The chats of `profile` (all profiles when empty), newest first.

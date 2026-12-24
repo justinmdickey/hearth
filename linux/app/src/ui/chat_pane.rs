@@ -24,6 +24,7 @@ use hearth_core::work::{self, Now, Work};
 use hearth_core::pictures::Picture;
 use hearth_core::questions::Card;
 
+use super::attach::{self, Tray};
 use super::blocks;
 use super::icons;
 use super::picture;
@@ -154,6 +155,15 @@ pub struct ChatPane {
     /// Pictures picked for the next message, and the strip that shows them above the text.
     pending: RefCell<Vec<Picture>>,
     strip: gtk::Box,
+    /// The files of the next message.
+    pub tray: Rc<Tray>,
+    pub redo: super::again::Redo,
+    pub aside: super::aside::Aside,
+    /// The versions of the view that is being drawn: the rows ask for theirs.
+    drawing: RefCell<Arc<hearth_core::again::Versions>>,
+    /// The line that says which file the message waits for, while it is shown.
+    held: RefCell<Option<String>>,
+    on_connectors: RefCell<Option<Rc<dyn Fn()>>>,
     attach_button: gtk::Button,
     /// Pictures still being read and shrunk.
     preparing: Cell<u32>,
@@ -274,7 +284,8 @@ impl ChatPane {
         let effort_button = gtk::Button::builder().child(&pill(&effort_label, true)).tooltip_text("Effort").visible(false).build();
         effort_button.add_css_class("tool");
         let tools = gtk::Box::builder().spacing(2).build();
-        let attach_button = gtk::Button::builder().child(&icons::image("plus")).tooltip_text("Attach pictures").build();
+        let attach_button = gtk::Button::builder().child(&icons::image("plus")).tooltip_text("Add").build();
+        attach_button.update_property(&[gtk::accessible::Property::Label("Add"), gtk::accessible::Property::HasPopup(true)]);
         attach_button.add_css_class("tool");
         attach_button.add_css_class("round");
         tools.append(&attach_button);
@@ -286,11 +297,15 @@ impl ChatPane {
         composer.add_css_class("composer");
         let strip = gtk::Box::builder().spacing(8).margin_start(8).margin_top(6).visible(false).build();
         composer.append(&strip);
+        let tray = Tray::new();
+        composer.append(&tray.root);
         composer.append(&overlay);
         composer.append(&tools);
 
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
+        let aside = super::aside::Aside::new();
+        bottom.append(&aside.line);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
 
@@ -314,10 +329,18 @@ impl ChatPane {
         root.set_content(Some(&body));
 
         let pane = Rc::new_cyclic(|me: &std::rc::Weak<ChatPane>| ChatPane {
-            picks: super::rich_pick::Picks::new(&page, &scroller, {
-                let me = me.clone();
-                Box::new(move |row| me.upgrade()?.message_of(row))
-            }),
+            picks: super::rich_pick::Picks::new(
+                &page,
+                &scroller,
+                {
+                    let me = me.clone();
+                    Box::new(move |row| me.upgrade()?.message_of(row))
+                },
+                {
+                    let me = me.clone();
+                    Box::new(move |row| me.upgrade().map(|me| me.acts_on(row)).unwrap_or_default())
+                },
+            ),
             rich: super::rich::Env::new(),
             root,
             menu_button,
@@ -353,6 +376,12 @@ impl ChatPane {
             allowed: RefCell::new(None),
             pending: RefCell::new(Vec::new()),
             strip,
+            tray,
+            redo: Default::default(),
+            aside,
+            drawing: RefCell::default(),
+            held: RefCell::default(),
+            on_connectors: RefCell::default(),
             attach_button,
             preparing: Cell::new(0),
             chat: RefCell::new(None),
@@ -419,6 +448,17 @@ impl ChatPane {
             let (Some(pane), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else { return false };
             pane.add_files(&files)
         });
+        // While something is held over the chat, the box says that it takes it.
+        let weak = Rc::downgrade(&pane);
+        drop.connect_current_drop_notify(move |drop| {
+            let Some(pane) = weak.upgrade().filter(|p| p.chat.borrow().is_some()) else { return };
+            let Some(composer) = pane.tray.root.parent() else { return };
+            if drop.current_drop().is_some() {
+                composer.add_css_class("dropping");
+            } else {
+                composer.remove_css_class("dropping");
+            }
+        });
         pane.root.add_controller(drop);
 
         let weak = Rc::downgrade(&pane);
@@ -461,9 +501,32 @@ impl ChatPane {
         let weak = Rc::downgrade(&pane);
         pane.attach_button.connect_clicked(move |_| {
             if let Some(pane) = weak.upgrade() {
-                pane.pick_pictures();
+                pane.open_add();
             }
         });
+        pane.aside.wire(&pane);
+        let (weak, away) = (Rc::downgrade(&pane), Rc::downgrade(&pane));
+        pane.tray.wire(
+            move || {
+                if let Some(pane) = weak.upgrade() {
+                    // The file it waited for is there, or gone: the line has had its say.
+                    let said = pane.held.borrow().clone();
+                    if said.is_some() && pane.tray.holds_up() != said && *pane.own_notice.borrow() == said {
+                        pane.held.replace(None);
+                        pane.own_notice.replace(None);
+                        pane.draw_status();
+                    }
+                    pane.update_send();
+                    pane.redo.mark(&pane);
+                    pane.keep_soon();
+                }
+            },
+            move |f| {
+                if let Some(pane) = away.upgrade() {
+                    pane.file_went_on(f);
+                }
+            },
+        );
 
         // The picker: the effort pill opens the same popover; typing narrows the list.
         let weak = Rc::downgrade(&pane);
@@ -692,6 +755,7 @@ impl ChatPane {
     }
 
     pub fn show_notice(&self, text: &str) {
+        self.held.replace(None);
         self.own_notice.replace(Some(text.to_owned()));
         self.draw_status();
     }
@@ -716,7 +780,7 @@ impl ChatPane {
         let text = self.text();
         // A message that came back is one of ours only while its words are in the box.
         let came_back = self.came_back.borrow().iter().filter(|(words, _)| text.contains(words.as_str())).cloned().collect();
-        Draft { text, pictures: self.pending.borrow().clone(), came_back }
+        Draft { text, pictures: self.pending.borrow().clone(), files: self.tray.files(), came_back }
     }
 
     /// The box changed: it is written to disk in a moment, once for a burst of keys.
@@ -790,6 +854,7 @@ impl ChatPane {
         self.seen_retracted.set(0);
         self.models.replace(Vec::new());
         self.pending.replace(kept.pictures);
+        self.tray.show(kept.files);
         self.draw_strip();
         self.pending_model.replace(None);
         self.model_button.popdown();
@@ -950,6 +1015,11 @@ impl ChatPane {
     }
 
     /// What the two pills say: the model and the effort ("" when hidden).
+    /// The line above the box (dev checks).
+    pub fn status_text(&self) -> String {
+        self.status.text().into()
+    }
+
     pub fn picker_labels(&self) -> (String, String) {
         let shown = |b: &gtk::Widget, l: &gtk::Label| if b.is_visible() { l.label().to_string() } else { String::new() };
         (shown(self.model_button.upcast_ref(), &self.model_label), shown(self.effort_button.upcast_ref(), &self.effort_label))
@@ -1072,15 +1142,23 @@ impl ChatPane {
     /// Sends what is in the box. While a run is going the server queues it.
     pub fn send(self: &Rc<Self>) {
         let text = self.text();
-        if (text.trim().is_empty() && self.pending.borrow().is_empty()) || self.preparing.get() > 0 {
+        if (text.trim().is_empty() && self.pending.borrow().is_empty() && self.tray.is_empty()) || self.preparing.get() > 0 {
+            return;
+        }
+        // A file that has not arrived cannot go: nothing is sent without it.
+        if let Some(why) = self.tray.holds_up() {
+            self.show_notice(&why);
+            self.held.replace(Some(why));
             return;
         }
         let Some(chat) = self.chat.borrow().clone() else { return };
         // The chat is moving to another engine right now: the words stay in the box.
-        if !chat.send_with(text.trim(), self.pending.borrow().clone()) {
+        let files: Vec<_> = self.tray.files().into_iter().filter_map(|f| f.sent).collect();
+        if !chat.send_all(text.trim(), self.pending.borrow().clone(), files) {
             return self.show_notice("The chat is changing its model. Send again in a moment.");
         }
         self.pending.take();
+        self.tray.show(Vec::new());
         self.came_back.borrow_mut().retain(|(words, _)| words != text.trim());
         // A line about what could not be attached has had its say.
         self.own_notice.replace(None);
@@ -1105,7 +1183,7 @@ impl ChatPane {
     }
 
     fn update_send(&self) {
-        let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty();
+        let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
     }
 
@@ -1193,13 +1271,12 @@ impl ChatPane {
     }
 
     /// Adds the pictures among `files`. False when no chat is open to take them.
-    fn add_files(self: &Rc<Self>, files: &gdk::FileList) -> bool {
+    pub fn add_files(self: &Rc<Self>, files: &gdk::FileList) -> bool {
         if self.chat.borrow().is_none() {
             return false;
         }
-        for path in files.files().iter().filter_map(|f| f.path()) {
-            self.add_picture_file(&path);
-        }
+        let key = self.draft_key.borrow().clone();
+        self.add_paths(key, files.files().iter().filter_map(|f| f.path()).collect());
         true
     }
 
@@ -1226,9 +1303,7 @@ impl ChatPane {
             glib::spawn_future_local(async move {
                 if let Ok(value) = clipboard.read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT).await {
                     if let Ok(files) = value.get::<gdk::FileList>() {
-                        for path in files.files().iter().filter_map(|f| f.path()) {
-                            pane.add_picture_for(key.clone(), move || picture::read_file(&path));
-                        }
+                        pane.add_paths(key, files.files().iter().filter_map(|f| f.path()).collect());
                     }
                 }
             });
@@ -1243,10 +1318,101 @@ impl ChatPane {
         self.add_picture_for(key, bytes);
     }
 
-    /// Adds the picture in a file.
-    pub fn add_picture_file(self: &Rc<Self>, path: &std::path::Path) {
-        let path = path.to_owned();
-        self.add_picture(move || picture::read_file(&path));
+    /// Files for the chat `key`: pictures as pictures, which the model sees, the rest as files.
+    pub fn add_paths(self: &Rc<Self>, key: String, paths: Vec<std::path::PathBuf>) {
+        let (pictures, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| attach::is_picture(p));
+        for path in pictures {
+            self.add_picture_for(key.clone(), move || picture::read_file(&path));
+        }
+        if !files.is_empty() {
+            self.attach_files(key, files);
+        }
+    }
+
+    /// Files as files, whatever they are.
+    pub fn attach_files(self: &Rc<Self>, key: String, paths: Vec<std::path::PathBuf>) {
+        let pane = self.clone();
+        glib::spawn_future_local(async move {
+            let online = pane.view.borrow().as_ref().is_some_and(|v| v.source == Source::Server);
+            let here = || *pane.draft_key.borrow() == key;
+            let (away, why) = pane.tray.take(paths, online, here).await;
+            if !away.is_empty() {
+                // Another chat is open by now: they wait in the box of the one they were for.
+                let mut draft = pane.take_draft(&key);
+                draft.files.extend(away);
+                pane.put_draft(key, draft);
+            } else if let Some(why) = why.filter(|_| here()) {
+                pane.show_notice(&why);
+            }
+        });
+    }
+
+    /// A file of a chat that is not shown went on.
+    fn file_went_on(&self, f: &hearth_core::attach::BoxFile) {
+        let mut drafts = self.drafts.borrow_mut();
+        for (key, draft) in drafts.iter_mut() {
+            if let Some(there) = draft.files.iter_mut().find(|b| b.upload_id == f.upload_id) {
+                let settled = there.ready != f.ready || there.sent != f.sent;
+                *there = f.clone();
+                if let Some(store) = self.store.borrow().as_ref().filter(|_| settled) {
+                    store.save(key, draft.clone());
+                }
+            }
+        }
+    }
+
+    /// What the + offers here.
+    pub fn open_add(self: &Rc<Self>) -> Option<gtk::Popover> {
+        let row = |icon, name, act: fn(&Rc<ChatPane>)| {
+            let weak = Rc::downgrade(self);
+            attach::Row {
+                icon,
+                name,
+                act: Box::new(move || {
+                    if let Some(pane) = weak.upgrade() {
+                        act(&pane)
+                    }
+                }),
+            }
+        };
+        let mut rows = vec![row("image", "Photo", |p| p.pick_pictures())];
+        if self.tray.offers() {
+            rows.push(row("file", "File", |p| p.pick_files()));
+        }
+        if self.aside.offers(self) {
+            rows.push(row("chat", hearth_core::side::ASK, |p| p.aside.begin(p)));
+        }
+        if self.on_connectors.borrow().is_some() {
+            rows.push(row("cloud", "Connectors", |p| {
+                let go = p.on_connectors.borrow().clone();
+                if let Some(go) = go {
+                    go();
+                }
+            }));
+        }
+        // With only photos to add it opens them at once.
+        if rows.len() == 1 {
+            self.pick_pictures();
+            return None;
+        }
+        Some(attach::menu(&self.attach_button, rows))
+    }
+
+    /// Where the connectors of this profile are. Until it is set the + does not offer them.
+    #[allow(dead_code)]
+    pub fn connect_connectors(&self, f: impl Fn() + 'static) {
+        self.on_connectors.replace(Some(Rc::new(f)));
+    }
+
+    fn pick_files(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder().title("Attach files").modal(true).build();
+        let window = self.root.root().and_downcast::<gtk::Window>();
+        let (pane, key) = (self.clone(), self.draft_key.borrow().clone());
+        glib::spawn_future_local(async move {
+            if let Ok(files) = dialog.open_multiple_future(window.as_ref()).await {
+                pane.attach_files(key, files.iter::<gtk::gio::File>().flatten().filter_map(|f| f.path()).collect());
+            }
+        });
     }
 
     /// The file window, pictures only.
@@ -1389,6 +1555,33 @@ impl ChatPane {
     }
 
     /// The widgets of the answers, oldest first (dev checks).
+    /// What else can be done with a row of the page.
+    fn acts_on(self: &Rc<Self>, row: &gtk::Widget) -> Vec<super::rich_pick::Act> {
+        let item = self.rows.borrow().iter().find(|r| r.holder == *row).and_then(|r| if let RowSpec::Item(i) = &r.spec { Some(i.clone()) } else { None });
+        let Some(entry) = item.as_ref().and_then(super::again::entry_of) else { return Vec::new() };
+        let act = |(name, change): (&'static str, bool)| -> super::rich_pick::Act {
+            let (me, entry) = (Rc::downgrade(self), entry.to_owned());
+            (name, Box::new(move || me.upgrade().iter().for_each(|me| me.redo.begin(me, &entry, change))))
+        };
+        self.redo.offers(self, entry).into_iter().map(act).collect()
+    }
+
+    /// The versions of the messages, as last heard.
+    pub fn latest_versions(&self) -> Arc<hearth_core::again::Versions> {
+        self.drawing.borrow().clone()
+    }
+
+    /// The connection is back: what was said on the side meanwhile.
+    pub fn connected(self: &Rc<Self>) {
+        let me = self.clone();
+        glib::idle_add_local_once(move || me.aside.read(&me));
+    }
+
+    /// The page goes on at its end.
+    pub fn to_the_end(&self) {
+        self.follow.set(true);
+    }
+
     /// What a row of the page is called in its menu, and all of its text.
     fn message_of(&self, row: &gtk::Widget) -> Option<(&'static str, String)> {
         let rows = self.rows.borrow();
@@ -1577,6 +1770,9 @@ impl ChatPane {
                     self.pending.replace(all);
                     self.draw_strip();
                 }
+                if !back.files.is_empty() {
+                    self.tray.came_back(&back.files);
+                }
                 if back.same {
                     self.came_back.borrow_mut().push((back.text.clone(), back.id.clone()));
                 }
@@ -1598,6 +1794,7 @@ impl ChatPane {
             }
         }
 
+        self.drawing.replace(view.versions.clone());
         let mut specs: Vec<RowSpec> = page_rows(&view);
         specs.extend(view.outbox.iter().cloned().map(RowSpec::Out));
         specs.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
@@ -1670,6 +1867,7 @@ impl ChatPane {
         // The picker is drawn again only when what it shows changed, not for every word.
         let picker_changed = arrived || self.view.borrow().as_ref().map(|old| old.model != view.model || old.effort != view.effort).unwrap_or(true);
         self.view.replace(Some(view));
+        self.redo.drawn(self);
         self.draw_status();
         if picker_changed {
             self.draw_picker();

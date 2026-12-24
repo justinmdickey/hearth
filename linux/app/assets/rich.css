@@ -131,3 +131,27 @@ button.work-head.on { background: {{surface}}; }
 .zoom-bar button { background: transparent; box-shadow: none; border: none; border-radius: 0; padding: 6px 12px; min-width: 20px; font-weight: 400; }
 .zoom-bar button + button { border-left: 1px solid {{track}}; }
 .zoom-bar button:hover { background: alpha({{track}}, .6); }
+
+/* files on a message */
+.file-chip { background: {{raised}}; border-radius: 12px; padding: 4px 4px 4px 12px; min-height: 40px; }
+.file-chip.sent { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; padding: 0 4px 0 0; }
+.file-chip.sent > button.flat { background: transparent; box-shadow: none; border-radius: 13px; padding: 8px 12px; font-weight: 400; color: {{text}}; }
+.file-chip.sent > button.flat:hover { background: {{raised}}; }
+.file-chip .name { font-weight: 500; }
+.file-chip button.icon { min-width: 30px; min-height: 30px; }
+.composer.dropping { border-color: {{accent}}; }
+
+/* a message of the person's own: what can be done with it, and its words while they change */
+.mine-tools button.icon { min-width: 26px; min-height: 26px; margin: 0 2px; opacity: 0; color: {{muted}}; transition: opacity 120ms; }
+.mine-tools button.icon .line-icon { -gtk-icon-size: 16px; }
+.mine:hover .mine-tools button.icon:not(:disabled), .mine-tools button.icon:focus-visible { opacity: 1; }
+button.version { padding: 0 6px; margin: -2px 0; min-height: 22px; font-size: 12px; color: {{muted}}; }
+.changing { background: {{bubble}}; border: 1px solid {{hairline}}; border-radius: 16px; padding: 12px 14px; }
+.changing textview, .changing textview text { background: transparent; color: {{text}}; }
+.versions-head { padding: 6px 10px; }
+
+/* a question on the side: the line above the message box while its answer waits */
+button.aside-line { background: {{raised}}; border: 1px solid {{hairline}}; box-shadow: none; border-radius: 999px; min-height: 28px; padding: 0 10px 0 14px; font-weight: 400; color: {{text}}; }
+button.aside-line:hover { background: {{track}}; }
+.aside-line .line-icon { -gtk-icon-size: 14px; }
+.aside-list { margin: 0 -12px; }

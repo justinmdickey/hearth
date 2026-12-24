@@ -4,7 +4,10 @@
 //! message, what the box holds) is made in `hearth-core` and arrives here as a ready
 //! [`ChatView`](hearth_core::chat::ChatView); the files in this folder only turn it into widgets.
 
+mod again;
 mod agents_page;
+mod aside;
+mod attach;
 mod auto_ship;
 mod blocks;
 mod brain;
@@ -487,6 +490,7 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::w if ctrl && panel::get().is_some_and(|p| p.has_focus()) => panel::get().iter().for_each(|p| p.close_shown()),
             gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
+            gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.redo.escape(&app2.shell.pane) => {}
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Files) && app2.shell.files.leave_item() => {}
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Brain) && app2.shell.brain.leave() => {}
@@ -734,6 +738,7 @@ impl App {
                         app.read_open();
                     }
                     Ok(Push::Library) => app.files_news(),
+                    Ok(Push::Side(frame)) => app.shell.pane.aside.pushed(&app.shell.pane, &frame),
                     Ok(Push::Inbox(frame)) => app.inbox_pushed(&frame),
                     Ok(Push::Projects(frame)) => {
                         let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
@@ -887,6 +892,8 @@ impl App {
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
+            self.shell.pane.tray.know(s.features.files);
+            self.shell.pane.connected();
             if s.inbox.profile != s.profile {
                 s.inbox = hearth_core::inbox::Inbox::of(&s.profile);
             }
@@ -1347,6 +1354,8 @@ impl App {
                 let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
                 self.shell.pane.rich.open(s.api.clone(), &session_id, !s.profile.eq_ignore_ascii_case("work"));
+                self.shell.pane.rich.profile.replace(s.profile.clone());
+                self.shell.pane.tray.place(s.api.clone(), &s.profile, id, s.features.files);
                 s.open_id = Some(id.to_owned());
                 s.open_session = Some(session_id);
                 Some((chat, title, model))
@@ -1361,6 +1370,7 @@ impl App {
                 chat.know_model(model);
             }
             self.shell.pane.set_chat(Some(chat), &title, id);
+            self.shell.pane.aside.read(&self.shell.pane);
             self.draw_cards();
             self.show_chats();
             self.load_models(id);

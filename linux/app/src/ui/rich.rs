@@ -30,6 +30,7 @@ use crate::rt;
 pub struct Env {
     pub api: RefCell<Option<Api>>,
     pub session: RefCell<String>,
+    pub profile: RefCell<String>,
     /// False on the Work profile: it has no home devices.
     pub devices: Cell<bool>,
     pub store: RefCell<Rc<RichStore>>,
@@ -51,6 +52,7 @@ impl Env {
         Rc::new(Env {
             api: RefCell::default(),
             session: RefCell::default(),
+            profile: RefCell::default(),
             devices: Cell::new(false),
             store: RefCell::new(Rc::new(RichStore::open(None, ""))),
             memory: RefCell::default(),
@@ -70,6 +72,17 @@ impl Env {
         self.pictures.take();
         self.memory.take();
         self.session.take();
+    }
+
+    /// For an older version or an answer on the side: the same pictures, but no devices, and
+    /// what is typed or ticked there is not the chat's.
+    pub fn still(&self) -> Rc<Env> {
+        let env = Env::new();
+        env.api.replace(self.api.borrow().clone());
+        env.session.replace(self.session.borrow().clone());
+        env.profile.replace(self.profile.borrow().clone());
+        env.dev.replace(self.dev.borrow().clone());
+        env
     }
 
     pub fn picture(&self, path: &str) -> Option<gdk::Texture> {
@@ -195,6 +208,11 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(pane: &Rc<ChatPane>, key: &str) -> Rc<Ctx> {
         Rc::new(Ctx { pane: Rc::downgrade(pane), env: pane.rich.clone(), key: key.to_owned(), entry: RefCell::default(), live: Cell::new(true), later: RefCell::default(), pressed: Cell::default(), watch: RefCell::default() })
+    }
+
+    /// Of a message that is only looked at: nothing in it can be pressed.
+    pub fn still(env: &Rc<Env>, key: &str) -> Rc<Ctx> {
+        Rc::new(Ctx { pane: Weak::new(), env: env.clone(), key: key.to_owned(), entry: RefCell::default(), live: Cell::default(), later: RefCell::default(), pressed: Cell::new(true), watch: RefCell::default() })
     }
 
     /// The name of a block in this message, the same on every device once the message is stored.

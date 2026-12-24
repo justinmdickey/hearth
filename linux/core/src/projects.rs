@@ -21,6 +21,8 @@ pub struct Features {
     pub ship_chat: bool,
     /// There is an Inbox.
     pub inbox: bool,
+    /// Files can go on a message, up to these limits.
+    pub files: Option<crate::attach::Limits>,
     /// An agent can ask a question that waits, and a reminder can come.
     pub questions: bool,
     pub reminders: bool,
@@ -36,6 +38,7 @@ impl Features {
             reason: v.str_at("projectsReason").map(str::to_owned),
             ship_chat: on("shipChat"),
             inbox: on("inbox"),
+            files: crate::attach::Limits::from_json(v),
             questions: on("questions"),
             reminders: on("reminders"),
         }

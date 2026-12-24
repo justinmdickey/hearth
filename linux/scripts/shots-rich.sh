@@ -52,6 +52,26 @@ for size in ${HEARTH_RICH_SIZES:-$sizes}; do
     wait "$HOST" 2>/dev/null || true
   done
 done
+# Files on a message; then a message changed and tried again, and questions on the side. Each
+# with a server of its own: they change the chat.
+if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then
+  for walk in "attach dark 1280x800" "attach light 420x760" "again dark 1280x800" "again light 420x760"; do
+    read -r what theme size <<<"$walk"
+    "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
+    HOST=$!
+    PIDS+=("$HOST")
+    sleep 0.5
+    out="$OUT/$what-$theme-$size"
+    mkdir -p "$out"
+    if ! env "${screen[@]}" GSK_RENDERER=cairo HEARTH_WALK="$what" HEARTH_SHOTS="$out" HEARTH_THEME="$theme" HEARTH_WINDOW="$size" \
+      HEARTH_DEV_SERVER="http://127.0.0.1:$PORT" HEARTH_DEV_TOKEN=fake-token-for-tests timeout 240 "$BIN/hearth"; then
+      echo "walk failed: $walk"
+      status=1
+    fi
+    kill "$HOST" 2>/dev/null || true
+    wait "$HOST" 2>/dev/null || true
+  done
+fi
 # Pages the assistant wrote, with the web engine and its sandbox, which want a session bus: one of
 # their own. The second is the same app with the sandbox switched off: it must not draw a page.
 if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then

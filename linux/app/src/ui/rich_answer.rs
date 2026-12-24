@@ -16,7 +16,7 @@ use hearth_core::transcript::{Block, Ending, Item};
 
 use super::blocks;
 use super::chat_pane::ChatPane;
-use super::rich::{self, column, Ctx};
+use super::rich::{self, column, Ctx, Env};
 use super::rich_draw::Lane;
 use super::rich_pick::copy_button;
 use super::rich_soft::{self, Soft};
@@ -65,7 +65,20 @@ struct Inner {
 impl AnswerRow {
     /// `new` is an answer that began while its chat was open: it comes in from its first word.
     pub fn new(pane: &Rc<ChatPane>, item: &Item, new: bool) -> AnswerRow {
-        let (root, ctx) = (column(10), Ctx::new(pane, &item.key));
+        AnswerRow::with(Ctx::new(pane, &item.key), item, new)
+    }
+
+    /// One to read only.
+    pub fn still(env: &Rc<Env>, item: &Item, later: &[String]) -> AnswerRow {
+        let ctx = Ctx::still(env, &item.key);
+        if !later.is_empty() {
+            ctx.set_later(later);
+        }
+        AnswerRow::with(ctx, item, false)
+    }
+
+    fn with(ctx: Rc<Ctx>, item: &Item, new: bool) -> AnswerRow {
+        let root = column(10);
         let Block::Text { text, .. } = &item.block else { unreachable!("an answer is text") };
         let flow = match (HARD.get(), new, item.live) {
             (true, ..) | (_, false, false) => None,

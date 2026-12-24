@@ -123,7 +123,7 @@ pub(crate) async fn answer(State((st, wake)): State<AppState>, headers: HeaderMa
     }
     g.asked.taken.insert(request, id.clone());
     g.settle_question(&chat, "answered", Some(&given));
-    begin_turn(&mut g, &st, &wake, &chat, &given, Vec::new());
+    begin_turn(&mut g, &st, &wake, &chat, &given, Vec::new(), Vec::new());
     let q = g.asked.all.iter().find(|q| q["id"] == json!(id)).cloned();
     Json(json!({"question": q, "again": false})).into_response()
 }

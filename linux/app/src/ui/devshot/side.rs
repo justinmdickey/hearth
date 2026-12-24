@@ -26,7 +26,7 @@ fn said(key: &str, text: &str) -> ItemRef {
 }
 
 fn asked(key: &str, text: &str) -> ItemRef {
-    item(key, Block::User { text: text.to_owned(), images: Vec::new() })
+    item(key, Block::User { text: text.to_owned(), images: Vec::new(), files: Vec::new() })
 }
 
 fn step(n: i64, name: &str, args: serde_json::Value, state: StepState, result: &str) -> ItemRef {

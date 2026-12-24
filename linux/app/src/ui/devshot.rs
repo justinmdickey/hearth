@@ -5,6 +5,8 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod again;
+mod attach;
 mod auto;
 mod brain;
 mod controls;
@@ -631,7 +633,7 @@ async fn walk(app: Rc<App>, dir: String) {
         idle(&app)
             && app.shell.pane.pending_pictures() == 0
             && app.shell.pane.current().is_some_and(|v| {
-                v.items.iter().any(|i| matches!(&i.block, Block::User { text, images } if text == "What is this?" && images.len() == 1 && super::picture::size(&images[0]) == Some(hearth_core::pictures::target(3000, 1500))))
+                v.items.iter().any(|i| matches!(&i.block, Block::User { text, images, .. } if text == "What is this?" && images.len() == 1 && super::picture::size(&images[0]) == Some(hearth_core::pictures::target(3000, 1500))))
             })
     })
     .await;
@@ -1325,6 +1327,8 @@ pub fn start(app: &Rc<App>) -> bool {
             "pages-unsafe" => pages::unsafe_walk(app, dir).await,
             "diagrams" => pages::diagrams_walk(app, dir).await,
             "making" => making::alone(app, dir).await,
+            "again" => again::walk(app, dir).await,
+            "attach" => attach::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

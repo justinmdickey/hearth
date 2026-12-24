@@ -251,6 +251,9 @@ struct Press {
 }
 
 /// The message at a place of the page: what the menu says for it and its whole text.
+/// Something a message can be told to do.
+pub type Act = (&'static str, Box<dyn Fn()>);
+pub type Acts = Box<dyn Fn(&gtk::Widget) -> Vec<Act>>;
 pub type Message = Box<dyn Fn(&gtk::Widget) -> Option<(&'static str, String)>>;
 
 type Painted = Vec<(glib::WeakRef<gtk::Widget>, Range<usize>)>;
@@ -259,6 +262,7 @@ pub struct Picks {
     page: gtk::Box,
     scroller: gtk::ScrolledWindow,
     message: Message,
+    acts: Acts,
     selection: RefCell<Option<Selection>>,
     press: RefCell<Option<Press>>,
     painted: RefCell<Painted>,
@@ -272,12 +276,13 @@ pub struct Picks {
 }
 
 impl Picks {
-    pub fn new(page: &gtk::Box, scroller: &gtk::ScrolledWindow, message: Message) -> Rc<Picks> {
+    pub fn new(page: &gtk::Box, scroller: &gtk::ScrolledWindow, message: Message, acts: Acts) -> Rc<Picks> {
         page.add_css_class("c-blocks");
         let me = Rc::new(Picks {
             page: page.clone(),
             scroller: scroller.clone(),
             message,
+            acts,
             selection: RefCell::default(),
             press: RefCell::default(),
             painted: RefCell::default(),
@@ -620,6 +625,16 @@ impl Picks {
             add("Copy link", link.to_string());
         }
         (self.message)(&row).into_iter().for_each(|(name, t)| add(name, t));
+        for (name, act) in (self.acts)(&row) {
+            let b = gtk::Button::builder().child(&gtk::Label::builder().label(name).xalign(0.0).build()).build();
+            b.add_css_class("quiet");
+            let pop = menu.downgrade();
+            b.connect_clicked(move |_| {
+                pop.upgrade().iter().for_each(|p| p.popdown());
+                act();
+            });
+            list.append(&b);
+        }
         list.first_child()?;
         if let Some(old) = self.menu.take() {
             old.unparent();
