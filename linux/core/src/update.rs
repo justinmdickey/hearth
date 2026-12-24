@@ -28,6 +28,8 @@ use crate::json::JsonExt;
 /// Where releases come from. One place, as on the phone.
 pub const REPO: &str = "justinmdickey/hearth";
 pub const API_BASE: &str = "https://api.github.com";
+/// What the app is made from.
+pub const SOURCE_PAGE: &str = "https://github.com/justinmdickey/hearth";
 /// Every release, for a person to read and download from.
 pub const RELEASES_PAGE: &str = "https://github.com/justinmdickey/hearth/releases";
 /// GitHub's largest page, and how many of them are read at most.

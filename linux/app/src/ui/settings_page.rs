@@ -162,6 +162,17 @@ impl SettingsPage {
         let deleted_row = gtk::Button::builder().child(&value_line("Deleted chats", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
         data_card.append(&deleted_row);
 
+        let (about, about_card) = group("About");
+        let source = gtk::Button::builder().child(&value_line("Source", "github.com/justinmdickey/hearth", &gtk::Label::new(None), false)).css_classes(["row"]).build();
+        source.connect_clicked(|b| {
+            let window = b.root().and_downcast::<gtk::Window>();
+            gtk::UriLauncher::new(hearth_core::update::SOURCE_PAGE).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+        });
+        about_card.append(&source);
+        let licenses = gtk::Button::builder().child(&value_line("Licenses", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
+        about_card.append(&licenses);
+        profile_rows.push((licenses, At::Licenses));
+
         // The app's own update is always the last section, and the version is in it.
         let (update, update_card) = group("Update");
         let update_button = gtk::Button::with_label("Check for updates");
@@ -183,11 +194,8 @@ impl SettingsPage {
             move |line| news.set_visible(!line.label().is_empty())
         ));
         update_card.append(&news);
-        let licenses = gtk::Button::builder().child(&value_line("Licenses", "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
-        update_card.append(&licenses);
-        profile_rows.push((licenses, At::Licenses));
 
-        // Server, Speech, Read aloud and Data beside Appearance and Notifications, and Update always last, under both.
+        // Server, Speech, Read aloud and Data beside Appearance and Notifications, then About and Update always last, under both.
         let column = Columns::new(4).below(6);
         column.set_margin_top(16);
         column.set_margin_bottom(32);
@@ -201,6 +209,7 @@ impl SettingsPage {
         column.append(&data);
         column.append(&look);
         column.append(&told);
+        column.append(&about);
         column.append(&update);
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
