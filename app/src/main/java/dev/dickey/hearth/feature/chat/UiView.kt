@@ -118,7 +118,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             var open by rememberSaveable(x.blockId, n.s("title")) { mutableStateOf(!n.b("collapsed")) }
             Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); T(if (open) "−" else "+", HearthType.title, c.textSecondary)
+                    T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); dev.dickey.hearth.ui.components.FoldMark(open)
                 }
                 if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
             }

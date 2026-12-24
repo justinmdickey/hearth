@@ -112,10 +112,10 @@ fun SttContent(ui: SttUi, a: SttActions, form: @Composable () -> Unit = {}) {
                     Text(ui.state.problem, style = HearthType.body, color = c.error, modifier = Modifier.weight(1f)); TextAction("Try again", a.onRetry)
                 }
                 SettingsSection(null) {
-                    OpenRow("Service", service.name) { open = "service" }
+                    OpenRow("Service", service.name, valueLines = 2) { open = "service" }
                     val live = SpeechPage.models(list, service)
                     if (service is SpeechService.Provider || (service == SpeechService.Hearth && (live.isNotEmpty() || ui.chosen is SttChoice.Model)))
-                        OpenRow("Model", (ui.chosen as? SttChoice.Model)?.label ?: SpeechPage.DEFAULT_MODEL, second = if ((ui.chosen as? SttChoice.Model)?.live == true) "Live" else null) { open = "model:${service.name}" }
+                        OpenRow("Model", (ui.chosen as? SttChoice.Model)?.label ?: SpeechPage.DEFAULT_MODEL, second = if ((ui.chosen as? SttChoice.Model)?.live == true) "Live" else null, valueLines = 2) { open = "model:${service.name}" }
                     if (ui.canAdd) OpenRow("Add provider", onClick = a.onAdd)
                 }
                 (line ?: list?.unreachable?.takeIf { it.isNotEmpty() }?.let { "Can\u2019t reach ${it.joinToString(", ")} right now." })?.let {

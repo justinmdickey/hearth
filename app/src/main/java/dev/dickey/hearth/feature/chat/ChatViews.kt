@@ -341,7 +341,7 @@ fun EarlierRow(title: String, open: Boolean, more: Boolean = false, onClick: () 
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(if (more) title else "Earlier: $title", style = HearthType.body, color = c.textSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (!more) Text(if (open) "−" else "+", style = HearthType.title, color = c.textMuted)
+        if (!more) dev.dickey.hearth.ui.components.FoldMark(open)
     }
 }
 

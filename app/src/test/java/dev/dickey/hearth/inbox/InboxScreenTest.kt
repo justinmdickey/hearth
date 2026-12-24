@@ -184,6 +184,14 @@ class InboxScreenTest {
 
     // ---- what a tap and a swipe do
 
+    @Test fun `the buttons end where the command does`() {
+        fake.items["personal"] = personal(); live(repo())
+        fun edge(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        // The command stands 12 dp in from the box around it.
+        val inset = 12 * rule.density.density
+        assertEquals(edge("approval-text-a1").right + inset, edge("allow-a1").right, 1.5f); assertEquals(edge("approval-text-a1").left - inset, edge("deny-a1").left, 1.5f)
+    }
+
     @Test fun `a full swipe either way on an approval row sends nothing`() {
         fake.items["personal"] = personal()
         val r = repo()

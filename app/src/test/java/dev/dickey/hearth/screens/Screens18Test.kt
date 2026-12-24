@@ -134,6 +134,7 @@ class Screens18Test {
     @Test fun `details open on tap`() {
         rule.setContent(host(samples["details"]!!))
         rule.onNodeWithText("Covers", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("+").assertDoesNotExist()   // the mark is the chevron of every other row that opens
         rule.onNodeWithText("More about the warranty").performClick()
         rule.onNodeWithText("Covers", substring = true).assertExists()
     }
