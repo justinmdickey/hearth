@@ -8,6 +8,7 @@
 mod auto;
 mod inbox;
 mod making;
+mod page;
 mod sizes;
 
 use std::cell::Cell;
@@ -1268,6 +1269,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "sizes" => sizes::walk(app, dir).await,
             "making" => making::alone(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }
     });

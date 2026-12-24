@@ -222,10 +222,6 @@ impl Shell {
         side.add_bottom_bar(&footer_wrap);
 
         let chat_work = WorkPanel::new(true);
-        chat_work.root.set_margin_top(4);
-        chat_work.root.set_margin_bottom(20);
-        chat_work.root.set_margin_start(16);
-        chat_work.root.set_margin_end(16);
         let work_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&chat_work.root).build();
         let work_side = adw::ToolbarView::new();
         work_side.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());

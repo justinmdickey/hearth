@@ -1,0 +1,31 @@
+//! The project page alone (`HEARTH_WALK=project`): its groups and its work, for a look at them
+//! in any window and theme.
+
+use super::*;
+
+pub(super) async fn alone(app: Rc<App>, dir: String) {
+    let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
+    let _ = std::fs::create_dir_all(&dir);
+    app.connect.fill(&server, &token);
+    app.connect_with(server, token).await;
+    until("connected", || app.session.borrow().as_ref().is_some_and(|s| !s.chats.is_empty()) && idle(&app)).await;
+    let page = &app.shell.project_page;
+    let root: gtk::Widget = page.root.clone().upcast();
+    app.open_project("proj-recipes");
+    until("the project is open", || text_of(&root, "changes-total").is_some() && has_text(&root, "Cups to grams")).await;
+    shot(&app, &dir, "project").await;
+    for tab in ["Checks", "Ship"] {
+        page.work.show_tab(tab);
+        shot(&app, &dir, &format!("project-{}", tab.to_lowercase())).await;
+    }
+    page.work.open_diff("src/list.rs", "+9 \u{2212}2");
+    until("the diff is open", || page.work.diff_text().contains("Lines 4 to 12")).await;
+    shot(&app, &dir, "project-diff").await;
+    page.work.show_tab("Changes");
+    app.open_project("proj-kite");
+    until("a small project is open", || has_text(&root, "Kite plans")).await;
+    shot(&app, &dir, "project-small").await;
+    println!("walk done");
+    app.end_session();
+    std::process::exit(0);
+}

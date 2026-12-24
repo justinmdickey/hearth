@@ -17,6 +17,7 @@ use hearth_core::chat_list;
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Project, ShipPlan, ShipRun, Tone};
 
 use super::auto_ship::AutoShip;
+use super::group::{self, Group};
 use super::scale::scaled;
 use super::shell::clock;
 use super::App;
@@ -146,10 +147,12 @@ pub struct WorkPanel {
 
 impl WorkPanel {
     pub fn new(titled: bool) -> Rc<WorkPanel> {
-        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         root.add_css_class("work");
         let head = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).visible(titled).build();
-        let chip_row = gtk::Box::builder().spacing(8).build();
+        head.add_css_class("work-head");
+        let chip_row = gtk::Box::builder().spacing(4).build();
+        chip_row.add_css_class("work-tabs");
         let chips: Vec<gtk::Button> = TABS
             .iter()
             .map(|t| {
@@ -160,8 +163,8 @@ impl WorkPanel {
             })
             .collect();
         let stack = gtk::Stack::builder().vhomogeneous(false).hhomogeneous(true).build();
-        let column = || gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        let (changes_box, checks_box, ship_box) = (column(), column(), column());
+        let changes_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        let (checks_box, ship_box) = (group::part(), group::part());
 
         let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back to the changes").build();
         back.add_css_class("icon");
@@ -180,7 +183,7 @@ impl WorkPanel {
         let diff_scroll = gtk::ScrolledWindow::builder().child(&diff_view).vscrollbar_policy(gtk::PolicyType::Never).build();
         diff_scroll.add_css_class("approval-box");
         let diff_note = label("", &["small", "muted"]);
-        let diff_box = column();
+        let diff_box = group::part();
         diff_box.append(&diff_head);
         diff_box.append(&diff_note);
         diff_box.append(&diff_scroll);
@@ -372,14 +375,17 @@ impl WorkPanel {
         let b = &self.changes_box;
         clear(b);
         let Some(p) = self.project.borrow().clone() else { return };
+        // Words have the panel's margins; the rows of the files reach its edges.
+        let said = group::part();
+        b.append(&said);
         if !p.has_files() {
-            b.append(&label("Changes show here once the download finishes.", &["dim"]));
+            said.append(&label("Changes show here once the download finishes.", &["dim"]));
             return;
         }
         match self.changes.borrow().as_ref() {
-            None => b.append(&label(&projects::changes_line(p.changes.as_ref()), &["dim"])),
+            None => said.append(&label(&projects::changes_line(p.changes.as_ref()), &["dim"])),
             Some(Err(why)) => {
-                b.append(&label(&format!("Couldn’t read the changes. {why}"), &["error-text"]));
+                said.append(&label(&format!("Couldn’t read the changes. {why}"), &["error-text"]));
                 let again = pill("Try again", false);
                 again.set_halign(gtk::Align::Start);
                 let me = Rc::downgrade(self);
@@ -388,14 +394,13 @@ impl WorkPanel {
                         me.load();
                     }
                 });
-                b.append(&again);
+                said.append(&again);
             }
-            Some(Ok(c)) if c.files.is_empty() => b.append(&label(c.message.as_deref().unwrap_or("No changes"), &["dim"])),
+            Some(Ok(c)) if c.files.is_empty() => said.append(&label(c.message.as_deref().unwrap_or("No changes"), &["dim"])),
             Some(Ok(c)) => {
                 let totals = format!("{} · +{} \u{2212}{}", projects::changes_line(Some(&c.totals)), projects::num(c.totals.additions), projects::num(c.totals.deletions));
-                b.append(&label(&totals, &["small", "dim", "changes-total"]));
-                let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-                list.add_css_class("files");
+                said.append(&label(&totals, &["small", "dim", "changes-total"]));
+                let list = group::rows();
                 for f in &c.files {
                     let name = gtk::Label::builder().label(rules::visible(f.name())).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
                     let top = gtk::Box::builder().spacing(8).build();
@@ -413,7 +418,7 @@ impl WorkPanel {
                     place.add_css_class("small");
                     place.add_css_class("muted");
                     row.append(&place);
-                    list.append(&gtk::ListBoxRow::builder().child(&row).build());
+                    list.append(&group::row(&row));
                 }
                 let (me, files) = (Rc::downgrade(self), c.files.clone());
                 list.connect_row_activated(move |_, row| {
@@ -423,7 +428,9 @@ impl WorkPanel {
                 });
                 b.append(&list);
                 if c.truncated {
-                    b.append(&label("There are more changed files than fit here.", &["small", "muted"]));
+                    let more = group::part();
+                    b.append(&more);
+                    more.append(&label("There are more changed files than fit here.", &["small", "muted"]));
                 }
             }
         }
@@ -595,7 +602,7 @@ impl WorkPanel {
         if line.is_none() && !t.needs_accept() {
             return;
         }
-        let head = section("Test build");
+        let head = label("Test build", &["group-title"]);
         head.set_margin_top(14);
         b.append(&head);
         if let Some(line) = &line {
@@ -939,12 +946,18 @@ pub struct ProjectPage {
     pub root: adw::ToolbarView,
     pub menu_button: gtk::Button,
     title: gtk::Label,
-    info: gtk::Box,
-    /// The parts drawn again with every piece of news; the model row between them stays, so
-    /// its open list is not closed by a push.
-    live: gtk::Box,
-    notes: gtk::Box,
-    model_box: gtk::Box,
+    /// The line under the title: how the project stands, and where it is.
+    state: gtk::Box,
+    /// What is in the way: a download, a repo that was not made.
+    news: gtk::Box,
+    chats: Group,
+    new_chat: gtk::Button,
+    /// What the chats were drawn from: other news leaves them alone, and the keyboard in them.
+    chats_drawn: RefCell<Option<Vec<(String, String, String)>>>,
+    /// The rows here stay, so the open list of models is not closed by a push.
+    settings: Group,
+    pub agents: gtk::Button,
+    agents_value: gtk::Label,
     pub auto: Rc<AutoShip>,
     pub model: gtk::MenuButton,
     model_name: gtk::Label,
@@ -953,7 +966,11 @@ pub struct ProjectPage {
     models: RefCell<Vec<ModelInfo>>,
     /// The project's own model, when it has one.
     own_model: RefCell<Option<ModelRef>>,
-    cols: gtk::Box,
+    /// The groups, and under them the work where it has no pane.
+    left: gtk::ScrolledWindow,
+    groups: gtk::Box,
+    under: gtk::Box,
+    pane: gtk::ScrolledWindow,
     pub work: Rc<WorkPanel>,
     roomy: Cell<bool>,
     /// Rename and Archive.
@@ -991,58 +1008,79 @@ impl ProjectPage {
         let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Rename or archive").popover(&popover).build();
         more.add_css_class("icon");
         header.pack_end(&more);
-        let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
-        let live = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        let notes = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
-        let model_name = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
-        let model_child = gtk::Box::builder().spacing(6).build();
-        model_child.append(&model_name);
-        let arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-        arrow.add_css_class("pill-arrow");
-        model_child.append(&arrow);
+        let state = gtk::Box::builder().spacing(16).build();
+        state.add_css_class("page-head");
+        let news = group::part();
+        news.add_css_class("group");
+        let chats = Group::new("Chats");
+        let new_chat = pill("New chat", false);
+        chats.at_end(&new_chat);
+
+        let model_name = gtk::Label::new(None);
         let model_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).width_request(280).build();
         model_list.add_css_class("models");
         let model_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(300).child(&model_list).build();
-        let model_pop = gtk::Popover::builder().child(&scaled(&model_scroll)).has_arrow(false).build();
+        let model_pop = gtk::Popover::builder().child(&scaled(&model_scroll)).has_arrow(false).halign(gtk::Align::End).build();
         model_pop.add_css_class("picker");
-        let model = gtk::MenuButton::builder().child(&model_child).popover(&model_pop).halign(gtk::Align::Start).tooltip_text("The model new chats here start with").build();
-        model.add_css_class("tool");
-        model.add_css_class("project-model");
-        let model_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(14).build();
-        model_box.append(&section("Model"));
-        model_box.append(&model);
+        let model = gtk::MenuButton::builder().child(&group::value_line("Model", "What new chats here start with", &model_name, true)).popover(&model_pop).build();
+        model.add_css_class("row");
         let auto = AutoShip::new();
-        info.append(&live);
-        info.append(&auto.root);
-        info.append(&model_box);
-        info.append(&notes);
+        let agents_value = gtk::Label::new(None);
+        let agents = gtk::Button::builder().child(&group::value_line("AGENTS.md", "Claude and the local models both follow it", &agents_value, false)).build();
+        agents.add_css_class("row");
+        let settings = Group::new("Settings");
+        settings.body.append(&model);
+        settings.body.append(&auto.root);
+        settings.body.append(&agents);
+
+        let groups = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).build();
+        groups.append(&news);
+        groups.append(&chats.root);
+        groups.append(&settings.root);
         let work = WorkPanel::new(false);
-        work.root.set_hexpand(true);
-        let cols = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(28).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
-        cols.append(&info);
-        cols.append(&work.root);
-        // The columns take the whole width up to the limit, whatever is in them: a clamp that
+        let under = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
+        under.add_css_class("group");
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(16).margin_bottom(24).margin_start(16).margin_end(16).build();
+        column.append(&groups);
+        column.append(&under);
+        // The groups take the whole width up to the limit, whatever is in them: a clamp that
         // eases towards its limit makes them move when their content changes.
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(1400).tightening_threshold(1400).child(&cols).build();
-        let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(960).tightening_threshold(960).child(&column).build();
+        let scroller = || gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).hexpand(true).build();
+        let (left, pane) = (scroller(), scroller());
+        left.set_child(Some(&clamp));
+        pane.add_css_class("work-pane");
+        let cols = gtk::Box::builder().homogeneous(true).vexpand(true).build();
+        cols.append(&left);
+        cols.append(&pane);
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
+        body.append(&state);
+        body.append(&cols);
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
-        root.set_content(Some(&scroller));
+        root.set_content(Some(&body));
         ProjectPage {
             root,
             menu_button,
             title,
-            info,
-            live,
-            notes,
-            model_box,
+            state,
+            news,
+            chats,
+            new_chat,
+            chats_drawn: RefCell::new(None),
+            settings,
+            agents,
+            agents_value,
             auto,
             model,
             model_name,
             model_list,
             models: RefCell::new(Vec::new()),
             own_model: RefCell::new(None),
-            cols,
+            left,
+            groups,
+            under,
+            pane,
             work,
             roomy: Cell::new(false),
             more,
@@ -1056,6 +1094,16 @@ impl ProjectPage {
 
     pub fn wire(&self, app: &Rc<App>) {
         self.auto.bind(app);
+        for (button, act) in [(&self.new_chat, App::new_project_chat as fn(&Rc<App>, &str)), (&self.agents, App::open_agents)] {
+            let weak = Rc::downgrade(app);
+            button.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                let id = app.shell.project_page.shown.borrow().as_ref().map(|(id, _)| id.clone());
+                if let Some(id) = id {
+                    act(&app, &id);
+                }
+            });
+        }
         let weak = Rc::downgrade(app);
         let rename = move || {
             let Some(app) = weak.upgrade() else { return };
@@ -1220,18 +1268,29 @@ impl ProjectPage {
         self.lay_out();
     }
 
-    /// Where the two columns are in the page: left edge and width of each (dev walk).
+    /// Where the groups and the work are in the page: left edge and width of each (dev walk).
     pub fn columns(&self) -> [i32; 4] {
         let at = |w: &gtk::Widget| w.compute_bounds(&self.root).map(|b| (b.x().round() as i32, b.width().round() as i32)).unwrap_or((-1, -1));
-        let (a, b) = (at(self.info.upcast_ref()), at(self.work.root.upcast_ref()));
+        let (a, b) = (at(self.groups.upcast_ref()), at(self.work.root.upcast_ref()));
         [a.0, a.1, b.0, b.1]
     }
 
     pub fn lay_out(&self) {
-        let diff = self.work.tab() == "diff";
-        self.cols.set_orientation(if self.roomy.get() { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical });
-        self.cols.set_homogeneous(self.roomy.get() && !diff);
-        self.info.set_visible(!diff);
+        let (diff, roomy) = (self.work.tab() == "diff", self.roomy.get());
+        let work = &self.work.root;
+        if roomy && !work.is_ancestor(&self.pane) {
+            if work.parent().is_some() {
+                self.under.remove(work);
+            }
+            self.pane.set_child(Some(work));
+        } else if !roomy && work.parent().as_ref() != Some(self.under.upcast_ref()) {
+            self.pane.set_child(gtk::Widget::NONE);
+            self.under.append(work);
+        }
+        self.pane.set_visible(roomy);
+        self.under.set_visible(!roomy);
+        self.left.set_visible(!(roomy && diff));
+        self.groups.set_visible(!diff);
     }
 
     pub fn show(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
@@ -1243,19 +1302,23 @@ impl ProjectPage {
         }
         // Archive is there only when it can be done: not while the project works, downloads or ships.
         self.archive.set_visible(projects::can_archive(p));
-        clear(&self.live);
+        clear(&self.state);
         let (now, offset) = clock();
-        self.live.append(&state_row(&projects::state_line(p, now, offset)));
-        if !p.folder_label.is_empty() {
-            self.live.append(&label(&p.folder_label, &["small", "muted"]));
-        }
+        let state = state_row(&projects::state_line(p, now, offset));
+        state.set_hexpand(true);
+        self.state.append(&state);
+        let place = gtk::Label::builder().label(&p.folder_label).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        place.add_css_class("small");
+        place.add_css_class("muted");
+        self.state.append(&place);
+        clear(&self.news);
         if p.download.is_some() {
-            self.live.append(&super::new_project::download_box(app, p));
+            self.news.append(&super::new_project::download_box(app, p));
         } else if let Some(said) = app.project_note(&p.id) {
-            self.live.append(&label(&said, &["small", "error-text"]));
+            self.news.append(&label(&said, &["small", "error-text"]));
         }
         if let Some(why) = app.repo_note(p) {
-            self.live.append(&label(&why, &["warning-text"]));
+            self.news.append(&label(&why, &["warning-text"]));
             let again = pill("Try again", false);
             again.set_halign(gtk::Align::Start);
             let (weak, id) = (Rc::downgrade(app), p.id.clone());
@@ -1266,67 +1329,58 @@ impl ProjectPage {
                     app.make_repo(&id);
                 }
             });
-            self.live.append(&again);
+            self.news.append(&again);
         }
-        let head = section("Chats");
-        head.set_margin_top(14);
-        self.live.append(&head);
+        self.news.set_visible(self.news.first_child().is_some());
+        self.draw_chats(app, p, chats);
+        self.new_chat.set_sensitive(p.can_new_chat());
+        self.auto.show(app, p);
+        self.own_model.replace(p.model.clone());
+        self.model_name.set_label(&p.model.as_ref().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_else(|| OWN_MODEL.to_owned()));
+        self.model.set_sensitive(!p.archived);
+        self.settings.root.set_visible(p.has_files());
+        let lines = p.agents.as_ref().map(|(n, _)| if *n == 1 { "1 line".to_owned() } else { format!("{} lines", projects::num(*n)) });
+        self.agents_value.set_label(lines.as_deref().unwrap_or("None yet"));
+        self.work.set_project(Some(p.clone()));
+        self.lay_out();
+    }
+}
+
+impl ProjectPage {
+    fn draw_chats(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary]) {
+        let (now, offset) = clock();
+        let quiet = if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." };
+        let mut wanted: Vec<_> = chats.iter().map(|c| (c.id.clone(), c.display_title().to_owned(), chat_list::when_label(c.updated_at, now, offset))).collect();
+        if wanted.is_empty() {
+            wanted.push((String::new(), quiet.to_owned(), String::new()));
+        }
+        if self.chats_drawn.borrow().as_ref() == Some(&wanted) {
+            return;
+        }
+        clear(&self.chats.body);
         if chats.is_empty() {
-            self.live.append(&label(if p.has_files() { "No chats yet" } else { "Chats start once the download finishes." }, &["dim"]));
+            let part = group::part();
+            part.append(&label(quiet, &["dim"]));
+            self.chats.body.append(&part);
         } else {
-            let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-            list.add_css_class("files");
-            for chat in chats {
+            let list = group::rows();
+            for (_, title, when) in &wanted {
                 let line = gtk::Box::builder().spacing(8).build();
-                line.append(&gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
-                let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
+                line.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                let time = gtk::Label::new(Some(when));
                 time.add_css_class("chat-time");
                 line.append(&time);
-                list.append(&gtk::ListBoxRow::builder().child(&line).build());
+                list.append(&group::row(&line));
             }
-            let (app2, ids) = (Rc::downgrade(app), chats.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+            let (app2, ids) = (Rc::downgrade(app), wanted.iter().map(|w| w.0.clone()).collect::<Vec<_>>());
             list.connect_row_activated(move |_, row| {
                 if let (Some(app), Some(id)) = (app2.upgrade(), ids.get(row.index().max(0) as usize)) {
                     app.open_chat(id, true);
                 }
             });
-            self.live.append(&list);
+            self.chats.body.append(&list);
         }
-        let new = pill("New chat", false);
-        new.set_halign(gtk::Align::Start);
-        new.set_sensitive(p.can_new_chat());
-        let (app2, id) = (Rc::downgrade(app), p.id.clone());
-        new.connect_clicked(move |_| {
-            if let Some(app) = app2.upgrade() {
-                app.new_project_chat(&id);
-            }
-        });
-        self.live.append(&new);
-        self.auto.show(app, p);
-        self.own_model.replace(p.model.clone());
-        self.model_name.set_label(&p.model.as_ref().map(|m| if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).unwrap_or_else(|| OWN_MODEL.to_owned()));
-        self.model_box.set_visible(p.has_files());
-        self.model.set_sensitive(!p.archived);
-        clear(&self.notes);
-        if p.has_files() {
-            let head = section("AGENTS.md");
-            head.set_margin_top(14);
-            self.notes.append(&head);
-            let line = p.agents.as_ref().map(|(n, _)| if *n == 1 { "1 line".to_owned() } else { format!("{} lines", projects::num(*n)) });
-            self.notes.append(&label(line.as_deref().unwrap_or("There is none yet"), &[]));
-            self.notes.append(&label("Claude and the local models both follow it", &["small", "muted"]));
-            let open = pill(if line.is_some() { "Read and edit" } else { "Write one" }, false);
-            open.set_halign(gtk::Align::Start);
-            let (weak, id) = (Rc::downgrade(app), p.id.clone());
-            open.connect_clicked(move |_| {
-                if let Some(app) = weak.upgrade() {
-                    app.open_agents(&id);
-                }
-            });
-            self.notes.append(&open);
-        }
-        self.work.set_project(Some(p.clone()));
-        self.lay_out();
+        self.chats_drawn.replace(Some(wanted));
     }
 }
 
