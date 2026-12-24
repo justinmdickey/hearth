@@ -20,6 +20,11 @@ import dev.dickey.hearth.FakeProjects
 import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.SearchHit
+import dev.dickey.hearth.feature.brain.AutomationsContent
+import dev.dickey.hearth.feature.brain.BrainContent
+import dev.dickey.hearth.feature.brain.KnowledgeContent
+import dev.dickey.hearth.feature.brain.MemoryContent
+import dev.dickey.hearth.feature.brain.SkillsContent
 import dev.dickey.hearth.feature.chat.ChatActions
 import dev.dickey.hearth.feature.chat.ChatContent
 import dev.dickey.hearth.feature.chat.ChatState
@@ -29,6 +34,7 @@ import dev.dickey.hearth.feature.projects.ArchivedProjectsPage
 import dev.dickey.hearth.feature.projects.ProjectPage
 import dev.dickey.hearth.feature.projects.ProjectPageActions
 import dev.dickey.hearth.feature.projects.ProjectPageUi
+import dev.dickey.hearth.feature.shell.ApprovalsContent
 import dev.dickey.hearth.feature.shell.ChatsPage
 import dev.dickey.hearth.feature.shell.DrawerActions
 import dev.dickey.hearth.feature.shell.DrawerPanel
@@ -115,6 +121,30 @@ class ListStatesTest {
         assertFalse(onScreen("No projects yet"))
         now = ListNow.Failed; assertTrue(onScreen("Couldn\u2019t load the projects")); assertFalse(onScreen("No projects yet")); shoot("projects-not-loaded"); retry()
         now = ListNow.Ready; assertTrue(onScreen("No projects yet"))
+    }
+
+    /** Loading says nothing yet, failed has its own line and Try again, and only a list that was read says none. */
+    private fun three(none: String, failed: String, picture: String? = null) {
+        now = ListNow.Loading; assertFalse(onScreen(none)); assertFalse(onScreen(failed))
+        now = ListNow.Failed; assertTrue(onScreen(failed)); assertFalse(onScreen(none)); if (picture != null) shoot(picture); retry()
+        now = ListNow.Ready; assertTrue(onScreen(none)); assertFalse(onScreen("Try again"))
+    }
+    private val again: () -> Unit = { tries++ }
+
+    @Test fun `past approvals`() { show { ApprovalsContent(emptyList(), if (now == ListNow.Ready) emptyList() else null, {}, {}, now, again) }; three("Nothing yet", "Couldn\u2019t load the past approvals", "approvals-not-loaded") }
+    @Test fun `past approvals that failed are said under a chat that waits`() {
+        now = ListNow.Failed; show { ApprovalsContent(listOf("c1" to "Trip to the lake"), null, {}, {}, now, again) }
+        assertTrue(onScreen("Trip to the lake")); assertTrue(onScreen("Couldn\u2019t load the past approvals")); retry()
+    }
+    @Test fun `memory`() { show { MemoryContent(emptyList(), {}, {}, { _, _ -> }, {}, {}, listed = now, onRetry = again) }; three("Nothing remembered yet", "Couldn\u2019t load the memory", "memory-not-loaded") }
+    @Test fun `skills`() { show { SkillsContent(emptyList(), {}, {}, {}, {}, listed = now, onRetry = again) }; three("No skills yet", "Couldn\u2019t load the skills") }
+    @Test fun `automations`() { show { AutomationsContent(emptyList(), {}, {}, {}, {}, listed = now, onRetry = again) }; three("No automations yet", "Couldn\u2019t load the automations") }
+    @Test fun `knowledge`() { show { KnowledgeContent(emptyList(), {}, {}, {}, {}, listed = now, onRetry = again) }; three("No notes yet", "Couldn\u2019t load the notes") }
+    @Test fun `the Brain page writes no number it does not know`() {
+        var failed by mutableStateOf(true)
+        show { if (failed) BrainContent(null, 4, null, {}, {}, failed = true, onRetry = again) else BrainContent(0, 4, 3, {}, {}) }
+        assertFalse(onScreen("0")); assertTrue(onScreen("Couldn\u2019t load the Brain")); shoot("brain-not-loaded"); retry()
+        failed = false; assertTrue(onScreen("0")); assertFalse(onScreen("Couldn\u2019t load the Brain"))
     }
 
     @Test fun `archived projects that could not be loaded can be asked for again`() {

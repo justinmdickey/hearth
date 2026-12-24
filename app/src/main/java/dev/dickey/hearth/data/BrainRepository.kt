@@ -24,6 +24,10 @@ interface BrainRepository<T : BrainItem> {
     val items: StateFlow<List<T>>
     /** Last problem from the server (a validation message, "Offline"), or null. */
     val error: StateFlow<String?>
+    /** The server has given the list of this profile. Until then an empty [items] says nothing. */
+    val loaded: StateFlow<Boolean>
+    /** Why the list is not here: the first read failed. */
+    val problem: StateFlow<String?>
     suspend fun refresh()
     /** The profile changed: drop what is held (it belongs to the other profile). */
     fun reset() {}
@@ -49,13 +53,23 @@ class ServerBrainRepository<T : BrainItem>(private val api: BrainApi, private va
     private val _error = MutableStateFlow<String?>(null)
     override val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _loaded = MutableStateFlow(false)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+    private val _problem = MutableStateFlow<String?>(null)
+    override val problem: StateFlow<String?> = _problem.asStateFlow()
+
     private suspend fun <R> guard(block: suspend () -> R): R? = try {
         block().also { _error.value = null }
     } catch (e: BrainException) { _error.value = e.message; null }
 
-    override fun reset() { _items.value = emptyList(); _error.value = null }
+    override fun reset() { _loaded.value = false; _problem.value = null; _items.value = emptyList(); _error.value = null }
 
-    override suspend fun refresh() { guard { _items.value = api.list(codec.kind).mapNotNull(codec.decode) } }
+    override suspend fun refresh() {
+        // Nothing to show yet: asking again is not a failure any more.
+        if (!_loaded.value) { _problem.value = null; _error.value = null }
+        if (guard { _items.value = api.list(codec.kind).mapNotNull(codec.decode); _loaded.value = true } != null) _problem.value = null
+        else if (!_loaded.value) _problem.value = _error.value ?: "Offline"
+    }
 
     override suspend fun create(item: T) {
         guard { api.create(codec.kind, codec.encode(item)).let(codec.decode) }?.let { saved -> _items.update { cur -> cur.filterNot { it.id == saved.id } + saved } }

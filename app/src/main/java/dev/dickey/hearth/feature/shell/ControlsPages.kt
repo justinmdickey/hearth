@@ -107,13 +107,15 @@ fun ApprovalsPage(container: AppContainer, onBack: () -> Unit, onOpenChat: (Stri
     val sessions by container.sessions.sessions.collectAsState()
     val chats by container.chatIndex.chats.collectAsState()
     var log by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<dev.dickey.hearth.data.ApprovalEntry>?>(null) }
-    LaunchedEffect(Unit) { log = container.chatIndex.approvals() }
-    ApprovalsContent(sessions.filter { it.status == "needs_input" }.map { s -> s.id to (chats.firstOrNull { it.id == s.id }?.title ?: "Chat") }, log, onBack, onOpenChat)
+    var listed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ListNow.Loading) }
+    var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(tick) { listed = ListNow.Loading; log = container.chatIndex.approvals(); listed = if (log == null) ListNow.Failed else ListNow.Ready }
+    ApprovalsContent(sessions.filter { it.status == "needs_input" }.map { s -> s.id to (chats.firstOrNull { it.id == s.id }?.title ?: "Chat") }, log, onBack, onOpenChat, listed) { tick++ }
 }
 
-/** [waiting]: the chats that need an answer, by id and title. [log] null = still being read. */
+/** [waiting]: the chats that need an answer, by id and title. [log] = the past answers, null until they were read ([listed]). */
 @Composable
-fun ApprovalsContent(waiting: List<Pair<String, String>>, log: List<dev.dickey.hearth.data.ApprovalEntry>?, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
+fun ApprovalsContent(waiting: List<Pair<String, String>>, log: List<dev.dickey.hearth.data.ApprovalEntry>?, onBack: () -> Unit, onOpenChat: (String) -> Unit, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Approvals", onBack = onBack)
@@ -125,8 +127,8 @@ fun ApprovalsContent(waiting: List<Pair<String, String>>, log: List<dev.dickey.h
                     OpenRow(e.what.ifBlank { e.where }, second = listOf(resultLabel(e.result), e.chatTitle.ifBlank { null }, whenLabel(e.askedAt)).filterNotNull().joinToString(" · "), onClick = { if (e.chatId.isNotBlank()) onOpenChat(e.chatId) })
                 }
             }
-            if (waiting.isEmpty() && past.isEmpty()) StateBlock(if (log == null) "" else "Nothing yet")
-            Text("The log starts when the server was updated to 1.13.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 16.dp))
+            if (past.isEmpty() && (waiting.isEmpty() || listed != ListNow.Ready)) NoRows(listed, "Nothing yet", "Couldn\u2019t load the past approvals", onRetry)
+            if (listed == ListNow.Ready) Text("The log starts when the server was updated to 1.13.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 16.dp))
         }
     }
 }

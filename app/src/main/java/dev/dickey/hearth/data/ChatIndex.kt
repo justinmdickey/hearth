@@ -95,7 +95,8 @@ interface ChatIndex {
     suspend fun markRead(id: String)
     /** Null when the server could not be asked. */
     suspend fun search(query: String, limit: Int = 30): List<SearchHit>?
-    suspend fun approvals(): List<ApprovalEntry>
+    /** Null when the log could not be read; empty on a server that keeps none. */
+    suspend fun approvals(): List<ApprovalEntry>?
 }
 
 private val NOWHERE = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
@@ -252,7 +253,7 @@ class ServerChatIndex(
         return try { api.search(q, limit).hits } catch (_: ChatsException) { null }
     }
 
-    override suspend fun approvals(): List<ApprovalEntry> = try { api.approvalsLog().first } catch (_: ChatsException) { emptyList() }
+    override suspend fun approvals(): List<ApprovalEntry>? = try { api.approvalsLog().first } catch (e: ChatsException) { if (e.oldServer) emptyList() else null }
 }
 
 /** 1.15: which profile a chat is in, as far as this phone knows. */

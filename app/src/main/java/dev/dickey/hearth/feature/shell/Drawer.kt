@@ -263,11 +263,7 @@ fun HiddenMenuPage(hidden: List<MenuPart>, onOpen: (MenuPart) -> Unit, onBack: (
 fun ChatsPage(chats: List<ChatSummary>, currentId: String?, a: DrawerActions, notSent: Set<String> = emptySet(), today: LocalDate = LocalDate.now(), listed: ListNow = ListNow.Ready, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
     AppHeader("Chats", onBack = onBack)
     val sections = ChatGroups.group(chats, today)
-    if (sections.isEmpty()) when (listed) {
-        ListNow.Loading -> dev.dickey.hearth.ui.components.LoadLine(true)
-        ListNow.Ready -> StateBlock("No chats")
-        ListNow.Failed -> StateBlock("Couldn\u2019t load the chats", action = "Try again", onAction = a.onRetry)
-    }
+    if (sections.isEmpty()) NoRows(listed, "No chats", "Couldn\u2019t load the chats", a.onRetry)
     else LazyColumn(Modifier.fillMaxSize()) {
         for (s in sections) {
             item(key = "cap-" + s.label) { Cap(s.label) }

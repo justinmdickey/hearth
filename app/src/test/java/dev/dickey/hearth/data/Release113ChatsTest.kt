@@ -192,6 +192,14 @@ class Release113ChatsTest {
         server.close()
     }
 
+    @Test fun `past approvals that could not be read are not none, an older server has none`() = runTest(UnconfinedTestDispatcher()) {
+        val server = MockWebServer()
+        server.enqueue(resp(503, """{"error":"x"}""")); server.enqueue(ok("""{"entries":[],"nextBefore":null}""")); server.enqueue(resp(404, "")); server.start()
+        val idx = index(server, MutableSharedFlow(), this)
+        assertNull(idx.approvals()); assertEquals(0, idx.approvals()!!.size); assertEquals(0, idx.approvals()!!.size)
+        server.close()
+    }
+
     // ---- pure pieces ----
 
     @Test fun `drawer groups`() {
