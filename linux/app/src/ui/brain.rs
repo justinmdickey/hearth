@@ -484,6 +484,7 @@ impl BrainPage {
         self.remove.set_sensitive(!e.saving && !self.asking.get());
 
         clear(&self.top);
+        self.top.set_visible(true);
         clear(&self.theirs);
         if let Some(p) = &e.problem {
             self.top.append(&label(p, &["error-text"]));
@@ -524,6 +525,7 @@ impl BrainPage {
             // The question is at the top, the keyboard goes there.
             mine.grab_focus();
         }
+        self.top.set_visible(self.top.first_child().is_some());
     }
 
     /// Two buttons under the question at the top.

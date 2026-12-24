@@ -679,11 +679,13 @@ impl ControlsPage {
         if let Some(why) = &p.problem {
             e.top.append(&label(why, &["error-text"]));
         }
+        e.top.set_visible(p.problem.is_some());
     }
 
     fn ask_remove(self: &Rc<Self>) {
         let (Some(was), Some(e)) = (self.plan().and_then(|p| p.was), self.editor.borrow().clone()) else { return };
         clear(&e.top);
+        e.top.set_visible(true);
         e.remove.set_sensitive(false);
         e.top.append(&label(&format!("Remove {}?", was.name), &["strong"]));
         e.top.append(&label("The automation is deleted.", &["dim"]));
