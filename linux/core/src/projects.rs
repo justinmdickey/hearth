@@ -26,6 +26,8 @@ pub struct Features {
     /// An agent can ask a question that waits, and a reminder can come.
     pub questions: bool,
     pub reminders: bool,
+    /// The connectors of the Claude account can be seen and switched per profile.
+    pub connectors: bool,
 }
 
 impl Features {
@@ -41,6 +43,7 @@ impl Features {
             files: crate::attach::Limits::from_json(v),
             questions: on("questions"),
             reminders: on("reminders"),
+            connectors: on("connectors"),
         }
     }
 }

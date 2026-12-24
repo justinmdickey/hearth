@@ -55,12 +55,12 @@ impl Ask {
 }
 
 /// A name for a screen: one line, nothing hidden in it.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     visible(&s.replace(['\n', '\t'], " ")).trim().to_owned()
 }
 
 /// "send_message", "send-message" and "sendMessage" in words: "send message".
-fn words(tool: &str) -> String {
+pub(crate) fn words(tool: &str) -> String {
     let mut apart = String::new();
     let mut before = ' ';
     for c in tool.chars() {

@@ -53,9 +53,10 @@ for size in ${HEARTH_RICH_SIZES:-$sizes}; do
   done
 done
 # Files on a message; then a message changed and tried again, and questions on the side. Each
-# with a server of its own: they change the chat.
+# with a server of its own (and the connectors of a profile): they change the chat.
 if [ "${screen[0]}" = GDK_BACKEND=wayland ]; then
-  for walk in "attach dark 1280x800" "attach light 420x760" "again dark 1280x800" "again light 420x760"; do
+  for walk in "attach dark 1280x800" "attach light 420x760" "again dark 1280x800" "again light 420x760" \
+    "connectors dark 1280x800" "connectors light 420x760"; do
     read -r what theme size <<<"$walk"
     "$BIN/hearth-fakehost" "$PORT" 5 >/dev/null 2>&1 &
     HOST=$!

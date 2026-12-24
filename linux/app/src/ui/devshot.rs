@@ -9,6 +9,7 @@ mod again;
 mod attach;
 mod auto;
 mod brain;
+mod connectors;
 mod controls;
 mod edges;
 mod files;
@@ -1329,6 +1330,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "making" => making::alone(app, dir).await,
             "again" => again::walk(app, dir).await,
             "attach" => attach::walk(app, dir).await,
+            "connectors" => connectors::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "questions" => questions::alone(app, dir).await,

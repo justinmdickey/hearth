@@ -775,6 +775,8 @@ pub fn wire(app: &Rc<App>) {
     shell.files.wire(app);
     shell.brain.wire(app);
     shell.controls.wire(app);
+    let (offers, go) = (Rc::downgrade(app), Rc::downgrade(app));
+    shell.pane.connect_connectors(move || offers.upgrade().is_some_and(|a| a.has_connectors()), move || go.upgrade().iter().for_each(|a| a.show_connectors()));
     let app2 = app.clone();
     shell.pane.make_button.connect_clicked(move |_| app2.open_make_project());
     let weak = Rc::downgrade(app);

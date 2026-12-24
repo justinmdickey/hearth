@@ -322,24 +322,6 @@ pub(crate) async fn answer(State((st, wake)): State<AppState>, headers: HeaderMa
     Json(json!({"ok": true})).into_response()
 }
 
-/// `PUT /api/profiles/:id/connectors/:connector/always`. The first call after a question fails.
-pub(crate) async fn always(State((st, _)): State<AppState>, headers: HeaderMap, Path((profile, connector)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
-    if let Some(r) = refuse(&st, &headers) {
-        return r;
-    }
-    let mut g = st.lock().unwrap();
-    if std::mem::take(&mut g.fail_always) {
-        return no(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "The server is busy");
-    }
-    let (Some(tool), Some(allow)) = (body["tool"].as_str(), body["allow"].as_bool()) else { return no(StatusCode::BAD_REQUEST, "bad_request", "tool and allow are needed") };
-    let entry = (profile, connector, tool.to_owned());
-    g.always.retain(|e| *e != entry);
-    if allow {
-        g.always.push(entry);
-    }
-    Json(json!({"connector": {}})).into_response()
-}
-
 /// `PATCH /api/chats/:id`: only "read now".
 pub(crate) async fn patch_chat(State((st, _)): State<AppState>, headers: HeaderMap, Path(chat): Path<String>, Json(body): Json<Value>) -> Response {
     if let Some(r) = refuse(&st, &headers) {

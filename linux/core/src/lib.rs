@@ -26,6 +26,7 @@ pub mod cache;
 pub mod chat;
 pub mod chat_list;
 pub mod connector;
+pub mod connectors;
 pub mod controls;
 pub mod doc;
 pub mod draft;

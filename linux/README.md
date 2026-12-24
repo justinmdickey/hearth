@@ -107,6 +107,16 @@ have changed something (`core/src/again.rs`, `app/src/ui/again.rs`).
 the panel, or waits as a line above the message box (`core/src/side.rs`, `app/src/ui/aside.rs`).
 All of this shows only when the server says the chat can.
 
+## Connectors
+
+The connectors of the server's Claude account, for each profile: Controls › Access, or the + of a
+chat that runs on Claude. The rules are in `core/src/connectors.rs`, the page in
+`app/src/ui/connectors_page.rs`. A switch moves at once and goes back when the server refuses it;
+offline the last list is shown and nothing can be changed. A sign-in opens in the browser, only at
+`https://claude.ai` or `https://claude.com` and only while Hearth is in front; back in the window
+the connector is checked once. `HEARTH_WALK=connectors` walks through it against the pretend server,
+which only notes the address and opens nothing.
+
 ## Selecting and copying
 
 One selection runs over the whole page of a chat (`app/src/ui/rich_pick.rs`); what the copied text

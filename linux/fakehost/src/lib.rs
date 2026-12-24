@@ -23,6 +23,7 @@ use tokio::sync::{mpsc, Notify};
 mod again;
 mod attach;
 mod brain;
+mod connectors;
 mod controls;
 mod files;
 mod inbox;
@@ -140,6 +141,7 @@ struct Inner {
     rich: rich::Rich,
     attachments: attach::Attachments,
     again: again::Again,
+    connectors: connectors::Connectors,
 }
 
 impl Inner {
@@ -302,7 +304,12 @@ impl FakeHost {
             .route("/api/questions", get(questions::list))
             .route("/api/questions/{id}/answer", post(questions::answer))
             .route("/api/questions/{id}/dismiss", post(questions::dismiss))
-            .route("/api/profiles/{id}/connectors/{connector}/always", put(inbox::always))
+            .route("/api/profiles/{id}/connectors/{connector}/always", put(connectors::always))
+            .route("/api/profiles/{id}/connectors", get(connectors::list).patch(connectors::set_new))
+            .route("/api/profiles/{id}/connectors/{connector}", get(connectors::one).patch(connectors::set))
+            .route("/api/profiles/{id}/connectors/{connector}/sign-in", post(connectors::sign_in))
+            .route("/api/profiles/{id}/connectors/{connector}/check", post(connectors::check))
+            .route("/api/profiles/{id}/access", axum::routing::patch(connectors::access))
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
@@ -691,6 +698,15 @@ const MODELS: [(&str, &str, &str, &[&str], bool); 5] = [
     ("kindle-code", "Kindle Code", "Runs on the other engine", &["low", "medium", "high"], true),
 ];
 
+/// Kindle Code stands for the models of Claude Code: only their chats have connectors.
+fn provider_of(model: &str) -> &'static str {
+    if model == "kindle-code" {
+        "claude-code"
+    } else {
+        "example"
+    }
+}
+
 /// The engine a model runs on. A chat that changes engine moves to a new session.
 fn engine_of(model: &str) -> &'static str {
     if model == "kindle-code" {
@@ -702,7 +718,7 @@ fn engine_of(model: &str) -> &'static str {
 
 fn model_json(id: &str) -> Value {
     let (id, name, ..) = MODELS.iter().find(|m| m.0 == id).copied().unwrap_or(MODELS[0]);
-    json!({"provider": "example", "modelId": id, "name": name})
+    json!({"provider": provider_of(id), "modelId": id, "name": name})
 }
 
 type AppState = (Shared, Arc<Notify>);
@@ -729,7 +745,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off))
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -750,7 +766,7 @@ async fn models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response
     let list: Vec<Value> = MODELS
         .iter()
         .map(|(id, name, description, levels, usable)| {
-            let mut m = json!({"provider":"example","id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
+            let mut m = json!({"provider":provider_of(id),"id":id,"name":name,"description":description,"reasoning":!levels.is_empty(),"thinkingLevels":levels,"engine":engine_of(id),"usable":usable});
             if !usable {
                 m["reason"] = json!("Sign in to Spark on the server first");
             }

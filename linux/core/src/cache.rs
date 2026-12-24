@@ -227,6 +227,21 @@ impl Cache {
         }
     }
 
+    /// The last list of a profile's connectors, so the page opens without a connection.
+    pub fn save_connectors(&self, server: &str, profile: &str, page: &Value) {
+        let _ = write_private(&self.dir, &self.connectors_file(server, profile), json!({"format": FORMAT, "page": page}).to_string().as_bytes());
+    }
+
+    pub fn load_connectors(&self, server: &str, profile: &str) -> Option<Value> {
+        let v = crate::json::parse_object(&std::fs::read_to_string(self.connectors_file(server, profile)).ok()?)?;
+        v.val_at("page").filter(|_| v.i64_at("format") == Some(FORMAT)).cloned()
+    }
+
+    /// Ends in `.json`, so [`Cache::clear`] takes it too.
+    fn connectors_file(&self, server: &str, profile: &str) -> PathBuf {
+        self.file(server, &format!("connectors\n{profile}"))
+    }
+
     /// Removes one chat's saved copy, its waiting messages and its draft.
     pub fn forget(&self, server: &str, chat: &str) {
         self.save_draft(server, chat, &Draft::default(), true);
