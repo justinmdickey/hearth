@@ -113,6 +113,7 @@ pub fn lines(v: &ChatView) -> Vec<String> {
             Block::Subagent(s) => format!("S:{}:{:?}", s.description, s.state),
             Block::Note(n) => format!("N:{n}"),
             Block::Compacted { before, .. } => format!("C:{before}"),
+            Block::Automation(name) => format!("R:{name}"),
         })
         .collect()
 }

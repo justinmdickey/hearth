@@ -168,3 +168,4 @@ list.commands > row:selected { background: {{track}}; color: {{text}}; }
 .group .c-pair.setting { min-height: 0; }
 button.row.lined + button.row.lined { border-top: 1px solid {{track}}; }
 .group .part > .plate { background: transparent; padding: 0; }
+.by-mark { min-width: 2px; min-height: 14px; background: {{track}}; }

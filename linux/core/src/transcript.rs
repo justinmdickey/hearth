@@ -104,6 +104,9 @@ pub enum Block {
     /// Here the earlier part of the chat was shrunk to `summary`. `before`: how many tokens it
     /// was, 0 when unknown.
     Compacted { summary: String, before: i64, at: i64 },
+    /// What follows, up to the person's next message, came from the automation of this name. It
+    /// stands where the automation's own prompt was.
+    Automation(String),
 }
 
 /// A block with a key that stays the same while it streams, settles and is stored.
@@ -270,6 +273,32 @@ fn message_text(message: &Value) -> String {
         Some(Value::Array(parts)) => parts.iter().filter(|p| p.str_at("type") == Some("text")).filter_map(|p| p.str_at("text")).collect::<Vec<_>>().join(""),
         _ => String::new(),
     }
+}
+
+/// The name of the automation a message came from. A live message may still begin with the line
+/// `[[automation:Name]]`; the server takes it off when it stores the message.
+fn automation_of(m: &Value) -> Option<String> {
+    if let Some(name) = m.str_at("automation").filter(|a| !a.trim().is_empty()) {
+        return Some(name.to_owned());
+    }
+    if m.str_at("source") == Some("automation") {
+        return Some(m.str_at("automationName").or(m.str_at("name")).unwrap_or("Automation").to_owned());
+    }
+    if m.str_at("role") != Some("user") {
+        return None;
+    }
+    let text = message_text(m);
+    let name = text.trim_start().strip_prefix("[[automation:")?.lines().next()?.split_once("]]").filter(|(n, rest)| !n.contains(']') && rest.trim().is_empty())?.0.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The automation whose words the last of `items` are; `None` too when a person spoke last.
+fn speaks<'a>(items: impl DoubleEndedIterator<Item = &'a Item>) -> Option<&'a str> {
+    items.rev().find_map(|i| match &i.block {
+        Block::Automation(name) => Some(Some(name.as_str())),
+        Block::User { .. } => Some(None),
+        _ => None,
+    })?
 }
 
 fn result_text(v: &Value) -> String {
@@ -599,6 +628,13 @@ impl Transcript {
             self.emit(&mut out, key.clone(), m, &mut late, results, running);
             self.orphans_after(&mut out, &key, Some(&stored.shown), &mut late, named, results);
         }
+        // The stored part ended with the same automation: its name stands there already.
+        let named_first = out.iter().position(|i| matches!(i.block, Block::User { .. } | Block::Automation(_))).filter(|&n| out[n].key.ends_with(":by"));
+        if let Some(n) = named_first {
+            if speaks(stored.items.iter().map(|i| &**i)) == speaks(out[..=n].iter()) {
+                out.remove(n);
+            }
+        }
         // The message being written, and tool runs no message has named yet.
         let mut live_items = Vec::new();
         if let Some(live) = &self.live {
@@ -711,7 +747,7 @@ impl Transcript {
                 if let Some((marker, number)) = next.take() {
                     versions.stands(id, number, marker);
                 }
-                if m.str_at("automation").is_some_and(|a| !a.trim().is_empty()) || m.str_at("source") == Some("automation") {
+                if automation_of(m).is_some() {
                     versions.by_automation(id);
                 }
             }
@@ -748,6 +784,12 @@ impl Transcript {
     /// The blocks of one message.
     fn emit(&self, out: &mut Vec<Item>, key_base: String, message: &Value, shown: &mut HashSet<String>, results: &HashMap<String, (StepState, String)>, running: bool) {
         let role = message.str_at("role").unwrap_or("");
+        match (role, automation_of(message)) {
+            // Its own prompt is not shown: what it wrote is what matters.
+            ("user", Some(name)) => return out.push(Item { key: format!("{key_base}:0"), block: Block::Automation(name), live: false, entry: String::new() }),
+            ("assistant", Some(name)) if speaks(out.iter()) != Some(&name) => out.push(Item { key: format!("{key_base}:by"), block: Block::Automation(name), live: false, entry: String::new() }),
+            _ => {}
+        }
         match role {
             "user" => {
                 // Read once per message: the data is large and this runs for every word that streams.
@@ -841,6 +883,7 @@ mod tests {
                 Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
                 Block::Compacted { summary, before, .. } => format!("C:{summary}:{before}"),
+                Block::Automation(name) => format!("R:{name}"),
             })
             .collect()
     }
@@ -1192,6 +1235,54 @@ mod tests {
         let t = Transcript::from_entries(all);
         assert_eq!(words(&t), ["Hi", "Hello.", "Hey", "Still here"], "an answer is not a message of the person");
         assert_eq!(t.versions().number("e4"), None);
+    }
+
+    #[test]
+    fn what_an_automation_wrote_carries_its_name_once() {
+        let by = |mut e: Value, name: &str| {
+            e["message"]["automation"] = json!(name);
+            e
+        };
+        let mut t = Transcript::from_entries(vec![
+            by(entry("e1", "user", 1, "Look at the news and tell me"), "Morning news"),
+            entry("e2", "assistant", 2, "Rain."),
+            entry("e3", "assistant", 3, "And wind."),
+            entry("e4", "user", 4, "Thanks"),
+            entry("e5", "assistant", 5, "Sure."),
+            // One that spoke without a prompt.
+            by(entry("e6", "assistant", 6, "Water the beds."), "Garden"),
+            by(entry("e7", "assistant", 7, "And the pots."), "Garden"),
+        ]);
+        let stored = ["R:Morning news", "A:Rain.", "A:And wind.", "U:Thanks", "A:Sure.", "R:Garden", "A:Water the beds.", "A:And the pots."];
+        assert_eq!(texts(&t), stored);
+        // Live, before it is stored: the same name is not said again.
+        let end = |e: Value| json!({"type":"message_end","message":e["message"]});
+        t.apply_event(&end(by(entry("", "assistant", 8, "And the seeds."), "Garden")));
+        assert_eq!(texts(&t)[8..], ["A:And the seeds."]);
+        t.apply_event(&end(by(entry("", "assistant", 9, "Backed up."), "Backup")));
+        assert_eq!(texts(&t)[9..], ["R:Backup", "A:Backed up."]);
+    }
+
+    #[test]
+    fn an_automation_is_known_by_each_way_the_server_says_it() {
+        let named = |more: Value, text: &str| {
+            let mut m = entry("e1", "user", 1, text);
+            more.as_object().unwrap().iter().for_each(|(k, v)| m["message"][k] = v.clone());
+            texts(&Transcript::from_entries(vec![m]))
+        };
+        assert_eq!(named(json!({"source":"automation","automationName":"Backup"}), "x"), ["R:Backup"]);
+        assert_eq!(named(json!({"source":"automation","name":"Backup"}), "x"), ["R:Backup"]);
+        assert_eq!(named(json!({"source":"automation"}), "x"), ["R:Automation"]);
+        assert_eq!(named(json!({}), "[[automation: Backup ]]\nCopy the files"), ["R:Backup"], "a live message still has the first line");
+        assert_eq!(named(json!({"automation":" "}), "a [[automation:x]] b"), ["U:a [[automation:x]] b"]);
+        assert_eq!(named(json!({}), "[[automation: ]]\nHi"), ["U:[[automation: ]]\nHi"]);
+        // With the line and without it, it is the same row.
+        let key = |more: Value, text: &str| {
+            let mut e = entry("e1", "user", 7, text);
+            more.as_object().unwrap().iter().for_each(|(k, v)| e["message"][k] = v.clone());
+            Transcript::from_entries(vec![e]).items().remove(0).key
+        };
+        assert_eq!(key(json!({}), "[[automation:Backup]]\nCopy"), key(json!({"automation":"Backup"}), "Copy"));
     }
 
     #[test]

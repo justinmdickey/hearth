@@ -70,6 +70,18 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the usage page", || panel.shown().as_deref() == Some(USAGE) && has_text(&root, "Plan limits") && has_text(&root, "$0.42") && has_text(&root, "Weekly (7 d) · resets Mon 6:00 AM")).await;
     pause(500).await;
     shot(&app, &dir, "usage-panel").await;
+    panel.close(USAGE);
+
+    // ---- an automation wrote in the chat: its name once, and not its prompt ----
+    let labels = || super::rich::all::<gtk::Label>(&page).into_iter().filter(|l| l.is_mapped() && l.text() == "AUTOMATION · MORNING CHECK").count();
+    pane.set_text("While I am out");
+    pane.send();
+    until("what it wrote", || idle(&app) && labels() == 1 && has_text(&page, "Rain from 2 PM") && has_text(&page, "Cover the seedlings")).await;
+    if has_text(&page, "Look at the garden forecast") {
+        fail("the automation's prompt looks like the person's words");
+    }
+    pause(500).await;
+    shot(&app, &dir, "automation").await;
     app.open_chat("chat-week", true);
     until("another chat, without its pages", || idle(&app) && !panel.is_open() && !meters.limit.is_visible()).await;
     println!("walk ok: usage");

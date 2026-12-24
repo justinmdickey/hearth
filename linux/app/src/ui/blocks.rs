@@ -196,6 +196,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
                 Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
+                Block::Automation(name) => automation(name),
             },
         };
         page.append(&w);
@@ -449,6 +450,17 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
     card.upcast()
 }
 
+/// A short upright line and "AUTOMATION · MORNING NEWS": who wrote what follows.
+fn automation(name: &str) -> gtk::Widget {
+    let line = gtk::Box::builder().spacing(8).build();
+    line.append(&gtk::Box::builder().valign(gtk::Align::Center).css_classes(["by-mark"]).build());
+    let says = gtk::Label::builder().label(format!("Automation · {name}").to_uppercase()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["section"]).build();
+    // Capitals are read letter by letter by some screen readers.
+    says.update_property(&[gtk::accessible::Property::Label(&format!("Automation {name}"))]);
+    line.append(&says);
+    line.upcast()
+}
+
 fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
     match &i.block {
         Block::User { .. } => pane.redo.message(pane, i),
@@ -461,6 +473,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
         Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
+        Block::Automation(name) => automation(name),
     }
 }
 
