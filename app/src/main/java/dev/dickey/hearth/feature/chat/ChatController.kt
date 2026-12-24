@@ -215,8 +215,12 @@ class ChatController(
      * The "Not sent" rows that stand for kept messages, brought in line with the disk: one in doubt, one that was on its way
      * when the app died (until the next attach settles it), and one written for another address of this chat. A row whose
      * copy is gone (sent after all, by whoever) goes too.
+     *
+     * One at a time, looking and changing together: it is called from the ledger's changes and from every send, on any thread.
+     * A look from before a send had ended, written after that send had put its "Not sent" row there, took the row away again:
+     * the message was on the disk and nowhere on the screen.
      */
-    private fun showKept() {
+    private fun showKept(): Unit = synchronized(keptLock) {
         val s = sends ?: return
         val want = (s.mine().filter { (it.state == KeptSend.UNSENT || it.state == KeptSend.FLIGHT) && !s.ledger.isFlying(it.id) } + s.foreign()).sortedBy { it.seq }
         val ids = want.map { it.id }.toSet()
@@ -231,6 +235,8 @@ class ChatController(
         // Pictures come from the disk when the row is there, never on this thread.
         fresh.filter { it.second > 0 }.forEach { (row, _) -> scope.launch { s.ledger.images(row.kept!!)?.let { imgs -> _state.update { st -> st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.map { if (it.kept == row.kept) it.copy(images = imgs) else it })) } } } }
     }
+
+    private val keptLock = Any()
 
     private fun dropRow(kept: String) = _state.update { st -> if (st.transcript.unsent.none { it.kept == kept }) st else st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent.filterNot { it.kept == kept })) }
 

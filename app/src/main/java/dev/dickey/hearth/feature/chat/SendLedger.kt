@@ -249,7 +249,8 @@ class SendLedger(private val dir: File, private val now: () -> Long = { System.c
     fun fly(id: String) { flying.add(id) }
     /** False when it is on the wire already. */
     fun tryFly(id: String): Boolean = flying.add(id)
-    fun landed(id: String) { if (flying.remove(id) && get(id)?.rest == true) changed() }
+    /** The request ended. One that is still kept shows from now on (a message on the wire does not), so whoever shows them looks again. */
+    fun landed(id: String) { if (flying.remove(id) && get(id) != null) changed() }
     fun isFlying(id: String): Boolean = id in flying
 }
 
