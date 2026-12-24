@@ -1,5 +1,8 @@
 package dev.dickey.hearth.feature.chat
 
+/** A chat, at one of its messages when [message] is known. */
+data class ChatLink(val chat: String, val message: String? = null)
+
 /**
  * Addresses in chat text: which ones may be opened, and where a bare address written in a sentence starts and ends.
  * Pure logic; the tapping is in [LinkText].
@@ -16,6 +19,8 @@ object Links {
         val colon = t.indexOf(':')
         if (colon <= 0) return null
         val scheme = t.substring(0, colon).lowercase()
+        // An older chat opens here in the app; any other hearth: address is only words.
+        if (scheme == "hearth") return t.takeIf { chat(it) != null }
         if (scheme !in schemes) return null
         val rest = t.substring(colon + 1)
         return when (scheme) {
@@ -23,6 +28,18 @@ object Links {
             else -> if (rest.isNotEmpty()) scheme + ":" + rest else null
         }
     }
+
+    private val chats = Regex("hearth://chat/([^/?#]+)(?:/([^/?#]*))?", RegexOption.IGNORE_CASE)
+
+    /** The chat behind `hearth://chat/<chat>/<message>` (both URL-encoded, the message may be missing), or null for everything else. */
+    fun chat(url: String): ChatLink? {
+        val m = chats.matchEntire(url.trim()) ?: return null
+        val chat = decoded(m.groupValues[1]) ?: return null
+        val message = m.groupValues[2]
+        return ChatLink(chat, if (message.isEmpty()) null else decoded(message) ?: return null)
+    }
+    private fun decoded(s: String): String? =
+        runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 200 && it.none { c -> c.isISOControl() } }
 
     private val bare = Regex("(?:https?://|www\\.)[^\\s<>`\"]+", RegexOption.IGNORE_CASE)
     private val angled = Regex("<((?:https?://|mailto:|tel:)[^\\s<>]+)>", RegexOption.IGNORE_CASE)

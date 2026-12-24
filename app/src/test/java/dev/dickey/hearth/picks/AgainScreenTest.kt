@@ -34,12 +34,16 @@ import dev.dickey.hearth.feature.chat.ChatContent
 import dev.dickey.hearth.feature.chat.ChatState
 import dev.dickey.hearth.feature.chat.ComposerState
 import dev.dickey.hearth.feature.chat.Rewind
+import dev.dickey.hearth.feature.chat.StepItem
+import dev.dickey.hearth.feature.chat.StepKind
+import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.Transcript
 import dev.dickey.hearth.feature.chat.UserItem
 import dev.dickey.hearth.feature.chat.VersionsContent
 import dev.dickey.hearth.feature.shell.ChatHeaderUi
 import dev.dickey.hearth.model.AgainAsk
 import dev.dickey.hearth.model.ChatCan
+import dev.dickey.hearth.reply.ReplyEnv
 import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthTheme
@@ -113,6 +117,14 @@ class AgainScreenTest {
         show { AgainHost(AgainUi("m1", false, AgainAsk(true, null, "x", true), "x"), {}, { did += "send" }, { did += "close" }, {}) }
         rule.onNodeWithText(AgainLogic.STAYS).assertExists(); shoot("again-try", screen = true)
         rule.onNodeWithText(AgainLogic.RETRY).performClick(); assertEquals(listOf("send"), did)
+    }
+    @Test fun `a link to a message opens what it stands in, and one that is not here is let go`() {
+        var want by mutableStateOf<String?>("m1"); var done = 0
+        val steps = Transcript(items = talk.items + UserItem("u:3", "And the paths?", entryId = "m3") + StepItem("t:1", StepKind.Read, "read", status = StepStatus.Done) + AssistantItem("a:3", "Checking the paths.", stop = "toolUse", entryId = "m4") + StepItem("t:2", StepKind.Read, "read", status = StepStatus.Done) + AssistantItem("a:4", "Gravel.", stop = "stop", entryId = "m5"), rewinds = talk.rewinds)
+        show { ChatContent(null, ChatState(attached = true, transcript = steps), 0L, composer, ChatActions(header = ChatHeaderUi(id = "c1", title = "Beds")), ReplyEnv(focusEntry = want, focusDone = { want = null; done++ })) }
+        rule.waitForIdle(); rule.onNodeWithText("Older version").assertExists(); rule.onNodeWithText("three feet wide", substring = true).assertExists(); assertEquals(1, done)
+        rule.onNodeWithText("Checking the paths.").assertDoesNotExist(); want = "m4"; rule.waitForIdle(); rule.onNodeWithText("Checking the paths.").assertExists(); assertEquals(2, done)
+        want = "m9"; rule.waitForIdle(); assertEquals("nothing jumps later", 3, done)
     }
     @Test fun `none of the words says undo or restore`() = assertTrue(listOf(AgainLogic.CHANGE, AgainLogic.RETRY, AgainLogic.CHANGE_SEND, AgainLogic.STAYS, AgainLogic.LOST).none { Regex("undo|restore", RegexOption.IGNORE_CASE).containsMatchIn(it) })
 }

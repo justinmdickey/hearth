@@ -1,6 +1,16 @@
 package dev.dickey.hearth.feature
 
+import dev.dickey.hearth.feature.chat.AssistantItem
+import dev.dickey.hearth.feature.chat.ChatLink
+import dev.dickey.hearth.feature.chat.ChatLogic
 import dev.dickey.hearth.feature.chat.Links
+import dev.dickey.hearth.feature.chat.Rewind
+import dev.dickey.hearth.feature.chat.Row
+import dev.dickey.hearth.feature.chat.StepItem
+import dev.dickey.hearth.feature.chat.StepKind
+import dev.dickey.hearth.feature.chat.StepStatus
+import dev.dickey.hearth.feature.chat.Transcript
+import dev.dickey.hearth.feature.chat.UserItem
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.MdBlock
 import dev.dickey.hearth.feature.chat.Span
@@ -126,5 +136,30 @@ class ChatLinksTest {
         // A bracket link that has not closed yet shows its address as a link; once closed it is the words.
         assertEquals("https://example.com/gui", one("Read [the guide](https://example.com/gui").second)
         assertEquals("the guide", one("Read [the guide](https://example.com/guide)").first)
+    }
+
+    @Test fun `a link to an older chat is read exactly, anything near it is only words`() {
+        assertEquals(ChatLink("c1", "m1"), Links.chat("hearth://chat/c1/m1")); assertEquals(ChatLink("c1"), Links.chat("hearth://chat/c1")); assertEquals(ChatLink("c1"), Links.chat("hearth://chat/c1/"))
+        assertEquals(ChatLink("a/b c+d", "m#1"), Links.chat("HEARTH://chat/a%2Fb%20c+d/m%231"))
+        for (bad in listOf("hearth://chat/", "hearth://chat//m1", "hearth://chat/c1/m1/x", "hearth://chat/c1?x=1", "hearth://settings", "hearth:chat/c1", "hearth://chat/%zz", "hearth://chat/%20", "hearth://chat/c%0A1", "hearth://chat/" + "c".repeat(300), "https://chat/c1/m1"))
+            assertNull(bad, Links.chat(bad))
+        assertNull(Links.safe("hearth://settings")); assertEquals("hearth://chat/c1/m1", Links.safe("hearth://chat/c1/m1"))
+        fun spans(s: String) = (Markdown.parse(s).single() as MdBlock.Para).spans
+        assertEquals("hearth://chat/c1/m1", spans("See [Beds](hearth://chat/c1/m1).").first { it.text == "Beds" }.link)
+        assertTrue(spans("See [Beds](hearth://delete/c1).").all { it.link == null })
+    }
+
+    @Test fun `the message a link names is found wherever it stands`() {
+        fun note(k: String, e: String) = AssistantItem("a:$k", "Looking.", stop = "toolUse", entryId = e)
+        val old = Transcript(items = listOf(UserItem("u:1", "How wide?", entryId = "m1"), AssistantItem("a:1", "Three feet.", entryId = "m2")))
+        val step = StepItem("t:1", StepKind.Read, "read", status = StepStatus.Done)
+        val t = Transcript(items = listOf(UserItem("u:5", "How wide now?", entryId = "m5", version = 2, before = "M"), step, note("6", "m6"), step.copy(key = "t:2"), AssistantItem("a:7", "Four feet.", entryId = "m7", stop = "stop")),
+            rewinds = mapOf("M" to Rewind(listOf(UserItem("u:3", "How wide", entryId = "m3"), AssistantItem("a:4", "What?", entryId = "m4")), 0)))
+        fun rows(open: Set<String> = emptySet()) = ChatLogic.rows(Transcript(), null, open, listOf(old), titles = listOf("Before")).filter { it is Row.Earlier || it is Row.Message } + ChatLogic.rows(t, null, open).filter { it is Row.Message || it is Row.Working }
+        fun at(e: String, open: Set<String> = emptySet()) = ChatLogic.place(e, rows(open), open, listOf(old), t.rewinds)
+        assertEquals(ChatLogic.Place.At(1), at("m5")); assertEquals(ChatLogic.Place.At(3), at("m7"))
+        assertEquals(ChatLogic.Place.Fold("working:t:1"), at("m6")); assertEquals("opened, the card is the place", ChatLogic.Place.At(2), at("m6", setOf("working:t:1")))
+        assertEquals(ChatLogic.Place.Fold("earlier:0"), at("m2")); assertEquals(ChatLogic.Place.At(2), at("m2", setOf("earlier:0")))
+        assertEquals(ChatLogic.Place.Version(t.items[0] as UserItem, 0), at("m4")); assertNull(at("m9"))
     }
 }

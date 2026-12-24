@@ -187,7 +187,7 @@ fun LinkText(
     if (!text.hasLinkAnnotations(0, text.length)) { Text(text, style = style, color = color, modifier = modifier, textAlign = textAlign, onTextLayout = onTextLayout); return }
     val c = Hearth.colors
     val clip = LocalClipboardManager.current
-    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val uri = linkHandler()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val layout = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
     val current by androidx.compose.runtime.rememberUpdatedState(text)
@@ -208,12 +208,15 @@ fun LinkText(
         },
         propagateMinConstraints = true,
     ) {
-        Text(text, style = style, color = color, textAlign = textAlign, onTextLayout = { layout[0] = it; onTextLayout(it) })
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides uri) {
+            Text(text, style = style, color = color, textAlign = textAlign, onTextLayout = { layout[0] = it; onTextLayout(it) })
+        }
         DropdownMenu(held != null, { held = null }, containerColor = c.raised) {
-            val url = held.orEmpty()
-            Text(url.take(120), style = HearthType.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 12.dp, vertical = 6.dp))
-            DropdownMenuItem(text = { Text("Copy link", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(url)); held = null })
-            DropdownMenuItem(text = { Text("Open link", style = HearthType.rowTitle, color = c.text) }, onClick = { held = null; runCatching { uri.openUri(url) } })
+            val url = held.orEmpty(); val chat = Links.chat(url) != null
+            // The address of a chat is a number that says nothing.
+            if (!chat) Text(url.take(120), style = HearthType.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 260.dp).padding(horizontal = 12.dp, vertical = 6.dp))
+            if (!chat) DropdownMenuItem(text = { Text("Copy link", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(url)); held = null })
+            DropdownMenuItem(text = { Text(if (chat) "Open chat" else "Open link", style = HearthType.rowTitle, color = c.text) }, onClick = { held = null; runCatching { uri.openUri(url) } })
         }
     }
 }

@@ -77,7 +77,13 @@ class MainActivity : ComponentActivity() {
             val profileState by container.profiles.state.collectAsState()
             val profileAccents by container.profiles.accents.collectAsState()
             HearthTheme(look.theme, container.profiles.accentFor(profileState, profileAccents, look.accent)) {
-                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { HearthNav(container, pendingSession) }
+                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    // A link to an older chat: it opens over whatever page is there, or a line says why not.
+                    val openChat = androidx.compose.runtime.remember { { l: dev.dickey.hearth.feature.chat.ChatLink ->
+                        container.scope.launch { val no = dev.dickey.hearth.feature.chat.ChatLinks.open(container, l); if (no == null) pendingSession.value = l.chat else container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(no)) }; Unit
+                    } }
+                    androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.feature.chat.LocalOpenChat provides openChat) { HearthNav(container, pendingSession) }
+                }
             }
         }
     }
@@ -141,7 +147,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     fun page(to: String) { scope.launch { drawer.close(); nav.navigate(to) { launchSingleTop = true } } }
     val inboxNow by container.inbox.state.collectAsState()
     val inboxReturn by container.inboxReturn.collectAsState()
-    fun openChat(id: String, message: String?, fromInbox: Boolean = false) { container.inboxReturn.value = if (fromInbox) id else null; scope.launch { container.sessions.openChat(id); container.chatFocus.value = message; nav.popBackStack("chat", false); drawer.close() } }
+    fun openChat(id: String, message: String?, fromInbox: Boolean = false) { container.inboxReturn.value = if (fromInbox) id else null; scope.launch { container.sessions.openChat(id); container.chatFocus.value = message?.let { dev.dickey.hearth.feature.chat.ChatLink(id, it) }; nav.popBackStack("chat", false); drawer.close() } }
     // 1.13.1: the keyboard never follows you out of the chat or into the drawer. Focus is cleared on every page change and when the drawer opens.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current

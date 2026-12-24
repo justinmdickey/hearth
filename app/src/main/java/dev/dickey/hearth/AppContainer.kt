@@ -52,7 +52,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The artifact or file open in the viewer. */
     val viewing = MutableStateFlow<dev.dickey.hearth.model.LibraryRef?>(null)
     /** Show in chat: the message to land on. Cleared once the chat has scrolled there. */
-    val chatFocus = MutableStateFlow<String?>(null)
+    val chatFocus = MutableStateFlow<dev.dickey.hearth.feature.chat.ChatLink?>(null)
     /** Handed over by another app and waiting for the person to choose a chat; then, with that chat ("" for the new one), waiting for its message box. */
     val shared = MutableStateFlow<dev.dickey.hearth.feature.share.Shared?>(null)
     val shareFor = MutableStateFlow<Pair<String, dev.dickey.hearth.feature.share.Shared>?>(null)

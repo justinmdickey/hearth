@@ -196,8 +196,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
-    var older by remember { mutableStateOf<UserItem?>(null) }
-    older?.let { m -> VersionsSheet(m, chat.transcript.rewinds) { older = null } }
+    var older by remember { mutableStateOf<Pair<UserItem, Int?>?>(null) }
+    older?.let { (m, n) -> VersionsSheet(m, chat.transcript.rewinds, n) { older = null } }
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
     // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
     val stale = a.saved != null
@@ -241,10 +241,16 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         // Show in chat: land on the message that made the item, tinted for a moment, and stay there.
         val focusEnv = dev.dickey.hearth.reply.LocalReplyEnv.current
         var tinted by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(focusEnv.focusEntry, rows) {
+        LaunchedEffect(focusEnv.focusEntry, rows, chat.attached) {
             val want = focusEnv.focusEntry ?: return@LaunchedEffect
-            val at = rows.indexOfFirst { r -> r is Row.Message && (r.item as? AssistantItem)?.entryId == want }
-            if (at < 0) return@LaunchedEffect
+            val at = when (val p = ChatLogic.place(want, rows, expanded, parts, chat.transcript.rewinds)) {
+                is ChatLogic.Place.At -> p.row
+                // Opened first; then the rows are others and this runs again.
+                is ChatLogic.Place.Fold -> { expanded = expanded + p.key; return@LaunchedEffect }
+                is ChatLogic.Place.Version -> { older = p.of to p.n; focusEnv.focusDone(); return@LaunchedEffect }
+                // Everything is here and it is not: the chat opens as always, and nothing jumps later.
+                null -> { if (chat.attached && (a.head == null || parts.isNotEmpty())) focusEnv.focusDone(); return@LaunchedEffect }
+            }
             pinned = false; opened = true
             list.scrollToItem(at); tinted = keys[at]
             focusEnv.focusDone()
@@ -289,7 +295,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                         is UserItem -> if (it.automation != null) AutomationNote(it.automation) else {
                             val can = i >= split && a.onAgain != null && AgainLogic.can(it, a.can, connection == null && !stale, chat.transcript.running || chat.compactingSince != null)
                             UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
-                                onVersions = if (it.before in chat.transcript.rewinds) ({ older = it }) else null)
+                                onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
                         is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
                         is StepItem -> {

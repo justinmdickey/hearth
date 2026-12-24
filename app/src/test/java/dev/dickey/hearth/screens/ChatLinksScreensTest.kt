@@ -103,6 +103,14 @@ class ChatLinksScreensTest {
         assertEquals(listOf("https://example.com/guide"), opened)
     }
 
+    @Test fun `a link to an older chat opens in the app, never in the browser, and any other hearth address is only words`() {
+        val chats = ArrayList<dev.dickey.hearth.feature.chat.ChatLink>()
+        show { CompositionLocalProvider(dev.dickey.hearth.feature.chat.LocalOpenChat provides { chats += it }) { AssistantBlock(AssistantItem("a1", "Like in [Garden beds](hearth://chat/c%2F1/m1) and [this](hearth://delete/c1) one."), onRetry = {}) } }
+        tap("Like in", "Garden beds"); tap("Like in", "this")
+        assertEquals(listOf(dev.dickey.hearth.feature.chat.ChatLink("c/1", "m1")), chats); assertTrue(opened.toString(), opened.isEmpty())
+        hold("Like in", "Garden beds"); rule.onNodeWithText("Copy link").assertDoesNotExist(); rule.onNodeWithText("Open chat").performClick(); assertEquals(2, chats.size)
+    }
+
     @Test fun `bare, www and angle-bracket addresses open - without the sentence's punctuation`() {
         reply("One https://example.com/a.\n\nTwo www.example.com/b, yes.\n\nThree <https://example.com/c>!")
         tap("One", "https://example.com/a"); tap("Two", "www.example.com/b"); tap("Three", "https://example.com/c")

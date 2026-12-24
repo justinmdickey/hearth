@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.InboxCache
 import dev.dickey.hearth.data.PlainSecretBox
+import dev.dickey.hearth.feature.chat.ChatLink
+import dev.dickey.hearth.feature.chat.ChatLinks
 import dev.dickey.hearth.feature.inbox.InboxLogic
 import dev.dickey.hearth.feature.inbox.drawerInbox
 import dev.dickey.hearth.inbox.FakeInbox.Companion.approvalRow
@@ -89,6 +91,19 @@ class InboxAppTest {
         assertTrue("Back from this chat leads to the Inbox", InboxLogic.backToInbox(container.inboxReturn.value == container.sessions.current.value, st.available))
         assertEquals("Personal still needs you: a dot on its chip, no more", setOf("personal"), st.otherNeeds)
         assertTrue(container.chatIndex.chats.value.none { it.profileId == "personal" })
+    }
+
+    @Test fun `a link to an older chat opens it at its message, in the profile on the screen only, or says why not`() {
+        open(); until("the chat list") { container.chatIndex.chats.value.any { it.id == "c1" } }
+        fun open(chat: String, message: String? = null) = runBlocking { ChatLinks.open(container, ChatLink(chat, message)) }
+        container.inboxReturn.value = "c1"
+        assertNull(open("c2", "m7")); until("the chat") { container.sessions.current.value == "c2" }
+        assertEquals(ChatLink("c2", "m7"), container.chatFocus.value); assertNull("Back leads home, not to the Inbox", container.inboxReturn.value)
+        assertEquals("another profile's chat stays closed", ChatLinks.ELSEWHERE, open("w1", "m1"))
+        assertEquals(ChatLinks.GONE, open("never", "m1"))
+        assertEquals("personal", container.profiles.state.value.active); assertEquals("c2", container.sessions.current.value); assertEquals(ChatLink("c2", "m7"), container.chatFocus.value)
+        assertNull(open("c1")); assertNull("no message to land on", container.chatFocus.value)
+        server.close(); assertNotNull("without the server a chat not known here stays closed", open("w2")); assertEquals("personal", container.profiles.state.value.active)
     }
 
     @Test fun `on a server from before the Inbox nothing of it shows and nothing is asked`() {

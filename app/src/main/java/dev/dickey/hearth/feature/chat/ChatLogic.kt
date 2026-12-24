@@ -64,6 +64,28 @@ object ChatLogic {
             approvals.filter { a -> a.after == null || t.items.none { it.key == a.after } }.map { Row.Approval(it) } +
             questions.map { Row.Ask(it) }
 
+    /** Where a message is: in a row, in something that has to be opened first ([Fold]), or in an older version of a message. */
+    sealed interface Place {
+        data class At(val row: Int) : Place
+        data class Fold(val key: String) : Place
+        data class Version(val of: UserItem, val n: Int) : Place
+    }
+    private val ChatItem.entry get() = when (this) { is UserItem -> entryId; is AssistantItem -> entryId; else -> null }
+    /** [parts]: what stands above in folded rows (a chat that changed engine). Null: not in this chat, as far as it is loaded. */
+    fun place(entry: String, rows: List<Row>, expanded: Set<String>, parts: List<Transcript> = emptyList(), rewinds: Map<String, Rewind> = emptyMap()): Place? {
+        rows.forEachIndexed { i, r ->
+            if (r is Row.Message && r.item.entry == entry) return Place.At(i)
+            if (r is Row.Working && r.items.any { it.entry == entry }) return if (r.key in expanded) Place.At(i) else Place.Fold(r.key)
+        }
+        parts.forEachIndexed { n, t -> if ("earlier:$n" !in expanded && t.items.any { it.entry == entry }) return Place.Fold("earlier:$n") }
+        if (rewinds.isNotEmpty()) for (r in rows) {
+            val m = (r as? Row.Message)?.item as? UserItem ?: continue
+            val n = AgainLogic.older(m, rewinds).indexOfFirst { v -> v.any { it.entry == entry } }
+            if (n >= 0) return Place.Version(m, n)
+        }
+        return null
+    }
+
     /**
      * Keys of the assistant texts that may sit inside a Work card: short notes between steps. An answer never does:
      * the last text of a turn, anything of [FOLD_MAX] characters or more, and a text the server says ended the turn all stay outside.

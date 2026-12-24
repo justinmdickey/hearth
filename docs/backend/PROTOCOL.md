@@ -1200,6 +1200,12 @@ Automations have `once` (local time, or `null`), `action` (`remind` or `task`) a
 - In the Inbox a reminder can be settled and snoozed. One that is late says when it was due.
 - An automation with `once` shows `whenText`; its time is not edited here and not sent back.
 
+## Links to older chats
+
+The agent links a chat it looked up as `[title](hearth://chat/<chatId>/<messageId>)`, both URL-encoded; the message may be missing. The app opens
+the chat at that message (in a folded part or an older version too), only in the profile on the screen: for a chat of another profile, or one that
+is gone, it says so. Any other `hearth:` address shows its title as plain words.
+
 ## Change a message
 
 A person changes one of their messages, or tries it again, and the chat goes on from there. Present when `features.again: 1`;
