@@ -413,7 +413,7 @@ impl Shell {
             self.list.append(&heading(&section.label));
             ids.push(Row::Nothing);
             for chat in &section.chats {
-                let mark = chat_list::mark(chat, statuses.get(&chat.id).map(String::as_str));
+                let mark = chat_list::mark_of(chat, statuses);
                 let title = gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
                 let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
                 time.add_css_class("chat-time");

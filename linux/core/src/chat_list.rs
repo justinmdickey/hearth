@@ -145,6 +145,13 @@ pub fn mark(chat: &ChatSummary, status: Option<&str>) -> Mark {
     }
 }
 
+/// The same with what was heard since. That comes by session, and a chat may live in another one
+/// than it began in.
+pub fn mark_of(chat: &ChatSummary, heard: &std::collections::HashMap<String, String>) -> Mark {
+    let session = if chat.session_id.is_empty() { &chat.id } else { &chat.session_id };
+    mark(chat, heard.get(session).map(String::as_str))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +239,12 @@ mod tests {
         assert_eq!(mark(&c, None), Mark::Working);
         // The newest status known beats the one the list came with.
         assert_eq!(mark(&c, Some("idle")), Mark::Unread);
+    }
+
+    #[test]
+    fn what_a_chat_does_is_heard_under_the_session_it_moved_to() {
+        let heard = [("s2".to_owned(), "needs_input".to_owned()), ("c".to_owned(), "streaming".to_owned())].into();
+        let chat = |session: &str| ChatSummary { id: "c".into(), session_id: session.into(), ..ChatSummary::default() };
+        assert_eq!([chat("s2"), chat(""), chat("s3")].map(|c| mark_of(&c, &heard)), [Mark::NeedsYou, Mark::Working, Mark::None]);
     }
 }

@@ -8,6 +8,15 @@ use serde_json::Value;
 use crate::brain::{Automation, Schedule};
 use crate::json::JsonExt;
 
+/// What stands beside "Approvals": how many chats wait for the person, or nothing.
+pub fn needs_you(waiting: usize) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => "1 needs you".to_owned(),
+        n => format!("{n} need you"),
+    }
+}
+
 /// Something the server can be allowed to use. Only what the server really has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -226,6 +235,11 @@ impl Default for Plan {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn approvals_say_how_many_need_you() {
+        assert_eq!([0, 1, 2].map(needs_you), ["", "1 needs you", "2 need you"]);
+    }
 
     #[test]
     fn a_tool_says_whether_it_can_be_used() {

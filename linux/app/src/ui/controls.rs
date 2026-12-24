@@ -9,7 +9,7 @@ use adw::prelude::*;
 use gtk::{glib, pango};
 use hearth_core::api::ApiError;
 use hearth_core::brain::{self, Automation, DAYS, EVERY_DAY, WEEKDAYS};
-use hearth_core::chat_list::{mark, Mark};
+use hearth_core::chat_list::{mark_of, Mark};
 use hearth_core::controls::{Controls, Home, Plan, Tool};
 
 use super::brain::{named, scrolled, text_box, READS};
@@ -281,7 +281,7 @@ impl ControlsPage {
         self.rows(app, &tools, Tool::ALL.into_iter().map(|t| (value(t.label(), state.tool_line(t)), Part::Tool(t))).collect());
         self.list.append(&tools.root);
         let access = Group::new("Access");
-        let line = if waiting > 0 { format!("{waiting} waiting") } else { String::new() };
+        let line = hearth_core::controls::needs_you(waiting);
         self.rows(app, &access, vec![(value("Approvals", &line), Part::Approvals)]);
         self.list.append(&access.root);
 
@@ -447,7 +447,7 @@ impl ControlsPage {
         // The chat, and its one or two lines.
         let waiting: Vec<_> = waiting.iter().map(|(id, title)| (id.clone(), title.clone(), String::new())).collect();
         let past: Vec<_> = state.answered.iter().flatten().map(|a| (a.chat.clone(), a.what.clone(), a.line(now, offset))).collect();
-        for (name, rows) in [("Waiting", waiting), ("History", past)].into_iter().filter(|g| !g.1.is_empty()) {
+        for (name, rows) in [("Needs you", waiting), ("History", past)].into_iter().filter(|g| !g.1.is_empty()) {
             let g = Group::new(name);
             let list = group::rows();
             for (_, first, second) in &rows {
@@ -786,7 +786,7 @@ impl App {
 
     pub(super) fn draw_controls(self: &Rc<Self>) {
         let state = self.session.borrow().as_ref().filter(|s| s.view == View::Controls).map(|s| {
-            let waiting = s.chats.iter().filter(|c| mark(c, s.statuses.get(&c.id).map(String::as_str)) == Mark::NeedsYou).map(|c| (c.id.clone(), c.display_title())).collect();
+            let waiting = s.chats.iter().filter(|c| mark_of(c, &s.statuses) == Mark::NeedsYou).map(|c| (c.id.clone(), c.display_title())).collect();
             (s.controls.clone(), waiting)
         });
         if let Some((state, waiting)) = state {
