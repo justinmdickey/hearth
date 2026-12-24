@@ -197,6 +197,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     }
     /** The chat that was opened from the Inbox or from a notification: Back from it leads to the Inbox of its profile. */
     val inboxReturn = MutableStateFlow<String?>(null)
+    /** The chat that was opened from a project's page: Back from it leads to that page. */
+    val projectReturn = MutableStateFlow<dev.dickey.hearth.feature.projects.ProjectReturn?>(null)
     /** 1.29: projects of the active profile. On a server without them its state says "not available" and no projects UI shows. */
     val projectsApi = dev.dickey.hearth.net.ProjectsApi(web) { settings.serverNow() }
     val projects = dev.dickey.hearth.data.ProjectsRepository(
@@ -238,6 +240,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val cameFrom = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** New chat: a plain one, wherever it is asked for. */
     suspend fun newPlainChat() {
+        projectReturn.value = null
         cameFrom.value = sessions.current.value?.let { id -> chatIndex.chats.value.firstOrNull { it.id == id }?.projectId } ?: draftProjectNow()
         sessions.blank()
     }
@@ -282,6 +285,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         if (id == old) return true
         old?.let { settings.setLastChat(it, sessions.current.value) }
         if (!profiles.switchTo(id)) return false
+        projectReturn.value = null
         reloadProfileScope()
         val last = settings.lastChat(id)
         if (last != null && chatIndex.chats.value.any { it.id == last }) sessions.openChat(last) else sessions.blank()

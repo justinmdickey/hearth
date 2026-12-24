@@ -216,6 +216,12 @@ object ProjectLogic {
         return (live + rest).filter { it.deletedAt == null }.sortedWith(compareByDescending<dev.dickey.hearth.data.ChatSummary> { it.lastAt }.thenBy { it.id })
     }
 
+    /** Chats on the project page before the rest is folded behind "All chats". */
+    const val PAGE_CHATS = 8
+    /** On the page: what needs the person, then what is working, then the rest as it was (newest first). */
+    fun pageOrder(chats: List<dev.dickey.hearth.data.ChatSummary>): List<dev.dickey.hearth.data.ChatSummary> =
+        chats.sortedBy { if (it.inbox?.state == dev.dickey.hearth.data.InboxMark.NEEDS) 0 else if (it.running) 1 else 2 }
+
     /** "GitHub · private · changed Sunday". */
     fun repoLine(r: dev.dickey.hearth.model.RepoItem, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String =
         listOfNotNull(sourceName(r.source), if (r.private) "private" else "public", r.updatedAt?.let { "changed " + day(it, today, zone) }).joinToString(" · ")

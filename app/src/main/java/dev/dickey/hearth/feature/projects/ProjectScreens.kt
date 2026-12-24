@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.data.InboxMark
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.SheetItem
 import dev.dickey.hearth.feature.shell.whenLabel
@@ -90,7 +92,7 @@ class ProjectPageActions(
     val onAutoShip: (Boolean, dev.dickey.hearth.model.ReleaseFiles?) -> Unit = { _, _ -> }, val onResume: (dev.dickey.hearth.model.ReleaseFiles) -> Unit = {},
 )
 
-/** The project page: AGENTS.md, its chats, what changed, checks, where it lives. What changed goes above the chats when there is something to act on. */
+/** The project page: a new chat, its chats, what changed and the checks, AGENTS.md, where it lives. A download, a missing repo and a ship run are said at the top. */
 @Composable
 fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
     val c = Hearth.colors
@@ -106,10 +108,14 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Try again" to a.onRetry))
             if (p.archived) Notice("This project is archived. Its files are untouched, and nothing can run in it until it is restored.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Restore" to a.onRestore))
             ClonePart(p, a)
+            if (ProjectLogic.canNewChat(p)) PillButton("New chat", a.onNewChat, Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(top = 8.dp))
             if (ui.repoProblem != null && p.repo == null && !p.archived) Notice(ProjectLogic.repoNotMade(ui.repoProblem, ui.repoBusy), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Act,
                 actions = if (ui.repoBusy) emptyList() else listOf("Try again" to a.onRetryRepo))
 
             ui.offer.run?.let { ShipPart(it, ui.now, ui.stopping, ui.shipNotice, a.onStop, a.onShip, a.onOutput) }
+
+            if (ui.chats.isNotEmpty() || ProjectLogic.hasFiles(p)) ChatsPart(p, ui, a)
+            ChangesPart(p, ui, a)
 
             // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
             if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
@@ -126,17 +132,6 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 }
             }
 
-            val changesFirst = (p.changes?.files ?: 0) > 0 || ui.offer.run != null
-            if (changesFirst) ChangesPart(p, ui, a)
-
-            if (ProjectLogic.hasFiles(p) || ui.chats.isNotEmpty()) SettingsSection("Chats") {
-                if (ui.chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                ui.chats.forEach { chat -> PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } }
-                if (ProjectLogic.canNewChat(p)) ActionRow("New chat", a.onNewChat)
-            }
-
-            if (!changesFirst) ChangesPart(p, ui, a)
-
             SettingsSection("Where it lives") {
                 val repo = p.repo
                 if (repo != null) PageRow(ProjectLogic.sourceName(repo.source), value = repo.fullName.substringAfterLast('/') + if (repo.private) " · private" else " · public")
@@ -144,6 +139,19 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
                 PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
             }
         }
+    }
+}
+
+/** The project's chats: the ones that need the person, then the working ones, then the newest. A long list is folded. */
+@Composable
+private fun ChatsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
+    var all by rememberSaveable(p.id) { mutableStateOf(false) }
+    val chats = ProjectLogic.pageOrder(ui.chats)
+    SettingsSection("Chats") {
+        if (chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        val fold = !all && chats.size > ProjectLogic.PAGE_CHATS + 1
+        (if (fold) chats.take(ProjectLogic.PAGE_CHATS) else chats).forEach { chat -> androidx.compose.runtime.key(chat.id) { PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } } }
+        if (fold) ActionRow("All chats · ${chats.size}", { all = true })
     }
 }
 
@@ -213,9 +221,10 @@ private fun PageRow(title: String, value: String? = null, enabled: Boolean = tru
 @Composable
 private fun PageChatRow(chat: ChatSummary, today: LocalDate, onClick: () -> Unit) {
     val c = Hearth.colors
+    val needs = chat.inbox?.state == InboxMark.NEEDS
     GroupRow(
         chat.title, onClick = onClick, titleLines = 1, titleStyle = HearthType.rowTitle.copy(fontWeight = if (chat.unread) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal),
-        leading = if (chat.running) ({ RunDot() }) else null, value = if (chat.running) "Working" else whenLabel(chat.lastAt, today), valueColor = if (chat.running) c.accentText else null,
+        leading = if (chat.running && !needs) ({ RunDot() }) else null, value = if (needs) "Needs you" else if (chat.running) "Working" else whenLabel(chat.lastAt, today), valueColor = if (needs || chat.running) c.accentText else null,
     )
 }
 
