@@ -74,6 +74,8 @@ struct Sess {
     pending_ui: Vec<Value>,
     /// When each of them was asked.
     asked_at: HashMap<String, i64>,
+    /// And in a few words what for: only the Inbox says that.
+    asked_for: HashMap<String, Value>,
     queue: Vec<(String, String)>,
     /// The files of messages that wait, by the message's id.
     queued_files: HashMap<String, Vec<Value>>,
@@ -752,13 +754,15 @@ fn ask_locked(g: &mut Inner, chat: &str, request_id: &str, title: &str, message:
     ask_request(g, chat, req);
 }
 
-fn ask_request(g: &mut Inner, chat: &str, req: Value) {
+fn ask_request(g: &mut Inner, chat: &str, mut req: Value) {
+    let summary = req.as_object_mut().and_then(|r| r.remove("summary")).unwrap_or(Value::Null);
     let now = g.clock;
     let request_id = req["id"].as_str().unwrap_or("").to_owned();
     let request_id = request_id.as_str();
     if let Some(s) = g.sessions.get_mut(chat) {
         s.pending_ui.push(req.clone());
         s.asked_at.insert(request_id.to_owned(), now);
+        s.asked_for.insert(request_id.to_owned(), summary);
     }
     g.push(chat, json!({"v":1,"type":"pi.ui_request","sessionId":chat,"request":req}));
     let pending = g.sessions.get(chat).map(|s| s.pending_ui.clone()).unwrap_or_default();

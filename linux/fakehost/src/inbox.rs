@@ -82,7 +82,7 @@ impl Inner {
                 let approval = |r: &Value| {
                     let at = s.asked(r);
                     let detail = r["message"].as_str().unwrap_or("");
-                    json!({"id": r["id"], "sessionId": self.wire_id(id), "tool": r["tool"], "risk": r["risk"], "summary": r["summary"], "detail": detail, "truncated": r["truncated"], "connector": r["connector"],
+                    json!({"id": r["id"], "sessionId": self.wire_id(id), "tool": r["tool"], "risk": r["risk"], "summary": s.asked_for.get(r["id"].as_str().unwrap_or("")), "detail": detail, "truncated": r["truncated"], "connector": r["connector"],
                         "detailLength": r["detailLength"], "createdAt": iso(at), "expiresAt": iso(at + r["timeout"].as_i64().unwrap_or(300_000)), "expiresInMs": 300_000})
                 };
                 s.pending_ui.iter().enumerate().map(|(i, r)| item(format!("{id}:{}", r["id"].as_str().unwrap_or("")), approval(r), i + 1)).collect()
