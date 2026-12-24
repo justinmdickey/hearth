@@ -28,8 +28,9 @@ data class UserItem(override val key: String, val text: String, val images: List
  * [stop] is the server's stop reason for the message this text came from ("stop" = the turn ended here, "toolUse" = more work follows,
  * "aborted" = the person stopped it); null when the server did not say. An item with no text, no error and stop "aborted" only marks the stop.
  * [server]: the server said this itself (how a ship ended, for one), not a model.
+ * [model]: the model that wrote it, once the message is stored and says so.
  */
-data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null, val server: Boolean = false) : ChatItem {
+data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null, val server: Boolean = false, val model: dev.dickey.hearth.model.ModelRef? = null) : ChatItem {
     /** No words of its own: it only says the run was stopped here. */
     val stopMark: Boolean get() = stop == "aborted" && text.isBlank() && error == null
 }
@@ -206,6 +207,12 @@ object TranscriptReducer {
     /** The server speaks for itself under its own provider name; no model wrote it. */
     private fun byServer(m: JsonObject) = m.str("provider") == "hearth"
 
+    /** The provider and model a stored message names; null for the server's own words. */
+    private fun writtenBy(m: JsonObject): dev.dickey.hearth.model.ModelRef? {
+        val provider = m.str("provider")?.takeIf { it.isNotEmpty() && it != "hearth" } ?: return null
+        return m.str("model")?.takeIf { it.isNotEmpty() }?.let { dev.dickey.hearth.model.ModelRef(provider, it) }
+    }
+
     private val markerLine = Regex("""^\s*\[\[automation:([^\]\n]+)]]\s*\n?""")
 
     /** Live events may still carry the raw `[[automation:Name]]` first line; history has it stripped by the server. */
@@ -247,7 +254,7 @@ object TranscriptReducer {
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
                         // Stored first and ended after that (Hearth's own engine): the id it was stored under stays.
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId ?: (t.items.firstOrNull { it.key == "a:$ts:$i" } as? AssistantItem)?.entryId, stop = stop, server = server))
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId ?: (t.items.firstOrNull { it.key == "a:$ts:$i" } as? AssistantItem)?.entryId, stop = stop, server = server, model = writtenBy(m)))
                         // Thinking with nothing in it (Claude Code keeps its own) would be an empty "Thought" row: left out.
                         is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {

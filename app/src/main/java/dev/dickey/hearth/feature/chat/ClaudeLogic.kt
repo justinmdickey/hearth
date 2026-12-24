@@ -45,6 +45,38 @@ object ModelLogic {
     }
 }
 
+/** A Claude Code chat that answers with a model of the person's own provider. Pure. */
+object OwnModelLogic {
+    /** Under "Connectors" in the + menu while such a model is chosen. */
+    const val CONNECTORS_OFF = "Off while this model answers"
+    const val NO_EFFORT = "This model has no effort to set"
+
+    /** [on]: the server can do it. The chat's [engine] is Claude Code and another provider's [model] is chosen. */
+    fun answers(on: Boolean, engine: String?, model: ModelRef?): Boolean = on && engine == ProfileEngines.CLAUDE && model != null && model.provider != ProfileEngines.CLAUDE
+
+    /** The engine a new chat will get, by the server's own rule. [listed]: the picked model as the server lists it; null = not known yet, then the profile's engine. */
+    fun newChatEngine(on: Boolean, profileEngine: String?, listed: ModelInfo?): String? =
+        if (on && profileEngine == ProfileEngines.CLAUDE && listed != null && listed.provider != ProfileEngines.CLAUDE && !listed.inClaudeChat) ProfileEngines.HEARTH else profileEngine
+
+    /** The models a chat on [engine] can change to and stay what it is, for `/model`: [listed], and with it the own ones that may be used. */
+    fun staying(on: Boolean, engine: String?, listed: List<ModelInfo>, allowed: List<ModelInfo>?): List<ModelInfo> =
+        if (on && engine == ProfileEngines.CLAUDE) listed + allowed.orEmpty().filter { it.inClaudeChat && it.usable != false } else listed
+
+    /**
+     * Who wrote each answer: the last text of every turn, by its key. Empty until one of them came from an own model, so a chat
+     * that only Claude answered looks as it always did.
+     */
+    fun authors(items: List<ChatItem>): Map<String, ModelRef> {
+        if (items.none { it is AssistantItem && it.model != null && it.model.provider != ProfileEngines.CLAUDE }) return emptyMap()
+        val out = LinkedHashMap<String, ModelRef>()
+        var last: AssistantItem? = null
+        fun close() { last?.let { a -> a.model?.let { out[a.key] = it } }; last = null }
+        items.forEach { if (it is UserItem || it is CompactItem) close() else if (it is AssistantItem && it.text.isNotBlank()) last = it }
+        close()
+        return out
+    }
+}
+
 /** 1.15: `/effort`, the thinking level of the chat's model. Pure. */
 object EffortLogic {
     /** The Claude Code bridge's levels; never pi's off or minimal. */

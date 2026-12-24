@@ -172,7 +172,14 @@ class ChatActions(
     val questions: List<QuestionCard> = emptyList(), val onAnswer: (QuestionCard, String) -> Unit = { _, _ -> }, val onWrite: () -> Unit = {},
     /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
     val effort: String? = null, val onEffort: () -> Unit = {},
+    /** One short line under Connectors in the + menu: they are off while an own model answers. */
+    val connectorsNote: String? = null,
+    /** Who wrote each answer, by its key, in a chat where Claude and own models take turns. Empty: nothing is said. */
+    val authors: Map<String, AnswerAuthor> = emptyMap(),
 )
+
+/** The model of one answer as it is shown under it. */
+data class AnswerAuthor(val name: String, val family: dev.dickey.hearth.ui.components.ModelFamily)
 
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
@@ -321,7 +328,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                             UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
                                 onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == actions) chat.lastRun else null)
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == actions) chat.lastRun else null, author = a.authors[it.key])
                         // Always among the steps of a [Row.Working].
                         is StepItem -> {}
                         is CompactItem -> CompactMarker(it)

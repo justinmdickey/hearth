@@ -258,7 +258,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = false, canRetry: Boolean = true, speaking: Boolean = false, onSpeak: () -> Unit = {}, lastRun: LastRun? = null) {
+fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = false, canRetry: Boolean = true, speaking: Boolean = false, onSpeak: () -> Unit = {}, lastRun: LastRun? = null, author: AnswerAuthor? = null) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -275,6 +275,10 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
                 if (!item.server && !readOnly) DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
                 if (!readOnly) DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
+        }
+        if (author != null) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            dev.dickey.hearth.ui.components.FamilyLogo(author.family, c.textMuted, 14.dp)
+            Text(author.name, style = HearthType.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (last && !item.streaming && lastRun != null && !item.server) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
         // Under the last reply only: Copy, Retry, Read aloud. What the server said itself has no model to try again with.

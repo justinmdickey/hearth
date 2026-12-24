@@ -466,6 +466,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         restAgain = { id -> replies.again(id) },
         restAnswer = { approval, allow -> brainApi.answerApproval(approval, allow) },
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
+        ownModels = { projects.state.value.features.claudeOwnModels },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },
     )
 

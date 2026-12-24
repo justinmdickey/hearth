@@ -34,6 +34,8 @@ class FakeProjects(private val token: String = "test-token") {
     val agentsText = ConcurrentHashMap<String, String>()
     private val agentsRev = ConcurrentHashMap<String, Int>()
     val chats = CopyOnWriteArrayList<JsonObject>()
+    /** The own providers that may answer in a Claude Code chat (`features.claudeOwnModels`). */
+    val inClaudeChats: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val changes = ConcurrentHashMap<String, JsonObject>()
     val diffs = ConcurrentHashMap<String, JsonObject>()
     val checks = ConcurrentHashMap<String, JsonObject>()
@@ -393,7 +395,7 @@ class FakeProjects(private val token: String = "test-token") {
             "project-draft" -> ok(drafts[id] ?: buildJsonObject { put("name", chat.str("title").orEmpty()); put("slug", "new-project"); put("folderLabel", "Personal / new-project"); put("agentsMd", "# ${chat.str("title")}\n"); put("drafted", "template") })
             "model" -> {
                 val provider = body?.str("provider") ?: return err(400, "bad_request", "Send a model.")
-                val engine = if (provider == "claude-code") "claude-code" else "durable"
+                val engine = if (provider == "claude-code" || chat.str("engine") == "claude-code" && provider in inClaudeChats) "claude-code" else "durable"
                 val switched = engine != chat.str("engine")
                 val next = JsonObject(chat + mapOf("engine" to JsonPrimitive(engine), "model" to buildJsonObject { put("provider", provider); put("modelId", body?.str("modelId").orEmpty()) },
                     "sessionId" to JsonPrimitive(if (switched) "$id-s${++n}" else chat.str("sessionId").orEmpty()), "engineSwitches" to JsonPrimitive((chat["engineSwitches"]?.toString()?.toIntOrNull() ?: 0) + if (switched) 1 else 0)))

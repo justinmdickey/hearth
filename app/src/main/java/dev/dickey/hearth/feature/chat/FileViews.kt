@@ -59,14 +59,14 @@ internal fun AddButton(a: ChatActions) {
             AddRow(HIcons.Image, "Photo") { close(); a.onAttach() }
             a.onFile?.let { AddRow(HIcons.File, "File") { close(); it() } }
             a.onSide?.let { AddRow(HIcons.Chat, SideLogic.ASK) { close(); it() } }
-            a.onConnectors?.let { AddRow(HIcons.Cloud, "Connectors") { close(); it() } }
+            a.onConnectors?.let { AddRow(HIcons.Cloud, "Connectors", a.connectorsNote) { close(); it() } }
         }
     }
 }
 
 @Composable
-private fun AddRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) = DropdownMenuItem(
-    text = { Text(label, style = HearthType.rowTitle, color = Hearth.colors.text) }, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp),
+private fun AddRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, second: String? = null, onClick: () -> Unit) = DropdownMenuItem(
+    text = { Column { Text(label, style = HearthType.rowTitle, color = Hearth.colors.text); if (second != null) Text(second, style = HearthType.caption, color = Hearth.colors.textSecondary) } }, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp),
     leadingIcon = { HIcon(icon, null, Hearth.colors.textSecondary, size = 20.dp) },
 )
 

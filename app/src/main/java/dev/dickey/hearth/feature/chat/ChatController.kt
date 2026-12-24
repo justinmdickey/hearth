@@ -112,6 +112,8 @@ class ChatController(
     private val autocompact: () -> Int = { 80 },
     /** The engine of the profile this chat is in (durable or claude-code), read when it matters; null = unknown. Before [restAnswer], which callers pass as a trailing lambda. */
     private val engine: () -> String? = { null },
+    /** The server lets a Claude Code chat answer with another provider's model: then [engine] says what runs this chat, not the model. */
+    private val ownModels: () -> Boolean = { false },
     /** The copies on the phone's disk of what this chat sent and the server has not answered for. Null: nothing is kept (tests of other things). */
     val sends: ChatSends? = null,
     /** Lets a connector's tool run without a question from now on, in this chat's profile. Throws on failure. Null: this chat cannot. */
@@ -812,11 +814,11 @@ class ChatController(
         attach(); block()
     }
 
-    /** True when this chat runs on Claude Code: its stats name the claude-code provider, or (before any stats) its profile's engine is Claude Code. */
+    /** True when this chat runs on Claude Code: see [ChatEngine.durable]. */
     fun claude(): Boolean = durable() == false
 
     /** True for a confirmed Hearth (durable) chat, false for Claude Code, null while neither the stats' model nor the profile's engine says. */
-    fun durable(): Boolean? = ChatEngine.durable(_state.value.model?.provider, engine())
+    fun durable(): Boolean? = ChatEngine.durable(_state.value.model?.provider, engine(), ownModels())
 
     /** /effort: set the thinking level (pi set_thinking_level). Null on success, else one line. Hearth's own default is then left alone. */
     suspend fun setThinking(level: String): String? = try {
@@ -854,10 +856,14 @@ class ChatController(
 
 /** 1.15: which engine runs a chat, and what that changes. Pure, for tests. */
 object ChatEngine {
-    /** From the stats' model provider when known, else the profile's engine; null when neither is known. */
-    fun durable(statsProvider: String?, profileEngine: String?): Boolean? = when {
+    /**
+     * From the stats' model provider when known, else [engine] (the chat's, or its profile's); null when neither is known.
+     * With [ownModels] any provider can answer in a Claude Code chat: only a Claude model still says it all, else [engine] goes first.
+     */
+    fun durable(statsProvider: String?, engine: String?, ownModels: Boolean = false): Boolean? = when {
+        ownModels && engine != null && statsProvider != dev.dickey.hearth.data.ProfileEngines.CLAUDE -> engine != dev.dickey.hearth.data.ProfileEngines.CLAUDE
         !statsProvider.isNullOrEmpty() -> statsProvider != dev.dickey.hearth.data.ProfileEngines.CLAUDE
-        profileEngine != null -> profileEngine != dev.dickey.hearth.data.ProfileEngines.CLAUDE
+        engine != null -> engine != dev.dickey.hearth.data.ProfileEngines.CLAUDE
         else -> null
     }
 

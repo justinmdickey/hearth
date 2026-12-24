@@ -420,9 +420,10 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 val first = text.takeIf { images.isEmpty() && it.isNotEmpty() }
                 // 1.29: a model picked for this chat is honoured whatever the profile's own engine is.
                 val own = perChat() && draftModel.value != null
-                val r = if (inProject != null) container.chatIndex.createIn(inProject, first, container.profiles.state.value.active, draftModel.value, draftEffort.value, perChatModel = own)
-                    else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, draftEffort.value)
-                    else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, draftEffort.value)
+                val effort = draftEffort.value.takeUnless { ownAnswers() }
+                val r = if (inProject != null) container.chatIndex.createIn(inProject, first, container.profiles.state.value.active, draftModel.value, effort, perChatModel = own)
+                    else if (own && !live) container.chatIndex.createOwnModel(first, container.profiles.state.value.active, draftModel.value, effort)
+                    else container.chatIndex.create(first, container.profiles.state.value.active, draftModel.value, if (live) "live" else null, effort)
                 picks.created()
                 // What was said in the new chat and has no text yet belongs to it.
                 container.recordings.move(id, r.chat.id)
@@ -494,7 +495,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 "client" to "new" -> if (!draft) { controller.persist(); container.newPlainChat() } else if (container.draftProjectNow() != null && !starting.value && _composer.value.outbox.isEmpty()) container.newPlainChat()   // the screen swaps to the empty new chat
                 "client" to "compact" -> if (draft) notice("Nothing to compact") else controller.compact(inv.args)?.let { notice(it) }
                 "picker" to "model" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Model } else modelByName(inv.args)
-                "picker" to "effort" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Effort } else {
+                "picker" to "effort" -> if (ownAnswers()) notice(OwnModelLogic.NO_EFFORT) else if (inv.args.isEmpty()) { sheet.value = ChatSheet.Effort } else {
                     val l = EffortLogic.resolve(inv.args, effortLevels())
                     if (l == null) notice(EffortLogic.unknownLine(inv.args, effortLevels())) else pickEffort(l)
                 }
@@ -539,13 +540,25 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
     /** The model the chat runs (or, for the new chat, will run). */
     fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value ?: draftProject()?.model else controller.state.value.model) ?: profile()?.model
-    private fun engine(): String? = if (!draft && controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else profile()?.engine
+    /** The engine that runs this chat, or will run the new one. */
+    fun engine(): String? = if (draft) OwnModelLogic.newChatEngine(ownModels(), profile()?.engine, currentModel()?.let { r -> allowedModels()?.firstOrNull { it.ref == r } })
+        else if (controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else if (ownModels() && controller.durable() == true) dev.dickey.hearth.data.ProfileEngines.HEARTH else profile()?.engine
+    /** The server lets a Claude Code chat answer with a model of the person's own provider. */
+    fun ownModels(): Boolean = container.projects.state.value.features.claudeOwnModels
+    /** This chat runs on Claude Code and an own model is chosen: no effort, no connectors, no plan limits. */
+    fun ownAnswers(): Boolean = OwnModelLogic.answers(ownModels(), engine(), currentModel())
+    /** The listed row of [m]. An own model is only ever itself: a Claude alias of the same id is another model. */
+    fun listedRow(m: dev.dickey.hearth.model.ModelRef?): dev.dickey.hearth.model.ModelInfo? {
+        val all = container.profiles.state.value.models
+        if (ownModels() && m != null && m.provider != dev.dickey.hearth.data.ProfileEngines.CLAUDE) return (allowedModels().orEmpty() + all).firstOrNull { it.ref == m }
+        return ModelLogic.find(m, pickerModels()) ?: all.firstOrNull { it.ref == m }
+    }
 
     private suspend fun modelByName(arg: String) {
         dev.dickey.hearth.data.ProfilesRepository.modelKey(profile()?.id, chatId)?.let { k -> if (container.profiles.state.value.profileModels[k] == null) loadPickerModels() }
         if (container.profiles.state.value.models.isEmpty()) container.profiles.loadServer()
         // 1.29: first among this engine's models, then among every model this profile may use (the chat then changes engine).
-        val m = ModelLogic.resolve(arg, pickerModels(), engine()) ?: allowedModels()?.filter { it.usable != false }?.let { ModelLogic.resolve(arg, it, null) } ?: return notice("No model called ${arg.trim().take(32)}")
+        val m = ModelLogic.resolve(arg, OwnModelLogic.staying(ownModels(), engine(), pickerModels(), allowedModels()), engine()) ?: allowedModels()?.filter { it.usable != false }?.let { ModelLogic.resolve(arg, it, null) } ?: return notice("No model called ${arg.trim().take(32)}")
         if (pickModel(m)) { if (!perChat() || draft) quiet("Model: " + (dev.dickey.hearth.feature.profiles.ModelFormat.shortModelName(m.id, m.name) ?: m.id)) }
         else { notice(container.profiles.state.value.error ?: "Couldn't switch the model"); container.profiles.clearError() }
     }
@@ -577,7 +590,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     }
 
     /** The levels of the chat's model, for the effort sheet and `/effort <level>`. */
-    fun effortLevels(): List<String> = EffortLogic.levels(ModelLogic.find(currentModel(), pickerModels()), engine())
+    fun effortLevels(): List<String> = if (ownAnswers()) emptyList() else EffortLogic.levels(ModelLogic.find(currentModel(), pickerModels()), engine())
     /** The effort in a word for the context sheet ("High", "Default" when nothing is set), or null when this model has no levels to choose. */
     fun effortLabel(): String? = if (effortLevels().isEmpty()) null else currentEffort()?.let(EffortLogic::label) ?: "Default"
 
@@ -738,9 +751,9 @@ class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit
     /** From Home: a chat (true = out of the Inbox part), a project. */
     val openChat: (String, Boolean) -> Unit = { _, _ -> }, val openProject: (dev.dickey.hearth.model.Project) -> Unit = {})
 
-/** The profile whose Connectors page a chat leads to, or null: an older server, or a chat that Claude does not answer. */
-internal fun connectorsOf(f: dev.dickey.hearth.model.ServerFeatures, model: dev.dickey.hearth.model.ModelRef?, profile: String?): String? =
-    profile?.takeIf { f.connectors && model?.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE }
+/** The profile whose Connectors page a chat leads to, or null: an older server, or not a Claude chat. [own]: an own model answers in one. */
+internal fun connectorsOf(f: dev.dickey.hearth.model.ServerFeatures, model: dev.dickey.hearth.model.ModelRef?, profile: String?, own: Boolean = false): String? =
+    profile?.takeIf { f.connectors && (own || model?.provider == dev.dickey.hearth.data.ProfileEngines.CLAUDE) }
 
 /** Home: the open chat, or the empty new chat when nothing is open. */
 @Composable
@@ -855,7 +868,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val dm = pickedDraft ?: draftProject?.model
     // The listed name first (the server names Claude Code aliases such as opus[1m] or best), then the stats' name, then the id.
     val listed = vm.pickerModels()
-    fun listedRow(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed) ?: ps.models.firstOrNull { it.ref == m }
+    fun listedRow(m: dev.dickey.hearth.model.ModelRef?) = vm.listedRow(m)
+    val own = vm.ownAnswers()
     // A Claude Code model is named with its version ("Opus 5.6"): the one that answered in this chat when known, else the listed one.
     val modelLabel = (if (vm.draft) dm?.let { m -> dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(m, null, listedRow(m)) } else null)
         ?: dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(chat.model, chat.modelRan, listedRow(chat.model), chat.modelName)
@@ -872,7 +886,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             onLogins = if (allowedList != null) ps.current?.id?.let { pid -> { vm.sheet.value = null; shell.go("profile/$pid") } } else null,
             models = allowedList ?: listed, providerNames = ps.providers.associate { it.id to it.name } + (dev.dickey.hearth.data.ProfileEngines.CLAUDE to "Claude Code"), current = (if (vm.draft) dm else chat.model) ?: ps.current?.model,
             recent = recentKeys.mapNotNull { k -> k.split("|").takeIf { it.size == 2 }?.let { dev.dickey.hearth.model.ModelRef(it[0], it[1]) } },
-            profileName = ps.current?.takeIf { ps.available == true }?.name, picked = pickedModel, defaulted = madeDefault,
+            // A Claude Code profile's default stays a Claude model: an own one is picked per chat.
+            profileName = ps.current?.takeIf { ps.available == true && !OwnModelLogic.answers(vm.ownModels(), it.engine, pickedModel?.ref) }?.name, picked = pickedModel, defaulted = madeDefault,
             onPick = { m -> container.scope.launch { if (vm.pickModel(m)) { pickedModel = m; madeDefault = false } } },
             onMakeDefault = { val m = pickedModel; val pid = ps.current?.id; if (m != null && pid != null) container.scope.launch { madeDefault = container.profiles.makeDefault(pid, m.ref) } },
             onDismiss = { vm.sheet.value = null; pickedModel = null; madeDefault = false; container.profiles.clearError(); vm.pickError.value = null }, error = pickError ?: ps.error, refreshing = refreshingModels,
@@ -898,7 +913,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val handoffNow = if (id.isEmpty()) null else HandoffLogic.current(partsNow[id], vm.session)
     LaunchedEffect(id, vm.session, me?.engineSwitches, link) { if (id.isNotEmpty() && link == LinkState.Connected && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) container.chatParts.load(id) }
     // 1.29: the chat's own model was switched off (or lost its key) for this profile: say so above the message box; nothing answers with another model.
-    LaunchedEffect(id, link) { if (id.isNotEmpty() && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id) }
+    LaunchedEffect(id, link, vm.ownModels(), if (vm.ownModels()) ps.active else null) { if ((id.isNotEmpty() || vm.ownModels()) && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id.ifEmpty { null }) }
     val blockedLine = if (chat.model == null) null else vm.blocked()
     val projectNow = draftProject ?: projectsNow.takeIf { it.available }?.byId(me?.projectId)
     val projectLine = projectNow?.takeIf { dev.dickey.hearth.feature.projects.ChangesLogic.chatLine(it, projectsNow.features, null) }
@@ -968,6 +983,13 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // "Something else" in the Inbox: once the page has slid in (a page change puts the keyboard away).
     val writeIn by container.writeIn.collectAsState()
     LaunchedEffect(writeIn, id) { if (writeIn != null && writeIn == id) { kotlinx.coroutines.delay(400); if (container.writeIn.compareAndSet(id, null)) vm.write() } }
+    val authors = remember(chat.transcript.items, vm.ownModels(), vm.engine(), ps) {
+        if (!vm.ownModels() || vm.engine() != dev.dickey.hearth.data.ProfileEngines.CLAUDE) emptyMap()
+        else OwnModelLogic.authors(chat.transcript.items).mapValues { (_, m) ->
+            val row = listedRow(m)
+            AnswerAuthor(dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(m, m.modelId, row) ?: m.modelId, dev.dickey.hearth.ui.components.ModelFamilies.of(m.modelId, row?.name, m.provider))
+        }
+    }
     val actions = ChatActions(
         canUndoHome = { ch -> home.custom && home.profile == ch.profile && home.rev == ch.rev },
         onUndoHome = { ch -> container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
@@ -999,7 +1021,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onSendText = vm::sendBlock,
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onFile = if (served.features.attachments && can?.files?.ok != false) ({ pickFiles.launch(arrayOf("*/*")) }) else null,
-        onConnectors = connectorsOf(served.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id)?.let { pid -> { shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
+        onConnectors = connectorsOf(served.features, (if (vm.draft) dm else chat.model) ?: ps.current?.model, vm.profile()?.id ?: ps.current?.id, own)?.let { pid -> { shell.go(dev.dickey.hearth.feature.profiles.connectorsRoute(pid)) } },
+        connectorsNote = if (own) OwnModelLogic.CONNECTORS_OFF else null, authors = authors,
         onRemoveFile = vm::removeFile, onRetryFile = vm::retryFile,
         onRemoveAttachment = vm::removeImage,
         onVoiceMode = {
@@ -1057,7 +1080,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         if (chat.attached && container.liveChat.compareAndSet(made, null)) actions.onVoiceMode()
     }
     // The chat stays underneath; live chat is a mode, so it slides up from the bottom over it (opaque, no fade) and back down.
-    ChatContent(connection, chat, now, composer, actions, env)
+    // The plan limits are Claude's: nothing to warn about while an own model answers.
+    ChatContent(connection, if (own) chat.copy(rateLimit = null) else chat, now, composer, actions, env)
     androidx.compose.animation.AnimatedVisibility(
         voiceOpen,
         enter = androidx.compose.animation.slideInVertically(Motion.enterSpec()) { it },

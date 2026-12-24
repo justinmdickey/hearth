@@ -84,7 +84,7 @@ open class ProfilesApi(private val http: OkHttpClient, private val server: suspe
             available = o.bool("available"), reason = o.str("reason")?.let { ClaudeParse.clean(it, 160) }?.takeIf { it.isNotEmpty() },
             resolvedModel = o.str("resolvedModel")?.takeIf { it.isNotBlank() }, description = o.str("description")?.let { ClaudeParse.clean(it, 80) }?.takeIf { it.isNotEmpty() },
             versionName = o.str("versionName")?.trim()?.takeIf { VERSION_NAME.matches(it) },
-            engine = o.str("engine"), usable = o.bool("usable"), reasonCode = o.str("reasonCode"))
+            engine = o.str("engine"), usable = o.bool("usable"), reasonCode = o.str("reasonCode"), inClaudeChat = o.bool("inClaudeChat") == true)
     }
     /** "Opus 5.6", "Sonnet 4": a family word and a version, nothing else. */
     private val VERSION_NAME = Regex("^[A-Z][a-z]{2,11} \\d{1,2}(\\.\\d{1,2})?$")

@@ -77,7 +77,9 @@ data class ModelInfo(val id: String, val name: String, val provider: String, val
     /** 1.28.1, Claude Code: the version this alias is right now ("Opus 5.6"), as the server read it from Claude Code. Null = not known. */
     val versionName: String? = null,
     /** 1.29 (`?allowed=1`): the engine that runs it, whether this profile may use it now, and why not ([reason] is the sentence). Null = the server did not say. */
-    val engine: String? = null, val usable: Boolean? = null, val reasonCode: String? = null) {
+    val engine: String? = null, val usable: Boolean? = null, val reasonCode: String? = null,
+    /** A model of the person's own provider that can answer in a Claude Code chat: picking it there changes the model and nothing else. */
+    val inClaudeChat: Boolean = false) {
     val ref get() = ModelRef(provider, id)
     /** Free when both prices are zero; unknown when neither is given. */
     val free get() = (costIn ?: costOut) != null && (costIn ?: 0.0) == 0.0 && (costOut ?: 0.0) == 0.0
