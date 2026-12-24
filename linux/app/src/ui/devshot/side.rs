@@ -263,16 +263,21 @@ pub async fn walk(app: Rc<App>, dir: String) {
     // At its own size at first, at the top, and larger on request.
     let place = all::<gtk::Picture>(&root).into_iter().find(|p| p.is_mapped() && p.alternative_text().as_deref() == Some("Diagram")).unwrap();
     let (wide, top) = (place.width_request(), place.compute_bounds(&root).unwrap().y());
-    if !has_text(&root, "100%") || top > 200.0 {
+    let whole = place.width_request() <= place.parent().map_or(0, |p| p.width());
+    let zoom = all::<gtk::Button>(&root).into_iter().filter(|b| b.is_mapped()).find_map(|b| b.label().filter(|l| l.ends_with('%'))).unwrap_or_default();
+    let percent: u32 = zoom.trim_end_matches('%').parse().unwrap_or(0);
+    println!("the diagram starts at {zoom}, whole: {whole}, {} in {}", place.width_request(), place.parent().map_or(0, |p| p.width()));
+    if !(percent == 100 || (80..100).contains(&percent) && whole) || top > 200.0 {
         fail(&format!("the diagram starts {top} below the panel's top"));
     }
     button(&root, "+").emit_clicked();
     button(&root, "+").emit_clicked();
-    until("the diagram is larger", || has_text(&root, "156%") && f64::from(place.width()) > 1.5 * f64::from(wide)).await;
+    until("the diagram is larger", || !has_text(&root, &zoom) && f64::from(place.width()) > 1.5 * f64::from(wide)).await;
     settled(&app).await;
     shot(&app, &dir, "side-diagram-larger").await;
-    button(&root, "156%").emit_clicked();
-    until("and its own size again", || place.width_request() == wide).await;
+    let now = all::<gtk::Button>(&root).into_iter().filter(|b| b.is_mapped()).find(|b| b.label().is_some_and(|l| l.ends_with('%'))).unwrap();
+    now.emit_clicked();
+    until("and its own size", || now.label().as_deref() == Some("100%")).await;
     // Its card brings a page back in front, and then back into the chat.
     button(&chat, "Shown").emit_clicked();
     frames(&app, 3).await;

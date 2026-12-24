@@ -218,7 +218,8 @@ impl StepsView {
             widget.add_css_class("step-note");
             return Row { item: item.clone(), widget, head: None };
         };
-        let title = words(&steps::step_line(step), &["step"]);
+        let (title, about) = steps::titled(step);
+        let title = words(&title, &["step"]);
         title.set_hexpand(true);
         let meta = words(&steps::took(step).unwrap_or_default(), &["small", "muted", "nums"]);
         meta.set_wrap(false);
@@ -230,7 +231,7 @@ impl StepsView {
         line.append(&arrow);
         let inside = column(1);
         inside.append(&line);
-        if let Some(about) = steps::about(step) {
+        if let Some(about) = about {
             let l = words(&about, &["mono", "small", "muted"]);
             l.set_wrap(false);
             l.set_ellipsize(gtk::pango::EllipsizeMode::End);
