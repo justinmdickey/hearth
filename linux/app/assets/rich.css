@@ -164,6 +164,7 @@ list.commands > row:selected { background: {{track}}; color: {{text}}; }
 
 /* what a run did, under its answer; the rows of the context page */
 .run-line { margin: -8px 4px -6px 0; }
-button.panel-row { background: transparent; box-shadow: none; border-radius: 10px; min-height: 40px; padding: 0 8px; margin: 0 -8px; font-weight: 400; }
-button.panel-row:hover { background: {{raised}}; }
-.panel-row .line-icon { -gtk-icon-size: 14px; }
+/* With a least height a box makes its words as narrow as that height allows. */
+.group .c-pair.setting { min-height: 0; }
+button.row.lined + button.row.lined { border-top: 1px solid {{track}}; }
+.group .part > .plate { background: transparent; padding: 0; }

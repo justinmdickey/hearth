@@ -18,9 +18,9 @@ use super::chat_pane::ChatPane;
 use super::panel::{self, NewTab};
 use super::rich::{column, pill, row, words, Ctx};
 use super::rich_draw::{faded, set_color, Canvas, Colors, Pen};
-use super::rich_layout::layout;
+use super::rich_layout::groups;
 use super::rich_soft::moves;
-use super::{files, icons, shell};
+use super::{files, group, icons, shell};
 use crate::rt;
 
 pub const CONTEXT: &str = "context";
@@ -54,6 +54,13 @@ pub struct Meters {
     usage: gtk::Box,
     /// Counts the times the usage page was asked for: a late answer to an earlier one is dropped.
     asked: Cell<u64>,
+}
+
+/// One line that ends with dots where there is no room.
+fn words_of(text: &str) -> gtk::Label {
+    let l = words(text, &[]);
+    l.set_wrap(false);
+    l
 }
 
 fn full_color(c: &Colors, full: Full, calm: gdk::RGBA) -> gdk::RGBA {
@@ -248,22 +255,12 @@ impl Meters {
         }
         let keyboard = self.context.root().and_then(|r| r.focus()).is_some_and(|f| f.is_ancestor(&self.context));
         clear(&self.context);
-        let rows = column(0);
+        let rows = group::plain();
         for (name, value, what) in [("Model", &next.model, "Change model"), ("Effort", &next.effort, "Change effort")] {
             if value.is_empty() || (name == "Effort" && pane.picker_labels().1.is_empty()) {
                 continue;
             }
-            let line = row(8);
-            let l = words(name, &["dim"]);
-            l.set_hexpand(true);
-            line.append(&l);
-            let v = words(value, &[]);
-            v.set_wrap(false);
-            v.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            line.append(&v);
-            line.append(&icons::image("chevron"));
-            let b = gtk::Button::builder().child(&line).tooltip_text(what).build();
-            b.add_css_class("panel-row");
+            let b = gtk::Button::builder().child(&group::value_line(name, "", &words_of(value), false)).tooltip_text(what).css_classes(["row", "lined"]).build();
             b.update_property(&[accessible::Property::Label(&format!("{name}: {value}"))]);
             let weak = Rc::downgrade(pane);
             b.connect_clicked(move |_| {
@@ -276,14 +273,31 @@ impl Meters {
             });
             rows.append(&b);
         }
-        self.context.append(&rows);
-        self.context.append(&how_full(&next.usage, next.at));
-        if !next.usage.parts.is_empty() {
-            self.context.append(&what_fills(&next.usage, next.at));
+        if rows.first_child().is_some() {
+            self.context.append(&rows);
         }
+        let fills = group::plain();
+        let part = group::part();
+        part.append(&how_full(&next.usage, next.at));
+        if !next.usage.parts.is_empty() {
+            part.append(&what_fills(&next.usage, next.at));
+        }
+        fills.append(&part);
+        self.context.append(&fills);
         let when = next.shrunk.map_or_else(|| "Never".to_owned(), |at| ago(shell::clock().0 - at));
-        self.context.append(&words(&format!("Last compacted: {when}"), &["dim"]));
-        let b = pill(if next.compacting { "Compacting" } else { "Compact now" }, true);
+        let line = row(12);
+        line.add_css_class("setting");
+        let says = column(2);
+        says.set_hexpand(true);
+        says.set_valign(gtk::Align::Center);
+        says.append(&words("Last compacted", &[]));
+        says.append(&words(&when, &["small", "muted"]));
+        line.append(&says);
+        let b = pill(if next.compacting { "Compacting" } else { "Compact now" }, false);
+        b.set_valign(gtk::Align::Center);
+        line.append(&b);
+        let last = group::plain();
+        last.append(&line);
         b.set_sensitive(next.can);
         let weak = Rc::downgrade(pane);
         b.connect_clicked(move |b| {
@@ -293,7 +307,7 @@ impl Meters {
                 p.compact("");
             });
         });
-        self.context.append(&b);
+        self.context.append(&last);
         if keyboard {
             self.context.child_focus(gtk::DirectionType::TabForward);
         }
@@ -335,7 +349,7 @@ impl Meters {
             match got {
                 Err(e) => m.usage.append(&words(&why(&e), &["error-text"])),
                 Ok(p) => match p.ui.as_deref().and_then(|ui| rich_ui::parse("", ui)) {
-                    Some(ui) => m.usage.append(&layout(&Ctx::still(&pane.rich.still(), USAGE), &ui, 0, USAGE)),
+                    Some(ui) => m.usage.append(&groups(&Ctx::still(&pane.rich.still(), USAGE), &ui, USAGE)),
                     None => m.usage.append(&words(&p.text, &["dim"])),
                 },
             }

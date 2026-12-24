@@ -14,6 +14,7 @@ use hearth_core::dictation::{self as rules, Dictation, Heard, Mic, Setup, Waits,
 use hearth_core::recordings::Recordings;
 use hearth_core::speech::Choice;
 
+use super::ask::{ask, Ask};
 use super::chat_pane::ChatPane;
 use super::{icons, App};
 use crate::{mic, rt};
@@ -69,7 +70,7 @@ impl Dictate {
         let level = gtk::ProgressBar::builder().visible(false).margin_start(8).margin_end(8).css_classes(["mic-level"]).accessible_role(gtk::AccessibleRole::Presentation).build();
         let row = gtk::Box::builder().spacing(8).visible(false).css_classes(["status-row"]).build();
         let line = gtk::Label::builder().xalign(0.0).hexpand(true).wrap(true).css_classes(["status"]).build();
-        let (again, delete) = (quiet("Try again"), quiet("Delete"));
+        let (again, delete) = (quiet("Try again"), quiet("Delete…"));
         row.append(&line);
         row.append(&again);
         row.append(&delete);
@@ -106,11 +107,17 @@ impl Dictate {
         let weak = Rc::downgrade(pane);
         self.again.connect_clicked(move |_| weak.upgrade().iter().for_each(|p| p.dictate.try_again(p)));
         let weak = Rc::downgrade(pane);
-        self.delete.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
-                p.dictate.recordings().iter().for_each(|r| r.drop_all(&p.chat_id()));
-                p.focus();
-            }
+        self.delete.connect_clicked(move |b| {
+            let Some(p) = weak.upgrade() else { return };
+            let chat = p.chat_id();
+            let Some(waits) = p.dictate.recordings().and_then(|r| r.waiting_in(&chat)) else { return };
+            let weak = weak.clone();
+            ask(b, Ask::recording(waits.count), move || {
+                if let Some(p) = weak.upgrade() {
+                    p.dictate.recordings().iter().for_each(|r| r.drop_all(&chat));
+                    p.focus();
+                }
+            });
         });
         // A click in the box: the words end there and the cursor is where one clicked.
         let click = gtk::GestureClick::new();

@@ -398,7 +398,8 @@ pub fn dot(class: &str) -> gtk::Box {
 pub fn fold(ctx: &Rc<Ctx>, key: &str, title: &str, open: bool, content: impl Fn() -> gtk::Widget + 'static) -> gtk::Widget {
     let out = plate(0);
     out.add_css_class("flush");
-    let sign = words("", &["dim", "plate-title", "sign"]);
+    let sign = icons::image("chevron");
+    sign.add_css_class("chevron");
     let line = row(12);
     let name = words(title, &[]);
     name.set_hexpand(true);
@@ -417,7 +418,7 @@ pub fn fold(ctx: &Rc<Ctx>, key: &str, title: &str, open: bool, content: impl Fn(
                 body.append(&content());
             }
             body.set_visible(open);
-            sign.set_label(if open { "−" } else { "+" });
+            icons::set(&sign, if open { "chevron-down" } else { "chevron" });
             if let Some(head) = head.upgrade() {
                 head.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
             }

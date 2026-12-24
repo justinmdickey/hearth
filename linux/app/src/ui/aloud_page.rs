@@ -9,6 +9,7 @@ use gtk::glib;
 use hearth_core::aloud::{key_for, Connected, Draft, Line, Offers, Voice};
 use hearth_core::speech::Pick;
 
+use super::ask::{ask, Ask};
 use super::brain::named;
 use super::group::{self, Group};
 use super::new_project::buttons;
@@ -72,7 +73,7 @@ impl AloudPage {
         let part = group::part();
         let error = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error-text"]).accessible_role(gtk::AccessibleRole::Alert).build();
         let connect = gtk::Button::builder().label("Connect").css_classes(["pill", "primary"]).build();
-        let remove = gtk::Button::builder().label("Remove").css_classes(["pill", "outline"]).build();
+        let remove = gtk::Button::builder().label("Remove…").css_classes(["pill", "outline"]).build();
         let line = buttons();
         line.append(&connect);
         line.append(&remove);
@@ -118,15 +119,19 @@ impl AloudPage {
         self.key.connect_activate(move |_| p3());
         self.model.connect_activate(move |_| p4());
         self.voice.connect_activate(move |_| p5());
-        let gone = press(|me, app| {
+        let gone = Rc::new(press(|me, app| {
             let (me, app) = (me.clone(), app.clone());
             glib::spawn_future_local(async move {
                 aloud::get().keep(&app, None).await;
                 me.open(&app);
                 me.address.grab_focus();
             });
+        }));
+        self.remove.connect_clicked(move |b| {
+            // What is kept, whatever is typed over it.
+            let (kept, gone) = (current_settings().aloud, gone.clone());
+            ask(b, Ask::speech(&kept.address, kept.keyed), move || gone());
         });
-        self.remove.connect_clicked(move |_| gone());
     }
 
     fn fill(&self, v: &Voice) {
