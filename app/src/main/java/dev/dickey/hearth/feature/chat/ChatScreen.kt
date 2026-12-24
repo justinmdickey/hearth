@@ -181,9 +181,9 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun text(t: String) = _composer.update { it.copy(text = t, notice = null, quiet = null) }
     fun notice(line: String?) = _composer.update { it.copy(notice = line, quiet = null) }
-    /** The message box, ready to type in. */
     /** A shortcut on Home: its words are in the box, to change or to send. Never sent by themselves. */
     fun putPrompt(prompt: String) { _composer.update { it.copy(text = dev.dickey.hearth.feature.home.LayoutLogic.put(it.text, prompt), notice = null, quiet = null) }; write() }
+    /** The message box, ready to type in. */
     fun write() = _composer.update { it.copy(writeSeq = it.writeSeq + 1) }
     /** One quiet line: a command did what was asked. */
     fun quiet(line: String) = _composer.update { it.copy(quiet = line, notice = null) }
@@ -915,8 +915,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val homeState by container.layout.state.collectAsState()
     val home = homeState.of(ps.active)
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
-        // 1.14: a new chat always goes into the active profile; no profile chips here.
-        if (home.shown == null && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        // 1.14: a new chat always goes into the active profile; no profile chips here. A new chat of a project is about that project: no Home.
+        if (draftProject != null || home.shown == null && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
         else dev.dickey.hearth.feature.home.HomeRoute(container, home, vm::putPrompt, shell.openChat, shell.openProject, shell.go)
     })
 

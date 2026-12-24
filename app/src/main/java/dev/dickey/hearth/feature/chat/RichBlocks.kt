@@ -472,7 +472,7 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
         if (b.kind == ChartKind.Bar && !b.stacked && b.series.size > 1) {
             groupedBars(b, colors, pick, setPicked)
         } else if (b.kind == ChartKind.Bar) {
-            val raw = maxOf(b.series.maxOf { s -> s.values.maxOf { abs(it) } }, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
+            val raw = maxOf(b.series.flatMap { it.values.toList() }.filter { !it.isNaN() }.maxOfOrNull { abs(it) } ?: 0.0, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
             val top = if (raw > 0) raw else 1.0
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val tm = androidx.compose.ui.text.rememberTextMeasurer()
@@ -493,7 +493,8 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                         @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             b.series.forEachIndexed { si, s ->
                                 val v = s.values[r]
-                                Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
+                                if (v.isNaN()) Spacer(Modifier.height(8.dp))   // a gap: no bar
+                                else Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
                             }
                         }
                         @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
@@ -513,7 +514,7 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 }
             }
         } else {
-            val all = b.series.flatMap { it.values } + listOfNotNull(b.ref?.value)
+            val all = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
             val lo = minOf(0.0, all.min()); val hi = all.max().let { if (it == lo) lo + 1 else it }
             Canvas(
                 Modifier.fillMaxWidth().height(160.dp).then(if (still) Modifier else Modifier.pointerInput(b) {
@@ -539,9 +540,9 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 b.series.forEachIndexed { si, s ->
                     val col = colors[si % colors.size]
                     val path = Path()
-                    s.values.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
+                    s.values.forEachIndexed { i, v -> if (v.isNaN()) Unit else if (i == 0 || s.values[i - 1].isNaN()) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
                     drawPath(path, col, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                    s.values.forEachIndexed { i, v -> drawCircle(col, if (pick == i) 5.dp.toPx() else 3.dp.toPx(), Offset(x(i), y(v))) }
+                    s.values.forEachIndexed { i, v -> if (!v.isNaN()) drawCircle(col, if (pick == i) 5.dp.toPx() else 3.dp.toPx(), Offset(x(i), y(v))) }
                 }
                 if (pick != null && pick < b.labels.size) drawLine(c.track, Offset(x(pick), padY), Offset(x(pick), padY + h), 1.dp.toPx())
             }
@@ -563,7 +564,7 @@ private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPi
     val c = Hearth.colors
     val still = LocalStill.current
     val n = b.labels.size
-    val flat = b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)
+    val flat = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
     val lo = minOf(0.0, flat.min()); val hi = flat.max().let { if (it == lo) lo + 1 else it }
     // The axis says what the top and bottom of the scale mean, in the chart's unit ("40 GB", "40%").
     val topLabel = chartValue(hi, b.unit); val botLabel = chartValue(lo, b.unit)

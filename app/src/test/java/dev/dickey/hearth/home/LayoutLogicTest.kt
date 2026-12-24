@@ -72,8 +72,8 @@ class LayoutLogicTest {
         assertEquals(listOf("stack", "text", "grid", "stat"), types(ui.root))
         for (bad in listOf("""{"type":"button","label":"Pay"}""", """{"type":"stack","children":[{"type":"map","place":"x"}]}""", """{"type":"stat"}""", "7", """"text"""")) assertNull(bad, home(card(bad)))
         // Deeper than a card may be: the deep part goes, not the app.
-        fun deep(n: Int): String = if (n == 0) """{"type":"text","text":"x"}""" else """{"type":"stack","children":[${deep(n - 1)},{"type":"text","text":"$n"}]}"""
-        assertFalse("x" in home(card(deep(9)))!!.sections.toString()); assertNotNull(home(card(deep(9))))
+        fun deep(n: Int): String = if (n == 0) """{"type":"text","text":"bottom"}""" else """{"type":"stack","children":[${deep(n - 1)},{"type":"text","text":"$n"}]}"""
+        assertTrue("bottom" in home(card(deep(4)))!!.sections.toString()); assertFalse("bottom" in home(card(deep(9)))!!.sections.toString()); assertNotNull(home(card(deep(9))))
     }
 
     @Test fun `a table with empty cells and yes or no is a table`() {
