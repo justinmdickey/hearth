@@ -1030,7 +1030,7 @@ fn diagram_as(env: &Rc<Env>, source: &str, large: bool) -> gtk::Widget {
     wait.append(&said);
     holder.append(&wait);
     let (env, source, weak) = (env.clone(), source.to_owned(), holder.downgrade());
-    let scale = Rc::new(Cell::new(1.0));
+    let scale = Rc::new(Cell::new(None));
     let draw = move || {
         if weak.upgrade().is_none() {
             return false;

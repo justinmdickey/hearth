@@ -106,6 +106,18 @@ pub fn about(step: &Step) -> Option<String> {
     what.map(|w| crate::approval::visible(&short(w, 200))).filter(|w| !w.is_empty())
 }
 
+/// A step as a row of its own: its title, and what it was about under it. Nothing is said twice:
+/// what the title holds whole is not under it, and what it could only begin is only under it.
+pub fn titled(step: &Step) -> (String, Option<String>) {
+    let (title, about) = (step_line(step), about(step));
+    let Some(what) = about.as_deref() else { return (title, about) };
+    if title.strip_suffix(what).is_some_and(|before| before.ends_with(' ')) {
+        return (title, None);
+    }
+    let cut = title.split_once(" · ").and_then(|(name, said)| said.strip_suffix('…').filter(|begun| what.starts_with(begun.trim_end())).map(|_| name.to_owned()));
+    (cut.unwrap_or(title), about)
+}
+
 /// What a step did, in kinds that can be counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -297,6 +309,17 @@ mod tests {
         for c in ["cargo testing", "cargo test; rm -r notes", "echo cargo test", "cargo test && ./ship", "cd linux\ncargo test\n./ship", "cat x | pytest"] {
             assert_eq!(line(c), "Running a command", "{c}");
         }
+    }
+
+    #[test]
+    fn a_row_says_a_thing_once() {
+        let row = |name: &str, args| titled(&step(name, args, StepState::Done));
+        let long = "when is the bin collection day in the week after the new year";
+        assert_eq!(row("web_search", json!({"query": "bin collection day"})), ("Searched the web · bin collection day".into(), None));
+        assert_eq!(row("web_search", json!({ "query": long })), ("Searched the web".into(), Some(long.into())));
+        assert_eq!(row("write", json!({"path": "NOTES.md"})), ("Wrote NOTES.md".into(), None));
+        assert_eq!(row("write", json!({"path": "docs/NOTES.md"})), ("Wrote NOTES.md".into(), Some("docs/NOTES.md".into())));
+        assert_eq!(row("grep", json!({"pattern": "loaves", "path": "src"})), ("Searched · loaves".into(), Some("src".into())));
     }
 
     #[test]

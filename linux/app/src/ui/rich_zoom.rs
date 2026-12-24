@@ -1,5 +1,5 @@
-//! A diagram opened large: it starts at its own size, at the top, and scrolls when it is larger
-//! than its place. The buttons, Ctrl and the wheel or + and − make it larger or smaller; it is
+//! A diagram opened large: it starts at the top, at its own size or a little smaller when all of
+//! it then fits, and scrolls when it is larger than its place. The buttons, Ctrl and the wheel or + and − make it larger or smaller; it is
 //! moved by dragging, by the wheel or with the arrow keys.
 
 use std::cell::{Cell, RefCell};
@@ -11,6 +11,8 @@ use gtk::{accessible, gdk, glib};
 const LEAST: f64 = 0.25;
 const MOST: f64 = 4.0;
 const STEP: f64 = 1.25;
+/// What stays free at the right of one that fits, as wide as the grip at the left.
+const END: i32 = 16;
 
 thread_local! {
     /// The view that is on the screen now, for [`takes_wheel`].
@@ -29,6 +31,16 @@ fn next(scale: f64, steps: f64) -> f64 {
     to.clamp(LEAST, MOST)
 }
 
+/// How large it starts: whole when that needs no more than a fifth off, else at its own size.
+fn first(size: (f64, f64), place: (f64, f64)) -> f64 {
+    let whole = (place.0 / size.0).min(place.1 / size.1);
+    if (0.8..1.0).contains(&whole) {
+        whole
+    } else {
+        1.0
+    }
+}
+
 /// Where to scroll to, so that what is `at` from the edge of the place stays there.
 fn keeps(value: f64, at: f64, grown: f64) -> f64 {
     ((value + at) * grown - at).max(0.0)
@@ -42,7 +54,9 @@ struct View {
     more: gtk::Button,
     /// Its own size.
     size: (f64, f64),
-    scale: Rc<Cell<f64>>,
+    scale: Cell<f64>,
+    /// What the person chose. Nothing: it goes with its place.
+    chosen: Rc<Cell<Option<f64>>>,
 }
 
 impl View {
@@ -56,6 +70,7 @@ impl View {
 
     /// Makes it larger around a point of the place.
     fn to(&self, scale: f64, at: (f64, f64)) {
+        self.chosen.set(Some(scale));
         let grown = scale / self.scale.get();
         if (grown - 1.0).abs() < 1e-6 {
             return;
@@ -70,13 +85,23 @@ impl View {
         }
     }
 
+    /// As large as it starts, in a place of this size. Nothing when the person chose a size.
+    fn fit(&self) {
+        let place = (f64::from(self.scroller.width() - END), f64::from(self.scroller.height()));
+        if self.chosen.get().is_none() && place.0 > 1.0 && place.1 > 1.0 {
+            self.scale.set(first(self.size, place));
+            self.draw();
+        }
+        self.scroller.set_opacity(1.0);
+    }
+
     fn middle(&self) -> (f64, f64) {
         (f64::from(self.scroller.width()) / 2.0, f64::from(self.scroller.height()) / 2.0)
     }
 }
 
-/// `dense` is how many of the picture's own pixels make one. `scale` outlives a new drawing.
-pub fn view(name: &str, t: &gdk::Texture, dense: f64, scale: &Rc<Cell<f64>>) -> gtk::Widget {
+/// `dense` is how many of the picture's own pixels make one. `chosen` outlives a new drawing.
+pub fn view(name: &str, t: &gdk::Texture, dense: f64, chosen: &Rc<Cell<Option<f64>>>) -> gtk::Widget {
     let picture = gtk::Picture::builder().paintable(t).content_fit(gtk::ContentFit::Fill).halign(gtk::Align::Start).valign(gtk::Align::Start).alternative_text(name).build();
     let scroller = gtk::ScrolledWindow::builder().child(&picture).hexpand(true).vexpand(true).focusable(true).build();
     scroller.update_property(&[accessible::Property::Label(name)]);
@@ -92,8 +117,17 @@ pub fn view(name: &str, t: &gdk::Texture, dense: f64, scale: &Rc<Cell<f64>>) -> 
     bar.add_css_class("zoom-bar");
     [&less, &says, &more].into_iter().for_each(|b| bar.append(b));
     let size = (f64::from(t.width().max(1)) / dense, f64::from(t.height().max(1)) / dense);
-    let v = Rc::new(View { scroller: scroller.clone(), picture, says, less, more, size, scale: scale.clone() });
+    let v = Rc::new(View { scroller: scroller.clone(), picture, says, less, more, size, scale: Cell::new(chosen.get().unwrap_or(1.0)), chosen: chosen.clone() });
     v.draw();
+    // Its place is known only once it is laid out; until then it is not seen at a wrong size.
+    v.scroller.set_opacity(0.0);
+    for a in [v.scroller.hadjustment(), v.scroller.vadjustment()] {
+        let me = Rc::downgrade(&v);
+        a.connect_page_size_notify(move |_| {
+            let me = me.clone();
+            glib::idle_add_local_once(move || me.upgrade().iter().for_each(|v| v.fit()));
+        });
+    }
 
     // The buttons hold what they act on weakly: they are a part of it.
     for (b, steps) in [(&v.less, -1.0), (&v.more, 1.0)] {
@@ -159,7 +193,7 @@ pub fn view(name: &str, t: &gdk::Texture, dense: f64, scale: &Rc<Cell<f64>>) -> 
     scroller.add_controller(keys);
     scroller.connect_map(|s| SHOWN.with(|shown| _ = shown.replace(s.downgrade())));
 
-    let all = gtk::Overlay::builder().child(&scroller).vexpand(true).margin_start(16).build();
+    let all = gtk::Overlay::builder().child(&scroller).vexpand(true).build();
     all.add_overlay(&bar);
     // It lives as long as what it draws.
     let hold = RefCell::new(Some(v));
@@ -178,6 +212,15 @@ mod tests {
         assert_eq!(next(3.9, 1.0), MOST);
         assert_eq!(next(0.26, -1.0), LEAST);
         assert_eq!(next(LEAST, -5.0), LEAST);
+    }
+
+    #[test]
+    fn it_starts_whole_when_little_has_to_go() {
+        assert_eq!(first((600.0, 80.0), (500.0, 700.0)), 500.0 / 600.0);
+        assert_eq!(first((600.0, 80.0), (480.0, 700.0)), 0.8);
+        assert_eq!(first((600.0, 80.0), (470.0, 700.0)), 1.0);
+        assert_eq!(first((600.0, 900.0), (580.0, 700.0)), 1.0);
+        assert_eq!(first((100.0, 80.0), (500.0, 700.0)), 1.0);
     }
 
     #[test]
