@@ -89,7 +89,7 @@ class DeleteChatTest {
         }
         host.start(); host.acceptNext(6); host.session("c1", "Dinner ideas")
         val container = AppContainer(ApplicationProvider.getApplicationContext(), PlainSecretBox())
-        fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
+        fun until(what: String = "the screen", cond: () -> Boolean) = rule.waitUntil(what, 30_000) { rule.waitForIdle(); cond() }
         try {
             runBlocking { container.settings.saveServer(ServerConfig(host.address, host.token)) }
             container.client.connect(ServerConfig(host.address, host.token)); until { container.client.isConnected }
@@ -101,7 +101,7 @@ class DeleteChatTest {
             rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }
             assertEquals(emptyList<String>(), asked.toList()); assertEquals(listOf("c1"), container.chatIndex.chats.value.map { it.id })
             rule.onNodeWithText("Delete").performClick(); until { asked.toList() == listOf("DELETE /api/chats/c1") && onScreen("Undo") }
-            rule.onNodeWithText("Undo").performClick(); until { asked.size == 2 && container.chatIndex.chats.value.isNotEmpty() }
+            rule.onNodeWithText("Undo").performClick(); until("Undo opens it again") { asked.size == 2 && container.chatIndex.chats.value.isNotEmpty() && container.sessions.current.value == "c1" }
 
             rule.onNode(androidx.compose.ui.test.hasContentDescription("Menu", substring = true)).performClick()
             val inMenu = hasText("Dinner ideas") and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
@@ -112,7 +112,7 @@ class DeleteChatTest {
             rule.onNodeWithText("Delete").performClick(); until { asked.size == 3 && onScreen("Undo") }
 
             // The server refuses: one line says so, the chat stays in the list and stays open.
-            rule.waitUntil(30_000) { rule.waitForIdle(); container.sessions.current.value != "c1" && !onScreen("Undo") }
+            until("the deleted chat is closed") { container.sessions.current.value == null }; until("Undo is gone") { !onScreen("Undo") }
             refuse = true; runBlocking { container.chatIndex.refresh() }
             // The side menu is still open: its row opens the chat and closes it.
             until { rule.onAllNodes(inMenu).fetchSemanticsNodes().isNotEmpty() }; rule.onNode(inMenu).performClick()
@@ -146,7 +146,7 @@ class DeleteChatTest {
         }
         host.start(); host.acceptNext(6); host.session("c1", "Dinner ideas"); host.session("c2", "Roof")
         val container = AppContainer(ApplicationProvider.getApplicationContext(), PlainSecretBox())
-        fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
+        fun until(what: String = "the screen", cond: () -> Boolean) = rule.waitUntil(what, 30_000) { rule.waitForIdle(); cond() }
         try {
             runBlocking { container.settings.saveServer(ServerConfig(host.address, host.token)) }
             container.client.connect(ServerConfig(host.address, host.token)); until { container.client.isConnected }
@@ -164,5 +164,61 @@ class DeleteChatTest {
             rule.onNodeWithText("Undo").performClick(); until { asked.size == 2 }
             assertEquals("DELETE /api/chats/c1", asked[0]); assertTrue(asked[1].endsWith("/api/chats/c1/restore")); assertEquals("c2", container.sessions.current.value)
         } finally { answer.countDown(); container.client.disconnect(); container.scope.cancel(); host.stop() }
+    }
+
+    /** Two chats, c1 open, and a server whose answer to Undo waits for [body] to let it go. A real server's push may put the row back before that. */
+    private fun undoOnItsWay(body: (container: AppContainer, let: () -> Unit, until: (String, () -> Boolean) -> Unit) -> Unit) {
+        val host = FakePiHost(); val answer = java.util.concurrent.CountDownLatch(1); val deleted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>(); val asked = CopyOnWriteArrayList<String>()
+        fun row(id: String, title: String) = buildJsonObject { put("id", id); put("title", title); put("profile", "personal"); put("updatedAt", 1_798_003_600_000) }
+        val rows = listOf(row("c1", "Dinner ideas"), row("c2", "Roof"))
+        fun json(o: kotlinx.serialization.json.JsonObject) = MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
+        host.rest = { r ->
+            val p = r.url.encodedPath
+            when {
+                r.headers["Upgrade"] != null || p.startsWith("/api/brain") -> null
+                p == "/api/chats" -> json(buildJsonObject { put("chats", JsonArray(rows.filter { it["id"].toString().trim('"') !in deleted })) })
+                r.method == "DELETE" -> { deleted += p.substringAfterLast('/'); json(buildJsonObject { put("chat", rows[0]) }) }
+                p == "/api/chats/c1/restore" -> { deleted -= "c1"; asked += "restore"; answer.await(20, java.util.concurrent.TimeUnit.SECONDS); json(buildJsonObject { put("chat", rows[0]) }) }
+                else -> MockResponse.Builder().code(404).build()
+            }
+        }
+        host.start(); host.acceptNext(6); host.session("c1", "Dinner ideas"); host.session("c2", "Roof")
+        val container = AppContainer(ApplicationProvider.getApplicationContext(), PlainSecretBox())
+        fun until(what: String, cond: () -> Boolean) = rule.waitUntil(what, 30_000) { rule.waitForIdle(); cond() }
+        try {
+            runBlocking { container.settings.saveServer(ServerConfig(host.address, host.token)) }
+            container.client.connect(ServerConfig(host.address, host.token)); until("connected") { container.client.isConnected }
+            runBlocking { container.chatIndex.refresh(); container.sessions.openChat("c1") }; until("c1 is open") { container.sessions.current.value == "c1" }
+            rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { dev.dickey.hearth.feature.shell.SnackLayer(container.snacks) } }
+            rule.waitForIdle(); container.deleteChat("c1", "Dinner ideas", reopen = true); until("Undo") { onScreen("Undo") }
+            assertEquals(null, container.sessions.current.value)
+            rule.onNodeWithText("Undo").performClick(); until("the server was asked") { asked.isNotEmpty() }
+            body(container, { answer.countDown() }, ::until)
+        } finally { answer.countDown(); container.client.disconnect(); container.scope.cancel(); host.stop() }
+    }
+
+    @Test fun `Undo brings the chat back to the list, but does not take the person out of the chat they opened since`() = undoOnItsWay { c, let, until ->
+        runBlocking { c.sessions.openChat("c2") }; until("c2 is open") { c.sessions.current.value == "c2" }
+        let(); until("c1 is listed") { c.chatIndex.chats.value.any { it.id == "c1" } }
+        // What Undo does after the answer is done when this has run through the same queue.
+        Thread.sleep(300); assertEquals("c2", c.sessions.current.value)
+    }
+
+    @Test fun `a chat deleted again while its Undo is on its way does not open`() = undoOnItsWay { c, let, until ->
+        runBlocking { c.chatIndex.refresh() }; assertTrue(c.chatIndex.chats.value.any { it.id == "c1" })
+        c.deleteChat("c1", "Dinner ideas", reopen = false); until("deleted again") { onScreen("Undo") && c.chatIndex.chats.value.none { it.id == "c1" } }
+        let(); Thread.sleep(300); assertEquals(null, c.sessions.current.value)
+    }
+
+    @Test fun `after Undo the next line shows at once`() {
+        val snacks = kotlinx.coroutines.flow.MutableSharedFlow<dev.dickey.hearth.feature.shell.Snack>(extraBufferCapacity = 8); var undone = 0
+        rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { dev.dickey.hearth.feature.shell.SnackLayer(snacks) } }
+        rule.waitForIdle(); snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted one", undo = { undone++ })); rule.mainClock.advanceTimeBy(100); rule.waitForIdle()
+        rule.onNodeWithText("Undo").performClick(); rule.waitForIdle(); assertEquals(1, undone); assertEquals(false, onScreen("Deleted one"))
+        snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted two", undo = {})); snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Pinned"))
+        rule.mainClock.advanceTimeBy(200); rule.waitForIdle(); assertTrue(onScreen("Deleted two"))
+        // A line nobody touches keeps its five seconds, and the next one waits for it.
+        rule.mainClock.advanceTimeBy(4_500); rule.waitForIdle(); assertTrue(onScreen("Deleted two")); assertEquals(false, onScreen("Pinned"))
+        rule.mainClock.advanceTimeBy(500); rule.waitForIdle(); assertTrue(onScreen("Pinned"))
     }
 }

@@ -166,6 +166,14 @@ class ServerChatIndex(
     private val _elsewhere = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
     override val elsewhere: StateFlow<Map<String, ChatSummary>> = _elsewhere.asStateFlow()
 
+    /**
+     * Deleted chats, each with the count of lists asked for by then. A list that was asked for before a delete and arrives after
+     * it still holds the chat: it is not taken from there. A list asked for later says what is so.
+     */
+    private val left = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lists = java.util.concurrent.atomic.AtomicLong()
+    private fun gone(id: String) { left[id] = lists.get(); _chats.update { l -> l.filter { it.id != id } } }
+
     init {
         // Listening before this returns: a connection that completes right now is not missed.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { connected.collect { scope.launch { refresh() } } }
@@ -182,10 +190,10 @@ class ServerChatIndex(
         val change = raw.str("change"); val id = raw.str("chatId")
         val chat = ChatParse.chat(raw.obj("chat"))
         when {
-            change == "purged" && id != null -> _chats.update { l -> l.filter { it.id != id } }
+            change == "purged" && id != null -> gone(id)
             chat == null -> scope.launch { refresh() }
             !mine(chat) -> _elsewhere.update { it + (chat.id to ChatSummary(chat.id, "", profileId = chat.profileId, sessionId = chat.sessionId, inbox = chat.inbox)) }
-            chat.deletedAt != null || change == "deleted" -> _chats.update { l -> l.filter { it.id != chat.id } }
+            chat.deletedAt != null || change == "deleted" -> gone(chat.id)
             else -> upsert(chat)
         }
         recount()
@@ -194,7 +202,11 @@ class ServerChatIndex(
     /** The server sends every connection the changes of every profile: a chat of another one never enters this list. */
     private fun mine(c: ChatSummary): Boolean = api.activeProfile().let { p -> p == null || c.profileId == null || c.profileId == p }
 
-    private fun upsert(c0: ChatSummary) = if (!mine(c0)) Unit else _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    private fun upsert(c0: ChatSummary) {
+        if (!mine(c0)) return
+        left.remove(c0.id)
+        _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
+    }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
 
     override suspend fun reload(): Boolean { _loaded.value = false; _chats.value = emptyList(); _unread.value = 0; return refresh() }
@@ -202,11 +214,11 @@ class ServerChatIndex(
     override suspend fun refresh(): Boolean = try {
         // Nothing to show yet: asking again is not a failure any more.
         if (!_loaded.value) _problem.value = null
-        val asked = api.activeProfile()
+        val asked = api.activeProfile(); val n = lists.incrementAndGet()
         val p = api.list(limit = 200)
         // The profile was switched while the answer was on its way: it is not this list.
         if (asked != null && api.activeProfile() != asked) return false
-        _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; _loaded.value = true; true
+        _chats.update { old -> ChatOrder.settle(old, p.chats.filter { c -> left[c.id].let { it == null || it < n } }) }; _unread.value = p.unread; _problem.value = null; _loaded.value = true; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 
     override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?, thinking: String?): CreatedChat {
@@ -243,8 +255,9 @@ class ServerChatIndex(
 
     override suspend fun delete(id: String): Boolean {
         val before = _chats.value
-        _chats.update { l -> l.filter { it.id != id } }; recount()
-        return try { api.delete(id); true } catch (e: ChatsException) { _chats.value = before; recount(); false }
+        gone(id); recount()
+        // Once more after the answer: a list asked for while the server was still at it holds the chat too.
+        return try { api.delete(id); gone(id); recount(); true } catch (e: ChatsException) { left.remove(id); _chats.value = before; recount(); false }
     }
     override suspend fun restore(id: String) { try { api.restore(id)?.let { upsert(it); recount() } } catch (_: ChatsException) { refresh() } }
 

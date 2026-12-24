@@ -19,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -98,5 +100,27 @@ class ReopenChatTest {
     @Test fun `a chat nobody follows is let go after its answer was read`() = runBlocking {
         val front = open("s2"); run("s1")
         eventually(what = "read and let go") { attaches("s1") == 1 && detaches("s1") == 1 }; front.stop()
+    }
+
+    /** A phone whose storage is slow for a moment: saving which chat is open takes until [let]. */
+    private class SlowStore(private val real: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>) : androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences> by real {
+        @Volatile var hold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        @Volatile var waits = false
+        override suspend fun updateData(transform: suspend (t: androidx.datastore.preferences.core.Preferences) -> androidx.datastore.preferences.core.Preferences) = real.updateData { p -> hold?.let { waits = true; it.await() }; transform(p) }
+    }
+
+    @Test fun `a chat deleted while it is being opened does not stay open, another one does`() = runBlocking {
+        val store = SlowStore(PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("slow.preferences_pb").also { it.delete() } })
+        val here = SessionsRepository(client, SettingsStore(store, PlainSecretBox()), scope)
+        val let = kotlinx.coroutines.CompletableDeferred<Unit>(); store.hold = let
+        scope.launch { here.openChat("s1") }; eventually(what = "it is being saved") { store.waits }
+        assertEquals("nothing is open yet", null, here.current.value)
+        val left = scope.async { here.leave("s1") }; delay(100)
+        store.hold = null; let.complete(Unit)
+        assertTrue("it was the open one", left.await()); eventually(what = "the empty new chat") { here.current.value == null }
+        here.openChat("s2"); assertEquals(false, here.leave("s1")); eventually(what = "the other one stays") { here.current.value == "s2" }
+        // Undo: only from the empty new chat it left.
+        assertTrue(here.leave("s2")); val blank = here.blanks.value; here.reopen("s2", blank); eventually(what = "open again") { here.current.value == "s2" }
+        here.blank(); here.reopen("s2", blank); delay(200); assertEquals("New chat was asked for since", null, here.current.value)
     }
 }
