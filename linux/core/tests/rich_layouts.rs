@@ -56,12 +56,19 @@ fn tabs(n: usize) -> String {
 
 #[test]
 fn a_week_of_tabs_is_drawn() {
-    for n in [2, 5, 6, 7, 12] {
+    for n in [2, 5, 6, 7, 8] {
         let u = read(&tabs(n));
         assert_eq!((u.partial, u.root.kids[1].tabs.len()), (false, n));
     }
-    let u = read(&tabs(13));
-    assert_eq!((u.partial, u.missing), (true, vec!["Tabs left out: there are 13 of them, and 12 is the most".to_owned()]));
+    // More than eight: the first seven stay, the rest become sections of a last tab. Nothing is refused.
+    for n in [9, 12, 13, 30] {
+        let u = read(&tabs(n));
+        let all = &u.root.kids[1].tabs;
+        let last = &all[7];
+        assert_eq!((u.partial, u.missing.len(), all.len(), all[6].0.as_str(), last.0.as_str()), (false, 0, 8, "Day 7", "More"), "{n}");
+        assert_eq!(last.1.len(), (n - 7).min(12), "{n}");
+        assert_eq!((last.1[0].kind.as_str(), last.1[0].s("title").as_deref(), last.1[0].kids[0].s("text").as_deref()), ("section", Some("Day 8"), Some("Dinner 8")));
+    }
 }
 
 #[test]
@@ -75,21 +82,25 @@ fn tabs_with_other_names_for_the_same_things_are_read() {
 fn a_piece_that_is_left_out_says_why_in_plain_words() {
     let why = |piece: &str| read(&format!(r#"{{"type":"stack","children":["Fine",{piece}]}}"#)).missing.join(" / ");
     for (piece, said) in [
-        (r#"{"type":"stat","label":"Beds"}"#, "Stat left out: it needs a label and a value"),
+        (r#"{"type":"stat","label":"Beds"}"#, "Stat shown as words: it needs a label and a value"),
         (r#"{"type":"tabs"}"#, "Tabs left out: there are no tabs in it"),
-        (r#"{"type":"tabs","tabs":[{"title":"A"},{"title":"B"}]}"#, "Tabs left out: the tab “A” has nothing in it"),
-        (r#"{"type":"table","columns":["a","b"],"rows":[["1"]]}"#, "Table left out: row 1 has 1 cell, and there are 2 columns"),
+        (r#"{"type":"tabs","tabs":[{"title":"A"},{"title":"B"}]}"#, "Tabs shown as words: the tab “A” has nothing in it"),
+        (r#"{"type":"table","columns":["a","b"],"rows":[["1"]]}"#, "Table shown as words: row 1 has 1 cell, and there are 2 columns"),
         (r#"{"type":"chart","kind":"pie","labels":["a"],"series":[{"name":"s","values":[1]}]}"#, "Chart left out: only bar and line charts can be drawn, not “pie”"),
         (r#"{"type":"chart","kind":"bar","labels":["a","b"],"series":[{"name":"s","values":[1]}]}"#, "Chart left out: “s” has 1 value, and there are 2 labels"),
         (r##"{"type":"card","color":"#ff0000","children":[]}"##, "Card left out: it asks for a color of its own"),
-        (r#"{"label":"x"}"#, "A piece left out: it does not say what it is"),
-        (r#"{"type":"carousel","items":[1]}"#, "Carousel left out: this app does not know it"),
-        (r#"{"type":"meter","value":"half"}"#, "Meter left out: its value is not a number"),
+        (r#"{"label":"x"}"#, "A piece shown as words: it does not say what it is"),
+        (r#"{"type":"carousel","items":[1]}"#, "Carousel shown as words: this app does not know it"),
+        (r#"{"type":"meter","value":"half"}"#, "Meter shown as words: its value is not a number"),
     ] {
         assert_eq!(why(piece), said);
     }
     let deep = why(r#"{"type":"card","title":"In","children":[{"type":"stat","label":"Beds"},{"type":"text","text":"ok"}]}"#);
-    assert_eq!(deep, "Stat left out: it needs a label and a value");
+    assert_eq!(deep, "Stat shown as words: it needs a label and a value");
+    // The words stand where the piece stood.
+    let u = read(r#"{"type":"stack","children":["Fine",{"type":"stat","label":"Beds"},"After"]}"#);
+    let texts: Vec<_> = u.root.kids.iter().map(|k| k.s("text").unwrap_or_default()).collect();
+    assert_eq!((u.partial, texts), (true, vec!["Fine".to_owned(), "Beds".to_owned(), "After".to_owned()]));
 }
 
 #[test]

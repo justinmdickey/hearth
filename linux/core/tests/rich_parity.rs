@@ -1,0 +1,118 @@
+//! The cases the server, the phone and this app must read alike. The file is the phone's test
+//! fixture, the same file byte for byte as `server/test/fixtures/ui-parity.json` in the server's
+//! repository. A limit changed in `rich_trim.rs` and not in the file fails the first test; a case
+//! that comes out differently fails the second. Invented data only.
+
+use hearth_core::rich_ui::{self, trim, Node};
+use serde_json::Value;
+
+const SHARED: &str = include_str!("../../../app/src/test/resources/fixtures/ui-parity.json");
+
+fn shared() -> Value {
+    serde_json::from_str(SHARED).expect("the shared cases are JSON")
+}
+
+/// A drawn tree as one line, the same in every app: `stack[text(Hello),tabs{A:[stat],B:[list]}]`.
+fn outline(n: &Node) -> String {
+    let all = |kids: &[Node]| kids.iter().map(outline).collect::<Vec<_>>().join(",");
+    if n.kind == "text" {
+        format!("text({})", n.s("text").unwrap_or_default())
+    } else if n.kind == "tabs" {
+        format!("tabs{{{}}}", n.tabs.iter().map(|(title, kids)| format!("{title}:[{}]", all(kids))).collect::<Vec<_>>().join(","))
+    } else if n.props.get("children").is_some_and(Value::is_array) {
+        format!("{}[{}]", n.kind, all(&n.kids))
+    } else {
+        n.kind.clone()
+    }
+}
+
+fn words(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect()
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+#[test]
+fn the_limits_here_are_the_limits_in_the_shared_file() {
+    assert_eq!(trim::spec(), shared()["spec"]);
+    assert!(trim::WORDS.iter().all(|(kind, _)| trim::KNOWN.contains(kind)));
+    assert!(shared()["cases"].as_array().unwrap().len() > 45);
+}
+
+#[test]
+fn every_shared_case_is_read_as_the_server_reads_it() {
+    let mut wrong = Vec::new();
+    for c in shared()["cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let body = c["body"].as_str().unwrap();
+        let r = rich_ui::reading(c["info"].as_str().unwrap_or_default(), body);
+        let got = r.ui.as_ref().ok().map(|u| outline(&u.root));
+        let want = c["outline"].as_str().map(str::to_owned);
+        if got != want {
+            let short = |t: &Option<String>| t.as_deref().map(|t| t.chars().take(300).collect::<String>());
+            wrong.push(format!("{name}: outline\n  want {:?}\n  got  {:?} {:?}", short(&want), short(&got), r.ui.as_ref().err()));
+        }
+        if sorted(r.trims.clone()) != words(&c["trims"]) {
+            wrong.push(format!("{name}: trims {:?} want {:?}", sorted(r.trims.clone()), words(&c["trims"])));
+        }
+        if sorted(r.broken.clone()) != words(&c["broken"]) {
+            wrong.push(format!("{name}: broken {:?} want {:?}", sorted(r.broken.clone()), words(&c["broken"])));
+        }
+        if c.get("info").is_some() && r.ui.as_ref().ok().and_then(|u| u.title.clone()) != c["title"].as_str().map(str::to_owned) {
+            wrong.push(format!("{name}: title"));
+        }
+        if let Some(want) = c.get("trimmed") {
+            let tree: Value = serde_json::from_str(body).unwrap();
+            if trim::trim(&tree).0.as_ref() != Some(want) {
+                wrong.push(format!("{name}: the trimmed tree differs"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_words_of_a_part_that_cannot_be_drawn() {
+    for f in shared()["fallbacks"].as_array().unwrap() {
+        assert_eq!(trim::fallback_text(&f["value"]), f["text"].as_str().unwrap(), "{}", f["value"]);
+    }
+}
+
+#[test]
+fn a_cut_never_splits_a_pair_and_leaves_what_fits_alone() {
+    for (written, cut) in [("abcdef", "abcdef"), ("abcdefg", "abcde…"), ("abcd  fgh", "abcd…"), ("  abcdef  ", "  abcdef  "), ("abcd😀fg", "abcd…"), ("abc😀fgh", "abc😀…")] {
+        assert_eq!(trim::cut(written, 6), cut);
+    }
+}
+
+#[test]
+fn what_is_answered_with_is_never_cut() {
+    // Five options where four are allowed: words, not four options.
+    let u = rich_ui::parse("", r#"{"type":"stack","children":[{"type":"choices","id":"d","prompt":"Day?","options":["a","b","c","d","e"]},{"type":"text","text":"after"}]}"#).unwrap();
+    assert_eq!((u.root.kids.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(), u.partial), (vec!["text", "text"], true));
+    assert!(rich_ui::parse("", r#"{"type":"choices","id":"d","prompt":"Day?","options":["a","b","c","d","e"]}"#).is_none());
+}
+
+#[test]
+fn trimming_never_panics_on_what_it_does_not_understand() {
+    for body in [
+        "null",
+        "5",
+        "\"x\"",
+        "[]",
+        "{}",
+        r#"{"type":5}"#,
+        r#"{"type":"tabs","tabs":5}"#,
+        r#"{"type":"tabs","tabs":[5,null,{}]}"#,
+        r#"{"type":"stack","children":"x"}"#,
+        r#"{"type":"table","columns":5,"rows":[5]}"#,
+        r#"{"type":"chart","labels":[1],"series":[5,{"values":5}]}"#,
+        r#"{"type":"pairs","items":[5],"total":5}"#,
+    ] {
+        trim::trim(&serde_json::from_str(body).unwrap());
+        rich_ui::reading("", body);
+    }
+}
