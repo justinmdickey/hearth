@@ -441,7 +441,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                     container.pendingFirst[r.chat.id] = PendingFirst(text, images, if (kept) cid else null)
                 }
                 container.sendLedger.remove(kid)
-                if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
+                if (live) container.liveChat.value = r.chat.id
                 container.sessions.openChat(r.chat.id)
                 // Not before the screen has gone to the chat: the chip must not come back for a moment.
                 kotlinx.coroutines.withTimeoutOrNull(5_000) { container.sessions.current.first { it != null } }
@@ -1041,12 +1041,20 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     LaunchedEffect(widgetCmd, chat.attached) {
         val cmd = widgetCmd
         if (cmd != null && vm.draft && cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) {
-            // While the server makes the live chat, the command is meant for that chat: taken here it would make a second one.
-            if (!vm.starting.value) { container.chatCommand.value = null; vm.startChat("", live = true) }
+            container.chatCommand.value = null; vm.startChat("", live = true)
             return@LaunchedEffect
         }
         if (cmd != null && vm.draft) { container.chatCommand.value = null; actions.onDictate(0); return@LaunchedEffect }
         if (cmd != null && chat.attached) { container.chatCommand.value = null; if (cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) actions.onVoiceMode() else actions.onDictate(0) }
+    }
+    // The chat that was just made for live: only its own screen may take that, once.
+    val liveChat by container.liveChat.collectAsState()
+    LaunchedEffect(liveChat, chat.attached) {
+        val made = liveChat ?: return@LaunchedEffect
+        if (vm.draft) return@LaunchedEffect
+        // Somebody went to another chat meanwhile: it must not start to listen when they come by later.
+        if (made != id) { container.liveChat.compareAndSet(made, null); return@LaunchedEffect }
+        if (chat.attached && container.liveChat.compareAndSet(made, null)) actions.onVoiceMode()
     }
     // The chat stays underneath; live chat is a mode, so it slides up from the bottom over it (opaque, no fade) and back down.
     ChatContent(connection, chat, now, composer, actions, env)

@@ -2,6 +2,7 @@ package dev.dickey.hearth.screens
 
 import android.Manifest
 import android.app.Application
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -118,7 +119,7 @@ class LiveStopTest {
     @Test fun `End stops listening for good`() {
         show(); goLive()
         rule.onNodeWithText("End").assertExists()
-        rule.onNode(androidx.compose.ui.test.hasClickAction() and androidx.compose.ui.test.hasAnySibling(androidx.compose.ui.test.hasText("End"))).performClick()
+        rule.onNode(androidx.compose.ui.test.SemanticsMatcher("the End button") { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "End" }).performClick()
         rule.waitUntil("nobody listens", 10_000) { mic.open.get() == 0 }; settle()
         assertEquals(0, mic.open.get())
     }

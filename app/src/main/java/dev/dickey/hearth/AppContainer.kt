@@ -346,6 +346,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** Home-screen widgets: fed by RunWatcher and by the current profile; the two shortcut commands from them land in [chatCommand]. */
     val widgetBridge by lazy { dev.dickey.hearth.widget.WidgetBridge(app, scope) }
     val chatCommand = MutableStateFlow<String?>(null)
+    /** The chat the server just made for live: its screen starts to listen when it opens. */
+    val liveChat = MutableStateFlow<String?>(null)
     /** The project a chat belongs to, as far as this phone knows (the profile on screen). */
     private fun projectOf(sid: String) = chatIndex.chats.value.firstOrNull { it.id == sid || it.sessionId == sid }?.projectId?.let { pid -> projects.state.value.takeIf { it.available }?.byId(pid) }
     fun projectName(chat: String): String? = projectOf(chat)?.name
