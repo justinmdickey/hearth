@@ -15,6 +15,7 @@ use super::deleted_chats::DeletedPage;
 use super::group::{value_line, Group};
 use super::icons;
 use super::layouts::ListPage;
+use super::profiles_page::{At, ProfilesPage};
 use super::update::UpState;
 use super::{scale, App, SizeKey};
 use crate::settings::{About, Settings};
@@ -36,6 +37,9 @@ pub struct SettingsPage {
     reset_row: gtk::Box,
     reset_note: gtk::Label,
     pub reset_button: gtk::Button,
+    /// Profiles, model providers and the server's details, and the rows they open from.
+    pub profiles: ProfilesPage,
+    pub profile_rows: Vec<(gtk::Button, At)>,
     back: gtk::Button,
     themes: Vec<gtk::Button>,
     swatches: Vec<gtk::Button>,
@@ -135,6 +139,14 @@ impl SettingsPage {
         line.append(&server);
         line.append(&disconnect);
         srv_card.append(&line);
+        let profile_rows: Vec<(gtk::Button, At)> = [("Profiles", At::Profiles), ("Providers", At::Providers), ("Server details", At::Server)]
+            .into_iter()
+            .map(|(name, at)| {
+                let b = gtk::Button::builder().child(&value_line(name, "", &gtk::Label::new(None), false)).css_classes(["row"]).build();
+                srv_card.append(&b);
+                (b, at)
+            })
+            .collect();
 
         let (told, told_card) = group("Notifications");
         let notes: Vec<gtk::Switch> = About::ALL
@@ -197,6 +209,8 @@ impl SettingsPage {
         let root = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
         root.add_named(&page, Some("settings"));
         root.add_named(&deleted.root, Some("deleted"));
+        let profiles = ProfilesPage::new();
+        root.add_named(&profiles.root, Some("profiles"));
         let (hidden, hidden_chats) = (ListPage::new(HIDDEN), ListPage::new("Chats"));
         root.add_named(&hidden.root, Some("hidden"));
         root.add_named(&hidden_chats.root, Some("hidden-chats"));
@@ -211,6 +225,8 @@ impl SettingsPage {
             reset_row,
             reset_note,
             reset_button,
+            profiles,
+            profile_rows,
             back,
             themes,
             swatches,
@@ -336,6 +352,15 @@ pub fn wire(app: &Rc<App>) {
     page.deleted_row.connect_clicked(move |_| app2.open_deleted());
     let app2 = app.clone();
     page.deleted.back.connect_clicked(move |_| app2.settings_back());
+    let app2 = app.clone();
+    page.profiles.back.connect_clicked(move |_| app2.settings_back());
+    for (button, at) in &page.profile_rows {
+        let (app2, at) = (app.clone(), at.clone());
+        button.connect_clicked(move |_| {
+            app2.settings.profiles.forget();
+            app2.open_profiles(at.clone());
+        });
+    }
     for (button, (id, _)) in page.themes.iter().zip(THEMES) {
         let app2 = app.clone();
         button.connect_clicked(move |_| app2.set_theme(id));

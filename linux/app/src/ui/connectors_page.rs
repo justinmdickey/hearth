@@ -75,7 +75,7 @@ fn line(name: &str, second: Option<(&str, &str)>, end: Option<&gtk::Widget>) -> 
 }
 
 /// A list to pick one of, under `button`.
-fn choices(button: &gtk::Button, rows: Vec<(gtk::Widget, bool)>, act: impl Fn(usize) + 'static) {
+pub(super) fn choices(button: &gtk::Button, rows: Vec<(gtk::Widget, bool)>, act: impl Fn(usize) + 'static) {
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(190).build();
     let pop = gtk::Popover::builder().has_arrow(false).position(gtk::PositionType::Bottom).halign(gtk::Align::End).build();
     pop.add_css_class("picker");

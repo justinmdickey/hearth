@@ -230,6 +230,9 @@ pub(crate) async fn access(State((st, _)): State<AppState>, headers: HeaderMap, 
         return r;
     }
     let mut g = st.lock().unwrap();
+    if body["providers"].is_object() {
+        return crate::access::switch(&mut g.access, &profile, &body["providers"]);
+    }
     if let Some(r) = g.connectors.change("PATCH", "access".to_owned(), &body) {
         return r;
     }

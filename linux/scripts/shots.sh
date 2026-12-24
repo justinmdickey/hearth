@@ -111,7 +111,7 @@ run() {
     # the commands, how full a chat is, the way back to the end. Each
     # with a server of its own: they change the chat.
     chats)
-      for what in attach again connectors dictate aloud commands usage latest layout handoff mend; do
+      for what in attach again connectors dictate aloud commands usage latest layout handoff mend profiles; do
         local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)")
         host 5 "${fake[@]}"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true

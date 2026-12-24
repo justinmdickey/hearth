@@ -35,9 +35,18 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail("no picture of the picker");
     }
     pane.close_picker();
+    // Watched, not looked for: a short answer can be over between two looks.
+    let lock = find(&menu, &|w| w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == hearth_core::parts::BUSY)).unwrap_or_else(|| fail("no words for a locked picker"));
+    let refused = Rc::new(std::cell::Cell::new(false));
+    let (seen, of) = (refused.clone(), pane.clone());
+    lock.connect_visible_notify(move |w| {
+        if w.get_visible() && of.is_running() && !of.pick_listed("ember-small") {
+            seen.set(true);
+        }
+    });
     pane.send();
     pane.open_picker();
-    until("nothing can be picked while it writes", || pane.is_running() && has_text(&menu, "You can switch when this run ends.") && !pane.pick_listed("ember-small")).await;
+    until("nothing can be picked while it writes", || refused.get()).await;
     until("and after it everything can", || !pane.is_running() && !has_text(&menu, "You can switch when this run ends.")).await;
     pane.close_picker();
     until("it goes on", || pane.text().is_empty() && idle(&app) && last_answer(&app).is_some_and(|(t, _, _)| t.contains("Go on"))).await;

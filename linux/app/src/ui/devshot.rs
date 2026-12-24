@@ -30,6 +30,7 @@ mod new_chat;
 mod page;
 mod pages;
 mod pick;
+mod profiles;
 mod questions;
 mod reminders;
 mod rich;
@@ -1362,6 +1363,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
             "handoff" => handoff::walk(app, dir).await,
+            "profiles" => profiles::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,
             "links" => links::walk(app, dir).await,

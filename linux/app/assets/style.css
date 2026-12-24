@@ -253,6 +253,10 @@ textview.diff, textview.diff text { background: transparent; color: {{text}}; }
 overshoot.top, overshoot.bottom, overshoot.left, overshoot.right, undershoot.top, undershoot.bottom, undershoot.left, undershoot.right { background: none; box-shadow: none; }
 /* Dictation: the microphone is on, and how loud it hears. */
 button.tool.listening, button.tool.listening:hover { background: alpha({{accent}}, .16); color: {{accent_text}}; }
+.group .with-switch button.row { border-top: none; }
+progressbar.limit, progressbar.limit > trough, progressbar.limit > trough > progress { min-height: 6px; border: none; box-shadow: none; border-radius: 3px; }
+progressbar.limit > trough { background: {{track}}; }
+progressbar.limit > trough > progress { background: {{accent}}; }
 progressbar.mic-level, progressbar.mic-level > trough, progressbar.mic-level > trough > progress { min-height: 2px; border: none; box-shadow: none; border-radius: 1px; }
 progressbar.mic-level > trough { background: {{track}}; min-width: 40px; }
 progressbar.mic-level > trough > progress { background: {{accent}}; min-width: 0; }

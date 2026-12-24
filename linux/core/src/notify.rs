@@ -206,7 +206,7 @@ impl Default for ProfileNotes {
 impl ProfileNotes {
     pub fn from_json(profile: &serde_json::Value) -> ProfileNotes {
         let n = profile.get("notifications");
-        let quiet = n.and_then(|n| n.get("quiet")).filter(|q| q.is_object()).map(|q| {
+        let quiet = n.and_then(|n| n.get("quietHours")).filter(|q| q.is_object()).map(|q| {
             let s = |k: &str| q.get(k).and_then(|v| v.as_str()).unwrap_or("").to_owned();
             Quiet { from: s("from"), to: s("to") }
         });
@@ -423,7 +423,7 @@ mod done_tests {
         assert!(day.contains(9 * 60) && !day.contains(17 * 60) && !day.contains(8 * 60 + 59));
         assert!(!Quiet { from: "08:00".into(), to: "08:00".into() }.contains(8 * 60));
         assert!(!Quiet { from: "soon".into(), to: "07:00".into() }.contains(60));
-        let p = ProfileNotes::from_json(&serde_json::json!({"notifications": {"enabled": true, "quiet": {"from": "22:00", "to": "07:00"}}}));
+        let p = ProfileNotes::from_json(&serde_json::json!({"notifications": {"enabled": true, "quietHours": {"from": "22:00", "to": "07:00"}}}));
         assert!(p.silent_at(23 * 60) && !p.silent_at(12 * 60));
         assert!(ProfileNotes::from_json(&serde_json::json!({"notifications": {"enabled": false}})).silent_at(12 * 60));
         assert!(!ProfileNotes::from_json(&serde_json::json!({})).silent_at(0), "missing means on");

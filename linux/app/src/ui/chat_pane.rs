@@ -186,6 +186,7 @@ pub struct ChatPane {
     /// What else the picker needs to know: `Around`.
     around: RefCell<Around>,
     model_default: gtk::Button,
+    pub model_logins: gtk::Button,
     /// Says why nothing can be picked while an answer is written.
     model_locked: gtk::Label,
     pub model_refresh: gtk::Button,
@@ -352,8 +353,10 @@ impl ChatPane {
         picker.append(&model_locked);
         picker.append(&model_scroll);
         picker.append(&model_default);
+        let model_logins = gtk::Button::builder().label("Models and logins").halign(gtk::Align::Start).css_classes(["chip"]).build();
         picker.append(&effort_title);
         picker.append(&effort_row);
+        picker.append(&model_logins);
         let popover = gtk::Popover::builder().child(&scaled(&picker)).has_arrow(false).position(gtk::PositionType::Top).build();
         popover.add_css_class("picker");
         let model_button = gtk::MenuButton::builder().child(&pill(&model_label, true)).popover(&popover).tooltip_text("Model and effort (Ctrl+M)").visible(false).build();
@@ -479,6 +482,7 @@ impl ChatPane {
             listed: RefCell::new(Vec::new()),
             around: RefCell::default(),
             model_default,
+            model_logins,
             model_locked,
             model_refresh,
             pending_model: RefCell::new(None),
