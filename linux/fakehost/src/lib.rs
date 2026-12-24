@@ -33,6 +33,7 @@ mod projects;
 mod questions;
 mod releases;
 pub mod rich;
+pub mod voice;
 pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
 
@@ -151,6 +152,7 @@ struct Inner {
     attachments: attach::Attachments,
     again: again::Again,
     connectors: connectors::Connectors,
+    voice: voice::Voice,
 }
 
 impl Inner {
@@ -320,6 +322,9 @@ impl FakeHost {
             .route("/api/chats/{id}/model", post(set_chat_model))
             .route("/api/chats/{id}", get(chat).patch(inbox::patch_chat).delete(delete_chat))
             .route("/api/chats/{id}/restore", post(restore_chat))
+            .route("/api/voice/models", get(voice::list))
+            .route("/api/voice/stt", get(voice::socket))
+            .route("/api/voice/transcriptions", post(voice::write_down).layer(axum::extract::DefaultBodyLimit::max(20_000_000)))
             .route("/api/chats/{id}/settle", post(inbox::settle))
             .route("/api/chats/{id}/snooze", post(inbox::snooze))
             .route("/api/inbox", get(inbox::list))
@@ -767,7 +772,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off))
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","features":{"projects":on,"ship":on,"shipChat":ship_chat,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"attachments":files},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn profiles(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {

@@ -19,6 +19,7 @@ mod connectors_page;
 mod controls;
 mod deleted_chats;
 pub(crate) mod devshot;
+mod dictate;
 mod files;
 mod group;
 mod icons;
@@ -46,6 +47,7 @@ mod rubber;
 pub mod scale;
 mod settings_page;
 mod shell;
+mod speech_page;
 mod steps;
 mod text;
 mod update;
@@ -372,6 +374,7 @@ pub fn activate(application: &adw::Application) {
             app.set_roomy(now.as_ref() == Some(&wide) || now.as_ref() == Some(&roomy));
         }
     });
+    app.shell.pane.dictate.wire(&app);
     settings_page::wire(&app);
     app.set_update(app.update.first_state());
     if app.dev.is_some() {
@@ -517,6 +520,8 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::w if ctrl && panel::get().is_some_and(|p| p.has_focus()) => panel::get().iter().for_each(|p| p.close_shown()),
             gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget() || app2.undo_chat_delete()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
+            gdk::Key::d if ctrl && app2.shell.pane.input.is_mapped() => app2.shell.pane.dictate.toggle(&app2.shell.pane),
+            gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.dictate.escape(&app2.shell.pane) => {}
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.redo.escape(&app2.shell.pane) => {}
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Files) && app2.shell.files.leave_item() => {}
@@ -776,6 +781,7 @@ impl App {
                         app.inbox_news(&frame);
                         app.questions_news(&frame);
                         app.reminders_news(&frame);
+                        app.recordings_news(&frame);
                         app.show_chats();
                         app.follow_move();
                         app.read_open();
@@ -968,6 +974,8 @@ impl App {
         self.ask_questions(None);
         self.read_reminders();
         self.files_news();
+        self.shell.pane.dictate.know(&self.shell.pane);
+        self.sweep_recordings(None);
         if self.shows(&View::Brain) {
             self.request_brain();
         }
@@ -1531,6 +1539,7 @@ impl App {
         self.settings.show(&current_settings(), &server);
         self.settings.show_deleted(false);
         self.stack.set_visible_child_name("settings");
+        self.settings.speech.open(self, false);
         // Opening Settings is an ask too, as on the phone.
         if self.update.auto {
             self.quiet_check();
@@ -1625,6 +1634,7 @@ impl App {
     pub fn disconnect(self: &Rc<Self>) {
         let Some(server) = self.session.borrow().as_ref().map(|s| s.server.as_str().to_owned()) else { return };
         self.end_session();
+        self.shell.pane.dictate.recordings().iter().for_each(|r| r.forget_all());
         self.connect.set_address(&server);
         self.show_connect(None);
         if self.dev.is_none() {

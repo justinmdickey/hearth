@@ -165,6 +165,7 @@ pub struct ChatPane {
     pub tray: Rc<Tray>,
     pub redo: super::again::Redo,
     pub aside: super::aside::Aside,
+    pub dictate: super::dictate::Dictate,
     /// The project of a new chat, over its box.
     pub pick: Rc<super::project_pick::ProjectPick>,
     /// The versions of the view that is being drawn: the rows ask for theirs.
@@ -311,6 +312,8 @@ impl ChatPane {
         tools.append(&model_button);
         tools.append(&effort_button);
         tools.append(&gtk::Box::builder().hexpand(true).build());
+        let dictate = super::dictate::Dictate::new();
+        tools.append(&dictate.button);
         tools.append(&send_button);
         let composer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
         composer.add_css_class("composer");
@@ -319,12 +322,15 @@ impl ChatPane {
         let tray = Tray::new();
         composer.append(&tray.root);
         composer.append(&overlay);
+        composer.append(&dictate.said);
+        composer.append(&dictate.level);
         composer.append(&tools);
 
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
         bottom.append(&status_row);
         let aside = super::aside::Aside::new();
         bottom.append(&aside.line);
+        bottom.append(&dictate.row);
         bottom.append(&composer);
         let bottom_clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(COLUMN + 40).tightening_threshold(COLUMN + 40).child(&bottom).build();
 
@@ -403,6 +409,7 @@ impl ChatPane {
             tray,
             redo: Default::default(),
             aside,
+            dictate,
             pick,
             drawing: RefCell::default(),
             held: RefCell::default(),
@@ -655,6 +662,7 @@ impl ChatPane {
 
     /// Replaces what is in the box and puts the cursor at the end.
     pub fn set_text(&self, text: &str) {
+        self.dictate.leave(self);
         let b = self.input.buffer();
         b.set_text(text);
         b.place_cursor(&b.end_iter());
@@ -859,11 +867,42 @@ impl ChatPane {
         }
     }
 
+    /// The chat the box belongs to. Empty when none is shown.
+    pub fn chat_id(&self) -> String {
+        self.draft_key.borrow().clone()
+    }
+
+    /// Changes the words in the box of a chat, whether it is shown or not.
+    pub fn change_draft(&self, chat_id: &str, change: impl Fn(&str) -> String) {
+        if chat_id.is_empty() {
+            return;
+        }
+        // Its box may have gone to another chat since.
+        let went = self.pick.carried.borrow().clone();
+        let chat_id = if went.0 == chat_id { &went.1 } else { chat_id };
+        if *self.draft_key.borrow() == chat_id {
+            let (was, now) = (self.text(), change(&self.text()));
+            if was != now {
+                self.set_text(&now);
+            }
+            return;
+        }
+        let mut draft = self.take_draft(chat_id);
+        draft.text = change(&draft.text);
+        self.put_draft(chat_id.to_owned(), draft);
+    }
+
     /// What is in the box goes to the chat `id`, which opens next in this one's place. Files belong
     /// to the profile until they are sent, so they go along.
     pub fn carry_box_to(self: &Rc<Self>, id: &str) {
+        // The words that were spoken so far go along, and so do the last ones and what waits.
+        self.dictate.leave(self);
         let all = self.in_box();
-        self.pick.carried.replace((self.draft_key.borrow().clone(), id.to_owned()));
+        let from = self.draft_key.borrow().clone();
+        if let Some(r) = self.dictate.recordings() {
+            r.move_to(&from, id);
+        }
+        self.pick.carried.replace((from, id.to_owned()));
         self.pending.take();
         self.tray.show(Vec::new());
         self.set_text("");
@@ -884,6 +923,7 @@ impl ChatPane {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let left = self.draft_key.replace(chat_id.to_owned());
+        self.dictate.leave(self);
         if left != chat_id {
             // What is open beside a chat belongs to it.
             super::panel::get().iter().for_each(|p| p.close_all());
@@ -916,6 +956,7 @@ impl ChatPane {
         self.set_title(title);
         self.composer.set_visible(chat.is_some());
         self.draw_status();
+        self.dictate.know(self);
         self.came_back.replace(kept.came_back);
         let Some(chat) = chat else { return };
         for (words, id) in self.came_back.borrow().iter() {
@@ -1193,6 +1234,10 @@ impl ChatPane {
 
     /// Sends what is in the box. While a run is going the server queues it.
     pub fn send(self: &Rc<Self>) {
+        // Every word that was spoken goes along.
+        if self.dictate.send_after() {
+            return;
+        }
         let text = self.text();
         if (text.trim().is_empty() && self.pending.borrow().is_empty() && self.tray.is_empty()) || self.preparing.get() > 0 {
             return;
@@ -1238,8 +1283,8 @@ impl ChatPane {
         true
     }
 
-    fn update_send(&self) {
-        let something = !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
+    pub fn update_send(&self) {
+        let something = self.dictate.is_going() || !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
         self.pick.button.set_sensitive(self.cannot_move().is_none());
     }

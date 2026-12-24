@@ -244,3 +244,8 @@ textview.well:focus-within { border-color: {{accent}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }
 /* No glow at the end of a page: it gives a little instead (rubber.rs). */
 overshoot.top, overshoot.bottom, overshoot.left, overshoot.right, undershoot.top, undershoot.bottom, undershoot.left, undershoot.right { background: none; box-shadow: none; }
+/* Dictation: the microphone is on, and how loud it hears. */
+button.tool.listening, button.tool.listening:hover { background: alpha({{accent}}, .16); color: {{accent_text}}; }
+progressbar.mic-level, progressbar.mic-level > trough, progressbar.mic-level > trough > progress { min-height: 2px; border: none; box-shadow: none; border-radius: 1px; }
+progressbar.mic-level > trough { background: {{track}}; min-width: 40px; }
+progressbar.mic-level > trough > progress { background: {{accent}}; min-width: 0; }

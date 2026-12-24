@@ -15,6 +15,8 @@ webkit = { package = "webkit6", version = "0.6", features = ["v2_50"] }
 tokio = { workspace = true }
 serde_json = { workspace = true }
 dirs = "6"
+pulse = { package = "libpulse-binding", version = "2.30" }
+psimple = { package = "libpulse-simple-binding", version = "2.29" }
 
 [dev-dependencies]
 pretty_assertions = "1"
