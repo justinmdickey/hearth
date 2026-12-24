@@ -421,7 +421,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
 
     // Subagents.
     say(&app, "Ask three helpers");
-    until("the subagents are cards", || idle(&app) && has_text(root, "Measuring the second bed") && has_text(root, "2:14") && has_text(root, "1 error")).await;
+    until("the subagents are cards", || idle(&app) && has_text(root, "Measuring the second bed") && has_text(root, "2:14") && has_text(root, "1 failed")).await;
     if has_text(root, "Four beds") || has_text(root, "Read the garden notes") {
         fail("finished subagents do not fold");
     }
@@ -441,13 +441,13 @@ pub async fn walk(app: Rc<App>, dir: String) {
 
     // Work is one line: it says what runs and what was done, a failure is told, a press opens it.
     say(&app, "Look after the garden");
-    until("the line says what runs", || has_text(root, "Running a command · step 5") && has_text(root, "1 error")).await;
+    until("the line says what runs", || has_text(root, "Running a command · step 5") && has_text(root, "1 failed")).await;
     if has_text(root, "Ran a command") || has_text(root, "date +%A") || has_text(root, "water beds/roses") {
         fail("steps stand in the page");
     }
     super::edges::one_column(&app, "while it runs", &[]).await;
     shot(&app, &dir, "window-steps-running").await;
-    until("and then what was done", || idle(&app) && has_text(root, "Ran 5 commands") && has_text(root, "1 error") && !has_text(root, "a command")).await;
+    until("and then what was done", || idle(&app) && has_text(root, "Ran 5 commands") && has_text(root, "1 failed") && !has_text(root, "a command")).await;
     shot(&app, &dir, "window-steps-folded").await;
     open_work(root);
     until("the panel has a row for each", || has_text(&side, "Ran a command · failed") && has_text(&side, "Now the shed.") && all::<gtk::Button>(&side).iter().filter(|b| b.has_css_class("step-row")).count() == 5).await;

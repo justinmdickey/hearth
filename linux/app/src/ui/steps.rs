@@ -15,6 +15,7 @@ use hearth_core::work::{Work, WorkState, PAGE};
 
 use super::blocks;
 use super::chat_pane::{ChatPane, RowSpec};
+use super::group;
 use super::icons;
 use super::panel::{self, NewTab};
 use super::rich::{action, column, words};
@@ -62,10 +63,10 @@ impl StepsView {
         top.append(&fails);
         let earlier = action("");
         earlier.set_halign(gtk::Align::Start);
-        let list = column(2);
+        let list = group::plain();
         let all = column(4);
-        all.set_margin_start(8);
-        all.set_margin_end(8);
+        all.set_margin_start(16);
+        all.set_margin_end(16);
         all.set_margin_bottom(16);
         all.append(&earlier);
         all.append(&list);
@@ -222,6 +223,7 @@ impl StepsView {
         let meta = words(&steps::took(step).unwrap_or_default(), &["small", "muted", "nums"]);
         meta.set_wrap(false);
         let arrow = icons::image("chevron");
+        arrow.add_css_class("chevron");
         let line = gtk::Box::builder().spacing(8).build();
         line.append(&title);
         line.append(&meta);
@@ -235,6 +237,7 @@ impl StepsView {
             inside.append(&l);
         }
         let head = gtk::Button::builder().child(&inside).build();
+        head.add_css_class("row");
         head.add_css_class("step-row");
         match step.state {
             StepState::Failed => title.add_css_class("error-text"),

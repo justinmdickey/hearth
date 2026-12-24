@@ -260,6 +260,19 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the diagram is a tab", || panel.titles() == ["Steps", "Bread", "Diagram"] && all::<gtk::Picture>(&root).iter().any(|p| p.is_mapped() && p.paintable().is_some())).await;
     settled(&app).await;
     shot(&app, &dir, "side-diagram").await;
+    // At its own size at first, at the top, and larger on request.
+    let place = all::<gtk::Picture>(&root).into_iter().find(|p| p.is_mapped() && p.alternative_text().as_deref() == Some("Diagram")).unwrap();
+    let (wide, top) = (place.width_request(), place.compute_bounds(&root).unwrap().y());
+    if !has_text(&root, "100%") || top > 200.0 {
+        fail(&format!("the diagram starts {top} below the panel's top"));
+    }
+    button(&root, "+").emit_clicked();
+    button(&root, "+").emit_clicked();
+    until("the diagram is larger", || has_text(&root, "156%") && f64::from(place.width()) > 1.5 * f64::from(wide)).await;
+    settled(&app).await;
+    shot(&app, &dir, "side-diagram-larger").await;
+    button(&root, "156%").emit_clicked();
+    until("and its own size again", || place.width_request() == wide).await;
     // Its card brings a page back in front, and then back into the chat.
     button(&chat, "Shown").emit_clicked();
     frames(&app, 3).await;

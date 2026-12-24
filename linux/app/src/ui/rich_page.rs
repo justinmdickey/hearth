@@ -1030,11 +1030,12 @@ fn diagram_as(env: &Rc<Env>, source: &str, large: bool) -> gtk::Widget {
     wait.append(&said);
     holder.append(&wait);
     let (env, source, weak) = (env.clone(), source.to_owned(), holder.downgrade());
+    let scale = Rc::new(Cell::new(1.0));
     let draw = move || {
         if weak.upgrade().is_none() {
             return false;
         }
-        let (env, source, weak) = (env.clone(), source.clone(), weak.clone());
+        let (env, source, weak, scale) = (env.clone(), source.clone(), weak.clone(), scale.clone());
         glib::spawn_future_local(async move {
             let made = drawn(&source).await;
             let Some(holder) = weak.upgrade() else { return };
@@ -1043,11 +1044,7 @@ fn diagram_as(env: &Rc<Env>, source: &str, large: bool) -> gtk::Widget {
             }
             match made {
                 Some(t) if large => {
-                    let p = gtk::Picture::builder().paintable(&t).content_fit(gtk::ContentFit::ScaleDown).vexpand(true).alternative_text("Diagram").build();
-                    p.set_margin_start(16);
-                    p.set_margin_end(16);
-                    p.set_margin_bottom(16);
-                    holder.append(&p);
+                    holder.append(&super::rich_zoom::view("Diagram", &t, rich_media::DENSE, &scale));
                 }
                 Some(t) => {
                     let p = plate(0);

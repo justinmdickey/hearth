@@ -176,9 +176,9 @@ impl Work {
         plural(self.count(), "step")
     }
 
-    /// "1 error", or nothing when all went well.
+    /// "1 failed", or nothing when all went well.
     pub fn errors(&self) -> Option<String> {
-        Some(self.items.iter().filter(|i| failed(i)).count()).filter(|n| *n > 0).map(|n| plural(n, "error"))
+        Some(self.items.iter().filter(|i| failed(i)).count()).filter(|n| *n > 0).map(|n| format!("{n} failed"))
     }
 
     /// What happens now, or what was done: "Running tests · step 7", "Ran 6 commands, changed
@@ -353,7 +353,7 @@ mod tests {
             of("d", "write", "y", Done, (Some(6000), Some(10_500))),
             of("e", "write", "z", Failed, (Some(10_600), Some(10_700))),
         ];
-        assert_eq!(work(&rows(&items, Now::default()), 0).line(), "Ran 1 command, changed 2 files, 9 s, 1 error");
+        assert_eq!(work(&rows(&items, Now::default()), 0).line(), "Ran 1 command, changed 2 files, 9 s, 1 failed");
         assert_eq!(work(&rows(&items, Now::default()), 0).failures().len(), 1);
         // While it runs, and without its last end, no time is told.
         assert_eq!(work(&rows(&items, RUNNING), 0).took(), None);

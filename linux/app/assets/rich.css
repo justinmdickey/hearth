@@ -121,11 +121,13 @@ button.work-head.on { background: {{surface}}; }
 .tab button.tab-close:hover { background: {{raised}}; }
 .tab-close .line-icon { -gtk-icon-size: 12px; }
 .steps { outline: none; }
-button.step-row { background: transparent; box-shadow: none; border: none; padding: 8px; border-radius: 10px; font-weight: 400; }
-button.step-row:hover { background: alpha({{track}}, .6); }
-.step-row .line-icon { -gtk-icon-size: 14px; }
+.steps .group > * + * { border-top: 1px solid {{track}}; }
 .step-row .step { color: {{text}}; }
 .step-row .step.accent-text { color: {{accent_text}}; }
 .step-row .step.error-text, .steps button.link.error-text { color: {{error}}; }
-.step-body { padding: 4px 8px 12px; }
-.step-note { padding: 6px 8px; color: {{muted}}; }
+.step-body { padding: 4px 16px 14px; }
+.step-note { padding: 10px 16px; color: {{muted}}; }
+.zoom-bar { background: {{raised}}; border: 1px solid {{track}}; border-radius: 10px; }
+.zoom-bar button { background: transparent; box-shadow: none; border: none; border-radius: 0; padding: 6px 12px; min-width: 20px; font-weight: 400; }
+.zoom-bar button + button { border-left: 1px solid {{track}}; }
+.zoom-bar button:hover { background: alpha({{track}}, .6); }

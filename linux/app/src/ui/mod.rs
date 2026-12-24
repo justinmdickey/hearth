@@ -28,6 +28,7 @@ mod rich_media;
 mod rich_page;
 mod rich_pick;
 mod rich_soft;
+mod rich_zoom;
 mod rubber;
 pub mod scale;
 mod settings_page;
@@ -467,7 +468,7 @@ fn shortcuts(app: &Rc<App>) {
     wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
     let (app2, moved) = (app.clone(), Cell::new(0.0f64));
     wheel.connect_scroll(move |wheel, _, dy| {
-        if !wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+        if !wheel.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || rich_zoom::takes_wheel() {
             moved.set(0.0);
             return glib::Propagation::Proceed;
         }

@@ -89,6 +89,7 @@ window when that is narrow.
 | Ctrl+W | Closes the tab, while the panel has the focus |
 | Escape | Closes the panel |
 | Left, Right on its edge | Narrower, wider |
+| Ctrl+wheel, + and −, 0 on a diagram | Larger, smaller, its own size; drag to move |
 
 ## Selecting and copying
 

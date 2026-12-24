@@ -87,8 +87,11 @@ fn shown_picture(env: &Rc<Env>, alt: &str, path: &str, t: &gdk::Texture) -> gtk:
 }
 
 /// A picture this app drew itself, three times as large as it is shown.
+/// A drawn picture is this much finer than it is shown.
+pub const DENSE: f64 = 3.0;
+
 pub fn drawn(name: &str, t: &gdk::Texture, open: impl Fn() + 'static) -> gtk::Widget {
-    sized_picture(name, t, 3.0, move |_| open())
+    sized_picture(name, t, DENSE, move |_| open())
 }
 
 fn sized_picture(alt: &str, t: &gdk::Texture, dense: f64, open: impl Fn(&gtk::Button) + 'static) -> gtk::Widget {
