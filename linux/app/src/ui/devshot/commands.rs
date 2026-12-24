@@ -45,7 +45,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     // ---- shrinking the chat ----
     pane.set_text("/compact the oven times");
     pane.send();
-    until("it says so", || pane.status_text() == "Compacting" && pane.text().is_empty()).await;
+    until("it says so", || pane.status_text().starts_with("Compacting · ") && pane.text().is_empty()).await;
     let page: gtk::Widget = pane.page().clone().upcast();
     until("the mark", || has_text(&page, "Compacted") && has_text(&page, "48k tokens before") && idle(&app)).await;
     let mark = button(&page, "Compacted");

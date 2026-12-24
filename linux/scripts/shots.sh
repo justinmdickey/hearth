@@ -116,9 +116,11 @@ run() {
     chats)
       for what in attach again connectors dictate aloud commands usage latest long layout handoff mend profiles listed queue; do
         local fake=(HEARTH_FAKE_PARTS="$([ "$what" != handoff ] || echo 1)" HEARTH_FAKE_OFF="$([ "$what" != mend ] || echo ember-large)" HEARTH_FAKE_MIXED="$([ "$what" != long ] || echo 500)")
-        host 5 "${fake[@]}"
+        # The messages of "queue" wait behind an answer that must still be going on at the end.
+        local pace=$([ "$what" != queue ] && echo 5 || echo 60)
+        host "$pace" "${fake[@]}"
         app "$what-dark-1280x800" dark 1280x800 240 env HEARTH_WALK=$what || true
-        host 5 "${fake[@]}"
+        host "$pace" "${fake[@]}"
         app "$what-light-420x760" light 420x760 240 env HEARTH_WALK=$what || true
       done
       # Tab and the arrow keys want an active window, and that a display with a seat.
