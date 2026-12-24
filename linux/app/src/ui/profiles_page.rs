@@ -102,7 +102,7 @@ fn entry(text: &str, hint: &str) -> gtk::Entry {
     gtk::Entry::builder().text(text).placeholder_text(hint).hexpand(true).css_classes(["field"]).build()
 }
 
-fn named(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+pub(super) fn named(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     if root.widget_name() == name {
         return Some(root.clone());
     }

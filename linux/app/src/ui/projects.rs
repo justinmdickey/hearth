@@ -1669,6 +1669,7 @@ impl AllProjects {
         it.words.set_label(&projects::to_chats_ask(p));
         if self.asking.borrow().as_ref() == Some(&p.id) {
             it.asks(true);
+            it.no.set_widget_name("not-back");
         }
         for (button, to) in [(&it.first, Some(p.id.clone())), (&it.no, None)] {
             let weak = Rc::downgrade(app);
@@ -1676,6 +1677,13 @@ impl AllProjects {
                 let Some(app) = weak.upgrade() else { return };
                 app.shell.all_projects.asking.replace(to.clone());
                 app.show_chats();
+                // The question can reach below the window: once it has its place, its last button
+                // comes into view.
+                glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+                    if let Some(no) = super::profiles_page::named(app.shell.all_projects.old.upcast_ref(), "not-back") {
+                        no.grab_focus();
+                    }
+                });
             });
         }
         let (weak, id, name) = (Rc::downgrade(app), p.id.clone(), p.name.clone());
