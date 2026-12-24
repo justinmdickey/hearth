@@ -92,14 +92,15 @@ fn quoted(s: &str) -> String {
 }
 
 /// The web engine starts its processes in bubblewrap and gives up with the whole program when
-/// that does not work, so this tries it first, the same way.
+/// that does not work, so this tries it first, the same way: asking for more than the engine does
+/// (a user namespace) can work where the engine then fails.
 fn sandbox_works() -> bool {
     // Set at a person's desk, this takes the sandbox away without a word.
     if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some_and(|v| v != "0") {
         return false;
     }
     let runs = |program: &str, args: &[&str]| std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-    let wrap = ["--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-uts", "--unshare-net", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "true"];
+    let wrap = ["--die-with-parent", "--unshare-pid", "--unshare-uts", "--unshare-ipc", "--unshare-net", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "true"];
     runs("bwrap", &wrap) && runs("xdg-dbus-proxy", &["--version"])
 }
 

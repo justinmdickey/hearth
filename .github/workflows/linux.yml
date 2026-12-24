@@ -31,7 +31,7 @@ jobs:
       image: archlinux:base-devel
       # The web engine puts every page into a sandbox made of namespaces, which a container may not
       # make by itself. The walk checks that the sandbox is there, so it has to be possible here.
-      options: --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     steps:
       - name: Dependencies
         run: |
