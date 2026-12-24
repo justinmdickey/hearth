@@ -176,6 +176,7 @@ button.swatch.on { box-shadow: 0 0 0 2px {{text}}; }
 .group-head { padding: 6px 10px 6px 16px; min-height: 34px; }
 .group-title { font-weight: 700; }
 .group-body > * { border-top: 1px solid {{track}}; }
+.group-body:first-child > *:first-child { border-top: none; }
 .part { padding: 12px 16px 14px 16px; }
 .part.goes-on { padding-top: 0; }
 list.rows { background: transparent; }
@@ -190,19 +191,29 @@ list.rows > row:active, button.row:active, menubutton.row > button:active, menub
 .inbox-part button.pill.outline, .group button.pill.outline, .work button.pill.outline { background: {{track}}; border-color: transparent; }
 .inbox-part button.pill.outline:hover, .group button.pill.outline:hover, .work button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
 
+button.menu-row.deletes, button.menu-row.deletes .side-icon { color: {{error}}; }
+button.pill.outline.deletes { color: {{error}}; }
+
 /* projects */
 .good-text { color: {{success}}; }
 list.files { background: transparent; }
 list.files > row { background: transparent; border-radius: 8px; padding: 8px 8px; margin: 0 -8px; }
 list.files > row:hover { background: {{raised}}; }
 /* what is beside something: the project's work, on its page and beside its chat */
+.tile { background: {{track}}; border-radius: 8px; font-size: 11px; font-weight: 600; color: {{text2}}; }
+.menu-row { background: transparent; box-shadow: none; border-radius: 8px; padding: 0 12px; min-height: 34px; font-weight: 400; }
+.menu-row:hover { background: alpha({{track}}, .6); }
+.menu-row:active { background: {{track}}; }
+menubutton.sort > button { background: transparent; box-shadow: none; border-radius: 999px; min-height: 30px; padding: 0 12px; font-size: 13px; font-weight: 500; color: {{text2}}; }
+menubutton.sort > button:hover, menubutton.sort > button:checked { background: alpha({{track}}, .6); color: {{text}}; }
+.file-note { padding: 4px 20px 8px 20px; }
 .work-side, .work-pane { background: {{surface}}; border-left: 1px solid {{track}}; }
 .work-side headerbar { background: transparent; }
 .work-head { padding: 4px 16px 12px 16px; }
 .work-tabs { padding: 10px 12px; border-bottom: 1px solid {{track}}; }
-.work-tabs button.chip { min-height: 30px; border-color: transparent; }
-.work-tabs button.chip:hover { background: alpha({{track}}, .6); }
-.work-tabs button.chip.on { background: {{track}}; border-color: {{track}}; color: {{text}}; }
+.work-tabs button.chip, .tabs button.chip { min-height: 30px; border-color: transparent; }
+.work-tabs button.chip:hover, .tabs button.chip:hover { background: alpha({{track}}, .6); }
+.work-tabs button.chip.on, .tabs button.chip.on { background: {{track}}; border-color: {{track}}; color: {{text}}; }
 .work list.rows { border-top: 1px solid {{track}}; border-bottom: 1px solid {{track}}; }
 .group > .work list.rows { border-bottom: none; }
 button.project-bar { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 12px; box-shadow: none; min-height: 40px; padding: 0 14px; font-weight: 400; }
@@ -212,6 +223,8 @@ button.project-name:hover { color: {{accent_text}}; }
 .step-n { min-width: 12px; font-variant-numeric: tabular-nums; }
 .doc { line-height: 1.45; }
 textview.doc, textview.doc text { background: transparent; color: {{text}}; }
+textview.well { background: {{bg}}; border: 1px solid {{track}}; border-radius: 10px; }
+textview.well:focus-within { border-color: {{accent}}; }
 textview.diff, textview.diff text { background: transparent; color: {{text}}; }
 /* No glow at the end of a page: it gives a little instead (rubber.rs). */
 overshoot.top, overshoot.bottom, overshoot.left, overshoot.right, undershoot.top, undershoot.bottom, undershoot.left, undershoot.right { background: none; box-shadow: none; }

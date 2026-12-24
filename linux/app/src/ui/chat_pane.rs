@@ -1493,8 +1493,12 @@ impl ChatPane {
             let mut moved = false;
             for (row, hold) in pane.approval_rows.borrow_mut().iter_mut() {
                 let Some(row) = row.upgrade() else { continue };
-                if let Some(at) = row.compute_point(&pane.root, &gtk::graphene::Point::new(0.0, 0.0)) {
-                    moved |= hold.lies_at(at.y() * scale::drawn() as f32, now);
+                // Its height on the page, and where the page is scrolled to: the page itself is
+                // laid out for a new scroll value only in the next frame.
+                let zero = gtk::graphene::Point::new(0.0, 0.0);
+                if let (Some(at), Some(top)) = (row.compute_point(&pane.page, &zero), pane.scroller.compute_point(&pane.root, &zero)) {
+                    let y = top.y() + at.y() - pane.scroller.vadjustment().value() as f32;
+                    moved |= hold.lies_at(y * scale::drawn() as f32, now);
                 }
             }
             if moved {

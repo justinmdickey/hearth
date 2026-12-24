@@ -148,8 +148,19 @@ fn mark(data: &str) -> u64 {
 
 /// The middle square of a picture, `side` pixels wide, ready to draw. Safe on any thread.
 fn square(p: &Picture, side: i32) -> Option<gdk::Texture> {
+    small(&glib::base64_decode(&p.data), side)
+}
+
+/// A picture to look at: whole, the right way up, and no larger than a screen can show.
+pub fn large(bytes: &[u8]) -> Option<gdk::Texture> {
+    let Unpacked::Ok(pixbuf) = unpack(bytes, 4096) else { return None };
+    Some(gdk::Texture::for_pixbuf(&pixbuf.apply_embedded_orientation().unwrap_or(pixbuf)))
+}
+
+/// The middle of a picture as a square.
+pub fn small(bytes: &[u8], side: i32) -> Option<gdk::Texture> {
     // Unpacked so that the short side is still at least `side`: at most four times it.
-    let Unpacked::Ok(pixbuf) = unpack(&glib::base64_decode(&p.data), side * 4) else { return None };
+    let Unpacked::Ok(pixbuf) = unpack(bytes, side * 4) else { return None };
     let edge = pixbuf.width().min(pixbuf.height());
     let middle = pixbuf.new_subpixbuf((pixbuf.width() - edge) / 2, (pixbuf.height() - edge) / 2, edge, edge);
     middle.scale_simple(side, side, InterpType::Bilinear).map(|p| gdk::Texture::for_pixbuf(&p))

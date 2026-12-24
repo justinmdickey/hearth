@@ -20,12 +20,16 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod brain;
+mod controls;
+mod files;
 mod inbox;
 mod line;
 mod make;
 mod projects;
 mod releases;
 pub mod rich;
+pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
@@ -124,6 +128,9 @@ struct Inner {
     always: Vec<(String, String, String)>,
     fail_always: bool,
     releases: releases::Releases,
+    library: files::Library,
+    brain: brain::Brain,
+    controls: controls::Controls,
     rich: rich::Rich,
 }
 
@@ -267,6 +274,8 @@ impl FakeHost {
     pub async fn start_on(port: u16) -> FakeHost {
         let mut inner = Inner { chunk_ms: 5, clock: 1_768_000_000_000, ..Inner::default() };
         seed(&mut inner);
+        inner.fill_library();
+        inner.fill_brain();
         let inner: Shared = Arc::new(Mutex::new(inner));
         let wake = Arc::new(Notify::new());
         let app = Router::new()
@@ -301,7 +310,16 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
-            .route("/api/files/{*path}", get(rich::file))
+            .route("/api/brain/access", get(controls::access).put(controls::set_access))
+            .route("/api/brain/ha", get(controls::home).put(controls::connect_home).delete(controls::disconnect_home))
+            .route("/api/approvals/log", get(controls::answered))
+            .route("/api/brain/{kind}", get(brain::list).post(brain::create))
+            .route("/api/brain/{kind}/{id}", get(brain::one).put(brain::put).delete(brain::delete))
+            .route("/api/brain/automations/{id}/run", post(brain::run))
+            .route("/api/artifacts", get(files::pages))
+            .route("/api/artifacts/{id}", get(files::page).patch(files::change_page).delete(files::delete_page))
+            .route("/api/files", get(files::files))
+            .route("/api/files/{*path}", get(files::file).patch(files::change_file).delete(files::delete_file))
             .route("/api/devices/{entity}", get(rich::device))
             .route("/api/devices/{entity}/action", post(rich::device_act))
             .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
@@ -370,6 +388,8 @@ impl FakeHost {
         let mut g = self.inner.lock().unwrap();
         let moved = now_ms - g.clock;
         g.clock = now_ms;
+        g.fill_library();
+        g.fill_brain();
         for p in g.projects.values_mut() {
             (p.created, p.updated, p.since) = (p.created + moved, p.updated + moved, p.since + moved);
             p.worked = p.worked.map(|w| w + moved);
@@ -1361,10 +1381,18 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         g.status(&sid, "idle");
         g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
         // A run in a project's chat that was asked to change a file leaves one changed.
-        if text == "fill the inbox" {
+        if text == "refuse a file change" {
+            g.refuse_file_changes(1);
+        } else if text == "refuse a brain change" {
+            g.refuse_brain_changes(1);
+        } else if text == "move the tools" {
+            g.move_the_tools();
+        } else if text == "fill the inbox" {
             g.fill_inbox();
         } else if text == "a connector asks" {
             g.connector_asks();
+            // The next answer in a chat is refused once, whatever was refused before.
+            g.fail_answers = 1;
         } else if text == "the inbox runs out" {
             g.run_out();
         } else if text == "empty the inbox" {

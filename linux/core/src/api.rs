@@ -7,7 +7,10 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::auto_ship::{self, ReleaseFiles};
+use crate::brain;
+use crate::controls::{self, Access, Answered, Home};
 use crate::doc::{Doc, Saved};
+use crate::files::{Item, Kind, MAX_BYTES};
 use crate::json::JsonExt;
 use crate::new_project::{Made, MakeWish, ProjectDraft, RepoList};
 use crate::projects::{self, Project};
@@ -355,6 +358,18 @@ pub(crate) fn seg(id: &str) -> String {
     url::form_urlencoded::byte_serialize(id.as_bytes()).collect()
 }
 
+/// A file's path in the server's folder, each part on its own: a space stays a space.
+fn file_path(path: &str) -> String {
+    path.split('/').map(|s| seg(s).replace('+', "%20")).collect::<Vec<_>>().join("/")
+}
+
+fn item_path(item: &Item) -> String {
+    match item.kind {
+        Kind::Page => format!("/api/artifacts/{}", seg(&item.key)),
+        Kind::File => format!("/api/files/{}", file_path(&item.key)),
+    }
+}
+
 fn read_project(v: &Value) -> Result<Project, ApiError> {
     v.get("project").and_then(Project::from_json).ok_or(ApiError::NotHearth)
 }
@@ -584,6 +599,112 @@ impl Api {
         read_project(&self.post_slow(&format!("/api/projects/{}/repo", seg(id)), json!({}), 60).await?)
     }
 
+    fn brain_path(kind: &str, id: &str) -> String {
+        format!("/api/brain/{kind}/{}", seg(id))
+    }
+
+    fn in_profile(&self, path: &str, profile: &str) -> Result<url::Url, ApiError> {
+        url::Url::parse_with_params(&self.server.rest(path), [("profile", profile)]).map_err(|_| ApiError::Unreachable)
+    }
+
+    /// Everything of one kind that a profile keeps.
+    pub async fn brain(&self, profile: &str, kind: brain::Kind) -> Result<Vec<brain::Item>, ApiError> {
+        let v = self.get(&format!("/api/brain/{}", kind.wire()), &[("profile", profile)]).await?;
+        Ok(v.arr_at("items").iter().filter_map(|i| brain::Item::from_json(kind, i)).collect())
+    }
+
+    /// One of them as it is now, with the version of its text.
+    pub async fn brain_item(&self, profile: &str, kind: brain::Kind, id: &str) -> Result<(brain::Item, String), ApiError> {
+        let v = self.get(&Api::brain_path(kind.wire(), id), &[("profile", profile)]).await?;
+        Ok((brain::Item::from_json(kind, &v).ok_or(ApiError::NotHearth)?, v.str_at("version").unwrap_or("").to_owned()))
+    }
+
+    /// Saves one: a new one when `was` is `None`. With `base`, the version its text was read
+    /// at, a text somebody else changed since is not overwritten: it comes back instead.
+    pub async fn save_brain_item(&self, profile: &str, kind: brain::Kind, item: &brain::Item, was: Option<&brain::Item>, base: Option<&str>) -> Result<brain::Saved, ApiError> {
+        let mut body = item.to_json(kind, was);
+        let request = if item.id.is_empty() {
+            self.http.post(self.in_profile(&format!("/api/brain/{}", kind.wire()), profile)?)
+        } else {
+            if let Some(base) = base {
+                body["baseVersion"] = json!(base);
+            }
+            self.http.put(self.in_profile(&Api::brain_path(kind.wire(), &item.id), profile)?)
+        };
+        let (status, json) = self.exchange(request.json(&body)).await?;
+        if let Some(now) = json.as_ref().filter(|_| status == 409).and_then(|j| j.get("current")).filter(|c| c.is_object()) {
+            return Ok(brain::Saved::Changed { text: now.str_at("text").unwrap_or("").to_owned(), version: now.str_at("version").unwrap_or("").to_owned() });
+        }
+        brain::Item::from_json(kind, &read_reply(status, json)?).map(brain::Saved::Done).ok_or(ApiError::NotHearth)
+    }
+
+    /// Deletes a memory, note, skill or automation (`kind` as in the address). One that is
+    /// gone already counts as deleted.
+    pub async fn delete_from_brain(&self, profile: &str, kind: &str, id: &str) -> Result<(), ApiError> {
+        match self.send(self.http.delete(self.in_profile(&Api::brain_path(kind, id), profile)?)).await {
+            Err(ApiError::Server { status: 404, .. }) => Ok(()),
+            done => done.map(|_| ()),
+        }
+    }
+
+    /// What a profile does on its own.
+    pub async fn automations(&self, profile: &str) -> Result<Vec<brain::Automation>, ApiError> {
+        let v = self.get("/api/brain/automations", &[("profile", profile)]).await?;
+        Ok(v.arr_at("items").iter().filter_map(brain::Automation::from_json).collect())
+    }
+
+    /// Makes one. It is off until it is switched on.
+    pub async fn create_automation(&self, profile: &str, a: &brain::Automation) -> Result<brain::Automation, ApiError> {
+        let tell = if a.only_problems { "problems" } else { "always" };
+        let body = json!({ "name": a.name.trim(), "prompt": a.prompt, "schedule": a.schedule, "tell": tell, "enabled": a.on });
+        brain::Automation::from_json(&self.send(self.http.post(self.in_profile("/api/brain/automations", profile)?).json(&body)).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Sends what is different from `was`, and nothing else.
+    pub async fn change_automation(&self, profile: &str, a: &brain::Automation, was: &brain::Automation) -> Result<brain::Automation, ApiError> {
+        let url = self.in_profile(&Api::brain_path("automations", &a.id), profile)?;
+        brain::Automation::from_json(&self.send(self.http.put(url).json(&a.changes(was))).await?).ok_or(ApiError::NotHearth)
+    }
+
+    /// Runs it now. Returns its chat.
+    pub async fn run_automation(&self, profile: &str, id: &str) -> Result<Option<String>, ApiError> {
+        let url = self.in_profile(&format!("{}/run", Api::brain_path("automations", id)), profile)?;
+        let v = self.send(self.http.post(url).timeout(Duration::from_secs(60)).json(&json!({}))).await?;
+        Ok(v.str_at("chatId").or(v.str_at("sessionId")).map(str::to_owned))
+    }
+
+    /// What the assistant may use: the server's switches.
+    pub async fn access(&self) -> Result<Access, ApiError> {
+        Ok(controls::read_access(&self.get("/api/brain/access", &[]).await?))
+    }
+
+    /// Changes one switch. Returns all of them.
+    pub async fn set_access(&self, key: &str, on: bool) -> Result<Access, ApiError> {
+        Ok(controls::read_access(&self.send(self.http.put(self.server.rest("/api/brain/access")).json(&json!({ key: on }))).await?))
+    }
+
+    /// Whether the server is connected to Home Assistant.
+    pub async fn home(&self) -> Result<Home, ApiError> {
+        Ok(Home::from_json(&self.get("/api/brain/ha", &[]).await?))
+    }
+
+    /// Connects it. What is empty is left as it is. The token goes up once and never comes back.
+    pub async fn connect_home(&self, url: &str, token: &str) -> Result<Home, ApiError> {
+        let body: serde_json::Map<String, Value> = [("url", url.trim()), ("token", token.trim())].into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_owned(), json!(v))).collect();
+        let request = self.http.put(self.server.rest("/api/brain/ha")).timeout(Duration::from_secs(30)).json(&body);
+        Ok(Home::from_json(&self.send(request).await?))
+    }
+
+    pub async fn disconnect_home(&self) -> Result<Home, ApiError> {
+        Ok(Home::from_json(&self.send(self.http.delete(self.server.rest("/api/brain/ha"))).await?))
+    }
+
+    /// The newest answers to approvals in a profile.
+    pub async fn answered(&self, profile: &str) -> Result<Vec<Answered>, ApiError> {
+        let v = self.get("/api/approvals/log", &[("profile", profile), ("limit", "50")]).await?;
+        Ok(v.arr_at("entries").iter().filter_map(Answered::from_json).collect())
+    }
+
     fn agents_path(id: &str) -> String {
         format!("/api/projects/{}/agents", seg(id))
     }
@@ -662,6 +783,80 @@ impl Api {
     /// Stops a ship between steps.
     pub async fn ship_stop(&self, id: &str) -> Result<(), ApiError> {
         self.post(&format!("/api/projects/{}/ship/stop", seg(id)), json!({})).await.map(|_| ())
+    }
+
+    /// Every page or every file of a profile. The server gives them in parts.
+    pub async fn library(&self, profile: &str, kind: Kind) -> Result<Vec<Item>, ApiError> {
+        let path = if kind == Kind::Page { "/api/artifacts" } else { "/api/files" };
+        let (mut items, mut cursor) = (Vec::new(), None::<String>);
+        // The phone stops after as many parts.
+        for _ in 0..30 {
+            let mut query = vec![("profile", profile), ("sort", "newest"), ("limit", "200")];
+            query.extend(cursor.as_deref().map(|c| ("cursor", c)));
+            let part = self.get(path, &query).await?;
+            items.extend(part.arr_at("items").iter().filter_map(|v| Item::from_json(kind, v)));
+            cursor = part.str_at("next").filter(|n| !n.is_empty()).map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    /// A new name, or pinned or not. Returns the item as it is now: a file with a new name has a new path.
+    pub async fn change_item(&self, item: &Item, name: Option<&str>, pinned: Option<bool>) -> Result<Item, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            body.insert(if item.kind == Kind::Page { "title" } else { "name" }.to_owned(), json!(name));
+        }
+        if let Some(pinned) = pinned {
+            body.insert("pinned".to_owned(), json!(pinned));
+        }
+        let now = self.send(self.http.patch(self.server.rest(&item_path(item))).json(&body)).await?;
+        Item::from_json(item.kind, &now).ok_or(ApiError::NotHearth)
+    }
+
+    /// Deletes it. One that is gone already counts as deleted.
+    pub async fn delete_item(&self, item: &Item) -> Result<(), ApiError> {
+        match self.send(self.http.delete(self.server.rest(&item_path(item)))).await {
+            Err(ApiError::Server { status: 404 | 410, .. }) => Ok(()),
+            done => done.map(|_| ()),
+        }
+    }
+
+    /// What is in a page or a file, whole. More than [`MAX_BYTES`] is refused while it arrives.
+    pub async fn item_bytes(&self, item: &Item) -> Result<Vec<u8>, ApiError> {
+        self.bytes(&item_path(item), 300).await
+    }
+
+    /// A small picture of a picture; `None` when the server makes none of it.
+    pub async fn item_thumb(&self, item: &Item, side: u32) -> Result<Option<Vec<u8>>, ApiError> {
+        match self.bytes(&format!("{}?thumb={side}", item_path(item)), 30).await {
+            Err(ApiError::Server { status: 415, .. }) => Ok(None),
+            got => got.map(Some),
+        }
+    }
+
+    async fn bytes(&self, path: &str, seconds: u64) -> Result<Vec<u8>, ApiError> {
+        let too_big = || ApiError::Server { status: 413, message: String::new(), code: "too_large".to_owned() };
+        let request = self.http.get(self.server.rest(path)).timeout(Duration::from_secs(seconds)).bearer_auth(&self.token);
+        let mut response = request.send().await.map_err(|_| ApiError::Unreachable)?;
+        let status = response.status().as_u16();
+        if !(200..=299).contains(&status) {
+            let body = response.text().await.unwrap_or_default();
+            return Err(read_reply(status, crate::json::parse_object(&body)).err().unwrap_or(ApiError::NotHearth));
+        }
+        if response.content_length().is_some_and(|n| n > MAX_BYTES) {
+            return Err(too_big());
+        }
+        let mut got = Vec::new();
+        while let Some(part) = response.chunk().await.map_err(|_| ApiError::Unreachable)? {
+            if (got.len() + part.len()) as u64 > MAX_BYTES {
+                return Err(too_big());
+            }
+            got.extend_from_slice(&part);
+        }
+        Ok(got)
     }
 
     /// Searches the titles and messages of `profile`'s chats.

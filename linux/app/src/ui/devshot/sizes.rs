@@ -2,6 +2,9 @@
 //! 150 and 200%. At each one every control and text must lie inside the window (or in
 //! something that scrolls to it), and the rule for Allow must hold.
 
+use hearth_core::brain::Kind;
+
+use super::super::controls::Part;
 use super::*;
 use crate::ui::{scale, LEAST};
 
@@ -260,6 +263,28 @@ pub async fn walk(app: Rc<App>, dir: String) {
         .await;
         page(&app, &dir, &format!("inbox-{z}")).await;
         app.open_chat("chat-lens", true);
+    }
+    for z in AT {
+        sized(&app, z).await;
+        app.show_files();
+        until("the files are listed", || app.shell.files.drawn().len() == 8).await;
+        page(&app, &dir, &format!("files-{z}")).await;
+        app.shell.files.open_named("labels.pdf");
+        page(&app, &dir, &format!("file-{z}")).await;
+        app.show_brain();
+        until("the memories are listed", || app.shell.brain.drawn().len() == 5).await;
+        page(&app, &dir, &format!("brain-{z}")).await;
+        let first = app.shell.brain.drawn().remove(0);
+        app.shell.brain.open_item(&app, Kind::Memory, &first);
+        page(&app, &dir, &format!("memory-{z}")).await;
+        let controls = &app.shell.controls;
+        app.show_controls();
+        until("the automations are listed", || has_text(controls.root.upcast_ref(), "Seed stock")).await;
+        page(&app, &dir, &format!("controls-{z}")).await;
+        for (name, part) in [("home", Part::Home), ("approvals", Part::Approvals), ("automation", Part::Automation("seed-stock".into()))] {
+            controls.open(&app, part);
+            page(&app, &dir, &format!("{name}-{z}")).await;
+        }
     }
     println!("walk done");
     app.end_session();

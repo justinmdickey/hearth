@@ -6,7 +6,10 @@
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
 mod auto;
+mod brain;
+mod controls;
 mod edges;
+mod files;
 mod inbox;
 mod making;
 mod page;
@@ -504,9 +507,23 @@ async fn walk(app: Rc<App>, dir: String) {
     println!("check ok: a new question takes no presses at first");
     until("Deny wakes after a moment", || pressable(root, "Deny")).await;
     let below = || text_of(root, "approval-more").filter(|_| find(root, &|w| w.has_css_class("approval-fade")).is_some_and(|f| f.is_visible())).and_then(|t| t.strip_suffix(" more lines")?.parse::<u32>().ok());
-    // Deny and Allow sleep together. If the page still moves after they woke, they sleep for one
-    // more moment, but never until the text was read.
-    until("Allow wakes with the text not read", || pressable(root, "Allow")).await;
+    let woke = std::time::Instant::now();
+    while !pressable(root, "Allow") {
+        if woke.elapsed().as_secs() >= 2 {
+            fail("Allow still sleeps 2 s after Deny woke");
+        }
+        pause(20).await;
+    }
+    println!("Allow woke {} ms after Deny", woke.elapsed().as_millis());
+    // Nothing moves the buttons away once they can be pressed.
+    let row_at = || find(root, &|w| w.downcast_ref::<gtk::Button>().is_some_and(|b| says(b, "Allow"))).and_then(|b| b.compute_point(root, &gtk::graphene::Point::new(0.0, 0.0))).map(|p| p.y());
+    frames(&app, 3).await;
+    let lay = row_at();
+    pause(600).await;
+    if row_at() != lay || !pressable(root, "Allow") {
+        fail(&format!("the buttons moved by themselves: {lay:?} to {:?}", row_at()));
+    }
+    println!("check ok: the buttons stay where they are");
     if text_was_scrolled(root) {
         fail("the long text was scrolled before Allow woke");
     }
@@ -649,6 +666,9 @@ async fn walk(app: Rc<App>, dir: String) {
     projects_walk(&app, &dir).await;
     making::walk(&app, &dir).await;
     inbox::walk(&app, &dir).await;
+    files::walk(&app, &dir).await;
+    brain::walk(&app, &dir).await;
+    controls::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1303,6 +1323,9 @@ pub fn start(app: &Rc<App>) -> bool {
             "making" => making::alone(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "files" => files::alone(app, dir).await,
+            "brain" => brain::alone(app, dir).await,
+            "controls" => controls::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }

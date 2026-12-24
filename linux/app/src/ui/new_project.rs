@@ -30,8 +30,8 @@ pub(super) fn page(title: &gtk::Label) -> (adw::ToolbarView, gtk::Button, gtk::B
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let header = adw::HeaderBar::builder().title_widget(title).build();
     header.pack_start(&back);
-    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
-    let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).margin_bottom(24).margin_start(16).margin_end(16).build();
+    let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&body).build();
     let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
     super::rubber::band(&scroller);
     let root = adw::ToolbarView::new();

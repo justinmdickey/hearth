@@ -286,8 +286,13 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
         let more = plain_label("", "small");
         more.add_css_class("dim");
         more.add_css_class("approval-more");
-        more.set_visible(false);
-        card.append(&more);
+        // Its line is there from the first frame, and stays when the end is reached: the buttons
+        // under it must not move away from a hand that is about to press them.
+        more.set_visible(lines * 18 + 20 > APPROVAL_TEXT_HEIGHT);
+        let place = column(0);
+        place.append(&more);
+        place.set_visible(more.is_visible());
+        card.append(&place);
         let look = move |adj: &gtk::Adjustment| {
             // Not laid out yet, or in the middle of it.
             if adj.page_size() <= 0.0 {
@@ -299,8 +304,13 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
             let below = adj.upper() - adj.value() - adj.page_size() - 10.0;
             let says = rules::more((below / line.max(1.0)).ceil() as i32);
             fade.set_visible(says.is_some());
+            if let Some(says) = &says {
+                more.set_label(says);
+                more.set_visible(true);
+                place.set_visible(true);
+                place.set_size_request(-1, more.measure(gtk::Orientation::Vertical, -1).1);
+            }
             more.set_visible(says.is_some());
-            more.set_label(&says.unwrap_or_default());
         };
         let l = look.clone();
         scroll.vadjustment().connect_changed(move |adj| l(adj));

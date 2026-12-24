@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::glib;
 use hearth_core::update::{this_version, version_text};
 
+use super::columns::{Columns, WIDEST};
 use super::group::Group;
 use super::icons;
 use super::update::UpState;
@@ -127,11 +128,15 @@ impl SettingsPage {
         ));
         update_card.append(&news);
 
-        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(24).margin_top(16).margin_bottom(32).margin_start(16).margin_end(16).build();
+        let column = Columns::new(2);
+        column.set_margin_top(16);
+        column.set_margin_bottom(32);
+        column.set_margin_start(16);
+        column.set_margin_end(16);
         column.append(&srv);
         column.append(&look);
         column.append(&update);
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(560).child(&column).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&column).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();

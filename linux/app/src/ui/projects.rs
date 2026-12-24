@@ -1442,7 +1442,7 @@ impl AllProjects {
         let list = group::rows();
         let empty = group::part();
         empty.append(&label("No projects yet", &["dim"]));
-        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(12).margin_bottom(24).margin_start(20).margin_end(20).build();
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).margin_top(12).margin_bottom(24).margin_start(16).margin_end(16).build();
         let new = Group::new("New project");
         let named = group::part();
         named.append(&make);
@@ -1462,7 +1462,7 @@ impl AllProjects {
         let archived = Group::new("Archived");
         archived.root.set_visible(false);
         body.append(&archived.root);
-        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&body).build();
+        let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&body).build();
         let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         super::rubber::band(&scroller);
         let root = adw::ToolbarView::new();
