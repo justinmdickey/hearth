@@ -329,8 +329,8 @@ mod tests {
     #[test]
     fn a_failed_step_is_told_in_the_line_and_a_stopped_run_is_not_done() {
         let r = rows(&[user("u"), step("a", Failed), step("b", Done), step("c", Failed)], Now::default());
-        assert_eq!(work(&r, 0).errors().as_deref(), Some("2 errors"));
-        assert_eq!(work(&r, 0).line(), "Ran 3 commands, 2 errors");
+        assert_eq!(work(&r, 0).errors().as_deref(), Some("2 failed"));
+        assert_eq!(work(&r, 0).line(), "Ran 3 commands, 2 failed");
         let r = rows(&[user("u"), step("a", Done), item("x:stopped", Block::Note("Stopped".into()))], Now::default());
         assert_eq!((work(&r, 0).label(), work(&r, 0).steps()), ("Work", "1 step".to_owned()));
     }
