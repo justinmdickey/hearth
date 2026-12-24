@@ -67,12 +67,12 @@ class SettingsActions(
     val onNotify: (NotifyKind, Boolean) -> Unit = { _, _ -> },
     val onTheme: (ThemeChoice) -> Unit = {}, val onAccent: (AccentChoice) -> Unit = {}, val onLicences: () -> Unit = {},
     val onUpdateCheck: () -> Unit = {}, val onUpdateInstall: () -> Unit = {}, val onUpdateAllow: () -> Unit = {}, val onUpdateConfirm: () -> Unit = {},
-    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {},
+    val onModels: () -> Unit = {}, val onBack: () -> Unit = {}, val onProfiles: () -> Unit = {}, val onDeleted: () -> Unit = {},
 )
 
 enum class NotifyKind { Done, Approval, Automation, Listen }
 
-/** Settings: Connection, Voice, Notifications, Appearance, About. What the agent may reach lives in Controls. */
+/** Settings: Connection, Voice, Notifications, Appearance, Data, About. What the agent may reach lives in Controls. */
 @Composable
 fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
     var themeDialog by remember { mutableStateOf(false) }
@@ -101,6 +101,9 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
                 ChoiceRow("Theme", ui.appearance.theme.label) { themeDialog = true }
                 AccentRow(ui.appearance.accent, a.onAccent)
             }
+            SettingsSection("Data") {
+                OpenRow("Deleted chats", onClick = a.onDeleted)
+            }
             SettingsSection("About") {
                 OpenRow("Licenses", onClick = a.onLicences)
             }
@@ -113,7 +116,7 @@ fun SettingsContent(ui: SettingsUi, a: SettingsActions) {
 }
 
 @Composable
-fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}) {
+fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> Unit, onStt: () -> Unit, onTts: () -> Unit, onLicences: () -> Unit, onModels: () -> Unit, onProfiles: () -> Unit = {}, onDeleted: () -> Unit = {}) {
     val s = container.settings
     val scope = rememberCoroutineScope()
     val server by s.server.collectAsState(null)
@@ -143,6 +146,6 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onServer: () -> 
         onServer, onStt, onTts,
         { k, on -> scope.launch { when (k) { NotifyKind.Done -> s.setNotifyDone(on); NotifyKind.Approval -> s.setNotifyApproval(on); NotifyKind.Automation -> s.setNotifyAutomation(on); NotifyKind.Listen -> s.setListen(on) } } },
         { scope.launch { s.setTheme(it) } }, { scope.launch { s.setAccent(it) } }, onLicences,
-        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles,
+        updates::checkNow, updates::install, updates::openInstallPermissionSettings, updates::launchConfirm, onModels, onBack, onProfiles, onDeleted,
     ))
 }

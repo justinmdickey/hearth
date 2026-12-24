@@ -127,8 +127,8 @@ fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, on
     }
 }
 
-/** What is true of a deleted chat: the app offers Undo once, and the server removes it for good after 30 days. */
-const val DELETE_CHAT_NOTE = "You can undo it for a few seconds. Your server removes it for good after 30 days."
+/** What is true of a deleted chat: Undo at once, and Settings, Deleted chats until the server removes it for good. */
+const val DELETE_CHAT_NOTE = "You can restore it for 30 days."
 
 @Composable
 private fun DeleteChatStep(title: String, onDelete: () -> Unit, onCancel: () -> Unit) {
