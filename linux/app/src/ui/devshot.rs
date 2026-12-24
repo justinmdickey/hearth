@@ -174,6 +174,7 @@ async fn shot(app: &App, dir: &str, name: &str) {
                         if began.elapsed() < std::time::Duration::from_millis(600) {
                             return window.queue_draw();
                         }
+                        let _ = picture.save_to_png(&path);
                         fail(&alike);
                     }
                     picture.save_to_png(&path).is_ok()

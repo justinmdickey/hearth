@@ -14,9 +14,12 @@ const APART: i32 = 10;
 fn ground(window: &gtk::Widget, w: &gtk::Widget, picture: &[u8], row: usize) -> Option<[i32; 3]> {
     let b = w.compute_bounds(window)?;
     let at = gtk::graphene::Point::new(b.x() + 7.0, b.y() + b.height() / 2.0);
-    let hit = window.pick(at.x() as f64, at.y() as f64, gtk::PickFlags::INSENSITIVE | gtk::PickFlags::NON_TARGETABLE)?;
-    if hit != *w && !hit.is_ancestor(w) {
-        return None;
+    // Right at the edge of what is scrolled in, half of the color is what is behind it.
+    for dy in [-3.0, 0.0, 3.0] {
+        let hit = window.pick(at.x() as f64, at.y() as f64 + dy, gtk::PickFlags::INSENSITIVE | gtk::PickFlags::NON_TARGETABLE)?;
+        if hit != *w && !hit.is_ancestor(w) {
+            return None;
+        }
     }
     let i = at.y() as usize * row + at.x() as usize * 4;
     let px = picture.get(i..i + 3)?;
