@@ -68,6 +68,8 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     val chatAsk = MutableStateFlow<dev.dickey.hearth.feature.projects.ChatAsk?>(null)
     /** Live chat is open: keep the socket up even with the screen locked. */
     val liveOpen = MutableStateFlow(false)
+    /** The one live chat that may listen. */
+    val liveHold = dev.dickey.hearth.feature.chat.LiveHold(scope) { liveOpen.value = false; dev.dickey.hearth.notify.LiveService.stop(app) }
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS)

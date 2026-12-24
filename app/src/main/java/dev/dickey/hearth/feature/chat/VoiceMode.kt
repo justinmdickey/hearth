@@ -76,7 +76,7 @@ class VoiceModeController(
     private val speech: SpeechOut,
     private val replyTimeoutMs: Long = 10 * 60_000L,
     private val errorPauseMs: Long = 1_500,
-) {
+) : LiveCall {
     private val _ui = MutableStateFlow(VoiceUi())
     val ui: StateFlow<VoiceUi> = _ui.asStateFlow()
     private var job: Job? = null
@@ -158,7 +158,7 @@ class VoiceModeController(
     /** A tap while it speaks: stop talking and listen. */
     fun interrupt() { speaking?.cancel() }
     fun toggleMute() = _ui.update { it.copy(muted = !it.muted) }
-    fun end() { job?.cancel(); job = null; speaking?.cancel(); markLive() }
+    override fun end() { job?.cancel(); job = null; speaking?.cancel(); markLive() }
 
     private var liveFrom: Int? = null
     private var liveAt = 0L

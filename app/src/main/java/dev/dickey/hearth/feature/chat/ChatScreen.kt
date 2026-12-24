@@ -396,6 +396,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     /** The first message of a new chat. Text only: the server creates the chat and sends it in one call. With photos: a draft, and the message goes over the socket once the chat is open. */
     fun startChat(text: String, images: List<dev.dickey.hearth.model.ImageData> = emptyList(), live: Boolean = false) {
+        if (live && starting.value) return
         // Kept until the server has made the chat: if the app dies in between, the message is back in the new chat's box.
         val kid = SendIds.newId()
         val box = _composer.value
@@ -778,7 +779,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val stt by container.settings.stt.collectAsState(dev.dickey.hearth.data.SttConfig())
     val look by container.settings.appearance.collectAsState(dev.dickey.hearth.data.Appearance())
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var voiceOpen by remember { mutableStateOf(false) }
+    // A live chat goes on when the phone is turned; any other way off this screen hangs up (below).
+    var voiceOpen by remember(vm) { mutableStateOf(container.liveHold.has(vm.voice)) }
+    fun talk() { container.liveHold.take(vm.voice); vm.voice.start() }
+    fun hangUp() { container.liveHold.end(); vm.voice.end(); voiceOpen = false }
     LaunchedEffect(chat.transcript.running) { while (chat.transcript.running) { now = System.currentTimeMillis(); delay(1000) } }
     val served by container.projects.state.collectAsState()
     val canDictate = dev.dickey.hearth.voice.SttModelLogic.available(served.features.voiceModels, stt.enabled)
@@ -787,6 +791,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // Leaving the chat or the app ends a dictation; its words land in this chat's box. Turning the phone does not.
     val turning = { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.isChangingConfigurations == true }
     androidx.compose.runtime.DisposableEffect(vm) { onDispose { if (!turning()) vm.stopDictation() } }
+    // The chat stays in memory when it is left, and its live chat would go on listening with nothing on screen.
+    androidx.compose.runtime.DisposableEffect(vm) { container.liveHold.shown(vm.voice); onDispose { container.liveHold.gone(vm.voice, turning()) } }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (!turning()) vm.stopDictation() }
     val gone by container.library.gone.collectAsState()
     val libVersion by container.library.version.collectAsState()
@@ -815,7 +821,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     LaunchedEffect(vm, link, served.features) { if (link == LinkState.Connected) vm.loadCan() }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) { vm.setMicDenied(false); if (voiceOpen) vm.voice.start() else vm.toggleDictation(pendingCursor) }
+        if (ok) { vm.setMicDenied(false); if (voiceOpen) talk() else vm.toggleDictation(pendingCursor) }
         else { vm.setMicDenied(true); if (!voiceOpen) vm.notice(ChatLogic.MIC_OFF) }
     }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -999,7 +1005,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onVoiceMode = {
             if (vm.draft) { vm.startChat("", live = true) } else {
             if (composer.dict != null) vm.stopDictation()       // stops listening, keeps what was heard in the draft
-            voiceOpen = true; if (canTalk) { if (hasMic()) vm.voice.start() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            voiceOpen = true; if (canTalk) { if (hasMic()) talk() else micPermission.launch(Manifest.permission.RECORD_AUDIO) }
             }
         },
         onDictate = { cursor ->
@@ -1034,7 +1040,11 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val widgetCmd by container.chatCommand.collectAsState()
     LaunchedEffect(widgetCmd, chat.attached) {
         val cmd = widgetCmd
-        if (cmd != null && vm.draft && cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) { vm.startChat("", live = true); return@LaunchedEffect }
+        if (cmd != null && vm.draft && cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) {
+            // While the server makes the live chat, the command is meant for that chat: taken here it would make a second one.
+            if (!vm.starting.value) { container.chatCommand.value = null; vm.startChat("", live = true) }
+            return@LaunchedEffect
+        }
         if (cmd != null && vm.draft) { container.chatCommand.value = null; actions.onDictate(0); return@LaunchedEffect }
         if (cmd != null && chat.attached) { container.chatCommand.value = null; if (cmd == dev.dickey.hearth.widget.WidgetIntents.LIVE) actions.onVoiceMode() else actions.onDictate(0) }
     }
@@ -1045,24 +1055,26 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         enter = androidx.compose.animation.slideInVertically(Motion.enterSpec()) { it },
         exit = androidx.compose.animation.slideOutVertically(Motion.exitSpec()) { it },
     ) {
-        androidx.activity.compose.BackHandler { vm.voice.end(); voiceOpen = false }
+        androidx.activity.compose.BackHandler { hangUp() }
         val ui by vm.voice.ui.collectAsState()
         androidx.compose.runtime.DisposableEffect(Unit) {
             dev.dickey.hearth.notify.LiveService.start(ctx)
-            container.liveEnd = { vm.voice.end(); voiceOpen = false }
+            container.liveEnd = { hangUp() }
             container.liveOpen.value = true
             val window = (ctx as? android.app.Activity)?.window
             window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose {
                 window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                container.liveEnd = null
-                container.liveOpen.value = false
-                dev.dickey.hearth.notify.LiveService.stop(ctx)
+                if (!turning() || !container.liveHold.has(vm.voice)) {
+                    container.liveEnd = null
+                    container.liveOpen.value = false
+                    dev.dickey.hearth.notify.LiveService.stop(ctx)
+                }
             }
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Hearth.colors.background)) {
-            VoiceModeContent(ui, canTalk, vm.voice::toggleMute, { vm.voice.end(); voiceOpen = false },
-                onOpenSettings = { vm.voice.end(); voiceOpen = false; onOpenSettings() }, onInterrupt = vm.voice::interrupt)
+            VoiceModeContent(ui, canTalk, vm.voice::toggleMute, { hangUp() },
+                onOpenSettings = { hangUp(); onOpenSettings() }, onInterrupt = vm.voice::interrupt)
         }
     }
 }

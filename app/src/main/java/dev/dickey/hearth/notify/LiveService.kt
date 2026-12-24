@@ -15,12 +15,19 @@ class LiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = (application as App).container
         if (intent?.action == Notifier.ACTION_END_LIVE) {
+            c.liveHold.end()
             c.liveEnd?.invoke()
             stopSelf()
             return START_NOT_STICKY
         }
         startForeground(Notifier.ID_LIVE, c.notifier.live(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         return START_NOT_STICKY
+    }
+
+    /** Hearth was swiped away from the recent apps: that hangs up. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        (application as App).container.liveHold.end()
+        stopSelf()
     }
 
     companion object {
