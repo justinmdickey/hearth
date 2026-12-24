@@ -88,7 +88,7 @@ class DeleteChatTest {
         }
         host.start(); host.acceptNext(6); host.session("c1", "Dinner ideas")
         val container = AppContainer(ApplicationProvider.getApplicationContext(), PlainSecretBox())
-        fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { cond() }
+        fun until(cond: () -> Boolean) = rule.waitUntil(30_000) { rule.waitForIdle(); cond() }
         try {
             runBlocking { container.settings.saveServer(ServerConfig(host.address, host.token)) }
             container.client.connect(ServerConfig(host.address, host.token)); until { container.client.isConnected }

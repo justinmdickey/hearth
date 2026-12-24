@@ -96,12 +96,15 @@ class ProjectPageTest {
     }
     @After fun tearDown() { container.client.disconnect(); container.scope.cancel(); host.stop() }
 
-    private fun until(what: String, cond: () -> Boolean) = rule.waitUntil(what, 30_000) { cond() }
+    /** What the app does after a tap goes on in the main looper, and only idling runs that here: a condition that asks no node would wait for nothing. */
+    private fun until(what: String, cond: () -> Boolean) = rule.waitUntil(what, 30_000) { rule.waitForIdle(); cond() }
     private fun onScreen(m: SemanticsMatcher) = rule.onAllNodes(m).fetchSemanticsNodes().isNotEmpty()
     private fun back() { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
     private val options = androidx.compose.ui.test.hasContentDescription("Project options")
     private fun page() = until("the project's page") { onScreen(options) }
-    private fun chat(id: String?) = until("the chat $id") { container.sessions.current.value == id && !onScreen(options) }
+    private fun chat(id: String?) = try { until("the chat $id") { container.sessions.current.value == id && !onScreen(options) } } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        throw AssertionError("not the chat $id: on screen is ${container.sessions.current.value}, the page ${onScreen(options)}, way back ${container.projectReturn.value}, draft ${container.draftProjectNow()}, texts ${read()}", e)
+    }
     private fun menu() { rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Menu", substring = true))[0].performClick(); rule.waitForIdle() }
     private fun tap(text: String) { val m = hasText(text) and hasClickAction(); until("\"$text\"") { onScreen(m) }; rule.onAllNodes(m)[0].performClick(); rule.waitForIdle() }
     private fun app(chat: String?) {
