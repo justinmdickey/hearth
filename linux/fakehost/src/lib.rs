@@ -21,12 +21,14 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
 mod brain;
+mod controls;
 mod files;
 mod inbox;
 mod make;
 mod projects;
 mod releases;
 pub mod rich;
+pub use controls::HOME_TOKEN;
 pub use releases::{release_key, Sha as ReleaseSha};
 
 /// The token the pretend server accepts. Not a secret: it only opens this fake.
@@ -127,6 +129,7 @@ struct Inner {
     releases: releases::Releases,
     library: files::Library,
     brain: brain::Brain,
+    controls: controls::Controls,
     rich: rich::Rich,
 }
 
@@ -303,6 +306,9 @@ impl FakeHost {
             .route("/api/projects/{id}/ship/plan", post(projects::ship_plan))
             .route("/api/projects/{id}/ship/run", post(projects::ship_run))
             .route("/api/projects/{id}/ship/stop", post(projects::ship_stop))
+            .route("/api/brain/access", get(controls::access).put(controls::set_access))
+            .route("/api/brain/ha", get(controls::home).put(controls::connect_home).delete(controls::disconnect_home))
+            .route("/api/approvals/log", get(controls::answered))
             .route("/api/brain/{kind}", get(brain::list).post(brain::create))
             .route("/api/brain/{kind}/{id}", get(brain::one).put(brain::put).delete(brain::delete))
             .route("/api/brain/automations/{id}/run", post(brain::run))

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::auto_ship::{self, ReleaseFiles};
 use crate::brain;
+use crate::controls::{self, Access, Answered, Home};
 use crate::doc::{Doc, Saved};
 use crate::files::{Item, Kind, MAX_BYTES};
 use crate::json::JsonExt;
@@ -670,6 +671,38 @@ impl Api {
         let url = self.in_profile(&format!("{}/run", Api::brain_path("automations", id)), profile)?;
         let v = self.send(self.http.post(url).timeout(Duration::from_secs(60)).json(&json!({}))).await?;
         Ok(v.str_at("chatId").or(v.str_at("sessionId")).map(str::to_owned))
+    }
+
+    /// What the assistant may use: the server's switches.
+    pub async fn access(&self) -> Result<Access, ApiError> {
+        Ok(controls::read_access(&self.get("/api/brain/access", &[]).await?))
+    }
+
+    /// Changes one switch. Returns all of them.
+    pub async fn set_access(&self, key: &str, on: bool) -> Result<Access, ApiError> {
+        Ok(controls::read_access(&self.send(self.http.put(self.server.rest("/api/brain/access")).json(&json!({ key: on }))).await?))
+    }
+
+    /// Whether the server is connected to Home Assistant.
+    pub async fn home(&self) -> Result<Home, ApiError> {
+        Ok(Home::from_json(&self.get("/api/brain/ha", &[]).await?))
+    }
+
+    /// Connects it. What is empty is left as it is. The token goes up once and never comes back.
+    pub async fn connect_home(&self, url: &str, token: &str) -> Result<Home, ApiError> {
+        let body: serde_json::Map<String, Value> = [("url", url.trim()), ("token", token.trim())].into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_owned(), json!(v))).collect();
+        let request = self.http.put(self.server.rest("/api/brain/ha")).timeout(Duration::from_secs(30)).json(&body);
+        Ok(Home::from_json(&self.send(request).await?))
+    }
+
+    pub async fn disconnect_home(&self) -> Result<Home, ApiError> {
+        Ok(Home::from_json(&self.send(self.http.delete(self.server.rest("/api/brain/ha"))).await?))
+    }
+
+    /// The newest answers to approvals in a profile.
+    pub async fn answered(&self, profile: &str) -> Result<Vec<Answered>, ApiError> {
+        let v = self.get("/api/approvals/log", &[("profile", profile), ("limit", "50")]).await?;
+        Ok(v.arr_at("entries").iter().filter_map(Answered::from_json).collect())
     }
 
     fn agents_path(id: &str) -> String {

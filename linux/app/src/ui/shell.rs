@@ -15,6 +15,7 @@ use hearth_core::projects::Project;
 use super::agents_page::AgentsPage;
 use super::brain::BrainPage;
 use super::chat_pane::ChatPane;
+use super::controls::ControlsPage;
 use super::files::FilesPage;
 use super::icons;
 use super::inbox::InboxPage;
@@ -49,6 +50,7 @@ pub struct Shell {
     pub inbox: Rc<InboxPage>,
     pub files: Rc<FilesPage>,
     pub brain: Rc<BrainPage>,
+    pub controls: Rc<ControlsPage>,
     /// The window has room for the work beside the chat.
     pub roomy: Cell<bool>,
     list: gtk::ListBox,
@@ -82,6 +84,7 @@ pub enum Row {
     Inbox,
     Files,
     Brain,
+    Controls,
     Chat(String),
     Project(String),
     AllProjects,
@@ -260,6 +263,8 @@ impl Shell {
         content.add_named(&files.root, Some("files"));
         let brain = BrainPage::new();
         content.add_named(&brain.root, Some("brain"));
+        let controls = ControlsPage::new();
+        content.add_named(&controls.root, Some("controls"));
 
         let root = adw::OverlaySplitView::builder().sidebar_width_unit(adw::LengthUnit::Px).sidebar(&side).content(&content).min_sidebar_width(260.0).max_sidebar_width(320.0).build();
 
@@ -271,6 +276,7 @@ impl Shell {
         narrow.add_setter(&project_page.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&files.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&brain.menu_button, "visible", Some(&true.to_value()));
+        narrow.add_setter(&controls.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&inbox.menu_button, "visible", Some(&true.to_value()));
         narrow.add_setter(&all_projects.menu_button, "visible", Some(&true.to_value()));
         bin.add_breakpoint(narrow);
@@ -294,6 +300,7 @@ impl Shell {
             inbox,
             files,
             brain,
+            controls,
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
@@ -351,7 +358,7 @@ impl Shell {
             ids.push(Row::Inbox);
         }
         if let Some(open) = pages {
-            for (icon, name, leads) in [("file", "Files", Row::Files), ("book", "Brain", Row::Brain)] {
+            for (icon, name, leads) in [("file", "Files", Row::Files), ("book", "Brain", Row::Brain), ("shield", "Controls", Row::Controls)] {
                 let line = gtk::Box::builder().spacing(10).build();
                 line.append(&icons::in_column(Some(icon)));
                 line.append(&gtk::Label::builder().label(name).xalign(0.0).build());
@@ -689,6 +696,7 @@ pub fn wire(app: &Rc<App>) {
         match picked {
             Some(Row::Files) => app2.show_files(),
             Some(Row::Brain) => app2.show_brain(),
+            Some(Row::Controls) => app2.show_controls(),
             Some(Row::Inbox) => app2.show_inbox(),
             Some(Row::Chat(id)) => app2.open_chat(&id, true),
             Some(Row::Project(id)) => app2.open_project(&id),
@@ -760,6 +768,7 @@ pub fn wire(app: &Rc<App>) {
     shell.inbox.wire(app);
     shell.files.wire(app);
     shell.brain.wire(app);
+    shell.controls.wire(app);
     let app2 = app.clone();
     shell.pane.make_button.connect_clicked(move |_| app2.open_make_project());
     let weak = Rc::downgrade(app);

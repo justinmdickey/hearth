@@ -7,6 +7,7 @@
 
 mod auto;
 mod brain;
+mod controls;
 mod edges;
 mod files;
 mod inbox;
@@ -652,6 +653,7 @@ async fn walk(app: Rc<App>, dir: String) {
     inbox::walk(&app, &dir).await;
     files::walk(&app, &dir).await;
     brain::walk(&app, &dir).await;
+    controls::walk(&app, &dir).await;
     notes_walk(&app).await;
     update_walk(&app, &dir).await;
 
@@ -1307,6 +1309,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "inbox" => inbox::alone(app, dir).await,
             "files" => files::alone(app, dir).await,
             "brain" => brain::alone(app, dir).await,
+            "controls" => controls::alone(app, dir).await,
             "project" => page::alone(app, dir).await,
             _ => walk(app, dir).await,
         }
