@@ -1,5 +1,8 @@
 package dev.dickey.hearth.screens
 
+import dev.dickey.hearth.picks.patient
+import dev.dickey.hearth.feature.inbox.LocalTapClock
+import androidx.compose.runtime.CompositionLocalProvider
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.compose.foundation.background
@@ -62,7 +65,7 @@ class HonestApprovalsScreensTest {
     private var theme by mutableStateOf(ThemeChoice.Dark)
 
     private fun show(content: @Composable () -> Unit) {
-        rule.setContent { HearthTheme(theme, AccentChoice.Gold) { Box(Modifier.size(390.dp, 844.dp).background(Hearth.colors.background).padding(16.dp)) { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { content() } } } }
+        rule.setContent { HearthTheme(theme, AccentChoice.Gold) { CompositionLocalProvider(LocalTapClock provides patient()) { Box(Modifier.size(390.dp, 844.dp).background(Hearth.colors.background).padding(16.dp)) { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { content() } } } } }
         rule.waitForIdle()
     }
 

@@ -57,6 +57,8 @@ object InboxLogic {
     const val WHOLE_LINES = 6
     /** What a row that can only be opened or denied shows of it. */
     const val PART_LINES = 2
+    /** As many as the card in the chat shows: a request that may be always allowed names its connector and tool first. */
+    const val ALWAYS_LINES = 12
     /** The key of a row this phone adds starts with this; the server's are chat and approval ids. */
     private const val NOT_SENT = "not-sent:"
     const val PART_HINT = "Open to read all of it"
@@ -157,6 +159,9 @@ object InboxLogic {
 
     /** The exact text as the row draws it: hidden and direction-changing characters written out. */
     fun shown(a: InboxApproval): String = ApprovalText.visible(a.detail)
+
+    fun mayAlways(a: InboxApproval) = offer(a) == Offer.Whole && ApprovalText.mayAlways(a.connector, a.truncated)
+    fun lines(a: InboxApproval) = if (offer(a) == Offer.Part) PART_LINES else if (mayAlways(a)) ALWAYS_LINES else WHOLE_LINES
 
     /**
      * What you approve is what runs: Allow only when the app has the whole text, however long it is. Text the server cut and an empty

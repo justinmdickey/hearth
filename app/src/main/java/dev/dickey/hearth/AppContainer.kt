@@ -140,6 +140,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         profile = activeProfile,
         others = { profiles.state.value.profiles.filter { !it.archived }.map { it.id } },
         answerApproval = { id, allow -> brainApi.answerApproval(id, allow) },
+        setAlways = { p, ask -> projectsApi.setAlways(p, ask.id, ask.tool, true) },
         isGone = { (it as? dev.dickey.hearth.net.BrainException)?.status == 404 },
         server = { serverAddress() }, cache = dev.dickey.hearth.data.InboxCache(File(app.filesDir, "inbox")),
         frames = client.frames, connected = client.connected, scope = scope,

@@ -29,10 +29,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.feature.inbox.LocalTapClock
+import dev.dickey.hearth.feature.inbox.Taps
+import dev.dickey.hearth.feature.inbox.target
 import dev.dickey.hearth.model.ApprovalCard
 import dev.dickey.hearth.model.ApprovalStatus
 import dev.dickey.hearth.ui.components.Dot
@@ -86,11 +90,17 @@ fun ApprovalCardView(card: ApprovalCard, onAllow: () -> Unit, onDeny: () -> Unit
             // The line keeps its place at the end of the text, so the buttons never move while it scrolls.
             else if (scrolls) Text(if (below > 0) ApprovalText.more(below) else "", style = HearthType.caption, color = c.textSecondary)
             val may = ApprovalText.mayAllow(card) && !card.busy
+            // Allow acts only on a card that has been still for a moment: one that appears or moves under a finger is not answered by it.
+            // Deny needs no such care.
+            val clock = LocalTapClock.current; val window = LocalWindowInfo.current
+            val taps = Taps(clock.uptime, clock.landed) { window.isWindowFocused }
+            val asked = remember(card.id, card.detail, card.connector) { Triple(card.id, card.detail, card.connector) }
+            val allow = taps.target(asked, act = onAllow); val always = taps.target(asked, act = onAlways)
             // Three buttons go onto a second line in large type.
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextAction("Deny", onDeny, color = c.textSecondary, enabled = !card.busy)
-                if (ApprovalText.mayAlways(card)) TextAction("Always allow", onAlways, enabled = may)
-                PillButton("Allow", onAllow, enabled = may)
+                if (ApprovalText.mayAlways(card)) TextAction("Always allow", always.onClick, always.modifier, enabled = may)
+                PillButton("Allow", allow.onClick, allow.modifier, enabled = may)
             }
         } else Text(
             when (card.status) { ApprovalStatus.Allowed -> "Allowed"; ApprovalStatus.Denied -> "Denied, not run"; else -> "Expired, not run" },

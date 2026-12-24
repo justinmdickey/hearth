@@ -81,7 +81,8 @@ object ApprovalText {
     fun title(card: ApprovalCard): String = (card.connector?.let(ConnectorLogic::askTitle) ?: visible(card.summary)).replaceFirstChar { it.uppercase() }
 
     /** "Always allow" stands under the rule of Allow, only for a connector's tool the server says it may be, and never for one that deletes. */
-    fun mayAlways(card: ApprovalCard) = card.connector.let { it != null && it.whole && it.canAlways && !it.destructive } && !card.truncated
+    fun mayAlways(card: ApprovalCard) = mayAlways(card.connector, card.truncated)
+    fun mayAlways(ask: dev.dickey.hearth.model.ConnectorAsk?, truncated: Boolean) = ask != null && ask.whole && ask.canAlways && !ask.destructive && !truncated
 
     /** Allow works at once, however long the text is, and never for text that is not whole. */
     fun mayAllow(card: ApprovalCard) = !card.truncated

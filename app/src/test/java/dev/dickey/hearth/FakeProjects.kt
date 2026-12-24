@@ -203,6 +203,8 @@ class FakeProjects(private val token: String = "test-token") {
     /** Profile -> why it has none: the reason and the sentence. */
     val connectorsOff = ConcurrentHashMap<String, Pair<String, String>>()
     /** What the sign-in call answers with, whatever it is. */
+    /** The server's words when it does not take a permission (409). */
+    @Volatile var alwaysRefused: String? = null
     @Volatile var signInUrl: String? = "https://claude.ai/settings/connectors"
     @Volatile var connectorsCheckedAt: Long? = System.currentTimeMillis()
 
@@ -246,6 +248,7 @@ class FakeProjects(private val token: String = "test-token") {
             }
             parts[1] == "sign-in" -> ok(buildJsonObject { signInUrl?.let { put("url", it) }; put("message", "Sign in on claude.ai, then check again.") })
             parts[1] == "check" -> { val next = save(with("state" to JsonPrimitive("ready"), "canSignIn" to JsonPrimitive(false), "message" to JsonNull)); ok(buildJsonObject { put("connector", JsonObject(next - "tools")); put("message", "${cur.str("name")} is ready, with 9 tools.") }) }
+            parts[1] == "always" && r.method == "PUT" && alwaysRefused != null -> err(409, "conflict", alwaysRefused!!)
             parts[1] == "always" && r.method == "PUT" -> {
                 val tool = body?.str("tool"); val allow = body?.bool("allow") == true
                 val next = save(with("tools" to JsonArray(cur.arr("tools").orEmpty().map { t -> t as JsonObject; if (t.str("name") == tool) JsonObject(t + mapOf("alwaysAllowed" to JsonPrimitive(allow), "asks" to JsonPrimitive(!allow))) else t })))

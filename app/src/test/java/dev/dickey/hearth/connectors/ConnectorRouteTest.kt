@@ -137,12 +137,24 @@ class ConnectorRouteTest {
         until { onScreen(ConnectorLogic.NOT_OPENED) }; assertEquals(0, opened.size)
     }
 
-    @Test fun `asking again is sent for the exact tool`() {
+    @Test fun `a permission is sent for the exact tool, both ways`() {
         show { ConnectorScreen(container, "work", "Example_Mail", {}) }
-        until { onScreen("Ask again") }
-        rule.onNodeWithText("Ask again").performClick()
+        until { onScreen("Always allow") }
+        rule.onNodeWithText("Send message").performClick(); rule.onNodeWithText("Ask").performClick()
         until { fake.bodies.any { it.toString() == """{"tool":"send_message","allow":false}""" } }
-        until { onScreen("ASKS FIRST") && !onScreen("Ask again") }
+        until { !onScreen("Always allow") && onScreen("Ask") }
+        rule.onNodeWithText("Send message").performClick(); rule.onNodeWithText("Always allow").performClick()
+        until { fake.bodies.any { it.toString() == """{"tool":"send_message","allow":true}""" } }
+        until { onScreen("Always allow") && !onScreen("Ask") }
+    }
+
+    @Test fun `the server refuses a permission - its words show and the choice is as it was`() {
+        fake.alwaysRefused = "Send message deletes things now, so it always asks."
+        show { ConnectorScreen(container, "work", "Example_Mail", {}) }
+        until { onScreen("Always allow") }
+        rule.onNodeWithText("Send message").performClick(); rule.onNodeWithText("Ask").performClick()
+        until { onScreen("Send message deletes things now, so it always asks.") }
+        until { onScreen("Always allow") }
     }
 
     @Test fun `the browser is asked for by name of what it is, and only for claude_ai`() {

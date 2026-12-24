@@ -63,7 +63,9 @@ import dev.dickey.hearth.model.ConnectorState
 import dev.dickey.hearth.model.ConnectorTool
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.ChoiceRow
 import dev.dickey.hearth.ui.components.InfoRow
+import dev.dickey.hearth.ui.components.PickerDialog
 import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.ToggleRow
@@ -168,7 +170,7 @@ private fun Empty(line: String, fix: ConnectorFix, enabled: Boolean, onFix: (Con
     TextAction(fix.label, { onFix(fix) }, enabled = enabled)
 }
 
-class ConnectorActions(val onSwitch: (Boolean) -> Unit = {}, val onSignIn: () -> Unit = {}, val onCheck: () -> Unit = {}, val onAskAgain: (ConnectorTool) -> Unit = {})
+class ConnectorActions(val onSwitch: (Boolean) -> Unit = {}, val onSignIn: () -> Unit = {}, val onCheck: () -> Unit = {}, /** The tool runs without a question from now on, or asks again. */ val onAlways: (ConnectorTool, Boolean) -> Unit = { _, _ -> })
 
 /** One connector: its switch, how it is, and what its tools may do. [said] = what the last check came to. */
 @Composable
@@ -176,6 +178,7 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
     val col = Hearth.colors
     val on = st.isOn(c)
     val busy = c.id in st.busy
+    var picking by rememberSaveable(c.id) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Notes(st)
         if (said != null && st.problem == null) Notice(said, Modifier.padding(horizontal = 12.dp).padding(top = 12.dp), if (c.state == ConnectorState.Ready) Tone.Good else Tone.Quiet)
@@ -201,8 +204,16 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
         if (tools == null) { if (st.loading) Text("Loading…", style = HearthType.body, color = col.textSecondary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)) }
         else {
             val g = ConnectorLogic.groups(tools)
-            if (g.always.isNotEmpty()) SettingsSection("Always allowed") { g.always.forEach { t -> ToolRow(t, tools) { TextAction("Ask again", { a.onAskAgain(t) }, Modifier.semantics { contentDescription = "Ask again before " + ConnectorLogic.toolLine(t, tools) }, enabled = st.live && !busy) } } }
-            if (g.asks.isNotEmpty()) SettingsSection("Asks first") { g.asks.forEach { t -> ToolRow(t, tools) } }
+            if (g.asks.isNotEmpty()) {
+                SettingsSection("Permissions") { g.asks.forEach { t ->
+                    val line = ConnectorLogic.toolLine(t, tools); val now = if (t.always) ConnectorLogic.ALWAYS else ConnectorLogic.ASK
+                    if (!ConnectorLogic.chooses(t)) ToolRow(t, tools) else if (st.live && !busy) ChoiceRow(line, now) { picking = t.name } else ToolRow(t, tools, now)
+                } }
+                Text(ConnectorLogic.only(profile), style = HearthType.caption, color = col.textMuted, modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
+                g.asks.firstOrNull { it.name == picking && ConnectorLogic.chooses(it) }?.let { t ->
+                    PickerDialog(ConnectorLogic.toolLine(t, tools), listOf(false to ConnectorLogic.ASK, true to ConnectorLogic.ALWAYS), t.always, { v -> if (v != t.always) a.onAlways(t, v) }, { picking = null })
+                }
+            }
             if (g.runs.isNotEmpty()) SettingsSection("Runs by itself") { g.runs.forEach { t -> ToolRow(t, tools) } }
         }
         Spacer(Modifier.height(24.dp))
@@ -210,12 +221,12 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
 }
 
 @Composable
-private fun ToolRow(t: ConnectorTool, all: List<ConnectorTool>, action: (@Composable () -> Unit)? = null) = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = if (action != null) 4.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f).padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+private fun ToolRow(t: ConnectorTool, all: List<ConnectorTool>, value: String? = null) = Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         Text(ConnectorLogic.toolLine(t, all), style = HearthType.rowTitle, color = Hearth.colors.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (t.destructive) Text("Can delete or overwrite", style = HearthType.body, color = Hearth.colors.textSecondary)
+        if (t.destructive) Text(ConnectorLogic.ALWAYS_ASKS, style = HearthType.body, color = Hearth.colors.textSecondary)
     }
-    action?.invoke()
+    if (value != null) Text(value, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(start = 12.dp))
 }
 
 // ---- the routes
@@ -304,7 +315,7 @@ fun ConnectorScreen(container: AppContainer, profileId: String, id: String, onBa
                     }
                 },
                 onCheck = ::check,
-                onAskAgain = { t -> container.scope.launch { container.connectors.always(profileId, id, t.name, false) } },
+                onAlways = { t, v -> container.scope.launch { container.connectors.always(profileId, id, t.name, v) } },
             ))
             st.loading -> Text("Loading…", style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(16.dp))
             else -> Notice(st.problem ?: "This connector is no longer on the list.", Modifier.padding(16.dp), actions = listOf("Try again" to { scope.launch { container.connectors.open(profileId, id) }; Unit }))

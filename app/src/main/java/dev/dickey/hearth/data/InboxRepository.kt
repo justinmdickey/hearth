@@ -3,6 +3,7 @@ package dev.dickey.hearth.data
 import dev.dickey.hearth.net.ChatParse
 import dev.dickey.hearth.net.ChatsApi
 import dev.dickey.hearth.net.ChatsException
+import dev.dickey.hearth.net.ProjectsException
 import dev.dickey.hearth.net.Frame
 import dev.dickey.hearth.net.InboxParse
 import dev.dickey.hearth.net.obj
@@ -107,6 +108,8 @@ class InboxRepository(
     private val answerApproval: suspend (id: String, allow: Boolean) -> Unit,
     /** True when [e] from [answerApproval] says the approval is gone (answered elsewhere, timed out). */
     private val isGone: (Throwable) -> Boolean,
+    /** Allow a connector's tool from now on. Throws [ProjectsException] when the server does not take it. */
+    private val setAlways: suspend (profile: String, ask: dev.dickey.hearth.model.ConnectorAsk) -> Unit = { _, _ -> throw ProjectsException("Can\u2019t be always allowed here.", 400) },
     private val server: () -> String?,
     private val cache: InboxCache?,
     frames: Flow<Frame>,
@@ -243,9 +246,13 @@ class InboxRepository(
     /**
      * Allow or deny the approval of [item]: the card's call, once. Nothing is sent without a connection, and nothing is tried again.
      * "Not found" (answered elsewhere, or it ran out) leaves the row in place as expired until the next list.
+     * [always] = allow this tool of the connector from now on: the server is told that first, and when it refuses nothing is
+     * answered. [done] runs once both are taken.
      */
-    fun answer(item: InboxItem, allow: Boolean): Job? {
+    fun answer(item: InboxItem, allow: Boolean, always: Boolean = false, done: () -> Unit = {}): Job? {
         val a = item.approval ?: return null
+        val ask = a.connector.takeIf { always }
+        if (always && (!allow || !dev.dickey.hearth.feature.chat.ApprovalText.mayAlways(ask, a.truncated))) return null
         val st = _state.value
         if (st.offline || item.id in st.expired || item.id in st.answering || item.chat.profileId != st.profile) return null
         // Only a row that is in the list now can be answered: not one that has just been answered or has left.
@@ -253,7 +260,12 @@ class InboxRepository(
         _state.update { it.copy(answering = it.answering + item.id) }
         return scope.launch {
             try {
+                if (ask != null) try { setAlways(item.chat.profileId.orEmpty(), ask) } catch (e: ProjectsException) {
+                    _state.update { it.copy(note = dev.dickey.hearth.feature.profiles.ConnectorLogic.failed("Not always allowed, and not answered", e.offline, e.message)) }
+                    return@launch
+                }
                 answerApproval(a.id, allow)
+                done()
                 // Answered: the row goes now, so a second tap has nothing to land on. The list read next is the truth again.
                 _state.update { it.copy(answered = it.answered + item.id) }
                 refresh()

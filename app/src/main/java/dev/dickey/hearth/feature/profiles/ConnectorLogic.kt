@@ -12,8 +12,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /** What an empty Connectors page offers. */
 enum class ConnectorFix(val label: String) { TurnOn("Turn on"), Claude("Open Claude"), Retry("Try again") }
 
-/** The tools of one connector as its page groups them. A tool is in one group only. */
-data class ConnectorTools(val always: List<ConnectorTool>, val asks: List<ConnectorTool>, val runs: List<ConnectorTool>)
+/** The tools of one connector as its page groups them, each in the server's order. A tool is in one group only, and stays there when its permission changes. */
+data class ConnectorTools(val asks: List<ConnectorTool>, val runs: List<ConnectorTool>)
 
 /** Everything the connector pages and the connector approvals decide, without a screen. */
 object ConnectorLogic {
@@ -22,6 +22,12 @@ object ConnectorLogic {
     const val OFFLINE = "Offline. This is the last list."
     const val NONE = "No connectors. Add them on claude.ai."
     const val NEXT_MESSAGE = "On from the next message"
+    const val ASK = "Ask"
+    const val ALWAYS = "Always allow"
+    const val ALWAYS_ASKS = "Can delete or overwrite. Always asks."
+    fun only(profile: String) = "For $profile in Hearth only"
+    /** The permission can be chosen, or taken back. */
+    fun chooses(t: ConnectorTool) = !t.destructive && (t.canAlways || t.always)
     const val DELETES = "This can delete or overwrite things"
     /** Ask Claude again by itself when what the server knows is older than this. */
     private const val OLD_MS = 10 * 60_000L
@@ -58,9 +64,8 @@ object ConnectorLogic {
 
     /** Only what the server says runs without a question is under "Runs by itself". */
     fun groups(tools: List<ConnectorTool>): ConnectorTools {
-        val always = tools.filter { it.always }
-        val runs = tools.filter { !it.always && it.readOnly && !it.destructive && !it.asks }
-        return ConnectorTools(always, tools.filter { it !in always && it !in runs }, runs)
+        val (runs, asks) = tools.partition { !it.always && it.readOnly && !it.destructive && !it.asks }
+        return ConnectorTools(asks, runs)
     }
 
     /** A name for a screen: one line, nothing hidden in it. */

@@ -77,8 +77,8 @@ class ConnectorLogicTest {
         val g = ConnectorLogic.groups(listOf(
             ConnectorTool("search", readOnly = true, asks = false), ConnectorTool("odd", readOnly = true, asks = true), ConnectorTool("both", readOnly = true, destructive = true, asks = false),
             ConnectorTool("send"), ConnectorTool("draft", asks = false, always = true), ConnectorTool("claims", asks = false)))
-        assertEquals(listOf("search"), g.runs.map { it.name }); assertEquals(listOf("draft"), g.always.map { it.name })
-        assertEquals(listOf("odd", "both", "send", "claims"), g.asks.map { it.name })
+        assertEquals(listOf("search"), g.runs.map { it.name })
+        assertEquals("in the server's order, allowed or not", listOf("odd", "both", "send", "draft", "claims"), g.asks.map { it.name })
     }
 
     @Test fun `tool names in words, and as they are when two would read the same`() {

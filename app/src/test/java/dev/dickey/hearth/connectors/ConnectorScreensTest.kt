@@ -1,5 +1,9 @@
 package dev.dickey.hearth.connectors
 
+import dev.dickey.hearth.picks.patient
+import dev.dickey.hearth.feature.inbox.LocalTapClock
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,7 +80,7 @@ class ConnectorScreensTest {
     private var theme by mutableStateOf(ThemeChoice.Dark)
 
     private fun show(font: Float = 1f, pad: Int = 0, content: @Composable () -> Unit) = rule.setContent {
-        HearthTheme(theme, AccentChoice.Gold) { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { Box(Modifier.fillMaxSize().background(Hearth.colors.background).padding(pad.dp)) { content() } } }
+        HearthTheme(theme, AccentChoice.Gold) { CompositionLocalProvider(LocalTapClock provides patient(), LocalDensity provides Density(LocalDensity.current.density, font)) { Box(Modifier.fillMaxSize().background(Hearth.colors.background).padding(pad.dp)) { content() } } }
     }
     private fun shoot(name: String) {
         for ((t, n) in listOf(ThemeChoice.Dark to "dark", ThemeChoice.Light to "light")) { theme = t; rule.waitForIdle(); rule.onRoot().captureRoboImage("../docs/screenshots/connectors/$name-$n.png", RoborazziOptions()) }
@@ -158,14 +162,16 @@ class ConnectorScreensTest {
         ui = ConnectorsState(problem = "Couldn\u2019t load the connectors: no connection.", offline = true); rule.onNodeWithText("Try again").assertIsEnabled(); shoot("empty-offline")
     }
 
-    @Test fun `one connector - its tools in their groups, and Always allow can be taken back`() {
-        var again = ""
+    @Test fun `one connector - each tool that may be has a choice, one that deletes always asks`() {
+        val picked = mutableListOf<Pair<String, Boolean>>()
         val mail = c("Example Mail", tools = tools)
-        show { ConnectorContent(mail, st(listOf(mail)), "Work", null, ConnectorActions(onAskAgain = { again = it.name })) }
-        rule.onNodeWithText("ALWAYS ALLOWED").assertExists(); rule.onNodeWithText("ASKS FIRST").assertExists(); rule.onNodeWithText("RUNS BY ITSELF").assertExists()
-        rule.onNodeWithText("Can delete or overwrite").assertExists(); gone("Sign in on claude.ai"); gone("Check again")
-        rule.onNodeWithContentDescription("Ask again before Create draft").assertHeightIsAtLeast(48.dp).performClick(); assertEquals("create_draft", again)
-        shoot("one-ready")
+        show { ConnectorContent(mail, st(listOf(mail)), "Work", null, ConnectorActions(onAlways = { t, v -> picked += t.name to v })) }
+        rule.onNodeWithText("PERMISSIONS").assertExists(); rule.onNodeWithText("RUNS BY ITSELF").assertExists(); rule.onNodeWithText("For Work in Hearth only").assertExists()
+        gone("Sign in on claude.ai"); gone("Check again"); shoot("one-ready")
+        rule.onNodeWithText("Send message").performClick(); shoot("one-choice"); rule.onAllNodes(hasText("Always allow")).onLast().performClick(); assertEquals(listOf("send_message" to true), picked)
+        rule.onNodeWithText("Create draft").performClick(); rule.onAllNodes(hasText("Ask")).onLast().performClick(); assertEquals("create_draft" to false, picked.last())
+        rule.onNodeWithText("Create draft").performClick(); rule.onAllNodes(hasText("Always allow")).onLast().performClick(); assertEquals("the same again is not sent", 2, picked.size)
+        rule.onNodeWithText("Can delete or overwrite. Always asks.").assertExists().assertHasNoClickAction(); rule.onNodeWithText("Read message").assertHasNoClickAction()
     }
 
     @Test fun `one connector, in large type`() { val mail = c("Example Mail", tools = tools); show(font = 2f) { ConnectorContent(mail, st(listOf(mail)), "Work", null, ConnectorActions()) }; rule.onNodeWithText("Create draft").performScrollTo(); shoot("one-large") }
