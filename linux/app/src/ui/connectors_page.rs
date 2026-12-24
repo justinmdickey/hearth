@@ -179,7 +179,7 @@ impl ConnectorsPage {
     }
 
     /// Opened from the list of Controls: Back leads there.
-    pub fn from_list(&self) {
+    pub fn shown_from_list(&self) {
         self.from_chat.set(false);
         self.from_settings.set(false);
     }
