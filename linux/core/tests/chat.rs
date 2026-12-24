@@ -525,7 +525,7 @@ async fn pictures_go_with_the_message_and_come_back_stored() {
     let pictures = vec![Picture::new("image/jpeg", "QUJD"), Picture::new("image/jpeg", "REVG")];
     chat.send_with("What are these?", pictures.clone());
     let v = until(&mut view, "stored and answered", |v| !v.running && v.outbox.is_empty() && v.items.len() == 4).await;
-    let Block::User { text, images } = &v.items[2].block else { panic!("the person's message") };
+    let Block::User { text, images, .. } = &v.items[2].block else { panic!("the person's message") };
     assert_eq!(text, "What are these?");
     assert_eq!(images, &pictures, "both pictures, in order");
     let Block::Text { text: answer, .. } = &v.items[3].block else { panic!("the answer") };
@@ -534,7 +534,7 @@ async fn pictures_go_with_the_message_and_come_back_stored() {
     // A picture alone is a message too.
     chat.send_with("", vec![Picture::new("image/png", "R0hJ")]);
     let v = until(&mut view, "the second one stored", |v| !v.running && v.outbox.is_empty() && v.items.len() == 6).await;
-    assert!(matches!(&v.items[4].block, Block::User { text, images } if text.is_empty() && images.len() == 1));
+    assert!(matches!(&v.items[4].block, Block::User { text, images, .. } if text.is_empty() && images.len() == 1));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

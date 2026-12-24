@@ -131,3 +131,12 @@ button.work-head.on { background: {{surface}}; }
 .zoom-bar button { background: transparent; box-shadow: none; border: none; border-radius: 0; padding: 6px 12px; min-width: 20px; font-weight: 400; }
 .zoom-bar button + button { border-left: 1px solid {{track}}; }
 .zoom-bar button:hover { background: alpha({{track}}, .6); }
+
+/* files on a message */
+.file-chip { background: {{raised}}; border-radius: 12px; padding: 4px 4px 4px 12px; min-height: 40px; }
+.file-chip.sent { background: {{surface}}; border: 1px solid {{hairline}}; border-radius: 14px; padding: 0 4px 0 0; }
+.file-chip.sent > button.flat { background: transparent; box-shadow: none; border-radius: 13px; padding: 8px 12px; font-weight: 400; color: {{text}}; }
+.file-chip.sent > button.flat:hover { background: {{raised}}; }
+.file-chip .name { font-weight: 500; }
+.file-chip button.icon { min-width: 30px; min-height: 30px; }
+.composer.dropping { border-color: {{accent}}; }

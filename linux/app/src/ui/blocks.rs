@@ -15,6 +15,7 @@ use hearth_core::transcript::{Approval, Block, Item};
 
 use hearth_core::pictures::Picture;
 
+use super::attach;
 use super::chat_pane::{ChatPane, RowSpec};
 use super::picture;
 use super::rich::{self, Env};
@@ -163,7 +164,7 @@ fn thumbs(images: &[Picture]) -> gtk::Widget {
     grid.upcast()
 }
 
-fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::Widget {
+fn bubble(text: &str, images: &[Picture], files: Option<gtk::Widget>, caption: Option<gtk::Widget>) -> gtk::Widget {
     let l = gtk::Label::builder().label(text).xalign(0.0).wrap(true).wrap_mode(pango::WrapMode::WordChar).build();
     calm(&l);
     l.add_css_class("bubble");
@@ -176,9 +177,12 @@ fn bubble(text: &str, images: &[Picture], caption: Option<gtk::Widget>) -> gtk::
     if !images.is_empty() {
         out.append(&thumbs(images));
     }
-    // A picture alone has no words under it.
-    if !text.is_empty() || images.is_empty() {
+    // A picture or a file alone has no words under it.
+    if !text.is_empty() || (images.is_empty() && files.is_none()) {
         out.append(&l);
+    }
+    if let Some(f) = files {
+        out.append(&f);
     }
     if let Some(c) = caption {
         c.set_halign(gtk::Align::End);
@@ -225,7 +229,7 @@ fn outgoing(pane: &Rc<ChatPane>, o: &Outgoing) -> gtk::Widget {
             Some(line.upcast())
         }
     };
-    bubble(&hearth_core::rich_blocks::shown_text(&o.text), &o.images, caption)
+    bubble(&hearth_core::rich_blocks::shown_text(&o.text), &o.images, attach::sent(&pane.rich, &o.files), caption)
 }
 
 /// The tallest an approval's text is drawn before it scrolls in its own area.
@@ -408,7 +412,7 @@ fn approval(pane: &Rc<ChatPane>, a: &Approval) -> gtk::Widget {
 
 fn item(pane: &Rc<ChatPane>, i: &Item) -> gtk::Widget {
     match &i.block {
-        Block::User { text, images } => bubble(&hearth_core::rich_blocks::shown_text(text), images, None),
+        Block::User { text, images, files } => bubble(&hearth_core::rich_blocks::shown_text(text), images, attach::sent(&pane.rich, files), None),
         // An answer is made in `build`.
         Block::Text { text, .. } => plain_label(text, "answer").upcast(),
         Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
@@ -433,7 +437,7 @@ pub fn build(pane: &Rc<ChatPane>, spec: &RowSpec, new: bool) -> (gtk::Widget, Op
         }
         RowSpec::Out(o) => outgoing(pane, o),
         RowSpec::Work(w) => super::work::WorkRow::new(pane, w).root.clone(),
-        RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], Some(plain_label("Waiting", "outstate").upcast())),
+        RowSpec::Queued(text) => bubble(&hearth_core::rich_blocks::shown_text(text), &[], None, Some(plain_label("Waiting", "outstate").upcast())),
         RowSpec::Approval(a) => approval(pane, a),
     };
     (rich::in_column(&widget), None)

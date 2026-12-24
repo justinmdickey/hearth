@@ -159,6 +159,18 @@ impl Api {
         let path = crate::rich_blocks::safe_path(&whole).ok_or(FileError::Other)?;
         let mut url = url::Url::parse(&self.server.rest("/api/files")).map_err(|_| FileError::Other)?;
         url.path_segments_mut().map_err(|_| FileError::Other)?.extend(path.split('/'));
+        self.read_up_to(url, max).await
+    }
+
+    /// A file the person sent with a message.
+    pub async fn attached_file(&self, id: &str, profile: &str) -> Result<Vec<u8>, FileError> {
+        let mut url = url::Url::parse(&self.server.rest("/api/attachments")).map_err(|_| FileError::Other)?;
+        url.path_segments_mut().map_err(|_| FileError::Other)?.extend([id, "file"]);
+        url.query_pairs_mut().append_pair("profile", profile);
+        self.read_up_to(url, FILE_MAX * 2).await
+    }
+
+    async fn read_up_to(&self, url: url::Url, max: usize) -> Result<Vec<u8>, FileError> {
         let mut answer = direct().get(url).bearer_auth(&self.token).send().await.map_err(|_| FileError::Other)?;
         match answer.status().as_u16() {
             200 => {}

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::attach::{BoxFile, SentFile};
 use crate::draft::Draft;
 use crate::json::JsonExt;
 use crate::pictures::Picture;
@@ -31,6 +32,7 @@ pub struct Kept {
     pub id: String,
     pub text: String,
     pub images: Vec<Picture>,
+    pub files: Vec<SentFile>,
     /// True once it went out: the server may have taken it even though no answer was seen.
     pub tried: bool,
     /// The last stored entry of the chat when it first went out. If the server took it, it is
@@ -115,7 +117,7 @@ impl Cache {
             return;
         }
         let list: Vec<Value> =
-            waiting.iter().map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "at": k.at, "unsent": k.unsent})).collect();
+            waiting.iter().map(|k| json!({"id": k.id, "text": k.text, "images": k.images.iter().map(Picture::to_json).collect::<Vec<_>>(), "files": k.files.iter().map(SentFile::to_json).collect::<Vec<_>>(), "tried": k.tried, "after": k.after, "ahead": k.ahead, "at": k.at, "unsent": k.unsent})).collect();
         let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "server": server, "session": session, "chat": chat, "waiting": list}).to_string().as_bytes());
     }
 
@@ -130,6 +132,7 @@ impl Cache {
                     id: m.str_at("id")?.to_owned(),
                     text: m.str_at("text")?.to_owned(),
                     images: m.arr_at("images").iter().filter_map(Picture::from_json).collect(),
+                    files: m.arr_at("files").iter().filter_map(SentFile::from_json).collect(),
                     tried: m.bool_at("tried").unwrap_or(false),
                     after: m.str_at("after").map(str::to_owned),
                     ahead: m.i64_at("ahead").unwrap_or(0).max(0) as usize,
@@ -137,7 +140,7 @@ impl Cache {
                     at: m.i64_at("at").unwrap_or(0),
                 })
             })
-            .filter(|k| !k.id.is_empty() && (!k.text.is_empty() || !k.images.is_empty()))
+            .filter(|k| !k.id.is_empty() && (!k.text.is_empty() || !k.images.is_empty() || !k.files.is_empty()))
             .collect()
     }
 
@@ -204,7 +207,7 @@ impl Cache {
             let _ = std::fs::remove_file(&path);
         } else {
             let back: Vec<Value> = draft.came_back.iter().map(|(text, id)| json!({"text": text, "id": id})).collect();
-            let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "text": draft.text, "cameBack": back}).to_string().as_bytes());
+            let _ = write_private(&self.dir, &path, json!({"format": FORMAT, "text": draft.text, "cameBack": back, "files": draft.files.iter().map(BoxFile::to_json).collect::<Vec<_>>()}).to_string().as_bytes());
         }
         if draft.pictures.is_empty() {
             let _ = std::fs::remove_file(beside);
@@ -219,6 +222,7 @@ impl Cache {
         Draft {
             text: v.str_at("text").unwrap_or("").to_owned(),
             pictures: read(path.with_extension("draftpics")).map(|p| p.arr_at("pictures").iter().filter_map(Picture::from_json).collect()).unwrap_or_default(),
+            files: v.arr_at("files").iter().filter_map(BoxFile::from_json).collect(),
             came_back: v.arr_at("cameBack").iter().filter_map(|b| Some((b.str_at("text")?.to_owned(), b.str_at("id")?.to_owned()))).collect(),
         }
     }
@@ -274,7 +278,17 @@ mod tests {
         assert!(cache.load_queue(server, session).is_empty());
         let waiting = vec![
             Kept { id: "m-1".into(), text: "First".into(), ..Kept::default() },
-            Kept { id: "m-2".into(), text: "Second\nline".into(), images: vec![Picture::new("image/jpeg", "QUJD")], tried: true, after: Some("e7".into()), ahead: 2, unsent: false, at: 1_768_000_000_000 },
+            Kept {
+                id: "m-2".into(),
+                text: "Second\nline".into(),
+                images: vec![Picture::new("image/jpeg", "QUJD")],
+                files: vec![SentFile { id: "att_1".into(), name: "Plan.pdf".into(), size: 3, kind: "application/pdf".into() }],
+                tried: true,
+                after: Some("e7".into()),
+                ahead: 2,
+                unsent: false,
+                at: 1_768_000_000_000,
+            },
         ];
         cache.save_queue(server, session, "chat-1", &waiting);
         cache.save(server, session, &sample());

@@ -17,6 +17,7 @@
 
 pub mod api;
 pub mod approval;
+pub mod attach;
 pub mod auto_ship;
 pub mod backoff;
 pub mod brain;

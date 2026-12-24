@@ -5,6 +5,7 @@
 //! [`ChatView`](hearth_core::chat::ChatView); the files in this folder only turn it into widgets.
 
 mod agents_page;
+mod attach;
 mod auto_ship;
 mod blocks;
 mod brain;
@@ -858,6 +859,7 @@ impl App {
             s.statuses.clear();
             s.projects = Projects::new(&s.profile, projects);
             s.features = features;
+            self.shell.pane.tray.know(s.features.files);
             if s.inbox.profile != s.profile {
                 s.inbox = hearth_core::inbox::Inbox::of(&s.profile);
             }
@@ -1314,6 +1316,8 @@ impl App {
                 let session_id = summary.map(|c| c.session_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| session_hint.unwrap_or(id).to_owned());
                 let chat = s.hub.open(&session_id, id);
                 self.shell.pane.rich.open(s.api.clone(), &session_id, !s.profile.eq_ignore_ascii_case("work"));
+                self.shell.pane.rich.profile.replace(s.profile.clone());
+                self.shell.pane.tray.place(s.api.clone(), &s.profile, id, s.features.files);
                 s.open_id = Some(id.to_owned());
                 s.open_session = Some(session_id);
                 Some((chat, title, model))

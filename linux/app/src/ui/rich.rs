@@ -30,6 +30,7 @@ use crate::rt;
 pub struct Env {
     pub api: RefCell<Option<Api>>,
     pub session: RefCell<String>,
+    pub profile: RefCell<String>,
     /// False on the Work profile: it has no home devices.
     pub devices: Cell<bool>,
     pub store: RefCell<Rc<RichStore>>,
@@ -51,6 +52,7 @@ impl Env {
         Rc::new(Env {
             api: RefCell::default(),
             session: RefCell::default(),
+            profile: RefCell::default(),
             devices: Cell::new(false),
             store: RefCell::new(Rc::new(RichStore::open(None, ""))),
             memory: RefCell::default(),

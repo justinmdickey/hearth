@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::api::ModelRef;
+use crate::attach::SentFile;
 use crate::cache::{Cache, Kept, SavedChat};
 use crate::ids;
 use crate::json::JsonExt;
@@ -87,8 +88,16 @@ pub struct Outgoing {
     pub text: String,
     /// The pictures on it.
     pub images: Vec<Picture>,
+    pub files: Vec<SentFile>,
     /// Where it stands.
     pub state: OutState,
+}
+
+impl Outgoing {
+    /// How the server's queue names it.
+    pub fn as_waiting(&self) -> String {
+        crate::attach::as_waiting(&self.text, &self.files)
+    }
 }
 
 /// A message handed back for the message box.
@@ -104,6 +113,7 @@ pub struct Returned {
     pub text: String,
     /// Its pictures, to go beside the box again.
     pub images: Vec<Picture>,
+    pub files: Vec<SentFile>,
 }
 
 /// Everything the screen needs to draw one chat.
@@ -192,7 +202,7 @@ impl Default for ChatOptions {
 }
 
 enum Cmd {
-    Send(String, Vec<Picture>),
+    Send(String, Vec<Picture>, Vec<SentFile>),
     Stop,
     Answer(String, Answer),
     Retry(String),
@@ -320,7 +330,12 @@ impl Chat {
 
     /// Sends words with pictures. Either may be empty, not both. False as for [`send`](Self::send).
     pub fn send_with(&self, text: &str, images: Vec<Picture>) -> bool {
-        self.cmd.send(Cmd::Send(text.to_owned(), images)).is_ok()
+        self.send_all(text, images, Vec::new())
+    }
+
+    /// As [`send_with`](Self::send_with), with files that are on the server already.
+    pub fn send_all(&self, text: &str, images: Vec<Picture>, files: Vec<SentFile>) -> bool {
+        self.cmd.send(Cmd::Send(text.to_owned(), images, files)).is_ok()
     }
 
     /// Takes back a message that still waits for the connection. Its words return to the box.
@@ -448,7 +463,7 @@ impl Task {
                 }
                 self.typed.insert(k.id.clone(), k.at);
                 let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
-                self.outbox.push(Outgoing { id: k.id.clone(), text: k.text.clone(), images: k.images.clone(), state });
+                self.outbox.push(Outgoing { id: k.id.clone(), text: k.text.clone(), images: k.images.clone(), files: k.files.clone(), state });
             }
         }
         let online = self.link_state.borrow_and_update().is_online();
@@ -510,7 +525,7 @@ impl Task {
         self.cmd_rx.close();
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
-                Cmd::Send(text, images) => self.keep(text, images),
+                Cmd::Send(text, images, files) => self.keep(text, images, files),
                 Cmd::TookBack(serial) => self.returned.retain(|r| r.serial != serial),
                 _ => {}
             }
@@ -530,19 +545,20 @@ impl Task {
     fn publish(&mut self) {
         // On disk from Send until the server has answered for it: waiting, on its way, or not sent.
         // One that came back is kept as not sent until the box says it has it.
-        let keep = |id: &str, text: &str, images: &[Picture], unsent: bool| Kept {
+        let keep = |id: &str, text: &str, images: &[Picture], files: &[SentFile], unsent: bool| Kept {
             id: id.to_owned(),
             text: text.to_owned(),
             images: images.to_vec(),
+            files: files.to_vec(),
             tried: self.tried.contains_key(id),
             after: self.tried.get(id).and_then(|t| t.after.clone()),
             ahead: self.tried.get(id).map_or(0, |t| t.ahead),
             unsent,
             at: self.typed.get(id).copied().unwrap_or(0),
         };
-        let back = self.returned.iter().map(|r| keep(&r.id, &r.text, &r.images, true));
+        let back = self.returned.iter().map(|r| keep(&r.id, &r.text, &r.images, &r.files, true));
         let out = self.outbox.iter().filter(|o| matches!(o.state, OutState::Offline | OutState::Sending | OutState::NotSent));
-        let waiting: Vec<Kept> = back.chain(out.map(|o| keep(&o.id, &o.text, &o.images, o.state == OutState::NotSent))).collect();
+        let waiting: Vec<Kept> = back.chain(out.map(|o| keep(&o.id, &o.text, &o.images, &o.files, o.state == OutState::NotSent))).collect();
         if waiting != self.kept {
             if let Some(cache) = &self.cache {
                 let owner = if self.options.chat.is_empty() { &self.chat } else { &self.options.chat };
@@ -550,11 +566,11 @@ impl Task {
             }
             self.kept = waiting;
         }
-        let mine: Vec<&str> = self.outbox.iter().map(|o| o.text.as_str()).collect();
+        let mine: Vec<String> = self.outbox.iter().map(Outgoing::as_waiting).collect();
         let mut queued_elsewhere = Vec::new();
         let mut used = vec![false; mine.len()];
         for q in self.transcript.queue() {
-            match mine.iter().enumerate().find(|(i, t)| !used[*i] && **t == q.as_str()) {
+            match mine.iter().enumerate().find(|(i, t)| !used[*i] && *t == q) {
                 Some((i, _)) => used[i] = true,
                 None => queued_elsewhere.push(q.clone()),
             }
@@ -663,32 +679,32 @@ impl Task {
             }
             return;
         }
-        let images = self.outbox.iter().find(|o| o.id == id).map(|o| o.images.clone()).unwrap_or_default();
+        let (images, files) = self.outbox.iter().find(|o| o.id == id).map(|o| (o.images.clone(), o.files.clone())).unwrap_or_default();
         self.outbox.retain(|o| o.id != id);
-        let same = images.is_empty();
+        let same = images.is_empty() && files.is_empty();
         if same {
             self.unanswered.insert(text.clone(), id.clone());
         }
         self.serial += 1;
-        self.returned.push(Returned { serial: self.serial, id, same, text, images });
+        self.returned.push(Returned { serial: self.serial, id, same, text, images, files });
     }
 
     /// A message to go out later: here when there is a connection, or from the file.
-    fn keep(&mut self, text: String, images: Vec<Picture>) {
+    fn keep(&mut self, text: String, images: Vec<Picture>, files: Vec<SentFile>) {
         let text = text.trim().to_owned();
-        if text.is_empty() && images.is_empty() {
+        if text.is_empty() && images.is_empty() && files.is_empty() {
             return;
         }
-        let id = self.id_for(&text, &images);
+        let id = self.id_for(&text, images.is_empty() && files.is_empty());
         self.typed.insert(id.clone(), now_ms());
-        self.outbox.push(Outgoing { id, text, images, state: OutState::Offline });
+        self.outbox.push(Outgoing { id, text, images, files, state: OutState::Offline });
     }
 
     /// One id for the whole life of a message: a resend of words that came back reuses theirs.
-    /// With pictures it is a new message (as on the phone): the words alone do not say it is the
+    /// With pictures or files it is a new message (as on the phone): the words alone do not say it is the
     /// same one.
-    fn id_for(&mut self, text: &str, images: &[Picture]) -> String {
-        if images.is_empty() { self.unanswered.remove(text) } else { None }.unwrap_or_else(ids::message_id)
+    fn id_for(&mut self, text: &str, only_words: bool) -> String {
+        if only_words { self.unanswered.remove(text) } else { None }.unwrap_or_else(ids::message_id)
     }
 
     /// After an attach: was a message that went out without an answer taken after all? The
@@ -705,7 +721,8 @@ impl Task {
                 continue;
             }
             let stored = self.transcript.user_texts_after(after.as_deref()).map(|s| s.iter().filter(|t| **t == o.text).count());
-            let waiting = queue.iter().filter(|q| **q == o.text).count();
+            let named = o.as_waiting();
+            let waiting = queue.iter().filter(|q| **q == named).count();
             let seen = waiting + stored.unwrap_or(0);
             // Each one seen answers for one of ours at most, and the first `ahead` of them
             // belong to the same words sent before this message.
@@ -773,23 +790,23 @@ impl Task {
 
     fn on_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Send(text, images) => {
+            Cmd::Send(text, images, files) => {
                 let text = text.trim().to_owned();
-                if text.is_empty() && images.is_empty() {
+                if text.is_empty() && images.is_empty() && files.is_empty() {
                     return;
                 }
-                let id = self.id_for(&text, &images);
+                let id = self.id_for(&text, images.is_empty() && files.is_empty());
                 self.typed.insert(id.clone(), now_ms());
                 self.notice = None;
                 // No connection: it waits in the conversation and goes out when there is one.
                 // The same while an earlier message is still on its way: whether this one starts a
                 // run or joins one is only known once that one is answered.
                 if !self.attached || !self.link_state.borrow().is_online() || self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending)) {
-                    self.outbox.push(Outgoing { id, text, images, state: OutState::Offline });
+                    self.outbox.push(Outgoing { id, text, images, files, state: OutState::Offline });
                     self.flush();
                     return;
                 }
-                self.prompt(id, text, images);
+                self.prompt(id, text, images, files);
             }
             Cmd::Retry(id) => {
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && o.state == OutState::NotSent) {
@@ -803,7 +820,7 @@ impl Task {
                         // `check_tried` then drops it if it is there, or sends it.
                         self.typed.insert(o.id.clone(), at.unwrap_or(0));
                         self.asked_again.insert(o.id.clone());
-                        self.outbox.push(Outgoing { id: o.id, text: o.text, images: o.images, state: OutState::Offline });
+                        self.outbox.push(Outgoing { id: o.id, text: o.text, images: o.images, files: o.files, state: OutState::Offline });
                         if self.link_state.borrow().is_online() {
                             self.attach();
                         }
@@ -814,7 +831,7 @@ impl Task {
                     let id = if self.accepted.contains(&o.id) { ids::message_id() } else { o.id };
                     self.tried.remove(&id);
                     self.typed.insert(id.clone(), now_ms());
-                    self.outbox.push(Outgoing { id, text: o.text, images: o.images, state: OutState::Offline });
+                    self.outbox.push(Outgoing { id, text: o.text, images: o.images, files: o.files, state: OutState::Offline });
                     self.flush();
                 }
             }
@@ -836,12 +853,12 @@ impl Task {
                 // Only one that still waits here; its words go back to the box, with its id.
                 if let Some(i) = self.outbox.iter().position(|o| o.id == id && matches!(o.state, OutState::Offline | OutState::NotSent)) {
                     let o = self.outbox.remove(i);
-                    let same = o.images.is_empty() && !self.accepted.contains(&o.id);
+                    let same = o.images.is_empty() && o.files.is_empty() && !self.accepted.contains(&o.id);
                     if same {
                         self.unanswered.insert(o.text.clone(), o.id.clone());
                     }
                     self.serial += 1;
-                    self.returned.push(Returned { serial: self.serial, id: o.id, same, text: o.text, images: o.images });
+                    self.returned.push(Returned { serial: self.serial, id: o.id, same, text: o.text, images: o.images, files: o.files });
                 }
             }
             Cmd::KnowModel(model) => self.model = Some(model),
@@ -861,7 +878,7 @@ impl Task {
                         if self.outbox.iter().all(|o| o.id != k.id) && self.returned.iter().all(|r| r.id != k.id) {
                             self.typed.insert(k.id.clone(), k.at);
                             let state = if k.unsent { OutState::NotSent } else { OutState::Offline };
-                            self.outbox.push(Outgoing { id: k.id, text: k.text, images: k.images, state });
+                            self.outbox.push(Outgoing { id: k.id, text: k.text, images: k.images, files: k.files, state });
                         }
                     }
                     self.flush();
@@ -898,8 +915,8 @@ impl Task {
         }
     }
 
-    fn prompt(&mut self, id: String, text: String, images: Vec<Picture>) {
-        self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), images, state: OutState::Sending });
+    fn prompt(&mut self, id: String, text: String, images: Vec<Picture>, files: Vec<SentFile>) {
+        self.outbox.push(Outgoing { id: id.clone(), text: text.clone(), images, files, state: OutState::Sending });
         self.dispatch(id, text);
     }
 
@@ -915,6 +932,9 @@ impl Task {
         let mut command = json!({"id": id, "type": "prompt", "message": text});
         if let Some(o) = self.outbox.iter().find(|o| o.id == id).filter(|o| !o.images.is_empty()) {
             command["images"] = Value::Array(o.images.iter().map(Picture::to_json).collect());
+        }
+        if let Some(o) = self.outbox.iter().find(|o| o.id == id).filter(|o| !o.files.is_empty()) {
+            command["attachments"] = o.files.iter().map(|f| json!(f.id)).collect();
         }
         if busy {
             command["streamingBehavior"] = json!("steer");

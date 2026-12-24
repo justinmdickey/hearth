@@ -16,6 +16,7 @@ use crate::pictures::Picture;
 pub struct Draft {
     pub text: String,
     pub pictures: Vec<Picture>,
+    pub files: Vec<crate::attach::BoxFile>,
     /// Messages among the words that came back, with the id each had: sent again unchanged, one
     /// goes out under its old id, so a message that did arrive is not run twice.
     pub came_back: Vec<(String, String)>,
@@ -24,7 +25,7 @@ pub struct Draft {
 impl Draft {
     /// Nothing worth keeping.
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.pictures.is_empty()
+        self.text.trim().is_empty() && self.pictures.is_empty() && self.files.is_empty()
     }
 }
 
@@ -130,7 +131,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::at(dir.path().join("chats"));
         let picture = Picture::new("image/jpeg", "QUJD");
-        let draft = Draft { text: "half a thought".into(), pictures: vec![picture], came_back: vec![("half a thought".into(), "m-1".into())] };
+        let draft = Draft { text: "half a thought".into(), pictures: vec![picture], files: Vec::new(), came_back: vec![("half a thought".into(), "m-1".into())] };
         let drafts = Drafts::new(cache.clone(), "https://hearth.example.com");
         drafts.save("chat-1", Draft { text: "half".into(), ..Draft::default() });
         drafts.save("chat-1", draft.clone());

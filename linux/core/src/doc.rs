@@ -61,7 +61,7 @@ pub struct Edit {
 
 /// The unfinished edit as the box of a chat is kept on disk; the version typed on goes along.
 pub fn to_draft(text: &str, version: &str) -> Draft {
-    Draft { text: text.to_owned(), pictures: Vec::new(), came_back: vec![("version".to_owned(), version.to_owned())] }
+    Draft { text: text.to_owned(), pictures: Vec::new(), files: Vec::new(), came_back: vec![("version".to_owned(), version.to_owned())] }
 }
 
 /// The name an AGENTS.md is kept under, beside the boxes of the chats.

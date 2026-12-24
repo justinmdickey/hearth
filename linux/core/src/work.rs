@@ -251,7 +251,7 @@ mod tests {
         Item { key: key.into(), block, live: false, entry: String::new() }.into()
     }
     fn user(key: &str) -> ItemRef {
-        item(key, Block::User { text: "Hi".into(), images: vec![] })
+        item(key, Block::User { text: "Hi".into(), images: vec![], files: vec![] })
     }
     fn say(key: &str, text: &str, ending: Ending) -> ItemRef {
         item(key, Block::Text { text: text.into(), ending })

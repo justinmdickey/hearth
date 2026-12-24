@@ -21,12 +21,22 @@ pub struct Features {
     pub ship_chat: bool,
     /// There is an Inbox.
     pub inbox: bool,
+    /// Files can go on a message, up to these limits.
+    pub files: Option<crate::attach::Limits>,
 }
 
 impl Features {
     pub fn from_json(v: &Value) -> Features {
         let on = |k: &str| v.i64_at(k).unwrap_or(0) > 0 || v.bool_at(k) == Some(true);
-        Features { projects: on("projects"), ship: on("ship"), ready: v.bool_at("projectsReady") != Some(false), reason: v.str_at("projectsReason").map(str::to_owned), ship_chat: on("shipChat"), inbox: on("inbox") }
+        Features {
+            projects: on("projects"),
+            ship: on("ship"),
+            ready: v.bool_at("projectsReady") != Some(false),
+            reason: v.str_at("projectsReason").map(str::to_owned),
+            ship_chat: on("shipChat"),
+            inbox: on("inbox"),
+            files: crate::attach::Limits::from_json(v),
+        }
     }
 }
 
