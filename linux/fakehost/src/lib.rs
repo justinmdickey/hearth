@@ -20,6 +20,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
+mod again;
 mod attach;
 mod brain;
 mod controls;
@@ -136,6 +137,7 @@ struct Inner {
     controls: controls::Controls,
     rich: rich::Rich,
     attachments: attach::Attachments,
+    again: again::Again,
 }
 
 impl Inner {
@@ -328,6 +330,10 @@ impl FakeHost {
             .route("/api/attachments/{id}", put(attach::part).delete(attach::remove).layer(axum::extract::DefaultBodyLimit::max(8_000_000)))
             .route("/api/attachments/{id}/file", get(attach::file))
             .route("/api/chats/{id}/can", get(attach::can))
+            .route("/api/chats/{id}/again", get(again::ask).post(again::again))
+            .route("/api/chats/{id}/side-questions", get(again::side_list).post(again::side_ask))
+            .route("/api/side-questions/{id}", get(again::side_one).delete(again::side_drop))
+            .route("/api/side-questions/{id}/chat", post(again::side_chat))
             .route("/api/devices/{entity}", get(rich::device))
             .route("/api/devices/{entity}/action", post(rich::device_act))
             .route("/api/brain/checks", get(rich::checks).put(rich::set_check))

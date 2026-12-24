@@ -213,7 +213,7 @@ pub fn take(path: &Path, max: u64, profile: &str) -> Result<BoxFile, String> {
     Ok(BoxFile { upload_id: format!("up-{}", uuid()), path: path.to_owned(), changed: changed_at(&about), name: called, size: about.len(), profile: profile.to_owned(), ..BoxFile::default() })
 }
 
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     crate::ids::message_id().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(80).collect()
 }
 

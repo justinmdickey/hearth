@@ -23,6 +23,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, watch};
 
+use crate::again::Versions;
 use crate::api::ModelRef;
 use crate::attach::SentFile;
 use crate::cache::{Cache, Kept, SavedChat};
@@ -121,6 +122,8 @@ pub struct Returned {
 pub struct ChatView {
     /// The conversation, oldest first.
     pub items: Vec<ItemRef>,
+    /// Which messages stand in a newer version, and what stood there before.
+    pub versions: Arc<Versions>,
     /// What the chat is doing.
     pub status: Status,
     /// True while a run is going (Stop makes sense).
@@ -155,6 +158,7 @@ impl ChatView {
     fn empty() -> ChatView {
         ChatView {
             items: Vec::new(),
+            versions: Arc::default(),
             status: Status::Idle,
             running: false,
             approvals: Vec::new(),
@@ -577,6 +581,7 @@ impl Task {
         }
         let view = ChatView {
             items: self.transcript.shared_items(),
+            versions: self.transcript.versions(),
             status: self.transcript.status(),
             running: self.transcript.running(),
             approvals: self.transcript.approvals().to_vec(),

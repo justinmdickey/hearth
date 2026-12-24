@@ -409,7 +409,7 @@ impl Api {
         Ok((status, crate::json::parse_object(&body)))
     }
 
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
+    pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, ApiError> {
         let (status, json) = self.exchange(request).await?;
         read_reply(status, json)
     }

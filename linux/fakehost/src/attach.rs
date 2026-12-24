@@ -168,7 +168,11 @@ pub(crate) async fn can(State((st, _)): State<AppState>, headers: HeaderMap, Pat
         Some(why) => json!({"ok": false, "reason": why}),
         None => json!({"ok": true, "pdf": true}),
     };
-    Json(json!({"files": files})).into_response()
+    let again = match &g.again.never {
+        Some(why) => json!({"ok": false, "reason": why}),
+        None => json!({"ok": true, "reason": null}),
+    };
+    Json(json!({"files": files, "again": again, "sideQuestions": {"ok": true, "reason": null}})).into_response()
 }
 
 /// The files a message names, as the message keeps them; or why it cannot go.

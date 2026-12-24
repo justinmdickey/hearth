@@ -15,6 +15,7 @@
 //!
 //! Nothing in here logs the token or prints server replies.
 
+pub mod again;
 pub mod api;
 pub mod approval;
 pub mod attach;
@@ -54,6 +55,7 @@ pub mod rich_tex;
 pub mod rich_ui;
 pub mod secrets;
 pub mod server_url;
+pub mod side;
 pub mod spring;
 pub mod steps;
 pub mod transcript;

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::again::Versions;
 use crate::json::JsonExt;
 use crate::pictures::Picture;
 
@@ -148,6 +149,7 @@ struct Stored {
     shown: HashSet<String>,
     results: HashMap<String, (StepState, String)>,
     named: HashSet<String>,
+    versions: Arc<Versions>,
 }
 
 /// The kept blocks and the count that tells when they are out of date. Not part of what a
@@ -620,6 +622,11 @@ impl Transcript {
         all
     }
 
+    /// Which messages stand in a newer version, and what stood there before.
+    pub fn versions(&self) -> Arc<Versions> {
+        self.stored().versions.clone()
+    }
+
     /// The part of the conversation that comes from stored entries, with what the rest needs
     /// to know about it. Made again only when the transcript changed in a way that can touch it.
     fn stored(&self) -> Arc<Stored> {
@@ -631,8 +638,12 @@ impl Transcript {
         // What is known about each tool call: stored results first, then the stream.
         let mut results: HashMap<String, (StepState, String)> = HashMap::new();
         let stored_messages = self.entries.iter().filter_map(|e| e.get("message").map(|m| (e, m)));
+        // Markers the server took back do not count, wherever that is written.
+        let undone: HashSet<&str> = self.entries.iter().filter(|e| e.str_at("customType") == Some("hearth-rewind-undone")).filter_map(|e| e.get("data")?.str_at("of")).collect();
+        let mut versions = Versions::default();
+        let mut next: Option<(&str, i64)> = None;
         let mut ended: HashMap<&str, i64> = HashMap::new();
-        for (e, m) in stored_messages.clone() {
+        for (e, m) in stored_messages {
             if m.str_at("role") == Some("toolResult") {
                 if let Some(id) = m.str_at("toolCallId") {
                     let state = if m.bool_at("isError") == Some(true) { StepState::Failed } else { StepState::Done };
@@ -665,9 +676,28 @@ impl Transcript {
             }
         }
         let running = self.running();
-        let mut out = Vec::new();
+        let mut out: Vec<Item> = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        for (e, m) in stored_messages {
+        for e in &self.entries {
+            let id = e.str_at("id").unwrap_or("");
+            // From here on a newer version of a message: the old one goes out, with all after it.
+            if e.str_at("customType") == Some("hearth-rewind") && !id.is_empty() && !undone.contains(id) {
+                let data = e.get("data").unwrap_or(&Value::Null);
+                let is_from = |i: &Item| matches!(i.block, Block::User { .. }) && Some(i.entry.as_str()) == data.str_at("from");
+                if let Some(at) = out.iter().position(is_from) {
+                    versions.took_out(id, out.split_off(at).into_iter().map(ItemRef::from).collect());
+                    next = Some((id, data.i64_at("version").unwrap_or(2).max(2)));
+                }
+            }
+            let Some(m) = e.get("message") else { continue };
+            if m.str_at("role") == Some("user") {
+                if let Some((marker, number)) = next.take() {
+                    versions.stands(id, number, marker);
+                }
+                if m.str_at("automation").is_some_and(|a| !a.trim().is_empty()) || m.str_at("source") == Some("automation") {
+                    versions.by_automation(id);
+                }
+            }
             let key = key_of(m, e.str_at("id").unwrap_or("entry"));
             let from = out.len();
             self.emit(&mut out, key.clone(), m, &mut shown, &results, running);
@@ -683,7 +713,7 @@ impl Transcript {
             }
             self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
-        let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named });
+        let stored = Arc::new(Stored { rev: self.memo.rev, items: out.into_iter().map(ItemRef::from).collect(), shown, results, named, versions: Arc::new(versions) });
         self.memo.cached.replace(Some(stored.clone()));
         stored
     }
@@ -1094,5 +1124,65 @@ mod tests {
         assert!(Arc::ptr_eq(&a[0].0, &b[0].0) && Arc::ptr_eq(&b[1].0, &c[1].0), "stored blocks are the same ones while words arrive");
         assert_eq!(c.len(), 3);
         assert!(c[2].live);
+    }
+
+    fn words(t: &Transcript) -> Vec<String> {
+        texts(t).iter().map(|x| x[2..].to_owned()).collect()
+    }
+
+    fn marker(id: &str, from: &str, version: i64) -> Value {
+        json!({"type":"custom","customType":"hearth-rewind","id":id,"data":{"from":from,"version":version,"retry":false}})
+    }
+
+    #[test]
+    fn a_newer_version_takes_the_place_of_the_old_one_and_keeps_it() {
+        let mut all = vec![entry("e1", "user", 1, "Hi"), entry("e2", "assistant", 2, "Hello."), entry("e3", "user", 3, "Plan"), entry("e4", "assistant", 4, "A plan.")];
+        all.extend([marker("m1", "e3", 2), entry("e5", "user", 5, "Plan Monday"), entry("e6", "assistant", 6, "Monday.")]);
+        all.extend([marker("m2", "e5", 3), entry("e7", "user", 7, "Plan Tuesday")]);
+        let t = Transcript::from_entries(all.clone());
+        assert_eq!(words(&t), ["Hi", "Hello.", "Plan Tuesday"]);
+        let v = t.versions();
+        assert_eq!((v.number("e7"), v.number("e5"), v.number("e1")), (Some(3), Some(2), None));
+        let of = |x: &Vec<ItemRef>| x.iter().map(|i| i.entry.clone()).collect::<Vec<_>>();
+        assert_eq!(v.older("e7").iter().map(of).collect::<Vec<_>>(), [["e3", "e4"], ["e5", "e6"]], "oldest first");
+        assert!(v.is_old("e3") && v.is_old("e5") && !v.is_old("e7") && !v.is_old("e4"));
+
+        // One by one, as they come in, it is the same.
+        let mut live = Transcript::new();
+        all.iter().for_each(|e| {
+            live.apply_event(&json!({"type":"entry_appended","entry":e}));
+            live.items();
+        });
+        assert_eq!((words(&live), live.versions()), (words(&t), t.versions()));
+
+        // The first message of all.
+        all.extend([marker("m3", "e1", 2), entry("e8", "user", 8, "Hey")]);
+        let t = Transcript::from_entries(all);
+        assert_eq!(words(&t), ["Hey"]);
+        assert_eq!(of(&t.versions().older("e8")[0]), ["e1", "e2", "e7"]);
+    }
+
+    #[test]
+    fn a_marker_that_was_taken_back_or_names_nothing_changes_nothing() {
+        let mut all = vec![entry("e1", "user", 1, "Hi"), entry("e2", "assistant", 2, "Hello."), marker("m1", "e1", 2), entry("e3", "user", 3, "Hey")];
+        assert_eq!(words(&Transcript::from_entries(all.clone())), ["Hey"]);
+        all.push(json!({"type":"custom","customType":"hearth-rewind-undone","id":"u1","data":{"of":"m1"}}));
+        let t = Transcript::from_entries(all.clone());
+        assert_eq!(words(&t), ["Hi", "Hello.", "Hey"]);
+        assert_eq!(t.versions().number("e3"), None);
+        all.extend([marker("m2", "gone", 2), marker("m3", "e2", 2), json!({"type":"custom","customType":"hearth-rewind","id":"m4"}), entry("e4", "user", 4, "Still here")]);
+        let t = Transcript::from_entries(all);
+        assert_eq!(words(&t), ["Hi", "Hello.", "Hey", "Still here"], "an answer is not a message of the person");
+        assert_eq!(t.versions().number("e4"), None);
+    }
+
+    #[test]
+    fn what_an_automation_said_is_not_the_persons_to_change() {
+        let mut auto = entry("e1", "user", 1, "Morning");
+        auto["message"]["automation"] = json!("Morning news");
+        let t = Transcript::from_entries(vec![auto, entry("e2", "assistant", 2, "News."), entry("e3", "user", 3, "Thanks")]);
+        let can = crate::attach::ChatCan::from_json(&json!({"again":{"ok":true}}));
+        assert!(!t.versions().may("e1", &can, true, false));
+        assert!(t.versions().may("e3", &can, true, false));
     }
 }
