@@ -161,6 +161,17 @@ class GroupsTest {
         rule.onNodeWithTag("b").performTouchInput { down(androidx.compose.ui.geometry.Offset(width / 2f, 2f)); up() }; rule.waitForIdle(); assertEquals(1, n)
     }
 
+    @Test fun `a button grows with its words`() {
+        var big by mutableStateOf(1f)
+        show { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, big)) { Column { PillButton("Delete", {}, Modifier.testTag("b"), danger = true) } } }
+        // The room above the words inside the drawn pill, which stands 7 dp inside its target.
+        fun room(): Float { val b = rule.onNodeWithTag("b").fetchSemanticsNode().boundsInRoot; val t = rule.onNodeWithText("Delete", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            return with(rule.density) { (t.top - b.top).toDp().value } - 7f }
+        assertEquals("as it was at the usual size", 7f, room(), 0.7f); rule.onNodeWithTag("b").assertHeightIsAtLeast(48.dp)
+        big = 2f; rule.waitForIdle()
+        assertTrue("only ${room()} dp above large words", room() >= 11f)
+    }
+
     // ---- the pages no other test draws, at the size of a common phone, and narrow with large type
 
     private var big by mutableStateOf(1f)
