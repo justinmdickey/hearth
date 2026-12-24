@@ -89,7 +89,7 @@ internal fun blockId(index: Int): String { val m = LocalMsg.current; return (m.e
 fun ChoicesView(b: ChoicesBlock) {
     val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
     val state = Blocks18.choiceState(b.options, env.userAfter(msg.key).firstOrNull())
-    val live = state is Blocks18.ChoiceState.Live && !msg.streaming
+    val live = state is Blocks18.ChoiceState.Live && !msg.streaming && !env.readOnly
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         b.question?.let { T(it, HearthType.rowTitle) }
         b.options.forEachIndexed { i, o ->
@@ -168,7 +168,7 @@ fun FormView(b: FormBlock, idOverride: String? = null) {
             }
         }
         if (locked) T("Sent", HearthType.caption, c.textMuted)
-        else PillButton(b.submit, { env.send(Blocks18.formAnswer(b, id, values)); }, enabled = ok && !msg.streaming)
+        else PillButton(b.submit, { env.send(Blocks18.formAnswer(b, id, values)); }, enabled = ok && !msg.streaming && !env.readOnly)
     }
 }
 

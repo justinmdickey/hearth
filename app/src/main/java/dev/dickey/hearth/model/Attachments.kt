@@ -35,10 +35,13 @@ data class Upload(val file: SentFile, val received: Long, val status: String) {
 }
 
 /** What works in one chat, and if not, why (`GET /api/chats/:id/can`). Null: the server does not know the feature. */
-data class ChatCan(val files: Can? = null, val again: Can? = null) {
+data class ChatCan(val files: Can? = null, val again: Can? = null, val sideQuestions: Can? = null) {
     data class Can(val ok: Boolean, val reason: String? = null)
     companion object {
         private fun can(o: JsonObject?) = o?.let { Can(it.bool("ok") == true, it.str("reason")?.takeIf { r -> r.isNotBlank() }) }
-        fun of(o: JsonObject) = ChatCan(can(o.obj("files")), can(o.obj("again")))
+        fun of(o: JsonObject) = ChatCan(can(o.obj("files")), can(o.obj("again")), can(o.obj("sideQuestions")))
     }
 }
+
+/** What changing one message, or trying it again, would do (`GET /api/chats/:id/again`). [message] says why not. */
+data class AgainAsk(val ok: Boolean, val message: String? = null, val text: String = "", val mayHaveChanged: Boolean = false)

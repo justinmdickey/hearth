@@ -212,10 +212,12 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
     /** What works in this chat; null until the server has said, or on one that cannot say. */
     val can = MutableStateFlow<dev.dickey.hearth.model.ChatCan?>(null)
     suspend fun loadCan() {
-        if (draft || !container.projects.state.value.features.attachments) return
+        if (draft || container.projects.state.value.features.let { !it.attachments && !it.again && !it.sideQuestions }) return
         val p = profile()?.id ?: return
         runCatching { container.chatsApi.can(id, p) }.onSuccess { can.value = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
+    /** Changing one's own message, or trying it again. */
+    val again = Again(container.scope, { profile()?.id }, container.chatsApi, id) { notice(it) }
     private val uploading = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private fun here(): String? = if (draft) container.profiles.state.value.active else profile()?.id
 
@@ -759,7 +761,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // Any file, as many as fit on a message.
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.addFiles(uris, ctx.applicationContext.contentResolver) }
     val can by vm.can.collectAsState()
-    LaunchedEffect(vm, link, served.features.attachments) { if (link == LinkState.Connected) vm.loadCan() }
+    LaunchedEffect(vm, link, served.features) { if (link == LinkState.Connected) vm.loadCan() }
     var pendingCursor by remember { mutableStateOf(0) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) { vm.setMicDenied(false); if (voiceOpen) vm.voice.start() else vm.toggleDictation(pendingCursor) }
@@ -904,6 +906,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
         }),
+        can = can, onAgain = if (served.features.again) ({ m, change -> if (vm.blocked() != null) vm.notice(ChatSeats.NOT_SENT) else vm.again.open(m.entryId!!, change) }) else null,
         header = header, empty = empty, onReconnect = vm::reconnect, onResendOutbox = vm::resendOutbox, onResendUnsent = vm::resendUnsent, onRemoveUnsent = vm::removeUnsent,
         saved = saved, effort = vm.effortLabel(), onEffort = { vm.sheet.value = ChatSheet.Effort },
         speaking = speaking, onSpeak = { key, text ->
@@ -958,6 +961,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             vm.controller.clearQueue()?.let(vm::cleared)
         } },
     )
+    val againUi by vm.again.ui.collectAsState()
+    // The new version is in the chat: whatever became of the answer to the request, it was sent.
+    LaunchedEffect(chat.transcript.rewinds) { vm.again.arrived(chat.transcript.rewinds.values) }
+    againUi?.let { AgainHost(it, vm.again::text, vm.again::send, vm.again::close, vm.again::cancel) }
     // From a home-screen widget: Live or Transcribe, once the chat is attached.
     val widgetCmd by container.chatCommand.collectAsState()
     LaunchedEffect(widgetCmd, chat.attached) {

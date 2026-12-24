@@ -19,8 +19,11 @@ sealed interface ChatItem { val key: String }
 /** The earlier turns were replaced by [summary] (a compaction). */
 data class CompactItem(override val key: String, val summary: String, val tokensBefore: Long?, val at: Long? = null) : ChatItem
 
-/** [automation] is the automation's name when this message came from one, not from the person. */
-data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false) : ChatItem
+/**
+ * [automation] is the automation's name when this message came from one, not from the person. [entryId]: known once the server stored it.
+ * [version] 2 and up: the person changed this message or tried it again; [before] names the [Rewind] that holds what stood here.
+ */
+data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false, val entryId: String? = null, val version: Int = 1, val before: String? = null) : ChatItem
 /**
  * [stop] is the server's stop reason for the message this text came from ("stop" = the turn ended here, "toolUse" = more work follows,
  * "aborted" = the person stopped it); null when the server did not say. An item with no text, no error and stop "aborted" only marks the stop.
@@ -30,6 +33,12 @@ data class AssistantItem(override val key: String, val text: String, val streami
     /** No words of its own: it only says the run was stopped here. */
     val stopMark: Boolean get() = stop == "aborted" && text.isBlank() && error == null
 }
+
+/** What a changed message took out of the chat: everything from the old message to the end, which stood at [at]. */
+data class Rewind(val items: List<ChatItem>, val at: Int)
+
+/** The next message of the person is version [version] of the one that marker [marker] took out. */
+data class NextVersion(val marker: String, val version: Int)
 
 /** A message sent while a run was busy: it waits in the queue row until the server's own entry for it arrives. */
 data class WaitingSend(
@@ -97,6 +106,11 @@ data class Transcript(
     val unsent: List<WaitingSend> = emptyList(),
     /** Stop was pressed while messages waited and the server has not yet said what became of them: a settle keeps them in the queue row meanwhile. */
     val held: Boolean = false,
+    /** Older versions, by the id of the marker that took them out (PROTOCOL.md "Change a message"). */
+    val rewinds: Map<String, Rewind> = emptyMap(),
+    /** Markers the server took back: they do not count. */
+    val undone: Set<String> = emptySet(),
+    val nextVersion: NextVersion? = null,
 ) {
     /**
      * What the queue row shows: the server's queue, plus what was sent from here and the server has not listed yet.
@@ -157,7 +171,30 @@ object TranscriptReducer {
         var out = t
         if (entry.str("type") == "message") entry.obj("message")?.let { out = applyMessage(out, it, entry.str("timestamp"), now, id) }
         if (entry.str("type") == "compaction" && id != null) out = out.withItem(CompactItem("c:$id", entry.str("summary").orEmpty(), entry.long("tokensBefore"), entry.str("timestamp")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }))
+        if (entry.str("type") == "custom") out = applyCustom(out, entry.str("customType"), id, entry.obj("data"))
         return if (id != null) out.copy(lastEntryId = id) else out
+    }
+
+    /** The marks around a changed message. Any other custom entry shows nothing. */
+    private fun applyCustom(t: Transcript, type: String?, id: String?, data: JsonObject?): Transcript = when (type) {
+        "hearth-rewind" -> {
+            val from = data?.str("from")
+            val at = if (from == null) -1 else t.items.indexOfFirst { it is UserItem && it.entryId == from }
+            if (id == null || at < 0 || id in t.undone) t else {
+                // What was typed here and is not stored yet belongs to no version.
+                val (stay, gone) = t.items.drop(at).partition { it.key.startsWith("u:local:") }
+                t.copy(items = t.items.take(at) + stay, rewinds = t.rewinds + (id to Rewind(gone, at)), nextVersion = NextVersion(id, (data?.long("version") ?: 2L).toInt().coerceAtLeast(2)))
+            }
+        }
+        "hearth-rewind-undone" -> {
+            val of = data?.str("of")
+            val was = of?.let { t.rewinds[it] }
+            if (of == null) t else if (was == null) t.copy(undone = t.undone + of) else t.copy(
+                undone = t.undone + of, rewinds = t.rewinds - of, nextVersion = t.nextVersion?.takeIf { it.marker != of },
+                items = t.items.take(was.at) + was.items + t.items.drop(was.at).map { if (it is UserItem && it.before == of) it.copy(version = 1, before = null) else it },
+            )
+        }
+        else -> t
     }
 
     /** The server marks automation messages; we accept `automation: "Name"` or `source: "automation"` (+ `name`). */
@@ -186,7 +223,11 @@ object TranscriptReducer {
                 val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } + dev.dickey.hearth.model.SentFile.ofMessage(m).map { ImageData.of(it) } }
                 val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && (it.text == text || it.text.isBlank() && text.isNotBlank() && ImageData.names(it.images) == text.trim()) }
                 val (clean, marked) = stripMarker(text)
-                val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked)
+                // The live message comes first and its stored entry after it, under the same key: what the first one learned stays.
+                val old = t.items.firstOrNull { it.key == "u:$ts" } as? UserItem
+                val next = if (old == null) t.nextVersion else null
+                val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked, entryId = entryId ?: old?.entryId, version = next?.version ?: old?.version ?: 1, before = next?.marker ?: old?.before)
+                if (next != null) t = t.copy(nextVersion = null)
                 // Sent while the run was busy: it leaves the queue row and lands here, where the assistant got it.
                 val wait = if (local < 0) t.waiting.firstOrNull { it.isThis(text) } else null
                 t = if (wait != null) t.withoutWaiting(wait.n).withItem(if (images.isEmpty()) item.copy(images = wait.images) else item)

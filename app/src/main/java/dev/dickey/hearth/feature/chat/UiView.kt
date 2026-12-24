@@ -202,7 +202,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "device" -> Ui18.deviceOf(n)?.let { DeviceView(it) }
         "form" -> Ui18.formOf(n)?.let { FormView(it, x.formId(n)) }
         "button" -> {
-            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming
+            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming && !env.readOnly
             if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
         }
         "choices" -> UiChoices(n, x.choiceId(n))
@@ -282,7 +282,7 @@ private fun UiChoices(n: UiNode, id: String) {
         answer != null && answer.second == id -> answer.third.toSet()
         else -> options.indices.filter { options[it].equals(next.trim(), true) }.toSet()
     }
-    val live = next == null && !msg.streaming
+    val live = next == null && !msg.streaming && !env.readOnly
     var sel by remember { mutableStateOf(setOf<Int>()) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         n.s("prompt")?.let { T(it, HearthType.rowTitle) }

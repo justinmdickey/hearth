@@ -40,6 +40,10 @@ data class ServerFeatures(
     val voiceTranscribe: Boolean = false,
     /** Things that happen once, at a time (PROTOCOL.md "Reminders"). */
     val reminders: Boolean = false,
+    /** A message can be changed or tried again, and the chat goes on from there (PROTOCOL.md "Change a message"). */
+    val again: Boolean = false,
+    /** A question on the side that does not go into the chat (PROTOCOL.md "Side questions"). */
+    val sideQuestions: Boolean = false,
 ) {
     companion object {
         val None = ServerFeatures()
@@ -49,7 +53,7 @@ data class ServerFeatures(
             val files = info?.obj("attachments")
             fun on(k: String) = (o.long(k) ?: 0L) > 0L
             return ServerFeatures(on("projects"), on("perChatModel"), on("profileAccess"), on("ship"), on("handoff"), o.bool("projectsReady") != false, o.str("projectsReason"), on("inbox"), on("voiceModels"), on("projectToChats"), on("shipChat"), on("connectors"), on("questions"), on("chatMessages"),
-                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"), on("reminders"))
+                on("attachments"), files?.long("maxBytes")?.takeIf { it > 0 } ?: 50_000_000, files?.long("perMessage")?.toInt()?.takeIf { it > 0 } ?: 10, on("voiceTranscribe"), on("reminders"), on("again"), on("sideQuestions"))
         }
     }
 }

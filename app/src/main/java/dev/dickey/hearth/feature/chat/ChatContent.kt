@@ -142,6 +142,8 @@ class ChatActions(
     /** Issue #6: drop the messages queued behind the running run. */
     val onClearQueue: () -> Unit = {},
     val onReconnect: () -> Unit = {},
+    /** What the server says works in this chat; null until it has said. */
+    val can: dev.dickey.hearth.model.ChatCan? = null,
     val onResendOutbox: (Int) -> Unit = {},
     /** 1.29: the line above the message box (a project's ship, a model that is switched off). */
     val aboveComposer: (@Composable () -> Unit)? = null,
@@ -160,6 +162,8 @@ class ChatActions(
     /** The chat is not attached: the line that says the transcript is a saved copy. Null while it is current. */
     val saved: SavedLine? = null,
     /** What the agent asked in this chat and waits for, an answer to it, and "Something else" (the message box). */
+    /** Change one's own message, or send it again ([change] false). Null where this chat cannot. */
+    val onAgain: ((item: UserItem, change: Boolean) -> Unit)? = null,
     val questions: List<QuestionCard> = emptyList(), val onAnswer: (QuestionCard, String) -> Unit = { _, _ -> }, val onWrite: () -> Unit = {},
     /** The effort (thinking level) of this chat in a word, for the context sheet, and what a tap on it does. Null = the model has none to choose. */
     val effort: String? = null, val onEffort: () -> Unit = {},
@@ -192,6 +196,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     val c = Hearth.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
+    var older by remember { mutableStateOf<UserItem?>(null) }
+    older?.let { m -> VersionsSheet(m, chat.transcript.rewinds) { older = null } }
     // 1.13: every topic is its own chat. No history above, no "New" line, no "While you were away" line.
     // A saved copy (not attached) is drawn as one: nothing in it claims to be finished or still going.
     val stale = a.saved != null
@@ -202,7 +208,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     }
     val split = partRows.size
     val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions) {
-        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), chat.approvals, null, chat.liveMarks, stale = stale, questions = a.questions).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
@@ -280,7 +286,11 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
                     is Row.Message -> when (val it = r.item) {
-                        is UserItem -> if (it.automation != null) AutomationNote(it.automation) else UserBubble(it)
+                        is UserItem -> if (it.automation != null) AutomationNote(it.automation) else {
+                            val can = i >= split && a.onAgain != null && AgainLogic.can(it, a.can, connection == null && !stale, chat.transcript.running || chat.compactingSince != null)
+                            UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
+                                onVersions = if (it.before in chat.transcript.rewinds) ({ older = it }) else null)
+                        }
                         is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == rows.lastIndex || (rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }), canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == rows.lastIndex || rows.drop(i + 1).none { n -> n is Row.Message && n.item is AssistantItem }) chat.lastRun else null)
                         is StepItem -> {
                             // A live subagent_status frame for this call swaps the plain row for the card; anything

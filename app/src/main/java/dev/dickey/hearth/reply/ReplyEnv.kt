@@ -28,6 +28,8 @@ data class ReplyEnv(
     val focusDone: () -> Unit = {},
     /** Send a user message (a choices tap, a form submit). */
     val send: (String) -> Unit = {},
+    /** An older version, only to read: nothing in it can be chosen or sent. */
+    val readOnly: Boolean = false,
     /** The texts of the user's messages after the message with this list key, oldest first (locks for choices and forms). */
     val userAfter: (messageKey: String) -> List<String> = { emptyList() },
     /** What survives a restart: form drafts, step progress. */

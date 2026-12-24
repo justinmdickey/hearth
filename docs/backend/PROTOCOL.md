@@ -1199,3 +1199,23 @@ Automations have `once` (local time, or `null`), `action` (`remind` or `task`) a
   profile's notifications are off.
 - In the Inbox a reminder can be settled and snoozed. One that is late says when it was due.
 - An automation with `once` shows `whenText`; its time is not edited here and not sent back.
+
+## Change a message
+
+A person changes one of their messages, or tries it again, and the chat goes on from there. Present when `features.again: 1`;
+`GET /api/chats/:id/can` says with `again.ok` whether a chat can. Only the conversation goes back, files and commits stay as they are.
+
+- `GET /api/chats/:id/again?profile=&message=<entry id>` → `{ok, reason, message, text, mayHaveChanged}`. Changes nothing.
+- `POST /api/chats/:id/again?profile=` `{messageId, requestId, text?}`. Without `text`: the same message. A `requestId` counts once, so a call
+  whose answer was lost is repeated with the same one. 409 has a `message` to show.
+
+The transcript only grows. Before the new message stands `{"type": "custom", "customType": "hearth-rewind", "id": "M", "data": {"from", "version"}}`:
+everything from message `from` to the end leaves the chat and is the version before; the next message of the person is version `version`.
+A mark whose `from` is not known here is ignored, and so is one named by a `hearth-rewind-undone` entry (`data.of`).
+
+### In the app
+
+- Long press on one's own message: "Change message" and "Try again", only while nothing runs and where the server allows it.
+- With `mayHaveChanged` the app says what stays before it sends. Without it, "Try again" goes at once.
+- "2 of 2" under a message opens the older versions. They are only to read: nothing in them can be chosen or sent.
+- An answered approval goes with the version it was asked in. One that waits is always shown.

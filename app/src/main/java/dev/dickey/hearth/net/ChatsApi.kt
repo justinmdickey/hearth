@@ -72,6 +72,15 @@ open class ChatsApi(private val http: OkHttpClient, private val profile: () -> S
     }
     /** What works in this chat. On a server that cannot say: nothing is known. */
     open suspend fun can(id: String, profile: String): dev.dickey.hearth.model.ChatCan = dev.dickey.hearth.model.ChatCan.of(call("GET", "api", "chats", id, "can", query = mapOf("profile" to profile)))
+    /** What changing message [message] (or trying it again) would do. Changes nothing. */
+    open suspend fun againAsk(id: String, profile: String, message: String): dev.dickey.hearth.model.AgainAsk = call("GET", "api", "chats", id, "again", query = mapOf("profile" to profile, "message" to message)).let { o ->
+        dev.dickey.hearth.model.AgainAsk(o.bool("ok") == true, o.str("message"), o.str("text").orEmpty(), o.bool("mayHaveChanged") == true)
+    }
+    /** Go on from message [message], with [text] or (null) as it was. The same [requestId] counts once, so a call without an answer can be repeated. */
+    open suspend fun again(id: String, profile: String, message: String, requestId: String, text: String?) {
+        call("POST", "api", "chats", id, "again", query = mapOf("profile" to profile), body = buildJsonObject { put("messageId", message); put("requestId", requestId); text?.let { put("text", it) } })
+    }
+
     open suspend fun get(id: String): ChatSummary = ChatParse.chat(call("GET", "api", "chats", id).obj("chat")) ?: throw ChatsException("Unexpected answer from the server")
 
     /** Create. With [text] the first message goes with it (plain text only); without, a draft: attach and send the first prompt over the socket (photos). */

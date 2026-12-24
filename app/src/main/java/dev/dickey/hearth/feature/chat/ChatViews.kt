@@ -67,6 +67,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dickey.hearth.model.ImageData
+import dev.dickey.hearth.reply.LocalReplyEnv
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
@@ -100,7 +101,13 @@ fun ImageThumb(img: ImageData, modifier: Modifier = Modifier, radius: Int = 8) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+fun UserBubble(
+    item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> Unit)? = null,
+    /** Change this message, or send it again as it is; null where the server or the moment does not allow it. */
+    onChange: (() -> Unit)? = null, onAgain: (() -> Unit)? = null,
+    /** Opens the versions before this one; null when none is known here. */
+    onVersions: (() -> Unit)? = null,
+) {
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
@@ -108,7 +115,7 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> 
         Box {
             Column(
                 Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(c.surface)
-                    .combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp),
+                    .combinedClickable(onClick = {}, onLongClickLabel = "Options", onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item.images.filter { it.file == null }.forEach { ImageThumb(it, Modifier.size(width = 220.dp, height = 165.dp)) }
@@ -119,8 +126,14 @@ fun UserBubble(item: UserItem, onResend: (() -> Unit)? = null, onRemove: (() -> 
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
+                if (onChange != null) DropdownMenuItem(text = { Text(AgainLogic.CHANGE, style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onChange() })
+                if (onAgain != null) DropdownMenuItem(text = { Text(AgainLogic.RETRY, style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onAgain() })
             }
         }
+        if (item.version > 1 && onVersions != null) Box(
+            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Show older versions", onClick = onVersions).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(AgainLogic.label(item.version, item.version), style = HearthType.caption, color = c.textSecondary) }
         if (item.queued) Text("Queued", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp, end = 4.dp))
         if (item.failed) Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Not sent", style = HearthType.caption, color = c.error)
@@ -261,6 +274,8 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
     val c = Hearth.colors
     var menu by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current
+    // An older version can be read and copied, no more.
+    val readOnly = LocalReplyEnv.current.readOnly
     Column(Modifier.fillMaxWidth()) {
         if (item.automation != null && (item.text.isNotEmpty() || item.streaming)) AutomationLabel(item.automation)
         if (item.text.isNotEmpty() || item.streaming) Box {
@@ -269,20 +284,20 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
-                if (!item.server) DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
-                DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
+                if (!item.server && !readOnly) DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
+                if (!readOnly) DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
         }
         if (last && !item.streaming && lastRun != null && !item.server) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
         // Under the last reply only: Copy, Retry, Read aloud. What the server said itself has no model to try again with.
         if (last && !item.streaming && item.text.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             IconTap(HIcons.Copy, "Copy", c.textSecondary, { clip.setText(AnnotatedString(item.text)) })
-            if (!item.server) IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
+            if (!item.server && !readOnly) IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
             IconTap(HIcons.Speak, "Read aloud", if (speaking) c.accentText else c.textSecondary, onSpeak)
         }
         if (item.error != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(item.error, style = HearthType.body, color = c.error)
-            if (!item.server) TextAction("Retry", onRetry)
+            if (!item.server && !readOnly) TextAction("Retry", onRetry)
         }
     }
 }
