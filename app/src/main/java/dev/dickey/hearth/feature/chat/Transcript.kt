@@ -19,23 +19,37 @@ sealed interface ChatItem { val key: String }
 /** The earlier turns were replaced by [summary] (a compaction). */
 data class CompactItem(override val key: String, val summary: String, val tokensBefore: Long?, val at: Long? = null) : ChatItem
 
-/** [automation] is the automation's name when this message came from one, not from the person. */
-data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false) : ChatItem
+/**
+ * [automation] is the automation's name when this message came from one, not from the person. [entryId]: known once the server stored it.
+ * [version] 2 and up: the person changed this message or tried it again; [before] names the [Rewind] that holds what stood here.
+ */
+data class UserItem(override val key: String, val text: String, val images: List<ImageData> = emptyList(), val queued: Boolean = false, val automation: String? = null, val failed: Boolean = false, val entryId: String? = null, val version: Int = 1, val before: String? = null) : ChatItem
 /**
  * [stop] is the server's stop reason for the message this text came from ("stop" = the turn ended here, "toolUse" = more work follows,
  * "aborted" = the person stopped it); null when the server did not say. An item with no text, no error and stop "aborted" only marks the stop.
+ * [server]: the server said this itself (how a ship ended, for one), not a model.
  */
-data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null) : ChatItem {
+data class AssistantItem(override val key: String, val text: String, val streaming: Boolean = false, val error: String? = null, val automation: String? = null, val entryId: String? = null, val stop: String? = null, val server: Boolean = false) : ChatItem {
     /** No words of its own: it only says the run was stopped here. */
     val stopMark: Boolean get() = stop == "aborted" && text.isBlank() && error == null
 }
+
+/** What a changed message took out of the chat: everything from the old message to the end, which stood at [at]. */
+data class Rewind(val items: List<ChatItem>, val at: Int)
+
+/** The next message of the person is version [version] of the one that marker [marker] took out. */
+data class NextVersion(val marker: String, val version: Int)
 
 /** A message sent while a run was busy: it waits in the queue row until the server's own entry for it arrives. */
 data class WaitingSend(
     val n: Int, val text: String, val images: List<ImageData> = emptyList(),
     /** The id of the copy on the phone's disk ([KeptSend]) when this row stands for one: a stored message with the same words does not settle it. */
     val kept: String? = null,
-)
+) {
+    /** What the server's queue calls it: a message of files alone goes by their names. */
+    val words: String get() = text.trim().ifEmpty { ImageData.names(images) }
+    fun isThis(said: String) = said.trim().let { it == text.trim() || it == words }
+}
 
 enum class StepKind { Search, Read, Thought, Tool }
 enum class StepStatus { Running, Done, Failed, Stopped }
@@ -62,6 +76,8 @@ data class StepItem(
     val status: StepStatus = StepStatus.Running,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
+    /** This step gave Home another layout. */
+    val layout: dev.dickey.hearth.feature.home.LayoutChange? = null,
 ) : ChatItem {
     /** A result whose call was never stored (older Claude Code chats): there is no name and no input to show. */
     val nameless: Boolean get() = kind == StepKind.Tool && (toolName.isBlank() || toolName == "tool") && input.isBlank()
@@ -92,6 +108,11 @@ data class Transcript(
     val unsent: List<WaitingSend> = emptyList(),
     /** Stop was pressed while messages waited and the server has not yet said what became of them: a settle keeps them in the queue row meanwhile. */
     val held: Boolean = false,
+    /** Older versions, by the id of the marker that took them out (PROTOCOL.md "Change a message"). */
+    val rewinds: Map<String, Rewind> = emptyMap(),
+    /** Markers the server took back: they do not count. */
+    val undone: Set<String> = emptySet(),
+    val nextVersion: NextVersion? = null,
 ) {
     /**
      * What the queue row shows: the server's queue, plus what was sent from here and the server has not listed yet.
@@ -99,8 +120,8 @@ data class Transcript(
      */
     fun queueTexts(): List<String> {
         val left = queued.toMutableList()
-        val extra = waiting.filter { w -> val i = left.indexOfFirst { it.trim() == w.text.trim() }; if (i >= 0) { left.removeAt(i); false } else true }
-        return queued + extra.map { it.text }
+        val extra = waiting.filter { w -> val i = left.indexOfFirst(w::isThis); if (i >= 0) { left.removeAt(i); false } else true }
+        return queued + extra.map { it.words }
     }
 
     fun withWaiting(n: Int, text: String, images: List<ImageData>) = copy(waiting = waiting + WaitingSend(n, text, images))
@@ -152,12 +173,38 @@ object TranscriptReducer {
         var out = t
         if (entry.str("type") == "message") entry.obj("message")?.let { out = applyMessage(out, it, entry.str("timestamp"), now, id) }
         if (entry.str("type") == "compaction" && id != null) out = out.withItem(CompactItem("c:$id", entry.str("summary").orEmpty(), entry.long("tokensBefore"), entry.str("timestamp")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }))
+        if (entry.str("type") == "custom") out = applyCustom(out, entry.str("customType"), id, entry.obj("data"))
         return if (id != null) out.copy(lastEntryId = id) else out
+    }
+
+    /** The marks around a changed message. Any other custom entry shows nothing. */
+    private fun applyCustom(t: Transcript, type: String?, id: String?, data: JsonObject?): Transcript = when (type) {
+        "hearth-rewind" -> {
+            val from = data?.str("from")
+            val at = if (from == null) -1 else t.items.indexOfFirst { it is UserItem && it.entryId == from }
+            if (id == null || at < 0 || id in t.undone) t else {
+                // What was typed here and is not stored yet belongs to no version.
+                val (stay, gone) = t.items.drop(at).partition { it.key.startsWith("u:local:") }
+                t.copy(items = t.items.take(at) + stay, rewinds = t.rewinds + (id to Rewind(gone, at)), nextVersion = NextVersion(id, (data?.long("version") ?: 2L).toInt().coerceAtLeast(2)))
+            }
+        }
+        "hearth-rewind-undone" -> {
+            val of = data?.str("of")
+            val was = of?.let { t.rewinds[it] }
+            if (of == null) t else if (was == null) t.copy(undone = t.undone + of) else t.copy(
+                undone = t.undone + of, rewinds = t.rewinds - of, nextVersion = t.nextVersion?.takeIf { it.marker != of },
+                items = t.items.take(was.at) + was.items + t.items.drop(was.at).map { if (it is UserItem && it.before == of) it.copy(version = 1, before = null) else it },
+            )
+        }
+        else -> t
     }
 
     /** The server marks automation messages; we accept `automation: "Name"` or `source: "automation"` (+ `name`). */
     fun automationOf(m: JsonObject): String? =
         m.str("automation")?.takeIf { it.isNotBlank() } ?: if (m.str("source") == "automation") (m.str("automationName") ?: m.str("name") ?: "Automation") else null
+
+    /** The server speaks for itself under its own provider name; no model wrote it. */
+    private fun byServer(m: JsonObject) = m.str("provider") == "hearth"
 
     private val markerLine = Regex("""^\s*\[\[automation:([^\]\n]+)]]\s*\n?""")
 
@@ -175,37 +222,45 @@ object TranscriptReducer {
         var t = t0
         when (role) {
             "user" -> {
-                val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } }
-                val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && it.text == text }
+                val (text, images) = blocks(m["content"]).let { b -> b.filterIsInstance<Block.Text>().joinToString("\n") { it.text } to b.filterIsInstance<Block.Image>().map { ImageData(it.data, it.mime) } + dev.dickey.hearth.model.SentFile.ofMessage(m).map { ImageData.of(it) } }
+                val local = t.items.indexOfFirst { it is UserItem && it.key.startsWith("u:local:") && (it.text == text || it.text.isBlank() && text.isNotBlank() && ImageData.names(it.images) == text.trim()) }
                 val (clean, marked) = stripMarker(text)
-                val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked)
+                // The live message comes first and its stored entry after it, under the same key: what the first one learned stays.
+                val old = t.items.firstOrNull { it.key == "u:$ts" } as? UserItem
+                val next = if (old == null) t.nextVersion else null
+                val item = UserItem("u:$ts", clean, images, automation = automationOf(m) ?: marked, entryId = entryId ?: old?.entryId, version = next?.version ?: old?.version ?: 1, before = next?.marker ?: old?.before)
+                if (next != null) t = t.copy(nextVersion = null)
                 // Sent while the run was busy: it leaves the queue row and lands here, where the assistant got it.
-                val wait = if (local < 0) t.waiting.firstOrNull { it.text.trim() == text.trim() } else null
+                val wait = if (local < 0) t.waiting.firstOrNull { it.isThis(text) } else null
                 t = if (wait != null) t.withoutWaiting(wait.n).withItem(if (images.isEmpty()) item.copy(images = wait.images) else item)
                 else if (local >= 0) t.copy(items = t.items.toMutableList().also { it[local] = if (images.isEmpty()) item.copy(images = (it[local] as UserItem).images) else item })
                 else t.withItem(item)
                 // Marked "Not sent" and here after all: it was sent.
                 // (Not one that stands for a kept copy: the same words can be sent twice on purpose, so only the count of stored messages settles that.)
-                t.unsent.firstOrNull { it.kept == null && it.text.trim() == text.trim() }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
+                t.unsent.firstOrNull { it.kept == null && it.isThis(text) }?.let { u -> t = t.copy(unsent = t.unsent.filterNot { it.n == u.n }) }
             }
             "assistant" -> {
                 t = t.without("a:live").without("k:live").copy(joinedLate = false)
-                val stop = m.str("stopReason")
+                val stop = m.str("stopReason"); val server = byServer(m)
+                // The message was stored when its first tool began. When the others in it began is not known.
+                var began = millis(entryTs)
                 blocks(m["content"]).forEachIndexed { i, b ->
                     t = when (b) {
-                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId, stop = stop))
+                        // Stored first and ended after that (Hearth's own engine): the id it was stored under stays.
+                        is Block.Text -> if (b.text.isBlank()) t else t.withItem(AssistantItem("a:$ts:$i", b.text, automation = automationOf(m) ?: t.currentAutomation(), entryId = entryId ?: (t.items.firstOrNull { it.key == "a:$ts:$i" } as? AssistantItem)?.entryId, stop = stop, server = server))
                         // Thinking with nothing in it (Claude Code keeps its own) would be an empty "Thought" row: left out.
                         is Block.Thinking -> if (b.text.isBlank()) t else t.withItem(StepItem("k:$ts:$i", StepKind.Thought, "thinking", output = b.text, status = StepStatus.Done))
                         is Block.Call -> {
                             val old = t.step("t:${b.id}")
-                            t.withItem(old?.copy(input = b.args, toolName = b.name, kind = kindOf(b.name)) ?: StepItem("t:${b.id}", kindOf(b.name), b.name, input = b.args, startedAt = null))
+                            t.withItem(old?.copy(input = b.args, toolName = b.name, kind = kindOf(b.name)) ?: StepItem("t:${b.id}", kindOf(b.name), b.name, input = b.args, startedAt = began))
+                                .also { began = null }
                                 .logActivity(now, "tool", b.name, b.id)
                         }
                         else -> t
                     }
                 }
                 val err = if (m.str("stopReason") == "error") (m.str("errorMessage") ?: "The model didn't answer") else null
-                if (err != null) t = t.withItem(AssistantItem("a:$ts:err", "", error = err))
+                if (err != null) t = t.withItem(AssistantItem("a:$ts:err", "", error = err, server = server))
                 if (stop == "aborted") t = t.withItem(AssistantItem("a:$ts:stop", "", stop = "aborted"))
             }
             "toolResult" -> {
@@ -214,12 +269,18 @@ object TranscriptReducer {
                     val text = blocks(m["content"]).filterIsInstance<Block.Text>().joinToString("\n") { it.text }
                     val failed = m.bool("isError") == true
                     val base = t.step("t:$id") ?: StepItem("t:$id", kindOf(m.str("toolName").orEmpty()), m.str("toolName").orEmpty())
-                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done))
+                    // Of the tools of one message only the last one's end says something: the others may have waited for each other.
+                    val at = t.items.indexOfFirst { it.key == base.key }
+                    val others = (t.items.getOrNull(at + 1) as? StepItem)?.let { it.kind != StepKind.Thought && it.startedAt == null } == true
+                    t = t.withItem(base.copy(output = text, status = if (failed) StepStatus.Failed else StepStatus.Done, endedAt = base.endedAt ?: if (others) null else millis(entryTs),
+                        layout = if (failed) null else dev.dickey.hearth.feature.home.LayoutLogic.change(m.obj("details"))))
                 }
             }
         }
         return t
     }
+
+    private fun millis(iso: String?): Long? = iso?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private fun Transcript.logActivity(at: Long, kind: String, label: String, toolCallId: String?): Transcript =
         if (activity.any { it.toolCallId == toolCallId && it.kind == kind }) this else copy(activity = activity + ActivityEvent(at, kind, label, toolCallId))
@@ -259,7 +320,8 @@ object TranscriptReducer {
                 val id = event.str("toolCallId") ?: return t
                 val name = event.str("toolName").orEmpty()
                 val old = t.step("t:$id") ?: StepItem("t:$id", kindOf(name), name)
-                t.withItem(old.copy(output = event["result"]?.let { resultText(it) } ?: old.output, status = if (event.bool("isError") == true) StepStatus.Failed else StepStatus.Done, endedAt = now))
+                t.withItem(old.copy(output = event["result"]?.let { resultText(it) } ?: old.output, status = if (event.bool("isError") == true) StepStatus.Failed else StepStatus.Done, endedAt = now,
+                    layout = if (event.bool("isError") == true) null else dev.dickey.hearth.feature.home.LayoutLogic.change(event.obj("result")?.obj("details"))))
             }
             "subagent_status" -> applySubagentStatus(t, event)
             else -> t
@@ -292,9 +354,11 @@ object TranscriptReducer {
      */
     private fun seedLive(t0: Transcript, m: JsonObject): Transcript {
         if (m.str("role") != "assistant") return t0
+        // Hearth's own engine stores a finished message first and then says once more that it starts and ends: it is here already.
+        if (m["timestamp"] != null && stamp(m, null).let { ts -> t0.items.any { it is AssistantItem && it.key.startsWith("a:$ts:") } }) return t0
         val texts = blocks(m["content"]).mapIndexedNotNull { i, b -> (b as? Block.Text)?.takeIf { it.text.isNotEmpty() }?.let { i to it.text } }
         var t = t0.without("a:live").without("k:live").copy(joinedLate = false)
-        texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation())) }
+        texts.forEach { (i, text) -> t = t.withItem(AssistantItem("a:live:$i", text, streaming = true, automation = t.currentAutomation(), server = byServer(m))) }
         return t
     }
 
@@ -309,7 +373,7 @@ object TranscriptReducer {
                 val key = "a:live:$idx"
                 val cur = t.items.firstOrNull { it.key == key } as? AssistantItem
                 // No start was seen for this text: the chat was opened in the middle of it. Say so; the whole text replaces it when the message ends.
-                t.withItem(AssistantItem(key, (cur?.text ?: if (t.joinedLate) MISSED_START else "") + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation()))
+                t.withItem(AssistantItem(key, (cur?.text ?: if (t.joinedLate) MISSED_START else "") + e.str("delta").orEmpty(), streaming = true, automation = cur?.automation ?: t.currentAutomation(), server = cur?.server == true))
             }
             "thinking_start", "thinking_delta" -> {
                 val key = "k:live:$idx"
@@ -362,16 +426,7 @@ object TranscriptReducer {
 
 /** The one-line phrase for a step: verb phrase, then the thing it acted on. */
 object StepText {
-    fun title(s: StepItem): String {
-        val subject = subject(s)
-        val running = s.status == StepStatus.Running
-        return when (s.kind) {
-            StepKind.Search -> (if (running) "Searching" else "Searched") + (subject?.let { " · $it" } ?: "")
-            StepKind.Read -> (if (running) "Reading" else "Read") + (subject?.let { " · $it" } ?: "")
-            StepKind.Thought -> if (running) "Thinking" else "Thought"
-            StepKind.Tool -> if (s.nameless) (if (running) "Working" else "Earlier step") else (if (running) "Using " else "Used ") + s.toolName.replace('_', ' ')
-        }
-    }
+    fun title(s: StepItem): String = StepsLogic.title(s)
 
     private fun subject(s: StepItem): String? {
         val args = dev.dickey.hearth.net.parseObject(s.input)

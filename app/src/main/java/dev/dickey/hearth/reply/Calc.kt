@@ -131,6 +131,7 @@ object CalcExpr {
 
     /** 1234.5 -> "1,234.5", 3.0 -> "3", at most two decimals. */
     fun format(v: Double): String {
+        if (v.isNaN()) return "\u2013"   // a gap in a chart
         val r = (v * 100).roundToLong() / 100.0
         val whole = r == floor(r) && abs(r) < 1e15
         val s = if (whole) r.toLong().toString() else "%.2f".format(java.util.Locale.US, r).trimEnd('0').trimEnd('.')

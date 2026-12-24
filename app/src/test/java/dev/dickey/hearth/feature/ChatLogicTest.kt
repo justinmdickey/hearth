@@ -9,6 +9,7 @@ import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.MdBlock
 import dev.dickey.hearth.feature.chat.Row
 import dev.dickey.hearth.feature.chat.StepItem
+import dev.dickey.hearth.feature.chat.StepsLogic
 import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.Transcript
@@ -30,14 +31,10 @@ class ChatLogicTest {
         assertEquals("Work done", ChatLogic.workingLabel(group.state))
     }
 
-    @Test fun `opening the Working row expands the one card, steps inside it`() {
+    @Test fun `the steps never stand in the chat itself`() {
         val t = Transcript(items = (1..4).map { step(it) })
-        val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
-        assertTrue(!group.expanded)
-        val opened = ChatLogic.rows(t, null, setOf(group.key))
-        val card = opened.filterIsInstance<Row.Working>().single()
-        assertTrue(card.expanded)
-        assertEquals(4, card.steps.size)
+        val opened = ChatLogic.rows(t, null, setOf("working:t:1"))
+        assertEquals(4, opened.filterIsInstance<Row.Working>().single().steps.size)
         assertEquals(0, opened.count { it is Row.Message })
     }
 
@@ -53,9 +50,9 @@ class ChatLogicTest {
     @Test fun `a failed step is counted beside the steps, and the label stays Work done`() {
         val failed = ChatLogic.rows(Transcript(items = listOf(step(1), step(2, StepStatus.Failed))), null).filterIsInstance<Row.Working>().single()
         assertEquals("Work done", ChatLogic.workingLabel(failed.state))
-        assertEquals("2 steps · 1 error", ChatLogic.workingMeta(failed.items, failed.state))
-        assertEquals("2 steps · 42s", ChatLogic.workingMeta(listOf(step(1).copy(startedAt = 0L), step(2).copy(endedAt = 42_000L)), now = 42_000L))
-        assertEquals("2 steps", ChatLogic.workingMeta(listOf(step(1), step(2))))
+        assertEquals("1 failed", StepsLogic.errors(failed))
+        assertEquals("42\u00a0s", StepsLogic.took(Row.Working("w", listOf(step(1).copy(startedAt = 0L), step(2).copy(endedAt = 42_000L)))))
+        assertNull(StepsLogic.took(Row.Working("w", listOf(step(1), step(2)))))
     }
 
     @Test fun `a single step also collapses`() {
@@ -68,16 +65,6 @@ class ChatLogicTest {
         val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
         assertEquals(listOf("t:1", "a:1", "t:2"), group.items.map { it.key })
         assertEquals(listOf("a:2"), ChatLogic.rows(t, null).filterIsInstance<Row.Message>().map { it.key })
-    }
-
-    @Test fun `opening then closing the Working row re-collapses it`() {
-        val t = Transcript(items = listOf(step(1), AssistantItem("a:1", "mid"), step(2), AssistantItem("a:2", "Done.")))
-        val group = ChatLogic.rows(t, null).filterIsInstance<Row.Working>().single()
-        assertTrue(ChatLogic.rows(t, null, setOf(group.key)).filterIsInstance<Row.Working>().single().expanded)
-        val closed = ChatLogic.rows(t, null, emptySet())
-        assertEquals(1, closed.filterIsInstance<Row.Working>().size)
-        assertTrue(!closed.filterIsInstance<Row.Working>().single().expanded)
-        assertEquals(1, closed.count { it is Row.Message })
     }
 
     @Test fun `the opening ack and the final reply stay outside the Working group`() {

@@ -38,6 +38,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.dickey.hearth.feature.chat.AssistantBlock
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.BlockView
+import dev.dickey.hearth.feature.chat.MarkdownText
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.UserBubble
 import dev.dickey.hearth.feature.chat.UserItem
@@ -102,6 +103,14 @@ class ChatLinksScreensTest {
         assertEquals(listOf("https://example.com/guide"), opened)
     }
 
+    @Test fun `a link to an older chat opens in the app, never in the browser, and any other hearth address is only words`() {
+        val chats = ArrayList<dev.dickey.hearth.feature.chat.ChatLink>()
+        show { CompositionLocalProvider(dev.dickey.hearth.feature.chat.LocalOpenChat provides { chats += it }) { AssistantBlock(AssistantItem("a1", "Like in [Garden beds](hearth://chat/c%2F1/m1) and [this](hearth://delete/c1) one."), onRetry = {}) } }
+        tap("Like in", "Garden beds"); tap("Like in", "this")
+        assertEquals(listOf(dev.dickey.hearth.feature.chat.ChatLink("c/1", "m1")), chats); assertTrue(opened.toString(), opened.isEmpty())
+        hold("Like in", "Garden beds"); rule.onNodeWithText("Copy link").assertDoesNotExist(); rule.onNodeWithText("Open chat").performClick(); assertEquals(2, chats.size)
+    }
+
     @Test fun `bare, www and angle-bracket addresses open - without the sentence's punctuation`() {
         reply("One https://example.com/a.\n\nTwo www.example.com/b, yes.\n\nThree <https://example.com/c>!")
         tap("One", "https://example.com/a"); tap("Two", "www.example.com/b"); tap("Three", "https://example.com/c")
@@ -141,7 +150,7 @@ class ChatLinksScreensTest {
 
     @Test fun `a link in the line that is still streaming opens`() {
         // The newest line of a streaming reply is drawn with the fade at its tail: the same text, the other code path.
-        show { Column { Markdown.parse("Streaming [the guide](https://example.com/s) and more").forEachIndexed { i, b -> BlockView(b, i, true) } } }
+        show { MarkdownText("Streaming [the guide](https://example.com/s) and more", streaming = true) }
         tap("Streaming", "the guide")
         assertEquals(listOf("https://example.com/s"), opened)
     }

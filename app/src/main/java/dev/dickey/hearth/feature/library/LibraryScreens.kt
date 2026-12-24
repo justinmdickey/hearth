@@ -1,20 +1,18 @@
 package dev.dickey.hearth.feature.library
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,13 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,13 +57,19 @@ import dev.dickey.hearth.model.LibSort
 import dev.dickey.hearth.model.LibraryRef
 import dev.dickey.hearth.model.Origin
 import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.Chevron
 import dev.dickey.hearth.ui.components.ConnectionLine
+import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.IconTap
+import dev.dickey.hearth.ui.components.PickChip
 import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.ui.components.buttonLine
+import dev.dickey.hearth.ui.components.groupPart
+import dev.dickey.hearth.ui.components.groupRow
+import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.delay
@@ -87,36 +90,33 @@ private fun SecondLine(origin: Origin?, rest: String) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ItemRow(title: String, origin: Origin?, rest: String, pinned: Boolean, shape: androidx.compose.ui.graphics.Shape, leading: (@Composable () -> Unit)?, onClick: () -> Unit, onLong: () -> Unit) {
+private fun ItemRow(title: String, origin: Origin?, rest: String, pinned: Boolean, i: Int, n: Int, leading: (@Composable () -> Unit)?, onClick: () -> Unit, onLong: () -> Unit) {
     val c = Hearth.colors
     Row(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(shape).background(c.surface)
-            .combinedClickable(role = Role.Button, onClickLabel = "Open $title", onLongClickLabel = "Actions", onClick = onClick, onLongClick = onLong)
-            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.groupRow(i, n).fillMaxWidth().rowTap(onClick, onLong, "Actions", "Open $title")
+            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        leading?.invoke()
+        if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f)) {
             Text(title, style = HearthType.rowTitle, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SecondLine(origin, rest)
         }
-        if (pinned) HIcon(HIcons.Pin, "Pinned", c.textMuted, 18.dp)
+        if (pinned) { Spacer(Modifier.width(12.dp)); HIcon(HIcons.Pin, "Pinned", c.textMuted, 18.dp) }
+        Spacer(Modifier.width(4.dp)); Chevron()
     }
 }
 
-private fun shapeAt(i: Int, n: Int) = RoundedCornerShape(topStart = if (i == 0) 14.dp else 0.dp, topEnd = if (i == 0) 14.dp else 0.dp, bottomStart = if (i == n - 1) 14.dp else 0.dp, bottomEnd = if (i == n - 1) 14.dp else 0.dp)
-
 @Composable
 fun ArtifactRow(a: ArtifactItem, i: Int, n: Int, onOpen: () -> Unit, onActions: () -> Unit) =
-    ItemRow(a.title, a.automation, LibraryLogic.day(a.created), a.pinned, shapeAt(i, n), null, onOpen, onActions)
+    ItemRow(a.title, a.automation, LibraryLogic.day(a.created), a.pinned, i, n, null, onOpen, onActions)
 
 /** A file's tile: its picture when it has one, else its type in letters. */
 @Composable
 fun FileTile(f: FileItem, thumb: Bitmap?, size: Int = 40) {
     val c = Hearth.colors
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(if (size > 48) 10.dp else 6.dp)).background(c.raised), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(if (size > 48) 10.dp else 6.dp)).background(c.block), contentAlignment = Alignment.Center) {
         if (thumb != null) Image(thumb.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(LibraryLogic.tile(f.type), style = HearthType.settingsLabel, color = c.textSecondary, maxLines = 1)
     }
@@ -126,7 +126,7 @@ fun FileTile(f: FileItem, thumb: Bitmap?, size: Int = 40) {
 fun FileRow(f: FileItem, i: Int, n: Int, thumb: suspend (FileItem) -> Bitmap?, onOpen: () -> Unit, onActions: () -> Unit) {
     var bmp by remember(f.path, f.modified) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(f.path, f.modified) { if (f.isPicture) bmp = thumb(f) }
-    ItemRow(f.name, f.automation, LibraryLogic.size(f.size) + " · " + LibraryLogic.day(f.modified), f.pinned, shapeAt(i, n), { FileTile(f, bmp) }, onOpen, onActions)
+    ItemRow(f.name, f.automation, LibraryLogic.size(f.size) + " · " + LibraryLogic.day(f.modified), f.pinned, i, n, { FileTile(f, bmp) }, onOpen, onActions)
 }
 
 /** An Artifacts grid card: a picture of the page (its type tile until, or unless, it renders), then the title and the day. Tap opens, long press or the corner opens actions. */
@@ -138,10 +138,10 @@ fun ArtifactCard(a: ArtifactItem, thumb: suspend (ArtifactItem, dev.dickey.heart
     var bmp by remember(a.id, a.created, dark) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(a.id, a.created, dark) { bmp = thumb(a, c, dark) }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)
+        Modifier.fillMaxWidth().groupPart(first = true, last = true)
             .combinedClickable(onClickLabel = "Open ${a.title}", onLongClickLabel = "Actions", onLongClick = onActions, onClick = onOpen),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(c.raised), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(c.block), contentAlignment = Alignment.Center) {
             val b = bmp
             if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text("HTML", style = HearthType.settingsLabel, color = c.textSecondary)
@@ -229,7 +229,7 @@ private fun RowScope.SearchField(text: String, onText: (String) -> Unit) {
 fun UndoLine(title: String, onUndo: () -> Unit) {
     val c = Hearth.colors
     Row(
-        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(c.raised).padding(start = 16.dp),
+        Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(c.raised).buttonLine(RoundedCornerShape(12.dp)).padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Deleted", style = HearthType.body, color = c.textSecondary)
@@ -324,10 +324,9 @@ fun FilesPage(c: AppContainer, onBack: () -> Unit, onOpenPage: (ArtifactItem) ->
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AppHeader("", onBack = onBack, actions = listOf(HeaderAction(HIcons.Sort, "Sort") { sortOpen = true }), titleContent = { SearchField(text) { text = it } })
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("All", "Pages", "Files").forEach { k ->
-                    val on = kind == k
-                    Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(if (on) col.accentMuted else col.surface).clickable { kind = k }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(k, style = HearthType.label, color = if (on) col.accentText else col.textSecondary) }
+                    PickChip(k, kind == k, { kind = k })
                 }
             }
             ConnectionLine(if (ast.offline && fst.offline) "Offline" else null)

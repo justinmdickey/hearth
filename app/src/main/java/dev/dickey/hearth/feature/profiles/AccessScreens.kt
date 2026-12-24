@@ -1,7 +1,6 @@
 package dev.dickey.hearth.feature.profiles
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,12 +9,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -29,11 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.AccessState
@@ -44,8 +36,9 @@ import dev.dickey.hearth.model.AccessLogin
 import dev.dickey.hearth.model.AccessProvider
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
+import dev.dickey.hearth.ui.components.Dot
+import dev.dickey.hearth.ui.components.GroupSwitchRow
 import dev.dickey.hearth.ui.components.HDialog
-import dev.dickey.hearth.ui.components.HSwitch
 import dev.dickey.hearth.ui.components.InfoRow
 import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.SettingsSection
@@ -59,21 +52,11 @@ private fun toneOf(t: Tone) = Hearth.colors.let { c -> when (t) { Tone.Bad -> c.
 
 /** A provider: its name and state open its page, its switch acts in place. Two targets, each at least 48dp. */
 @Composable
-fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, onChange: (Boolean) -> Unit) {
-    val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onOpen).padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp).semantics(mergeDescendants = true) { contentDescription = r.spoken }) {
-            Text(r.title, style = HearthType.rowTitle, color = if (r.on) c.text else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (r.line.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                if (r.tone != Tone.Quiet) { Box(Modifier.size(8.dp).clip(CircleShape).background(toneOf(r.tone))); Spacer(Modifier.size(6.dp)) }
-                Text(r.line, style = HearthType.body, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Box(
-            Modifier.heightIn(min = 56.dp).toggleable(value = r.on, enabled = r.canSwitch, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp).semantics { contentDescription = r.switchLabel },
-            contentAlignment = Alignment.Center,
-        ) { HSwitch(r.on, r.canSwitch) }
-    }
+fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, lines: Int = 2, onChange: (Boolean) -> Unit) {
+    GroupSwitchRow(
+        r.title, r.on, onChange, second = r.line.ifEmpty { null }, onOpen = onOpen, enabled = r.canSwitch, titleLines = lines, secondLines = 2, titleColor = if (r.on) null else Hearth.colors.textSecondary,
+        switchLabel = r.switchLabel, spoken = r.spoken, secondLeading = if (r.tone != Tone.Quiet) ({ Dot(toneOf(r.tone)) }) else null,
+    )
 }
 
 class AccessActions(
@@ -90,7 +73,7 @@ fun AccessSections(st: AccessState, profile: String, defaultModel: String, think
     SettingsSection("Models and logins") {
         // The model sits under the title, so neither is cut short at a large font.
         OpenRow("New chats start with", second = defaultModel, onClick = a.onDefault)
-        if (access?.defaultModelBlocked == true) Text(AccessLogic.blockedDefault(defaultModel.takeIf { it != "Server default" }), style = HearthType.body, color = c.error, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+        if (access?.defaultModelBlocked == true) Text(AccessLogic.blockedDefault(defaultModel.takeIf { it != "Server default" }), style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         if (thinking != null && a.onThinking != null) OpenRow("Thinking", thinking, onClick = a.onThinking)
         when {
             access != null -> access.providers.forEach { p ->
@@ -117,7 +100,7 @@ fun LimitRow(u: LimitUi) {
             Text(u.title, style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
             Text(u.used, style = HearthType.body, color = c.textSecondary)
         }
-        if (u.fraction != null) Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.raised)) {
+        if (u.fraction != null) Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(c.track)) {
             Box(Modifier.fillMaxWidth(u.fraction.coerceIn(0f, 1f)).fillMaxHeight().background(if (u.fraction >= 1f) c.warning else c.accent))
         }
         u.resets?.let { Text(it, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 6.dp)) }
@@ -126,11 +109,11 @@ fun LimitRow(u: LimitUi) {
 
 /** Claude for one profile: this profile's switch, then the account every profile shares. */
 @Composable
-fun ClaudeAccountContent(p: AccessProvider, on: Boolean, profile: String, now: Long, problem: String?, onSwitch: (Boolean) -> Unit, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) {
+fun ClaudeAccountContent(p: AccessProvider, on: Boolean, profile: String, now: Long, problem: String?, onSwitch: (Boolean) -> Unit, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), onConnectors: (() -> Unit)? = null) {
     val c = Hearth.colors
     val acct = p.account
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SettingsSection(null) { ToggleRow("Use in $profile", on, onSwitch, enabled = p.status != "unavailable" || on, second = "Claude models show in its chats") }
+        SettingsSection(null) { ToggleRow("Use in $profile", on, onSwitch, enabled = p.status != "unavailable" || on, second = "Claude models show in its chats"); if (onConnectors != null) OpenRow("Connectors", onClick = onConnectors) }
         problem?.let { Notice(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         SettingsSection("Account") {
             when {
@@ -147,7 +130,7 @@ fun ClaudeAccountContent(p: AccessProvider, on: Boolean, profile: String, now: L
         }
         val limits = listOfNotNull(AccessLogic.limit("This week", acct?.windows?.weekly, zone), AccessLogic.limit("These 5 hours", acct?.windows?.fiveHour, zone))
         if (limits.isNotEmpty()) SettingsSection("Limits") { limits.forEach { LimitRow(it) } }
-        Text(AccessLogic.CLAUDE_FOOT, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text(if (onConnectors != null) AccessLogic.CLAUDE_FOOT_CONNECTORS else AccessLogic.CLAUDE_FOOT, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -162,7 +145,8 @@ internal fun switchProvider(container: AppContainer, profileId: String, profileN
 }
 
 @Composable
-fun ClaudeAccountScreen(container: AppContainer, id: String, onBack: () -> Unit) {
+fun ClaudeAccountScreen(container: AppContainer, id: String, onConnectors: () -> Unit = {}, onBack: () -> Unit) {
+    val projects by container.projects.state.collectAsState()
     val all by container.providerAccess.state.collectAsState()
     val profiles by container.profiles.state.collectAsState()
     val name = profiles.profiles.firstOrNull { it.id == id }?.name ?: "this profile"
@@ -172,7 +156,7 @@ fun ClaudeAccountScreen(container: AppContainer, id: String, onBack: () -> Unit)
     Column(Modifier.fillMaxSize()) {
         AppHeader("Claude", onBack = onBack)
         when {
-            p != null -> ClaudeAccountContent(p, st.isOn(p.id), name, System.currentTimeMillis(), st.problem, { v -> switchProvider(container, id, name, p, v) })
+            p != null -> ClaudeAccountContent(p, st.isOn(p.id), name, System.currentTimeMillis(), st.problem, { v -> switchProvider(container, id, name, p, v) }, onConnectors = onConnectors.takeIf { projects.features.connectors })
             st.loading -> Text("Loading…", style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(16.dp))
             else -> Notice(st.problem ?: "Claude isn\u2019t on this server.", Modifier.padding(16.dp), actions = listOf("Try again" to { container.scope.launch { container.providerAccess.load(id, refresh = true) }; Unit }))
         }

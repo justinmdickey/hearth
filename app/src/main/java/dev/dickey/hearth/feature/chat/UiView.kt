@@ -9,15 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasurePolicy
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,12 +36,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import dev.dickey.hearth.reply.LocalReplyEnv
 import dev.dickey.hearth.reply.LocalMsg
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.ui.components.PickChip
 import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.components.groupPart
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthColors
 import dev.dickey.hearth.ui.theme.HearthType
@@ -68,6 +69,14 @@ fun UiView(b: UiBlock) {
     Box(Modifier.onGloballyPositioned { UiGuard.drawn(ctx, key) }) { UiViewBody(b) }
 }
 
+/** [b] on a card of Home: the same drawing without frames of its own, as plain text, with nothing to tap. */
+@Composable
+fun UiStill(b: UiBlock) = androidx.compose.runtime.CompositionLocalProvider(LocalStill provides true) { UiNodeView(b.root, UiCtx("still", emptyList(), emptyList(), b.index)) }
+
+/** A frame of its own around a figure; on a card of Home the card is the frame. */
+@Composable
+private fun Modifier.figure(vertical: Int = 16): Modifier = if (LocalStill.current) this else groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = vertical.dp)
+
 @Composable
 private fun UiViewBody(b: UiBlock) {
     val id = blockId(b.index)
@@ -84,7 +93,7 @@ private fun UiViewBody(b: UiBlock) {
 fun UiFailedView(b: UiFailed) {
     val c = Hearth.colors
     var open by rememberSaveable(b.source) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         androidx.compose.material3.Text("This layout could not be drawn", style = HearthType.body, color = c.textSecondary)
         androidx.compose.material3.Text(if (open) "Hide source" else "Show source", style = HearthType.caption, color = c.accentText, modifier = Modifier.heightIn(min = 32.dp).clickable { open = !open })
         if (open) androidx.compose.material3.Text(b.source, style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth())
@@ -109,15 +118,15 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "grid" -> UiWrap(columns = 2) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         }
-        "card" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        "card" -> Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             n.s("title")?.let { T(it, HearthType.title, if (n.s("level") != null) n.tone(c) else c.text) }
             n.kids.forEach { UiNodeView(it, x) }
         }
         "section" -> {
             var open by rememberSaveable(x.blockId, n.s("title")) { mutableStateOf(!n.b("collapsed")) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) {
+            Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); T(if (open) "−" else "+", HearthType.title, c.textSecondary)
+                    T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); dev.dickey.hearth.ui.components.FoldMark(open)
                 }
                 if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
             }
@@ -125,18 +134,16 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "tabs" -> {
             var at by rememberSaveable(x.blockId, n.tabs.firstOrNull()?.first) { mutableIntStateOf(0) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     n.tabs.forEachIndexed { i, (t, _) ->
-                        Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(if (i == at) c.accentMuted else c.raised).clickable { at = i }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                            T(t, HearthType.label, if (i == at) c.accentText else c.textSecondary)
-                        }
+                        PickChip(t, i == at, { at = i })
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
-        "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i, false) } } }
-        "stat" -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        "text" -> if (LocalStill.current) StillText(n.s("text").orEmpty().trim(), HearthType.body) else { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
+        "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 T(n.s("value").orEmpty(), HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
@@ -149,7 +156,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
             val col = if (n.s("level") != null) n.tone(c) else c.accentText
             val text = Blocks18.plain(v) + (n.s("unit") ?: "")
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().figure(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
                 } else {
@@ -175,7 +182,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             }
         }
         "tags" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).clip(RoundedCornerShape(14.dp)).background(c.surface).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
+            n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).groupPart(first = true, last = true).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
         }
         "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun row(o: JsonObject, bold: Boolean) = KvRow(
@@ -187,13 +194,13 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "list" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) (it["text"] as? JsonPrimitive)?.content.orEmpty() to (it["detail"] as? JsonPrimitive)?.content else (it as? JsonPrimitive)?.content.orEmpty() to null
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { T(t, HearthType.rowTitle); d?.let { T(it, HearthType.body, c.textSecondary) } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
             }
         }
         "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
         "image" -> PictureView(MdBlock.Picture(n.s("alt").orEmpty(), Markdown.safePath(n.s("src").orEmpty()).orEmpty()))
-        "chart" -> Ui18.chartOf(n)?.let { ChartView(it, 3000 + x.index) }
-        "table" -> Ui18.tableOf(n)?.let { TableView(it, 3100 + x.index) }
+        "chart" -> Ui18.chartOf(n)?.let { Titled(n) { ChartView(it, 3000 + x.index) } }
+        "table" -> Ui18.tableOf(n)?.let { Titled(n) { TableView(it, 3100 + x.index) } }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
         "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
@@ -202,21 +209,41 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "device" -> Ui18.deviceOf(n)?.let { DeviceView(it) }
         "form" -> Ui18.formOf(n)?.let { FormView(it, x.formId(n)) }
         "button" -> {
-            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming
+            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming && !env.readOnly
             if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
         }
         "choices" -> UiChoices(n, x.choiceId(n))
     }
 }
 
+/** Text on a card of Home: bold, italic and code as in a chat. A link is only its words, a little quieter: there is nothing to tap. */
+@Composable
+private fun StillText(text: String, style: androidx.compose.ui.text.TextStyle, color: Color = Hearth.colors.text) {
+    val c = Hearth.colors
+    val shown = remember(text, c) { androidx.compose.ui.text.buildAnnotatedString {
+        Markdown.inline(text).forEach { s ->
+            val plain = spansToAnnotated(listOf(s.copy(link = null)), c)
+            if (s.link == null) append(plain) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = c.textSecondary)); append(plain); pop() }
+        }
+    } }
+    androidx.compose.material3.Text(shown, style = style, color = color)
+}
+
+/** On a card of Home a chart or a table has its name over it. */
+@Composable
+private fun Titled(n: UiNode, content: @Composable () -> Unit) {
+    if (!LocalStill.current) { content(); return }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { n.s("title")?.takeIf { it.isNotBlank() }?.let { T(it, HearthType.body, Hearth.colors.textSecondary) }; content() }
+}
+
 /**
- * The work board: three lanes side by side (wrapping on a narrow screen), a count in each lane header, and a Ship it
- * button on every ready item that sends that item's own message, never a bare "ship it".
+ * The work board: three lanes side by side (wrapping on a narrow screen), and a count in each lane header. It only shows:
+ * shipping is said in words, so a ready item has no button.
  */
 @Composable
 fun BoardView(b: BoardBlock) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         b.title?.let { T(it, HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold)) }
         UiWrap(columns = 3) {
             BoardLane("Deployed", b.rows.filter { it.status == BoardStatus.Deployed }) {
@@ -248,16 +275,11 @@ private fun BoardLane(name: String, rows: List<BoardRow>, dot: @Composable () ->
 
 @Composable
 private fun BoardItem(r: BoardRow) {
-    val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
-    val send = r.send
-    val live = send != null && env.userAfter(msg.key).isEmpty() && !msg.streaming
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            T(r.title, HearthType.rowTitle)
-            r.detail?.let { T(it, HearthType.body, c.textSecondary) }
-            r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
-        }
-        if (send != null) PillButton("Ship it", { env.send(send) }, enabled = live)
+    val c = Hearth.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        T(r.title, HearthType.rowTitle)
+        r.detail?.let { T(it, HearthType.body, c.textSecondary) }
+        r.version?.let { T("v$it", HearthType.caption, c.textMuted) }
     }
 }
 
@@ -287,7 +309,7 @@ private fun UiChoices(n: UiNode, id: String) {
         answer != null && answer.second == id -> answer.third.toSet()
         else -> options.indices.filter { options[it].equals(next.trim(), true) }.toSet()
     }
-    val live = next == null && !msg.streaming
+    val live = next == null && !msg.streaming && !env.readOnly
     var sel by remember { mutableStateOf(setOf<Int>()) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         n.s("prompt")?.let { T(it, HearthType.rowTitle) }

@@ -20,7 +20,10 @@ import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
 import dev.dickey.hearth.feature.chat.Row
-import dev.dickey.hearth.feature.chat.WorkingCard
+import dev.dickey.hearth.feature.chat.StepsContent
+import dev.dickey.hearth.feature.chat.StepsOpen
+import dev.dickey.hearth.feature.chat.WorkLine
+import dev.dickey.hearth.feature.chat.WorkState
 import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthTheme
@@ -32,7 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Issue #20: a run of thinking and tool calls collapses to one "Working" row; opened, the steps show in order. Fake data only. */
+/** Issue #20: a run of thinking and tool calls is one line; opened, the steps show in order. Fake data only. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -56,12 +59,13 @@ class WorkingGroupScreensTest {
 
     @Test fun collapsed() = shot("working-collapsed") {
         Column {
-            WorkingCard(Row.Working("working:k:1", steps(), expanded = false), now = 14_000L)
-            WorkingCard(Row.Working("working:k:1", steps().map { if (it is StepItem) it.copy(status = StepStatus.Done, endedAt = 42_000L) else it }, expanded = false), now = 42_000L)
+            WorkLine(Row.Working("working:k:1", steps(), WorkState.Live), {})
+            WorkLine(Row.Working("working:k:1", steps().map { if (it is StepItem) it.copy(status = StepStatus.Done, endedAt = 42_000L) else it }), {})
         }
     }
 
     @Test fun opened() = shot("working-opened") {
-        WorkingCard(Row.Working("working:k:1", steps(), expanded = true), now = 14_000L)
+        val work = Row.Working("working:k:1", steps(), WorkState.Live)
+        StepsContent(StepsOpen(work), work, 14_000L)
     }
 }

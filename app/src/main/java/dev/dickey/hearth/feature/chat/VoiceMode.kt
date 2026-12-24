@@ -11,14 +11,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,30 +24,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.dickey.hearth.ui.components.HIcon
+import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.PillButton
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthType
 import dev.dickey.hearth.voice.Endpointer
 import dev.dickey.hearth.voice.MicInput
 import dev.dickey.hearth.voice.SpeechOut
 import dev.dickey.hearth.voice.SpeechToText
-import dev.dickey.hearth.ui.components.HIcon
-import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.TextAction
-import dev.dickey.hearth.ui.theme.Hearth
-import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 enum class VoicePhase(val word: String) { Listening("Listening"), Thinking("Thinking"), Speaking("Speaking"), Muted("Muted") }
@@ -182,7 +178,7 @@ fun VoiceModeContent(ui: VoiceUi, configured: Boolean, onMute: () -> Unit, onEnd
         Column(Modifier.weight(1f).fillMaxWidth().padding(top = 32.dp), verticalArrangement = Arrangement.Bottom) {
             if (!configured) {
                 Text("Live chat isn't set up", style = HearthType.title, color = c.textSecondary, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-                Box(Modifier.fillMaxWidth()) { TextAction("Open settings", onOpenSettings) }
+                Box(Modifier.fillMaxWidth()) { PillButton("Open settings", onOpenSettings, quiet = true) }
             } else if (ui.reply.isNotEmpty()) {
                 // it answers: what you asked, small; the answer large, bright where it has been said and grey where it hasn't
                 if (ui.yours.isNotEmpty()) Text(ui.yours, style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(bottom = 12.dp))

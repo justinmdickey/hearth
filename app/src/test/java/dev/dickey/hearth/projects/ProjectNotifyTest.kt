@@ -9,8 +9,8 @@ import org.junit.Test
 /** Projects, part 8 without Android: notifications and the widget name the project, and never call checks passed unless the server did. */
 class ProjectNotifyTest {
     private val fake = FakeProjects()
-    private fun p(files: Int, checks: String = "unknown", source: String = "command", summary: String? = null) =
-        ProjectParse.project(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = files, additions = 10, deletions = 2, checks = checks, checksSummary = summary, checksSource = source))!!
+    private fun p(files: Int, checks: String = "unknown", source: String = "command", summary: String? = null, repo: String? = null) =
+        ProjectParse.project(fake.project("p1", "Soda tracker", state = "ready_to_ship", files = files, additions = 10, deletions = 2, checks = checks, checksSummary = summary, checksSource = source, repo = repo))!!
 
     @Test fun `a plain chat is titled as before`() {
         assertEquals("Hearth" to "All done.", NotifyLogic.doneNote(null, "All done."))
@@ -34,6 +34,7 @@ class ProjectNotifyTest {
 
     @Test fun `checks that have not run are never called passed`() {
         assertEquals("Soda tracker is done" to "5 files changed. Checks haven\u2019t run yet.", NotifyLogic.doneNote(p(5, "unknown"), "Done."))
-        assertEquals("Soda tracker is ready to ship" to "5 files changed. No checks are set up.", NotifyLogic.doneNote(p(5, "unknown", source = "none"), "Done."))
+        assertEquals("Soda tracker is ready to ship" to "5 files changed. No checks are set up.", NotifyLogic.doneNote(p(5, "unknown", source = "none", repo = "sam/soda-tracker"), "Done."))
+        assertEquals("nothing to ship, so not ready to", "Soda tracker is done" to "5 files changed.", NotifyLogic.doneNote(p(5, "unknown", source = "none"), "Done."))
     }
 }

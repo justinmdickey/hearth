@@ -40,11 +40,13 @@ object NotifyLogic {
     fun approvalSummary(title: String): String = dev.dickey.hearth.feature.chat.ApprovalText.headline(title)
 
     /**
-     * What the notification of an approval shows and offers. Allow is there only when the notification shows the whole command:
-     * one short plain line. Anything longer, cut, or with hidden characters gets Open and Deny, and the chat shows the exact text.
+     * What the notification of an approval shows and offers. Allow is there for a whole shell command, long or short; where the
+     * notification shows only part of it, it says how much more there is. A cut one, or one with hidden characters, gets Open and Deny, and the chat shows the exact text.
      */
     fun approvalNote(card: dev.dickey.hearth.model.ApprovalCard): ApprovalNote {
         val t = dev.dickey.hearth.feature.chat.ApprovalText
+        // A connector is named, and always opened first: its text does not fit a notification, whatever its tool is called.
+        card.connector?.let { c -> return ApprovalNote(dev.dickey.hearth.feature.profiles.ConnectorLogic.askTitle(c)?.let { "Use a connector: $it" } ?: ("Use a connector: " + t.visible(card.summary).replace('\n', ' ')), "", false) }
         val whole = t.noteMayAllow(card.detail, card.truncated, card.tool)
         return ApprovalNote(t.visible(card.summary).replace('\n', ' '), if (whole) card.detail else "", whole)
     }
@@ -65,11 +67,33 @@ object NotifyLogic {
             dev.dickey.hearth.model.CheckStatus.Passed -> "$name is ready to ship" to "$files Checks passed."
             dev.dickey.hearth.model.CheckStatus.Failed -> "$name: checks failed" to (project.checks.summary?.takeIf { it.isNotBlank() } ?: "$files Checks failed.")
             dev.dickey.hearth.model.CheckStatus.Running -> "$name is done" to "$files Checks running."
-            dev.dickey.hearth.model.CheckStatus.Unknown -> if (project.checks.source == "none") "$name is ready to ship" to "$files No checks are set up." else "$name is done" to "$files Checks haven’t run yet."
+            dev.dickey.hearth.model.CheckStatus.Unknown -> if (dev.dickey.hearth.feature.projects.ProjectLogic.nothingToShip(project)) "$name is done" to files else if (project.checks.source == "none") "$name is ready to ship" to "$files No checks are set up." else "$name is done" to "$files Checks haven’t run yet."
         }
     }
     /** The widget's top line: "Personal · Soda tracker". */
     fun widgetTop(profile: String?, project: String?): String = listOfNotNull(profile?.takeIf { it.isNotBlank() }, project?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { "Hearth" }
+
+    fun questionTitle(project: String?): String = project?.takeIf { it.isNotBlank() }?.let { "$it has a question" } ?: "Hearth has a question"
+    /** Android shows three buttons at most: with more answers than that the first two are there, then Open. */
+    /** Room is left for a typed reply when there are two answers. With three or four, "Something else" is in the chat. */
+    fun replyFits(answers: List<String>): Boolean = answers.size <= 2
+
+    const val SENDING = "Sending\u2026"
+    const val NOTHING = "Nothing was typed."
+    fun sent(text: String): String = "Sent: $text"
+    fun notSent(why: String, kept: Boolean, text: String): String = listOf("Not sent.", why, if (kept) "Try again in the chat." else "").filter { it.isNotBlank() }.joinToString(" ") + "\n" + text
+
+    fun questionButtons(answers: List<String>): Pair<List<String>, Boolean> = if (answers.size <= 3) answers to answers.isEmpty() else answers.take(2) to true
+    /** The question, and under it every answer when the buttons cannot hold them all. [note] = why the last answer did not go. */
+    fun questionText(q: dev.dickey.hearth.model.Question, note: String? = null): String {
+        val t = dev.dickey.hearth.feature.chat.ApprovalText
+        val all = if (questionButtons(q.answers).second) q.answers.joinToString("") { "\n\u2022 " + t.visible(it) } else ""
+        return listOfNotNull(note, t.visible(q.question)).joinToString("\n") + all
+    }
+
+    const val FAILED = "Failed"
+    /** A failed run is titled like a finished one: the project, or Hearth. */
+    fun failedTitle(project: String?): String = project?.takeIf { it.isNotBlank() } ?: "Hearth"
 
     fun runningText(step: String?, minutes: Int): String = step ?: if (minutes < 1) "Working" else "Working · $minutes min"
 }
@@ -90,6 +114,18 @@ interface Alerts {
     fun approvalAsk(project: String, sessionId: String, approvalId: String, note: ApprovalNote) =
         if (project.isBlank()) approval(sessionId, approvalId, note.summary) else approvalIn(project, sessionId, approvalId, note.summary)
     fun clearApproval(approvalId: String)
+    /** The agent asked something and waits. [note] = why an answer given here did not go. */
+    fun question(project: String, a: dev.dickey.hearth.model.Asked, note: String? = null, silent: Boolean = false) {}
+    /** Settled, wherever that was. */
+    fun clearQuestion(questionId: String) {}
+    /** An answer given here came too late: [line] says what was answered. */
+    fun questionSettled(project: String, a: dev.dickey.hearth.model.Asked, line: String) {}
+    /** A reminder came. The newest of a chat takes the place of the one before. */
+    fun reminder(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean = false) {}
+    /** Seen, settled or put off, wherever that was. */
+    fun clearReminder(chat: String) {}
+    /** What became of a reply typed in the notification [to]: [line] takes its place. [sent]: it goes away by itself soon. */
+    fun replyState(to: ReplyTo, line: String, sent: Boolean) {}
     /** 1.29: a project's Ship or download ended. [key] names what it is about, so a newer result replaces the older one; a tap opens [chatId]. */
     fun project(key: String, chatId: String?, title: String, text: String) = done(chatId ?: key, title, text)
 }
@@ -109,6 +145,36 @@ class Notifier(private val ctx: Context) : Alerts {
         const val EXTRA_SESSION = "session"
         const val ACTION_STOP = "dev.dickey.hearth.STOP"
         const val ACTION_END_LIVE = "dev.dickey.hearth.END_LIVE"
+        /** The chat a notification was tapped for, once: a rotation after that must not open it again. */
+        fun takeSession(i: Intent?): String? = i?.getStringExtra(EXTRA_SESSION)?.also { i.removeExtra(EXTRA_SESSION) }
+    }
+
+    /** The name of the profile a chat belongs to, shown small beside the app's name. Null = say nothing (one profile, or unknown). */
+    @Volatile var profileOf: (sessionId: String?) -> String? = { null }
+
+    /** The chat and the profile a reply typed under this session's notification goes to. Null = no reply is offered. */
+    @Volatile var replyIn: (sessionId: String) -> Pair<String, String>? = { null }
+
+    private fun replyAction(to: ReplyTo): NotificationCompat.Action {
+        val tap = PendingIntent.getBroadcast(ctx, "reply:${to.noteId}".hashCode(), ReplyReceiver.write(Intent(ctx, ReplyReceiver::class.java).setAction(ReplyReceiver.ACTION_REPLY), to),
+            // Android puts the typed text into this intent, so it has to be one that can be added to. It names the receiver, which nobody outside the app can call.
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return NotificationCompat.Action.Builder(0, "Reply", tap).setAuthenticationRequired(true).setAllowGeneratedReplies(false).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .addRemoteInput(androidx.core.app.RemoteInput.Builder(ReplyReceiver.KEY_TEXT).setLabel("Message").build()).build()
+    }
+    private fun NotificationCompat.Builder.reply(sessionId: String, title: String, noteId: Int, asked: dev.dickey.hearth.model.Asked? = null) = apply {
+        replyIn(sessionId)?.let { (chat, profile) -> addAction(replyAction(ReplyTo(chat, profile, title, java.util.UUID.randomUUID().toString(), noteId, asked))) }
+    }
+
+    override fun replyState(to: ReplyTo, line: String, sent: Boolean) {
+        if (!canPost()) return
+        val nm = NotificationManagerCompat.from(ctx)
+        // A question still waits when the reply did not go: its answers stay.
+        if (to.asked != null && !sent) return nm.notify(to.noteId, questionNotification(to.title, to.asked, line, silent = false, titled = true))
+        val n = NotificationCompat.Builder(ctx, if (to.asked != null) CH_ASK else CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(to.title).setContentText(line).setStyle(NotificationCompat.BigTextStyle().bigText(line)).setAutoCancel(true).setSilent(sent || line == NotifyLogic.SENDING).setContentIntent(open(to.chat)).setSubText(profileOf(to.chat))
+        if (sent) n.setTimeoutAfter(4_000)
+        nm.notify(to.noteId, n.build())
     }
 
     init {
@@ -160,34 +226,81 @@ class Notifier(private val ctx: Context) : Alerts {
     }
 
     /**
-     * Allow is offered only beside the whole command, and only on an unlocked phone (it asks to unlock first).
+     * Allow is offered only for a whole command, and only on an unlocked phone (it asks to unlock first).
      * Otherwise the buttons are Open and Deny. Deny never needs the phone unlocked.
      */
     fun approvalNotification(project: String, sessionId: String, approvalId: String, note: ApprovalNote): Notification {
         fun act(action: String, code: Int) = PendingIntent.getBroadcast(ctx, approvalId.hashCode() + code,
             Intent(ctx, ApprovalReceiver::class.java).setAction(action).putExtra(EXTRA_APPROVAL, approvalId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = if (note.canAllow) note.command else note.summary
+        val (text, whole) = if (note.canAllow) dev.dickey.hearth.feature.chat.ApprovalText.noteText(note.command) else note.summary to note.summary
         val first = if (note.canAllow) NotificationCompat.Action.Builder(0, "Allow", act(ACTION_ALLOW, 1)).setAuthenticationRequired(true).build()
             else NotificationCompat.Action.Builder(0, "Open", open(sessionId)).build()
         return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId))
+            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(whole))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId))
             .addAction(first).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
     }
 
     override fun clearApproval(approvalId: String) { NotificationManagerCompat.from(ctx).cancel(approvalId.hashCode()) }
 
+    override fun question(project: String, a: dev.dickey.hearth.model.Asked, note: String?, silent: Boolean) {
+        if (canPost()) NotificationManagerCompat.from(ctx).notify(questionId(a.q.id), questionNotification(project, a, note, silent))
+    }
+
+    /** The answers are buttons, behind the lock screen like Allow: an answer sets the agent to work. */
+    fun questionNotification(project: String, a: dev.dickey.hearth.model.Asked, note: String? = null, silent: Boolean = false, titled: Boolean = false): Notification {
+        val title = if (titled) project else NotifyLogic.questionTitle(project)
+        val (labels, more) = NotifyLogic.questionButtons(a.q.answers)
+        val text = NotifyLogic.questionText(a.q, note)
+        val b = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(title).setContentText(note ?: dev.dickey.hearth.feature.chat.ApprovalText.visible(a.q.question)).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setOnlyAlertOnce(true).setSilent(silent).setContentIntent(open(a.q.chatId)).setSubText(profileOf(a.q.chatId))
+        labels.forEachIndexed { i, label ->
+            val tap = PendingIntent.getBroadcast(ctx, "question:${a.q.id}:$i".hashCode(), QuestionReceiver.write(Intent(ctx, QuestionReceiver::class.java).setAction(QuestionReceiver.ACTION_ANSWER), a, label), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(NotificationCompat.Action.Builder(0, dev.dickey.hearth.feature.chat.ApprovalText.visible(label), tap).setAuthenticationRequired(true).build())
+        }
+        // Not beside a reply that has just failed: that text waits in the chat, and typing it again would make two of it.
+        if (!titled && NotifyLogic.replyFits(a.q.answers)) b.reply(a.q.chatId, title, questionId(a.q.id), a)
+        if (more) b.addAction(NotificationCompat.Action.Builder(0, "Open", open(a.q.chatId)).build())
+        return b.build()
+    }
+
+    override fun clearQuestion(questionId: String) { NotificationManagerCompat.from(ctx).cancel(questionId(questionId)) }
+
+    override fun questionSettled(project: String, a: dev.dickey.hearth.model.Asked, line: String) {
+        if (!canPost()) return
+        val n = NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle(NotifyLogic.questionTitle(project)).setContentText(line).setStyle(NotificationCompat.BigTextStyle().bigText(line)).setAutoCancel(true).setSilent(true).setContentIntent(open(a.q.chatId)).setSubText(profileOf(a.q.chatId)).build()
+        NotificationManagerCompat.from(ctx).notify("question-settled:${a.q.id}".hashCode(), n)
+    }
+
+    override fun reminder(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean) {
+        if (canPost()) NotificationManagerCompat.from(ctx).notify(reminderId(w.chat.id), reminderNotification(w, silent))
+    }
+    /** The reminder's own words, whole. A reply goes into its chat: "again on Monday". */
+    fun reminderNotification(w: dev.dickey.hearth.data.WaitingReminder, silent: Boolean = false, now: Long = System.currentTimeMillis()): Notification {
+        val text = dev.dickey.hearth.feature.inbox.InboxLogic.reminderText(w.reminder, now)
+        return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
+            .setContentTitle("Reminder").setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setWhen(w.reminder.at).setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER).setAutoCancel(true).setSilent(silent).setContentIntent(open(w.chat.id)).setSubText(profileOf(w.chat.id))
+            .reply(w.chat.id, "Reminder", reminderId(w.chat.id)).build()
+    }
+    override fun clearReminder(chat: String) { NotificationManagerCompat.from(ctx).cancel(reminderId(chat)) }
+    private fun reminderId(chat: String) = "reminder:$chat".hashCode()
+
+    private fun questionId(id: String) = "question:$id".hashCode()
+
     override fun project(key: String, chatId: String?, title: String, text: String) {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).build()
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(chatId)).setSubText(profileOf(chatId)).build()
         NotificationManagerCompat.from(ctx).notify(("project:$key").hashCode(), n)
     }
 
     override fun done(sessionId: String, title: String, text: String) {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
+            .setContentTitle(title).setContentText(text.ifEmpty { "Finished" }).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId)).reply(sessionId, title, sessionId.hashCode()).build()
         NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
     }
 
@@ -195,7 +308,7 @@ class Notifier(private val ctx: Context) : Alerts {
         if (!canPost()) return
         val n = NotificationCompat.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_hearth).setLargeIcon(picture)
             .setStyle(NotificationCompat.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as android.graphics.Bitmap?))
-            .setContentTitle(title).setContentText(text.ifEmpty { "Picture" }).setAutoCancel(true).setContentIntent(open(sessionId)).build()
+            .setContentTitle(title).setContentText(text.ifEmpty { "Picture" }).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId)).reply(sessionId, title, sessionId.hashCode()).build()
         NotificationManagerCompat.from(ctx).notify(sessionId.hashCode(), n)
     }
 

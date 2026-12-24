@@ -47,6 +47,10 @@ class RunWatcher(
     private val widgets: dev.dickey.hearth.widget.WidgetSink? = null,
     /** 1.29: the project a chat belongs to (null = a plain chat, or a server without projects). */
     private val project: (sessionId: String) -> dev.dickey.hearth.model.Project? = { null },
+    /** Inbox: what the server says of the chat (null = nothing known, or a server without the Inbox: everything as before). */
+    private val inbox: (sessionId: String) -> dev.dickey.hearth.data.InboxMark? = { null },
+    /** Inbox: true when the run that just ended in an error is one the server calls failed. Always false on a server without the Inbox. */
+    private val failed: suspend (sessionId: String) -> Boolean = { false },
 ) {
     /** Quiet hours and "off" hold back finished and automation notices only; an approval is urgent and always comes through. */
     private fun held(id: String) = quiet(id)?.silentAt(clock()) == true
@@ -148,7 +152,17 @@ class RunWatcher(
         val reply = reply()
         val auto = reply?.automation
         if (!NotifyLogic.mayNotify(id, sessions.current.value, sessions.info(id), automation = auto != null)) return
+        // The run ended because the agent asked something: the question is what is announced, not "finished".
+        if (inbox(id)?.question == true) return
         if (held(id)) return
+        // Inbox: a failed run says so, on the same channel as a finished one.
+        if (status == "error" && failed(id)) {
+            if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.FAILED) }
+            else if (settings.notifyDone.first()) alerts.done(id, NotifyLogic.failedTitle(project(id)?.name), NotifyLogic.FAILED)
+            return
+        }
+        // Inbox: a snoozed chat stays quiet when a run in it finishes (a failure or an approval ends the snooze on the server).
+        if (inbox(id)?.snoozed == true) return
         if (auto != null) { if (settings.notifyAutomation.first()) alerts.automation(id, auto, NotifyLogic.summary(reply.text)) }
         else if (settings.notifyDone.first()) {
             val text = NotifyLogic.summary(reply?.text)

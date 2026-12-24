@@ -12,19 +12,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.dickey.hearth.ui.components.TextAction
+import dev.dickey.hearth.feature.shell.HSheet
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupPick
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -34,6 +38,8 @@ data class ProfileItem(val id: String, val name: String, val accent: Color, val 
 class ProfileUi(
     val active: ProfileItem, val items: List<ProfileItem>,
     val onSwitch: (String) -> Unit = {}, val onManage: () -> Unit = {},
+    /** Other profiles whose Inbox needs the person: a dot beside them, never a number or a title. */
+    val needs: Set<String> = emptySet(),
 )
 
 /** A round tag: the profile's icon (home, briefcase, server) or, without one, its first letter, on its accent. */
@@ -74,39 +80,31 @@ fun ProfileTitle(p: ProfileUi, live: Boolean, onClick: () -> Unit) {
         ProfileAvatar(p.active.name, p.active.accent, 28, p.active.icon)
         Text(p.active.name, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text("▾", style = HearthType.body, color = c.textMuted)
+        // Another profile needs you: a dot, nothing of what or how much.
+        if (p.needs.any { it != p.active.id }) dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("profile-needs").semantics { contentDescription = "Another profile needs you" }, size = 7)
         if (live) dev.dickey.hearth.ui.components.RunDot()
     }
 }
 
 /** The profiles and "Manage". Switching swaps the whole chat. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileSheet(p: ProfileUi, onDismiss: () -> Unit) {
-    val c = Hearth.colors
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = c.background) { ProfileSheetContent(p, onDismiss) }
+    HSheet(onDismiss) { ProfileSheetContent(p, onDismiss) }
 }
 
 @Composable
 fun ProfileSheetContent(p: ProfileUi, onDismiss: () -> Unit) {
     val c = Hearth.colors
-    run {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Group {
             p.items.forEach { it ->
                 val on = it.id == p.active.id
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
-                        .clickable(role = Role.Button, onClickLabel = "Switch to ${it.name}") { onDismiss(); if (!on) p.onSwitch(it.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ProfileAvatar(it.name, it.accent, 36, it.icon)
-                    Column(Modifier.weight(1f)) {
-                        Text(it.name, style = HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (it.topics == 1) "1 topic" else "${it.topics} topics", style = HearthType.caption, color = c.textSecondary)
-                    }
-                    if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)
-                }
+                GroupPick(
+                    it.name, on, { onDismiss(); if (!on) p.onSwitch(it.id) }, second = if (it.topics == 1) "1 topic" else "${it.topics} topics", onClickLabel = "Switch to ${it.name}", leading = { ProfileAvatar(it.name, it.accent, 36, it.icon) },
+                    trailing = if (!on && it.id in p.needs) ({ dev.dickey.hearth.ui.components.Dot(c.warning, Modifier.testTag("needs-" + it.id).semantics { contentDescription = "Needs you" }) }) else null,
+                )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextAction("Manage", { onDismiss(); p.onManage() }) }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Manage", { onDismiss(); p.onManage() }, quiet = true) }
     }
 }

@@ -20,8 +20,8 @@ android {
         minSdk = 31            // GrapheneOS Pixel; 31 avoids compat branches for notifications and foreground services
         targetSdk = 37
         // The release workflow passes these from the git tag: -PversionName=1.2.3 -PversionCode=10203
-        versionName = (findProperty("versionName") as String?) ?: "1.30.0"
-        versionCode = ((findProperty("versionCode") as String?) ?: "48").toInt()
+        versionName = (findProperty("versionName") as String?) ?: "1.37.0"
+        versionCode = ((findProperty("versionCode") as String?) ?: "58").toInt()
     }
 
     signingConfigs {
@@ -66,7 +66,7 @@ android {
             isReturnDefaultValues = true       // android.util.Log in plain JVM tests must not throw
             all {
                 it.maxHeapSize = "1g"
-                it.maxParallelForks = 1        // 4 GB CI containers cannot hold two Robolectric JVMs
+                it.maxParallelForks = System.getenv("HEARTH_TEST_FORKS")?.toIntOrNull() ?: 1   // 4 GB containers cannot hold two Robolectric JVMs; ci.yml has room for more
             }
         }
     }

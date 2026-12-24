@@ -46,15 +46,15 @@ class Screens161Test {
 
     @Test fun chartUnits() = shot("chart-units") {
         val md = "```chart bar\nunit: GB\n| Model | Size |\n|---|---|\n| Qwen3.8 27B Q4_K_M | 16 |\n| Llama 3.1 8B | 4.9 |\n| Gemma 12B instruct, long name for a long file | 7.3 |\n| Phi | 2.3 |\n```"
-        Column { Markdown.parse(md).forEachIndexed { i, b -> BlockView(b, i, false) } }
+        Column { Markdown.parse(md).forEachIndexed { i, b -> BlockView(b, i) } }
     }
 
     @Test fun stepRowsAlign() = shot("step-rows") {
         Column(verticalArrangementSpace()) {
-            WorkingCard(Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done))))
-            StepRowView(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("k:1", StepKind.Thought, "thinking", status = StepStatus.Done), 0L)
-            StepRowView(StepItem("t:2", StepKind.Search, "web_search", input = "{\"query\":\"x\"}", status = StepStatus.Running, startedAt = 0L), 14_000L)
+            WorkLine(Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done))), {})
+            val work = Row.Working("working:t:1", listOf(StepItem("t:1", StepKind.Tool, "bash", status = StepStatus.Done), StepItem("k:1", StepKind.Thought, "thinking", status = StepStatus.Done),
+                StepItem("t:2", StepKind.Search, "web_search", input = "{\"query\":\"x\"}", status = StepStatus.Running, startedAt = 0L)), WorkState.Live)
+            StepsContent(StepsOpen(work), work, 14_000L)
         }
     }
     private fun verticalArrangementSpace() = Modifier.fillMaxSize()

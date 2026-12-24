@@ -155,7 +155,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
             }
             SettingsSection("Notifications") {
                 ToggleRow("Notify for this profile", p.notifications.enabled, { v -> patch { put("notifications", buildJsonObject { put("enabled", v) }) } })
-                ChoiceRow("Quiet hours", p.notifications.quiet?.let { "${it.from} to ${it.to}" } ?: "Off") { dlg = "quiet" }
+                OpenRow("Quiet hours", p.notifications.quiet?.let { "${it.from} to ${it.to}" } ?: "Off", second = "Reminders still make a sound".takeIf { feats.features.reminders && p.notifications.quiet != null }) { dlg = "quiet" }
             }
             if (p.template != "personal" && p.id != "personal") SettingsSection(null) { ActionRow("Delete profile", { dlg = "delete" }, destructive = true) }
             st.error?.let { Text(it, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -291,7 +291,7 @@ fun deleteWarning(provider: String, profiles: List<String>): String = when (prof
 
 /** Add a custom OpenAI-compatible provider: name, address, optional key. */
 /** What came of adding a provider. [line] is what to show; [kept] = the server still has it although it does not answer. */
-data class ProviderAdded(val how: ProviderAddLogic.Outcome, val line: String? = null, val kept: Boolean = false)
+data class ProviderAdded(val how: ProviderAddLogic.Outcome, val line: String? = null, val kept: Boolean = false, val provider: ProviderInfo? = null)
 
 /** Adding a provider: what the server's answer means, and the words for it. Pure. */
 object ProviderAddLogic {
@@ -342,7 +342,7 @@ fun ProviderAddContent(ui: ProviderAddUi, onName: (String) -> Unit, onUrl: (Stri
 }
 
 @Composable
-fun ProviderAddScreen(container: AppContainer, onBack: () -> Unit) {
+fun ProviderAddScreen(container: AppContainer, /** What else belongs to adding it here, before the page closes. */ onAdded: suspend (ProviderInfo) -> Unit = {}, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ui by remember { mutableStateOf(ProviderAddUi()) }
     val keyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -358,6 +358,7 @@ fun ProviderAddScreen(container: AppContainer, onBack: () -> Unit) {
                         // Not tied to the page: leaving while the server checks must not leave a half-added provider behind.
                         container.scope.launch {
                             val r = container.profiles.addProviderChecked(asked.name, asked.url, asked.key)
+                            if (r.how == ProviderAddLogic.Outcome.Added) r.provider?.let { onAdded(it) }
                             scope.launch {
                                 if (r.how == ProviderAddLogic.Outcome.Added || r.kept) { if (r.how == ProviderAddLogic.Outcome.Added) onBack() else ui = ui.copy(busy = false, problem = r.line) }
                                 else {

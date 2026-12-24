@@ -39,6 +39,8 @@
 
         <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
         <receiver android:name=".notify.ApprovalReceiver" android:exported="false" />
+        <receiver android:name=".notify.QuestionReceiver" android:exported="false" />
+        <receiver android:name=".notify.ReplyReceiver" android:exported="false" />
         <receiver android:name=".widget.ActionsWidgetReceiver" android:exported="true" android:label="@string/widget_actions_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_actions" />
@@ -64,6 +66,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share to Hearth: text, links, pictures and any file. It opens the message box; nothing is sent by itself. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

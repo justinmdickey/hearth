@@ -56,6 +56,8 @@ class FakePiHost(val token: String = "test-token") {
     @Volatile var contextUsage: JsonObject = buildJsonObject { put("tokens", 42000); put("maxTokens", 200000); put("percent", 21.0) }
     /** 1.15: more get_session_stats fields (model, rateLimit, thinkingLevel, cost), merged into the answer as given. */
     @Volatile var statsExtra: JsonObject = JsonObject(emptyMap())
+    /** The connection breaks when the queue is cleared, before the answer. */
+    @Volatile var cutOnClear = false
     /** What `clear_queue` answers as its data: the cleared queue (null = no data, like an older server). */
     @Volatile var clearData: JsonObject? = null
     /** What `abort` answers as its data (a server that sends waiting messages on after Stop says `{"queueKept":n}`; null = an older server, which dropped them). */
@@ -141,15 +143,20 @@ class FakePiHost(val token: String = "test-token") {
     /** Runs right after an attach answer went out, on the same thread: what it pushes follows the answer on the wire with nothing between. */
     @Volatile var afterAttach: ((sessionId: String) -> Unit)? = null
 
+    /** Another fake's REST routes on this server, asked first (null = not one of its own). */
+    @Volatile var rest: (RecordedRequest) -> MockResponse? = { null }
+
     fun start() {
         server.dispatcher = object : QueueDispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
-                when {
+                rest(request) ?: when {
                     request.url.encodedPath.startsWith("/api/brain") -> brain.handle(request)
                     library.owns(request) -> library.handle(request)
                     projects.enabled && projects.owns(request) -> projects.handle(request)
                     request.url.encodedPath.startsWith("/api/files/") -> serveFile(request)
                     request.url.encodedPath == "/api/voice/stt" -> sttUpgrade(request)
+                    request.url.encodedPath == "/api/voice/models" -> voiceList(request)
+                    request.url.encodedPath == "/api/voice/transcriptions" -> transcribed(request)
                     else -> super.dispatch(request)
                 }
         }
@@ -172,24 +179,71 @@ class FakePiHost(val token: String = "test-token") {
         val script: Map<Int, String> = emptyMap(), val done: String = """{"type":"done","text":""}""",
         /** Sent right after `start`. */
         val onStart: String? = null, val failUpgrade: Int? = null,
+        /** Everything sent right after [onStart], then the socket closes with this code, `done` or not. */
+        val then: List<String> = emptyList(), val closeWith: Int? = null,
+        /** The connection breaks, without a goodbye, when this audio frame arrives. */
+        val breakAt: Int? = null,
+        /** `stop` gets no answer until [sttAnswer] sends it. */
+        val holdDone: Boolean = false,
     )
     @Volatile var sttScript = SttScript()
+    /** What a dictation with this model meets (null = no model named); [sttScript] when null. */
+    @Volatile var sttFor: ((model: String?) -> SttScript)? = null
     val sttFrames = CopyOnWriteArrayList<String>()           // "start", "audio:<bytes>", "stop"
+    /** The `start` messages as they came, and the audio bytes that followed each. */
+    val sttStarts = CopyOnWriteArrayList<JsonObject>()
+    val sttAudio = CopyOnWriteArrayList<java.io.ByteArrayOutputStream>()
+    @Volatile private var sttSocket: WebSocket? = null
+    fun sttAnswer(vararg messages: String) { val ws = sttSocket!!; messages.forEach { ws.send(it) }; ws.close(1000, "done") }
+    /** `GET /api/voice/models`: null = a server without it. */
+    @Volatile var voiceModels: JsonObject? = null
+    val voiceAsked = CopyOnWriteArrayList<String?>()
+    /** Finished recordings that were sent: profile, model and the size of the WAV. [transcribe] answers each: a text, or status, reason and message. */
+    data class SentRecording(val profile: String?, val model: String?, val wav: Int)
+    val recordingsSent = CopyOnWriteArrayList<SentRecording>()
+    @Volatile var transcribe: (SentRecording) -> Any = { "Buy oat milk." }
+    private fun transcribed(r: RecordedRequest): MockResponse {
+        val body = r.body!!.toByteArray().toString(Charsets.ISO_8859_1)
+        fun part(name: String) = Regex("name=\"$name\"[^\r]*\r\n(?:[^\r]+\r\n)*\r\n(.*?)\r\n--", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.get(1)
+        val s = SentRecording(r.url.queryParameter("profile"), part("model"), part("file")?.length ?: 0).also { recordingsSent += it }
+        if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
+        return when (val a = transcribe(s)) {
+            is Triple<*, *, *> -> MockResponse.Builder().code(a.first as Int).body("""{"error":"x","reason":"${a.second}","message":"${a.third}"}""").build()
+            else -> MockResponse.Builder().code(200).body("""{"text":"$a"}""").build()
+        }
+    }
+    val voiceRefreshed = CopyOnWriteArrayList<Boolean>()
+    private fun voiceList(r: RecordedRequest): MockResponse {
+        voiceAsked.add(r.url.queryParameter("profile")); voiceRefreshed.add(r.url.queryParameter("refresh") == "1")
+        val o = voiceModels ?: return MockResponse.Builder().code(404).build()
+        return MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(o.toString()).build()
+    }
     @Volatile var sttAuth: String? = null
     private fun sttUpgrade(r: RecordedRequest): MockResponse {
         sttAuth = r.headers["Authorization"]
         if (r.headers["Authorization"] != "Bearer $token") return MockResponse.Builder().code(401).build()
         sttScript.failUpgrade?.let { return MockResponse.Builder().code(it).build() }
-        val sc = sttScript
+        var sc = sttScript
         return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
             var n = 0
+            val heard = java.io.ByteArrayOutputStream()
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val t = parseObject(text)?.str("type")
+                val o = parseObject(text); val t = o?.str("type")
+                if (t == "start") {
+                    sttSocket = webSocket; sttFor?.let { sc = it(o.str("model")) }
+                    sttAudio.add(heard); sttStarts.add(o)
+                }
                 sttFrames.add(t ?: "?")
-                if (t == "start") sc.onStart?.let { webSocket.send(it) }
-                if (t == "stop") { webSocket.send(sc.done); webSocket.close(1000, "done") }
+                if (t == "start") {
+                    sc.onStart?.let { webSocket.send(it) }; sc.then.forEach { webSocket.send(it) }
+                    sc.closeWith?.let { webSocket.close(it, "bye") }
+                }
+                if (t == "stop" && !sc.holdDone) { webSocket.send(sc.done); webSocket.close(1000, "done") }
             }
-            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) { n++; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) } }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                n++; synchronized(heard) { heard.write(bytes.toByteArray()) }; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) }
+                if (n == sc.breakAt) webSocket.cancel()
+            }
         }).build()
     }
 
@@ -212,11 +266,12 @@ class FakePiHost(val token: String = "test-token") {
     fun pushEvent(sessionId: String, event: JsonObject) = repeat(maxOf(1, subscriptions[sessionId] ?: 1)) { push1(sessionId, event) }
     private fun push1(sessionId: String, event: JsonObject) = push(buildJsonObject { put("v", 1); put("type", "pi.event"); put("sessionId", sessionId); put("event", event) })
     /** The server asks for approval: pi.ui_request, then pending_ui with the full set. */
-    fun requestApproval(sessionId: String, id: String, title: String, message: String, truncated: Boolean? = null, detailLength: Int? = null) {
+    fun requestApproval(sessionId: String, id: String, title: String, message: String, truncated: Boolean? = null, detailLength: Int? = null, extra: JsonObject? = null) {
         val req = buildJsonObject {
             put("type", "extension_ui_request"); put("id", id); put("method", "confirm"); put("title", title); put("message", message); put("timeout", 300000)
             if (truncated != null) put("truncated", truncated)   // a server from before the field sends neither
             if (detailLength != null) put("detailLength", detailLength)
+            extra?.forEach { (k, v) -> put(k, v) }
         }
         synchronized(pendingUi) { pendingUi.getOrPut(sessionId) { ArrayList() }.add(req) }
         push(buildJsonObject { put("v", 1); put("type", "pi.ui_request"); put("sessionId", sessionId); put("request", req) })
@@ -283,6 +338,7 @@ class FakePiHost(val token: String = "test-token") {
                 }
                 "pi.command" -> if (strictAttach && sid !in attached) fail(webSocket, id, "bad_request", "sessions.attach first") else {
                     val cmd = m.obj("command")
+                    if (cutOnClear && cmd?.str("type") == "clear_queue") { cutOnClear = false; webSocket.cancel(); return }
                     val answer: () -> Unit = { reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
                         if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
                         if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }

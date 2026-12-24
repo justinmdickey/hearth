@@ -37,7 +37,7 @@ class TranscriptTest {
 
     @Test fun `step text is a verb phrase with the subject`() {
         val t = TranscriptReducer.fromEntries(entries)
-        assertEquals("Searched · bin collection day example council", StepText.title(t.step("t:call_1")!!))
+        assertEquals("Searched the web · bin collection day example council", StepText.title(t.step("t:call_1")!!))
         assertEquals("Thought", StepText.title(t.items[1] as StepItem))
     }
 
@@ -53,7 +53,7 @@ class TranscriptTest {
         assertFalse((t.items.first() as AssistantItem).streaming)
         assertEquals(StepStatus.Running, t.step("t:call_9")!!.status)
         assertEquals(1000L, t.step("t:call_9")!!.startedAt)
-        assertEquals("Reading · example.org", StepText.title(t.step("t:call_9")!!)); assertEquals("Read · example.org", StepText.title(t.step("t:call_9")!!.copy(status = StepStatus.Done)))
+        assertEquals("Reading example.org", StepText.title(t.step("t:call_9")!!)); assertEquals("Read example.org", StepText.title(t.step("t:call_9")!!.copy(status = StepStatus.Done)))
         events.drop(7).forEach { t = TranscriptReducer.applyEvent(t, it, now = 5000) }
         assertEquals(StepStatus.Done, t.step("t:call_9")!!.status)
         assertEquals("page text", t.step("t:call_9")!!.output)

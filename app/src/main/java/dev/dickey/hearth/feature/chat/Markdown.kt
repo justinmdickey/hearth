@@ -38,7 +38,7 @@ enum class CalloutKind(val label: String) { Note("Note"), Tip("Tip"), Important(
 enum class ChartKind { Bar, Line }
 
 /** A chart value with its unit: "16 GB", "34%". */
-fun chartValue(v: Double, unit: String): String = dev.dickey.hearth.reply.CalcExpr.format(v) + if (unit.isEmpty()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
+fun chartValue(v: Double, unit: String): String = dev.dickey.hearth.reply.CalcExpr.format(v) + if (unit.isEmpty() || v.isNaN()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
 data class ChartSeries(val name: String, val values: List<Double>)
 /** A reference value a chart is measured against, e.g. a memory limit: shown as a dashed line, a caption and part of the scale. */
 data class ChartRef(val value: Double, val label: String = "")
@@ -363,7 +363,7 @@ object Markdown {
     }
 
     /** Index of the `$` that closes a formula opened at [i], or -1. Money ("$5 and $10") is not a formula. */
-    private fun mathEnd(s: String, i: Int): Int {
+    internal fun mathEnd(s: String, i: Int): Int {
         if (i + 1 >= s.length || s[i + 1].isWhitespace() || s[i + 1] == '$') return -1
         var e = i + 1
         while (e < s.length) {

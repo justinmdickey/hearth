@@ -63,6 +63,8 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
         val a = p[K.address]; val t = p[K.token]?.let(box::open)
         if (a.isNullOrBlank() || t.isNullOrBlank()) null else ServerConfig(a, t)
     }
+    /** The address alone: null only after a disconnect, not when the token can't be read. */
+    val serverAddress: Flow<String?> = store.data.map { it[K.address]?.ifBlank { null } }
     val appearance: Flow<Appearance> = store.data.map { Appearance(ThemeChoice.from(it[K.theme]), AccentChoice.from(it[K.accent]), it[K.reduceMotion] ?: false) }
     val stt: Flow<SttConfig> = store.data.map { p -> SttConfig(p[K.sttAddress].orEmpty(), p[K.sttModel] ?: "whisper-1", p[K.sttKey]?.let(box::open).orEmpty()) }
     val tts: Flow<TtsConfig> = store.data.map { p -> TtsConfig(p[K.ttsAddress].orEmpty(), p[K.ttsModel] ?: "tts-1", p[K.ttsVoice] ?: "alloy", p[K.ttsKey]?.let(box::open).orEmpty()) }
@@ -109,6 +111,30 @@ class SettingsStore(private val store: DataStore<Preferences>, private val box: 
     suspend fun setNotifyApproval(v: Boolean) = store.edit { it[K.notifyApproval] = v }
     suspend fun setNotifyAutomation(v: Boolean) = store.edit { it[K.notifyAutomation] = v }
     suspend fun setListen(v: Boolean) = store.edit { it[K.listen] = v }
+    /** What a profile dictates with (null = never chosen). Kept per profile like the recent models. */
+    private fun sttChoiceKey(profile: String?) = stringPreferencesKey(if (profile == null || profile == "personal") "stt_choice" else "stt_choice.$profile")
+    fun sttChoiceFor(profile: String?): Flow<dev.dickey.hearth.voice.SttChoice?> = sttChoiceKey(profile).let { k -> store.data.map { p -> dev.dickey.hearth.voice.SttChoice.unpack(p[k]) } }
+    suspend fun setSttChoice(profile: String?, c: dev.dickey.hearth.voice.SttChoice) { store.edit { it[sttChoiceKey(profile)] = dev.dickey.hearth.voice.SttChoice.pack(c) } }
+    /** Back to the server default, but only while [id] is still the choice. True for exactly one caller, who tells the person. */
+    suspend fun dropSttChoice(profile: String?, id: String): Boolean {
+        val k = sttChoiceKey(profile); var dropped = false
+        store.edit { p ->
+            dropped = (dev.dickey.hearth.voice.SttChoice.unpack(p[k]) as? dev.dickey.hearth.voice.SttChoice.Model)?.id == id
+            if (dropped) p[k] = dev.dickey.hearth.voice.SttChoice.pack(dev.dickey.hearth.voice.SttChoice.Default)
+        }
+        return dropped
+    }
+    /** An address, its model and its key belong together: they change in one step. */
+    suspend fun setStt(v: SttConfig) = store.edit {
+        if (v.address.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v.address
+        if (v.apiKey.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v.apiKey)
+        it[K.sttModel] = v.model.ifBlank { "whisper-1" }
+    }
+    suspend fun setTts(v: TtsConfig) = store.edit {
+        if (v.address.isBlank()) it.remove(K.ttsAddress) else it[K.ttsAddress] = v.address
+        if (v.apiKey.isBlank()) it.remove(K.ttsKey) else it[K.ttsKey] = box.seal(v.apiKey)
+        it[K.ttsModel] = v.model.ifBlank { "tts-1" }; it[K.ttsVoice] = v.voice.ifBlank { "alloy" }
+    }
     suspend fun setSttAddress(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttAddress) else it[K.sttAddress] = v }
     suspend fun setSttKey(v: String) = store.edit { if (v.isBlank()) it.remove(K.sttKey) else it[K.sttKey] = box.seal(v) }
     suspend fun setSttModel(v: String) = store.edit { it[K.sttModel] = v.ifBlank { "whisper-1" } }

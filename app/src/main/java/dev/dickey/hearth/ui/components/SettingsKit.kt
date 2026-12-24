@@ -2,7 +2,6 @@ package dev.dickey.hearth.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,11 +44,9 @@ import dev.dickey.hearth.ui.theme.HearthType
 /** Section label above a card. */
 @Composable
 fun SettingsSection(label: String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val c = Hearth.colors
     Column(modifier.fillMaxWidth()) {
-        if (label != null) Text(label.uppercase(), style = HearthType.settingsLabel, color = c.textMuted, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 4.dp))
-        else Spacer(Modifier.size(12.dp))
-        Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)) { content() }
+        if (label != null) GroupLabel(label) else Spacer(Modifier.size(12.dp))
+        Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth(), content)
     }
 }
 
@@ -59,26 +56,27 @@ private fun RowShell(
     onClick: (() -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
-    val click = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+    val click = if (onClick != null) Modifier.rowTap(onClick) else Modifier
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).then(click).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { content() }
 }
 
 @Composable
-private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false) {
+private fun TitleBlock(title: String, second: String?, titleColor: Color, secondColor: Color, modifier: Modifier = Modifier, medium: Boolean = false, titleLines: Int = 1, secondLines: Int = 1) {
     Column(modifier) {
-        Text(title, style = if (medium) HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else HearthType.rowTitle, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (second != null) Text(second, style = HearthType.body, color = secondColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = if (medium) HearthType.rowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) else HearthType.rowTitle, color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+        if (second != null) Text(second, style = HearthType.body, color = secondColor, maxLines = secondLines, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true, second: String? = null) {
+fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true, second: String? = null, secondLines: Int = 1) {
     val c = Hearth.colors
+    val source = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).rowPress(source).toggleable(value = checked, interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TitleBlock(title, second, if (enabled) c.text else c.textMuted, c.textSecondary, Modifier.weight(1f))
+        TitleBlock(title, second, if (enabled) c.text else c.textMuted, c.textSecondary, Modifier.weight(1f).padding(end = 12.dp), titleLines = 2, secondLines = secondLines)
         HSwitch(checked, enabled)
     }
 }
@@ -99,34 +97,21 @@ fun HSwitch(checked: Boolean, enabled: Boolean = true) {
 }
 
 @Composable
-fun ChoiceRow(title: String, value: String, onClick: () -> Unit) = ValueRow(title, value, onClick, chevron = true)
+fun ChoiceRow(title: String, value: String, onClick: () -> Unit) = GroupRow(title, value = value, onClick = onClick)
 
 /** Text row: title, value on the right, chevron. */
 @Composable
-fun TextRow(title: String, value: String, onClick: () -> Unit) = ValueRow(title, value, onClick, chevron = true)
+fun TextRow(title: String, value: String, onClick: () -> Unit) = GroupRow(title, value = value, onClick = onClick)
 
 @Composable
-fun OpenRow(title: String, value: String? = null, second: String? = null, onClick: () -> Unit) = ValueRow(title, value, onClick, chevron = true, second = second)
-
-@Composable
-private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?, chevron: Boolean, second: String? = null) {
-    val c = Hearth.colors
-    RowShell(onClick = onClick) {
-        TitleBlock(title, second, c.text, c.textSecondary, Modifier.weight(1f))
-        if (value != null) {
-            Spacer(Modifier.width(12.dp))
-            Text(value, style = HearthType.body, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-        }
-        if (chevron) { Spacer(Modifier.width(4.dp)); HIcon(HIcons.Chevron, null, c.textMuted, size = 20.dp) }
-    }
-}
+fun OpenRow(title: String, value: String? = null, second: String? = null, valueLines: Int = 1, onClick: () -> Unit) = GroupRow(title, value = value, second = second, valueLines = valueLines, onClick = onClick)
 
 @Composable
 fun InfoRow(title: String, value: String) {
     val c = Hearth.colors
     RowShell {
         Text(title, style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f), maxLines = 1)
-        Text(value, style = HearthType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+        Text(value, style = HearthType.body, color = c.text, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
     }
 }
 
@@ -145,7 +130,7 @@ fun ServerRow(name: String, host: String, status: Boolean?, onClick: () -> Unit)
     RowShell(onClick = onClick) {
         TitleBlock(name, host, c.text, c.textSecondary, Modifier.weight(1f))
         StatusDot(status)
-        Spacer(Modifier.width(8.dp)); HIcon(HIcons.Chevron, null, c.textMuted, size = 20.dp)
+        Spacer(Modifier.width(8.dp)); Chevron()
     }
 }
 
@@ -164,21 +149,27 @@ fun AccentRow(selected: AccentChoice, onPick: (AccentChoice) -> Unit) {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Accent", style = HearthType.rowTitle, color = c.text, modifier = Modifier.heightIn(min = 40.dp).padding(top = 8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            AccentChoice.entries.forEach { a ->
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).selectable(a == selected, role = Role.RadioButton) { onPick(a) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier.size(if (a == selected) 40.dp else 30.dp)
-                            .then(if (a == selected) Modifier.border(2.dp, c.text, CircleShape) else Modifier)
-                            .padding(if (a == selected) 5.dp else 0.dp).background(Color(a.value), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { if (a == selected) HIcon(HIcons.Check, "Selected", c.onAccent, size = 20.dp) }
-                }
+        // Eight of them do not fit a narrow phone at the size of a finger: what is over goes on a second line, under the first ones.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val all = AccentChoice.entries
+            val n = (maxWidth / 48.dp).toInt().coerceIn(1, all.size)
+            val gap = if (n > 1) (maxWidth - 48.dp * n) / (n - 1) else 0.dp
+            Column {
+                all.chunked(n).forEach { line -> Row(horizontalArrangement = Arrangement.spacedBy(gap)) { line.forEach { AccentDot(it, it == selected) { onPick(it) } } } }
             }
         }
+    }
+}
+
+@Composable
+private fun AccentDot(a: AccentChoice, on: Boolean, onPick: () -> Unit) {
+    val c = Hearth.colors
+    Box(Modifier.size(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton, onClick = onPick), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(if (on) 40.dp else 30.dp).then(if (on) Modifier.border(2.dp, c.text, CircleShape) else Modifier)
+                .padding(if (on) 5.dp else 0.dp).background(Color(a.value), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { if (on) HIcon(HIcons.Check, "Selected", c.onAccent, size = 20.dp) }
     }
 }
 
@@ -225,14 +216,14 @@ fun HField(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     placeholder: String? = null, secret: Boolean = false, singleLine: Boolean = true, minLines: Int = 1,
     /** The field holds something that was refused: outlined in the error color. */
-    wrong: Boolean = false, enabled: Boolean = true,
+    wrong: Boolean = false, enabled: Boolean = true, keyboard: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
 ) {
     val c = Hearth.colors
     OutlinedTextField(
         value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(), isError = wrong, enabled = enabled,
         label = { Text(label, style = HearthType.body) },
         placeholder = placeholder?.let { { Text(it, style = HearthType.rowTitle, color = c.textMuted) } },
-        singleLine = singleLine, minLines = minLines, shape = RoundedCornerShape(10.dp),
+        singleLine = singleLine, minLines = minLines, keyboardOptions = keyboard, shape = RoundedCornerShape(10.dp),
         textStyle = HearthType.rowTitle.copy(color = c.text),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         colors = TextFieldDefaults.colors(

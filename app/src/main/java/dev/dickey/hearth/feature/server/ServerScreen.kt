@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -27,9 +26,10 @@ import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.net.ConnectResult
 import dev.dickey.hearth.net.ConnectionTest
 import dev.dickey.hearth.net.ServerUrl
-import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.ActionRow
+import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.ConfirmDialog
+import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.SettingsSection
@@ -73,7 +73,8 @@ fun ServerContent(
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader(title, onBack = onBack)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.padding(horizontal = GROUP_SIDE), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusDot(if (checking) null else if (saved) connected else null)
                 Text(ServerLogic.statusLine(saved, connected, checking, version), style = HearthType.body, color = c.textSecondary)
@@ -85,9 +86,9 @@ fun ServerContent(
                 PillButton(if (checking) "Checking…" else "Connect", onConnect, enabled = !checking && ServerLogic.canConnect(address, token, tokenSaved))
                 if (error != null) Text(error, style = HearthType.body, color = c.error)
             }
+            }
             if (onSignOut != null) {
-                Spacer(Modifier.height(8.dp))
-                SettingsSection(null, Modifier.padding(horizontal = 0.dp)) { ActionRow("Sign out", onSignOut, destructive = true) }
+                SettingsSection(null) { ActionRow("Sign out", onSignOut, destructive = true) }
             }
             Spacer(Modifier.height(24.dp))
         }

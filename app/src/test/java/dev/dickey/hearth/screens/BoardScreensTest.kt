@@ -14,7 +14,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -93,12 +92,10 @@ class BoardScreensTest {
         rule.onNodeWithText("Ship the vision fix to unblock colour work").assertExists()
     }
 
-    @Test fun `ship it sends the item-specific message`() {
+    @Test fun `a ready item has no button - shipping is said in words`() {
         rule.setContent(host())
-        val buttons = rule.onAllNodesWithText("Ship it")
-        assertEquals(2, buttons.fetchSemanticsNodes().size)
-        buttons[0].performClick()
-        buttons[1].performClick()
-        assertEquals(listOf("Ship: cancel queued messages", "Ship: vision fix (hearth-server PR #1)"), sent)
+        rule.onNodeWithText("Cancel queued messages").assertExists()
+        assertEquals(0, rule.onAllNodesWithText("Ship it").fetchSemanticsNodes().size)
+        assertEquals(emptyList<String>(), sent)
     }
 }

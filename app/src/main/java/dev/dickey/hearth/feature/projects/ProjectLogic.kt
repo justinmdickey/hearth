@@ -4,10 +4,7 @@ import dev.dickey.hearth.model.ChangeTotals
 import dev.dickey.hearth.model.CheckStatus
 import dev.dickey.hearth.model.CheckSummary
 import dev.dickey.hearth.model.Project
-import dev.dickey.hearth.model.ProjectChecks
 import dev.dickey.hearth.model.ProjectState
-import dev.dickey.hearth.model.ShipRun
-import dev.dickey.hearth.model.ShipStep
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -55,10 +52,15 @@ object ProjectLogic {
 
     fun files(n: Int) = if (n == 1) "1 file" else "$n files"
 
+    /** A plain folder: no repo, no checks, never shipped and no ship run. Its changes are nobody's to ship, so nothing calls it ready. */
+    fun nothingToShip(p: Project) = p.repo == null && p.checks.source == "none" && p.lastShipped == null && p.ship == null
+    /** The state to show: "ready to ship" only where there is something to ship. */
+    fun shownState(p: Project): ProjectState = if (p.state == ProjectState.ReadyToShip && nothingToShip(p)) ProjectState.Idle else p.state
+
     /** The second line of a project's row in the side menu. */
     fun stateLine(p: Project, now: Long = System.currentTimeMillis(), today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): StateLine {
         if (p.archived) return StateLine("Archived")
-        return when (p.state) {
+        return when (shownState(p)) {
             ProjectState.Cloning -> {
                 val c = p.clone
                 if (c?.failed == true) StateLine("Needs you · download failed", Tone.Act)
@@ -81,7 +83,8 @@ object ProjectLogic {
                 else -> StateLine("Needs you · waiting for your OK", Tone.Act)
             }
             ProjectState.ReadyToShip -> StateLine("Ready to ship", Tone.Act)
-            ProjectState.Idle -> {
+            // Nothing more urgent to say: it waits for the person's yes.
+            ProjectState.Idle -> if (isPaused(p)) StateLine("Auto ship paused", Tone.Act) else {
                 val shipped = p.lastShipped; val worked = p.lastWorkedAt
                 when {
                     shipped != null && (p.changes?.files ?: 0) == 0 && (worked == null || shipped.at >= worked) -> StateLine("Shipped ${shipped.version} · " + day(shipped.at, today, zone).replaceFirstChar { it.uppercase() })
@@ -94,7 +97,7 @@ object ProjectLogic {
 
     /** Most urgent first: needs you, ready to ship, working, downloading, then the latest activity. */
     fun order(projects: List<Project>): List<Project> = projects.sortedWith(
-        compareBy<Project> { when (it.state) { ProjectState.NeedsYou -> 0; ProjectState.ReadyToShip -> 1; ProjectState.Working -> 2; ProjectState.Cloning -> 3; ProjectState.Idle -> 4 } }
+        compareBy<Project> { when (shownState(it)) { ProjectState.NeedsYou -> 0; ProjectState.ReadyToShip -> 1; ProjectState.Working -> 2; ProjectState.Cloning -> 3; ProjectState.Idle -> 4 } }
             .thenByDescending { maxOf(it.lastWorkedAt ?: 0L, it.updatedAt, it.createdAt) }.thenBy { it.id })
 
     /** The side menu shows this many; the rest are behind "All projects". */
@@ -102,6 +105,36 @@ object ProjectLogic {
 
     /** Archive is off while something runs in the project. */
     fun canArchive(p: Project) = !p.archived && p.state != ProjectState.Working && !(p.state == ProjectState.Cloning && p.clone?.failed != true) && p.ship?.running != true
+
+    /** Turning back into chats is not offered for a download that never finished: it has no chats, and the server refuses. */
+    fun canToChats(p: Project, features: dev.dickey.hearth.model.ServerFeatures) = features.projectToChats && p.state != ProjectState.Cloning && p.clone?.failed != true && p.stateDetail != "clone_failed"
+    // ---- auto ship
+
+    /** The switch is where a server can do it and AGENTS.md can say when; one that is on can always be switched off. */
+    fun showsAutoShip(p: Project, features: dev.dickey.hearth.model.ServerFeatures): Boolean =
+        features.shipChat && p.releaseFiles != null && !p.archived && hasFiles(p) && (p.agents.exists || p.autoShip)
+    private fun isPaused(p: Project) = p.autoShip && p.autoShipPaused
+    private fun names(files: List<String>) = if (files.size < 2) files.joinToString() else files.dropLast(1).joinToString() + " and " + files.last()
+    /** Every changed file is named: Resume is a yes to all of them. */
+    fun autoShipPaused(p: Project): String? = if (!isPaused(p)) null else "Auto ship is paused: ${names(p.releaseFiles?.changed.orEmpty()).ifEmpty { "a release file" }} changed"
+    fun autoShipTitle(ask: AutoShipAsk): String = if (ask.resume) "Resume auto ship?" else "Turn on auto ship?"
+    fun autoShipText(ask: AutoShipAsk): String =
+        if (ask.changed) names(ask.files.changed).ifEmpty { "The release files" } + " changed since you looked. Read what changed before you say yes."
+        else "You say yes to the release files as they are now: AGENTS.md, the workflows, and the scripts and build files its steps name. If one changes, auto ship pauses."
+
+    /** What happens to the chats and the files, before the person agrees. */
+    fun toChatsAsk(p: Project): String = when (p.chatCount) {
+        0 -> "There are no chats in it."
+        1 -> "Its chat moves to Chats with everything in it."
+        else -> "Its ${p.chatCount} chats move to Chats with everything in them."
+    } + " The files stay on the server." + if (p.archived) "" else " The project goes to the archive."
+    fun toChatsDone(p: Project, moved: Int): String = when (moved) { 0 -> "${p.name} archived"; 1 -> "1 chat moved to Chats"; else -> "$moved chats moved to Chats" }
+
+    /** What the person should know about a chat's files before it becomes a project. */
+    fun fileNotes(d: dev.dickey.hearth.model.ProjectDraft?): List<String> = listOfNotNull(
+        "The AGENTS.md this chat wrote is not brought along. The project has its own.".takeIf { d?.filesAgents != null },
+        "There may be files Hearth can't see. Those are not brought along.".takeIf { d?.filesComplete == false },
+    )
 
     /** A search of the side menu: projects whose name matches, then archived ones that do. A project is never in both. */
     fun search(query: String, all: List<Project>, archived: List<Project>): Pair<List<Project>, List<Project>> {
@@ -119,6 +152,10 @@ object ProjectLogic {
     fun hasFiles(p: Project) = p.state != ProjectState.Cloning && p.clone == null
     /** A chat needs files to work in, and an archived project runs nothing. */
     fun canNewChat(p: Project) = !p.archived && hasFiles(p)
+    /** What a new chat's project can be: the one the person came from ([from]) first, then the last used. */
+    fun newChatChoices(projects: List<Project>, from: String?): List<Project> =
+        projects.filter(::canNewChat).sortedWith(compareByDescending<Project> { it.id == from }.thenByDescending { maxOf(it.lastWorkedAt ?: 0L, it.updatedAt, it.createdAt) }.thenBy { it.id })
+    const val NO_PROJECT = "No project"
     /** Checks are shown where they can run. */
     fun showsChecks(p: Project) = !p.archived && hasFiles(p)
 
@@ -143,7 +180,8 @@ object ProjectLogic {
                 p.state == ProjectState.NeedsYou && p.stateDetail == "checks_failed" -> "checks failed"
                 p.state == ProjectState.Cloning -> if (p.clone?.failed == true) "download failed" else "downloading"
                 p.changes == null -> null
-                p.changes.files > 0 -> files(p.changes.files) + " changed"
+                // How many files changed is on the project page.
+                p.changes.files > 0 -> null
                 else -> "nothing changed yet"
             }
         }
@@ -156,21 +194,6 @@ object ProjectLogic {
         return if (what == null) who else "$who · $what"
     }
 
-    /** The checks row. Unknown is said as unknown; it is never the passed line. */
-    fun checksLine(status: CheckStatus, summary: String?, source: String = "command", stale: Boolean = false): StateLine {
-        val tail = summary?.let { " · $it" } ?: ""
-        return when {
-            stale && status != CheckStatus.Running -> StateLine("Checks are out of date · files changed since", Tone.Quiet)
-            status == CheckStatus.Passed -> StateLine("Checks passed$tail", Tone.Good)
-            status == CheckStatus.Failed -> StateLine("Checks failed$tail", Tone.Bad)
-            status == CheckStatus.Running -> StateLine("Checks running$tail", Tone.Live)
-            source == "none" -> StateLine("No checks set up", Tone.Quiet)
-            else -> StateLine("Checks not run yet", Tone.Quiet)
-        }
-    }
-    fun checksLine(c: CheckSummary) = checksLine(c.status, c.summary, c.source)
-    fun checksLine(c: ProjectChecks) = checksLine(c.status, c.summary, c.source, c.stale)
-
     /** One word for the project page's Checks row. */
     fun checksWord(c: CheckSummary): StateLine = when (c.status) {
         CheckStatus.Passed -> StateLine("Passed", Tone.Good)
@@ -178,47 +201,6 @@ object ProjectLogic {
         CheckStatus.Running -> StateLine("Running", Tone.Live)
         CheckStatus.Unknown -> StateLine(if (c.source == "none") "Not set up" else "Not run yet")
     }
-
-    /** May the Ship button be pressed? Only with changes, passed checks and nothing running. Unknown checks keep it off. */
-    fun canAskToShip(p: Project): Boolean = !p.archived && p.state != ProjectState.Cloning && p.ship?.running != true && p.checks.status == CheckStatus.Passed && (p.changes?.files ?: 0) > 0
-
-    /** Why Ship is off, in one line; null when it is on. */
-    fun shipOffReason(p: Project): String? = when {
-        p.archived -> "This project is archived. Restore it to ship."
-        p.ship?.running == true -> null
-        p.state == ProjectState.Cloning -> "Ship is off until the download finishes."
-        p.changes == null -> "Ship is off until the changes are read."
-        p.changes.files == 0 -> "Nothing to ship yet."
-        p.checks.status == CheckStatus.Failed -> "Ship stays off until the checks pass."
-        p.checks.status == CheckStatus.Running -> "Ship is off while the checks run."
-        p.checks.status == CheckStatus.Unknown -> if (p.checks.source == "none") "Ship is off: this project has no checks set up." else "Ship is off until the checks have run."
-        else -> null
-    }
-
-    /** The head line of a ship card. */
-    fun shipTitle(run: ShipRun, zone: ZoneId = ZoneId.systemDefault()): StateLine {
-        val v = run.version?.let { " $it" } ?: ""
-        return when (run.status) {
-            "running" -> StateLine(if (run.stopRequested) "Stopping$v" else "Shipping$v", Tone.Live)
-            "done" -> StateLine("Shipped$v" + (run.finishedAt?.let { " · " + clock(it, zone) } ?: ""), Tone.Good)
-            "failed" -> StateLine("Ship failed$v", Tone.Bad)
-            "stopped" -> StateLine("Ship stopped$v", Tone.Quiet)
-            "interrupted" -> StateLine("Ship was cut short$v", Tone.Bad)
-            else -> StateLine("Ship: ${run.status}$v", Tone.Quiet)
-        }
-    }
-
-    /** What to do after a ship that did not finish. */
-    fun shipNext(run: ShipRun): String? = when (run.status) {
-        "failed" -> "Nothing after the failed step ran. Read the step, fix it in the chat, then ship again."
-        "stopped" -> "You stopped it. Steps already done stay done; ship again to carry on."
-        "interrupted" -> "The server restarted while shipping. Check the steps, then ship again."
-        else -> null
-    }
-
-    /** A step's mark: done, running, failed, skipped or waiting. An unknown status is waiting, never done. */
-    fun stepTone(s: ShipStep): Tone = when (s.status) { "done" -> Tone.Good; "running" -> Tone.Live; "failed" -> Tone.Bad; else -> Tone.Quiet }
-    fun stepWord(s: ShipStep): String = when (s.status) { "done" -> "Done"; "running" -> "Running"; "failed" -> "Failed"; "skipped" -> "Skipped"; else -> "Waiting" }
 
     /** A name the server will take: 1 to 60 characters once trimmed. Returns what to say, or null when fine. */
     fun nameProblem(name: String): String? = name.trim().let { if (it.isEmpty()) "Give it a name" else if (it.length > 60) "Keep the name under 60 characters" else null }
@@ -233,6 +215,12 @@ object ProjectLogic {
         val rest = fromPage.orEmpty().filter { it.id !in known }
         return (live + rest).filter { it.deletedAt == null }.sortedWith(compareByDescending<dev.dickey.hearth.data.ChatSummary> { it.lastAt }.thenBy { it.id })
     }
+
+    /** Chats on the project page before the rest is folded behind "All chats". */
+    const val PAGE_CHATS = 8
+    /** On the page: what needs the person, then what is working, then the rest as it was (newest first). */
+    fun pageOrder(chats: List<dev.dickey.hearth.data.ChatSummary>): List<dev.dickey.hearth.data.ChatSummary> =
+        chats.sortedBy { if (it.inbox?.state == dev.dickey.hearth.data.InboxMark.NEEDS) 0 else if (it.running) 1 else 2 }
 
     /** "GitHub · private · changed Sunday". */
     fun repoLine(r: dev.dickey.hearth.model.RepoItem, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String =

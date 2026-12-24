@@ -198,7 +198,7 @@ class StopQueueTest {
     @Test fun `Clear, then Stop - the text went back to the composer and nothing is left waiting or unsent`() = runBlocking {
         val c = busyWith("never mind")
         host.clearData = ev("""{"steering":["never mind"],"followUp":[]}""")
-        assertEquals("never mind", c.clearQueue())
+        assertEquals("never mind", c.clearQueue()?.text)
         host.pushEvent("s1", queue())
         eventually(what = "queue emptied") { c.state.value.transcript.queued.isEmpty() }
         c.stopRun()

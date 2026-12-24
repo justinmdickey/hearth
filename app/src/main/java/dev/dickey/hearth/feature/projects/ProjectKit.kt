@@ -2,8 +2,6 @@ package dev.dickey.hearth.feature.projects
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,20 +17,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
+import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.RunDot
+import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -66,7 +63,7 @@ fun StateText(line: StateLine, modifier: Modifier = Modifier, dot: Boolean = tru
 @Composable
 fun FolderTile(dashed: Boolean = false, size: Int = 36) {
     val c = Hearth.colors
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).then(if (dashed) Modifier.border(1.5.dp, c.hairline, RoundedCornerShape(10.dp)) else Modifier.background(c.surface)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).then(if (dashed) Modifier.border(1.5.dp, c.buttonLine, RoundedCornerShape(10.dp)) else Modifier.background(c.block)), contentAlignment = Alignment.Center) {
         HIcon(if (dashed) HIcons.Plus else HIcons.Folder, null, if (dashed) c.textSecondary else c.textSecondary, size = 20.dp)
     }
 }
@@ -83,45 +80,23 @@ fun ProjectCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.
 
 /** The one filled button: Ship, and nothing else. Off = grey, and says so to TalkBack. */
 @Composable
-fun ActButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
-    val c = Hearth.colors
-    Box(
-        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (enabled) c.accent else c.track)
-            .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick).semantics { if (busy) stateDescription = "Working" }.padding(horizontal = 20.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = if (enabled) c.onAccent else c.textSecondary, strokeWidth = 2.dp)
-            Text(label, style = HearthType.label, color = if (enabled) c.onAccent else c.textSecondary, textAlign = TextAlign.Center)
-        }
-    }
-}
+fun ActButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) = PillButton(label, onClick, modifier, enabled, busy = busy)
 
-/** Every button that is not Ship: an outlined pill. [busy] shows a small wheel and holds further taps. */
+/** Every button that is not Ship. */
 @Composable
-fun PlainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) {
-    val c = Hearth.colors
-    Box(
-        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, c.hairline, RoundedCornerShape(24.dp)).alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick).semantics { if (busy) stateDescription = "Working" }.padding(horizontal = 20.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = c.textSecondary, strokeWidth = 2.dp)
-            Text(label, style = HearthType.label, color = c.text, textAlign = TextAlign.Center)
-        }
-    }
-}
+fun PlainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false) = PillButton(label, onClick, modifier, enabled, quiet = true, busy = busy)
 
 /** A tinted box for something that went wrong or needs a decision: what happened, then what to do. */
 @Composable
 fun Notice(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.Bad, actions: List<Pair<String, () -> Unit>> = emptyList()) {
     val c = Hearth.colors
-    val bg = when (tone) { Tone.Bad -> c.errorTint; Tone.Good -> c.successTint; Tone.Act, Tone.Live -> c.warningTint; Tone.Quiet -> c.raised }
+    val bg = when (tone) { Tone.Bad -> c.errorTint; Tone.Good -> c.successTint; Tone.Act, Tone.Live -> c.warningTint; Tone.Quiet -> c.block }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = if (actions.isEmpty()) 10.dp else 0.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
         Text(text, style = HearthType.body, color = c.text, modifier = Modifier.padding(end = 8.dp))
         if (actions.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            actions.forEach { (l, f) -> dev.dickey.hearth.ui.components.TextAction(l, f) }
+            // "Try again" is plain text everywhere; beside another button it is one too.
+            if (actions.all { it.first == "Try again" }) actions.forEach { (l, f) -> dev.dickey.hearth.ui.components.TextAction(l, f) }
+            else actions.forEach { (l, f) -> PillButton(l, f, Modifier.padding(start = 8.dp, end = 2.dp), quiet = true) }
         }
     }
 }
@@ -134,7 +109,7 @@ fun ProjectRow(p: dev.dickey.hearth.model.Project, current: Boolean, now: Long, 
     val line = second?.let { StateLine(it) } ?: ProjectLogic.stateLine(p, now, today)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).background(if (current) c.accentMuted else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Project options", role = Role.Button).semantics(mergeDescendants = true) { contentDescription = "Project ${p.name}, ${line.text}" }.padding(horizontal = 12.dp, vertical = 6.dp),
+            .rowTap(onClick, onLongClick, "Project options").semantics(mergeDescendants = true) { contentDescription = "Project ${p.name}, ${line.text}" }.padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FolderTile()
@@ -148,10 +123,21 @@ fun ProjectRow(p: dev.dickey.hearth.model.Project, current: Boolean, now: Long, 
     }
 }
 
+/** A project as a row of a group, on the page of all of them: the same words as in the side menu. */
+@Composable
+fun ProjectGroupRow(p: dev.dickey.hearth.model.Project, now: Long, today: java.time.LocalDate, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    val line = ProjectLogic.stateLine(p, now, today)
+    GroupRow(
+        p.name, Modifier.semantics(mergeDescendants = true) { contentDescription = "Project ${p.name}, ${line.text}" }, second = line.text, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Project options", titleLines = 1,
+        titleStyle = HearthType.rowTitle.copy(fontWeight = if (line.tone == Tone.Act) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal),
+        secondColor = if (line.tone == Tone.Quiet || line.tone == Tone.Good) null else toneColor(line.tone), secondLeading = if (line.tone == Tone.Live) ({ RunDot() }) else null, leading = { FolderTile() },
+    )
+}
+
 @Composable
 fun NewProjectRow(onClick: () -> Unit) {
     val c = Hearth.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp)).rowTap(onClick).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FolderTile(dashed = true)
         Text("New project", style = HearthType.rowTitle, color = c.textSecondary)

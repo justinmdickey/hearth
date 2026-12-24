@@ -5,6 +5,7 @@ import dev.dickey.hearth.net.HJson
 import dev.dickey.hearth.net.bool
 import dev.dickey.hearth.net.long
 import dev.dickey.hearth.net.str
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -28,6 +29,8 @@ data class KeptSend(
     val id: String, val chat: String, val session: String, val server: String, val profile: String? = null,
     val text: String, val images: List<ImageData> = emptyList(), val state: String = FLIGHT,
     val tried: Boolean = false, val after: String? = null, val ahead: Int = 0, val at: Long = 0, val seq: Long = 0, val pics: Int = 0,
+    /** It goes over REST, always, and its id counts there only (see [dev.dickey.hearth.data.ReplySender]). */
+    val rest: Boolean = false,
 ) {
     companion object {
         const val QUEUE = "queue"; const val FLIGHT = "flight"; const val BOX = "box"; const val UNSENT = "unsent"
@@ -52,12 +55,13 @@ object KeptCodec {
         put("id", e.id); put("chat", e.chat); put("session", e.session); put("server", e.server); e.profile?.let { put("profile", it) }
         put("text", e.text); put("state", e.state); put("tried", e.tried); e.after?.let { put("after", it) }; put("ahead", e.ahead); put("at", e.at); put("seq", e.seq)
         if (e.pics > 0) put("pics", e.pics)
+        if (e.rest) put("rest", true)
     }.toString()
 
     /** The pictures of one message, in their own file: written once, read only when the message is shown or sent. */
-    fun packPics(images: List<ImageData>): String = JsonArray(images.map { buildJsonObject { put("d", it.base64); put("m", it.mimeType) } }).toString()
+    fun packPics(images: List<ImageData>): String = JsonArray(images.map { buildJsonObject { put("d", it.base64); put("m", it.mimeType); it.file?.let { f -> put("f", buildJsonObject { put("id", f.id); put("name", f.name); put("size", f.size); put("type", f.type) }) } } }).toString()
     fun unpackPics(text: String): List<ImageData>? = try {
-        (HJson.parseToJsonElement(text) as? JsonArray)?.mapNotNull { i -> (i as? JsonObject)?.let { p -> val d = p.str("d"); val m = p.str("m"); if (d == null || m == null) null else ImageData(d, m) } }
+        (HJson.parseToJsonElement(text) as? JsonArray)?.mapNotNull { i -> (i as? JsonObject)?.let { p -> val d = p.str("d"); val m = p.str("m"); if (d == null || m == null) null else ImageData(d, m, dev.dickey.hearth.model.SentFile.of(p["f"] as? JsonObject)) } }
     } catch (_: Exception) { null }
 
     fun unpack(text: String): KeptSend? {
@@ -69,7 +73,7 @@ object KeptCodec {
             val session = o.str("session") ?: return null
             val server = o.str("server") ?: return null
             val body = o.str("text") ?: return null
-            return KeptSend(id, chat, session, server, o.str("profile"), body, emptyList(), state, o.bool("tried") == true, o.str("after"), (o.long("ahead") ?: 0L).toInt().coerceAtLeast(0), o.long("at") ?: 0L, o.long("seq") ?: 0L, (o.long("pics") ?: 0L).toInt().coerceAtLeast(0))
+            return KeptSend(id, chat, session, server, o.str("profile"), body, emptyList(), state, o.bool("tried") == true, o.str("after"), (o.long("ahead") ?: 0L).toInt().coerceAtLeast(0), o.long("at") ?: 0L, o.long("seq") ?: 0L, (o.long("pics") ?: 0L).toInt().coerceAtLeast(0), o.bool("rest") == true)
         } catch (_: Exception) { return null }
     }
 }
@@ -136,7 +140,7 @@ class SendLedger(private val dir: File, private val now: () -> Long = { System.c
     private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
     /** Counts up whenever a kept message appears, changes or goes: whoever shows them looks again. */
     val changes: kotlinx.coroutines.flow.StateFlow<Long> = _changes
-    private fun changed() { _changes.value = _changes.value + 1 }
+    private fun changed() { _changes.update { it + 1 } }
 
     init {
         try {
@@ -212,7 +216,7 @@ class SendLedger(private val dir: File, private val now: () -> Long = { System.c
 
     /** Chats that hold a message shown as not sent: on [server], or written for another address (those never go by themselves). */
     @Synchronized fun notSentChats(server: String?): Set<String> =
-        all.values.filter { it.chat.isNotEmpty() && (it.state == KeptSend.UNSENT || (it.server != server && it.state != KeptSend.BOX)) }.map { it.chat }.toSet()
+        all.values.filter { it.chat.isNotEmpty() && !(it.rest && it.id in flying) && (it.state == KeptSend.UNSENT || (it.server != server && it.state != KeptSend.BOX)) }.map { it.chat }.toSet()
 
     /**
      * What the offline queue of [chat] holds now, as its screen lists it. A message that already left the queue is not put back;
@@ -243,7 +247,10 @@ class SendLedger(private val dir: File, private val now: () -> Long = { System.c
     @Synchronized fun lock(chat: String): kotlinx.coroutines.sync.Mutex = locks.getOrPut(chat) { kotlinx.coroutines.sync.Mutex() }
 
     fun fly(id: String) { flying.add(id) }
-    fun landed(id: String) { flying.remove(id) }
+    /** False when it is on the wire already. */
+    fun tryFly(id: String): Boolean = flying.add(id)
+    /** The request ended. One that is still kept shows from now on (a message on the wire does not), so whoever shows them looks again. */
+    fun landed(id: String) { if (flying.remove(id) && get(id) != null) changed() }
     fun isFlying(id: String): Boolean = id in flying
 }
 

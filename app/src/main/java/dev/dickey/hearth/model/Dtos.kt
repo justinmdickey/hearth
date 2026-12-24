@@ -33,5 +33,14 @@ data class HelloInfo(
 /** The saved server. The token never leaves encrypted storage except to build the upgrade header. */
 data class ServerConfig(val address: String, val token: String)
 
-/** An image the user attached, already downscaled, as it goes on the wire. */
-data class ImageData(val base64: String, val mimeType: String)
+/**
+ * What goes with a message: an image, already downscaled, as it goes on the wire; or, with [file], a file the server already
+ * holds, which the message only names (then [base64] is empty).
+ */
+data class ImageData(val base64: String, val mimeType: String, val file: SentFile? = null) {
+    companion object {
+        fun of(f: SentFile) = ImageData("", f.type, f)
+        /** What a message of files alone is called: the names of its files. */
+        fun names(l: List<ImageData>) = l.mapNotNull { it.file?.name }.joinToString(", ")
+    }
+}

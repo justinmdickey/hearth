@@ -2,9 +2,11 @@ package dev.dickey.hearth.projects
 
 import dev.dickey.hearth.FakeProjects
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.data.InboxMark
 import dev.dickey.hearth.feature.projects.ProjectLogic
 import dev.dickey.hearth.feature.projects.Tone
-import dev.dickey.hearth.feature.projects.projectTarget
+import dev.dickey.hearth.feature.projects.ProjectReturn
+import dev.dickey.hearth.feature.projects.startsInChat
 import dev.dickey.hearth.model.Project
 import dev.dickey.hearth.model.ProjectParse
 import dev.dickey.hearth.model.RepoItem
@@ -75,12 +77,26 @@ class ProjectLogicTest {
         assertFalse(ProjectLogic.canArchive(p(fake.project("a", "A", archived = true))))
     }
 
-    @Test fun `a tap goes to the last chat, or to the page when there is nothing to chat with`() {
-        assertEquals("c7", projectTarget(p(fake.project("a", "A", lastChatId = "c7"))))
-        assertNull(projectTarget(p(fake.project("a", "A"))))
-        assertNull(projectTarget(p(fake.project("a", "A", state = "cloning", clonePercent = 1, lastChatId = "c7"))))
-        assertNull(projectTarget(p(fake.project("a", "A", archived = true, lastChatId = "c7"))))
-        assertNull(projectTarget(p(fake.project("a", "A", state = "needs_you", detail = "clone_failed", lastChatId = "c7"))))
+    @Test fun `a project that was just added opens on a new chat only when it has none and can have one`() {
+        assertTrue(startsInChat(p(fake.project("a", "A"))))
+        assertFalse("never an old chat", startsInChat(p(fake.project("a", "A", lastChatId = "c7"))))
+        assertFalse(startsInChat(p(fake.project("a", "A", state = "cloning", clonePercent = 1))))
+        assertFalse(startsInChat(p(fake.project("a", "A", archived = true))))
+        assertFalse(startsInChat(p(fake.project("a", "A", state = "needs_you", detail = "clone_failed"))))
+    }
+
+    @Test fun `on the page what needs the person comes first, then what works, then the newest`() {
+        val chats = listOf(ChatSummary("new", "a", lastAt = 9), ChatSummary("work", "b", lastAt = 8, running = true), ChatSummary("old", "c", lastAt = 5), ChatSummary("ask", "d", lastAt = 1, running = true, inbox = InboxMark(InboxMark.NEEDS, "approval")))
+        assertEquals(listOf("ask", "work", "new", "old"), ProjectLogic.pageOrder(chats).map { it.id })
+    }
+
+    @Test fun `Back leads to the page only from the chat that was opened there`() {
+        val under = ProjectReturn.Under("x", null, null); val named = ProjectReturn("p1", "c1", listOf("project/p1"), under)
+        assertTrue(named.holds("c1", null, 3, null)); assertFalse(named.holds("c2", null, 0, null)); assertFalse(named.holds(null, "p1", 0, null))
+        val fresh = ProjectReturn("p1", null, listOf("project/p1"), under, blanks = 4)
+        assertTrue("empty", fresh.holds(null, "p1", 4, null)); assertTrue("just made", fresh.holds("n1", null, 4, null)); assertTrue("in the list", fresh.holds("n1", null, 4, ChatSummary("n1", "N", projectId = "p1")))
+        assertFalse("moved out of the project with its chip", fresh.holds(null, null, 4, null)); assertFalse(fresh.holds("n1", null, 4, ChatSummary("n1", "N")))
+        assertFalse("a later new chat", fresh.holds(null, "p1", 5, null)); assertFalse(fresh.holds("n2", null, 5, null))
     }
 
     @Test fun `the page's chats follow the live list`() {

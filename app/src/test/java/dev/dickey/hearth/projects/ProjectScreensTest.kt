@@ -179,7 +179,7 @@ class ProjectScreensTest {
         // Like every settings row: values end at the right edge (16 inside the card), or just before the arrow.
         fun right(text: String) = rule.onNodeWithText(text, substring = true, useUnmergedTree = true).getUnclippedBoundsInRoot().right.value
         assertEquals(332f, right("Personal / soda-tracker"), 1f); assertEquals(332f, right("soda-tracker · private"), 1f); assertEquals(332f, right("1.3.2 ·"), 1f)
-        assertEquals(310f, right("+212"), 1f)
+        assertEquals(308f, right("+212"), 1f)
         shoot("project-page")
     }
 

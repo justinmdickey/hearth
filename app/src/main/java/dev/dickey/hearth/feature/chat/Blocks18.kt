@@ -375,7 +375,7 @@ object Blocks18 {
 
     // ---- work board ----
 
-    /** One line per item: `title | detail | status [| extra]`. Deployed extra is the version, ready extra is the Ship it send text, next has none. */
+    /** One line per item: `title | detail | status [| extra]`. Deployed extra is the version, ready extra is what an older app sent on a tap (not drawn), next has none. */
     fun board(info: String, src: String): BoardBlock? {
         val title = info.trim().ifEmpty { null }; if (title != null && title.length > 80) return null
         val rows = ArrayList<BoardRow>(); var footer: String? = null

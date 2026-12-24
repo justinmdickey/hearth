@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,9 +26,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.model.CommandEntry
 import dev.dickey.hearth.model.Panel
 import dev.dickey.hearth.ui.components.Dot
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupPick
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
@@ -79,13 +81,12 @@ fun RateLimitLine(text: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuietSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focus.clearFocus(); keyboard?.hide() }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Hearth.colors.background) { content() }
+    HSheet(onDismiss) { content() }
 }
 
 /** `/effort`: the current model's levels; a tap sets it and closes. */
@@ -96,20 +97,10 @@ fun EffortSheet(levels: List<String>, current: String?, model: String?, onPick: 
 @Composable
 fun EffortContent(levels: List<String>, current: String?, model: String?, onPick: (String) -> Unit) {
     val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Effort", style = HearthType.title, color = c.text, modifier = Modifier.padding(start = 8.dp))
-        if (model != null) Text("How hard $model thinks before it answers", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        levels.forEach { l ->
-            val on = l == current
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface)
-                    .clickable(role = Role.Button, onClickLabel = "Use ${EffortLogic.label(l)}") { onPick(l) }.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(EffortLogic.label(l), style = HearthType.rowTitle, color = c.text, modifier = Modifier.weight(1f))
-                if (on) Text("✓", style = HearthType.rowTitle, color = c.accentText)
-            }
-        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Effort", style = HearthType.title, color = c.text, modifier = Modifier.padding(start = 16.dp))
+        if (model != null) Text("How hard $model thinks before it answers", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
+        Group { levels.forEach { l -> GroupPick(EffortLogic.label(l), l == current, { onPick(l) }, onClickLabel = "Use ${EffortLogic.label(l)}") } }
     }
 }
 

@@ -6,7 +6,9 @@ import androidx.compose.ui.test.performClick
 import dev.dickey.hearth.feature.chat.StepItem
 import dev.dickey.hearth.feature.chat.StepKind
 import dev.dickey.hearth.feature.chat.StepStatus
-import dev.dickey.hearth.feature.chat.StepRowView
+import dev.dickey.hearth.feature.chat.Row
+import dev.dickey.hearth.feature.chat.StepsContent
+import dev.dickey.hearth.feature.chat.StepsOpen
 import dev.dickey.hearth.feature.chat.StepText
 import dev.dickey.hearth.feature.chat.SubagentCardLogic
 import dev.dickey.hearth.feature.chat.SubagentCardView
@@ -27,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Subagent status cards: the four states plus the mandatory fallback to the legacy "Used subagent" row. */
+/** Subagent status cards: the four states plus the mandatory fallback to a plain step. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -79,17 +81,17 @@ class SubagentCardTest {
         assertEquals("Rewrite the changelog", sent)
     }
 
-    @Test fun `unknown state or missing fields fall back to the legacy Used subagent row`() {
+    @Test fun `unknown state or missing fields fall back to a plain step`() {
         val junk = event("""{"type":"subagent_status","sessionId":"s1","callId":"c9","description":"x","state":"napping"}""")
         assertTrue(junk.subagentStatuses.isEmpty())
         val noDesc = event("""{"type":"subagent_status","sessionId":"s1","callId":"c9","state":"done"}""")
         assertTrue(noDesc.subagentStatuses.isEmpty())
         assertFalse(SubagentCardLogic.renderable(noDesc.subagentStatuses["c9"]))
-        // And the legacy row still reads exactly as before.
         val step = StepItem("t:call_9", StepKind.Tool, "subagent", status = StepStatus.Done)
-        assertEquals("Used subagent", StepText.title(step))
-        show { StepRowView(step, 0L) }
-        rule.onNodeWithText("Used subagent").assertExists()
+        assertEquals("Worked with a subagent", StepText.title(step))
+        val work = Row.Working("w", listOf(step))
+        show { StepsContent(StepsOpen(work), work, 0L) }
+        rule.onNodeWithText("Worked with a subagent").assertExists()
     }
 
     @Test fun `an older status frame is replaced and mmss formats`() {

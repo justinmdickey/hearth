@@ -25,11 +25,11 @@ import dev.dickey.hearth.data.HaRepository
 import dev.dickey.hearth.model.HaStatus
 import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.ConfirmDialog
+import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.HField
 import dev.dickey.hearth.ui.components.PillButton
 import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.StatusDot
-import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.launch
@@ -72,16 +72,16 @@ fun HomeAssistantContent(
             status.error != null -> status.error
             else -> "Not connected"
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = GROUP_SIDE), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusDot(if (status.connected) true else if (status.error != null) false else null)
                 Text(line, style = HearthType.body, color = if (!status.connected && status.error != null) c.error else c.textSecondary)
             }
             HField(url, { url = it }, "Address", placeholder = "http://homeassistant.local:8123")
             HField(token, { token = it }, "Token", placeholder = "Long-lived access token", secret = true)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(if (busy) "Checking…" else "Connect", { onConnect(url, token) }, enabled = !busy && (token.isNotBlank() || url.trim() != status.url))
-                if (status.connected || status.error != null) TextAction("Disconnect", { confirm = true }, color = c.error, enabled = !busy)
+                if (status.connected || status.error != null) PillButton("Disconnect", { confirm = true }, quiet = true, color = c.error, enabled = !busy)
             }
             if (error != null) Text(error, style = HearthType.body, color = c.error)
             Text("The token is sent to your server once. It is never shown again and never stored on this phone. The Home Assistant switch under Access is separate.", style = HearthType.caption, color = c.textMuted)
