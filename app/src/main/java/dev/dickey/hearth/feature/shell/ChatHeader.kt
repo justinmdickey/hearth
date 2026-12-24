@@ -39,7 +39,7 @@ import dev.dickey.hearth.ui.components.RunDot
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 
-/** What the chat header shows. A new chat (nothing sent yet) has no [id]; its New chat button is greyed. */
+/** What the chat header shows. A new chat (nothing sent yet) has no [id]; its New chat button is greyed, unless [canNew] says there is a plain one to go to. */
 data class ChatHeaderUi(
     val id: String? = null, val title: String = "New chat", val kind: ChatKind = ChatKind.Chat,
     /** Some other chat has a reply you have not seen: the dot on the ☰. */
@@ -49,6 +49,7 @@ data class ChatHeaderUi(
     val profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, val onProfile: () -> Unit = {},
     /** 1.29: in a project chat the title is the project's name and this line names the chat and what is going on. It takes the profile chip's place. */
     val subtitle: String? = null,
+    val canNew: Boolean = id != null,
 )
 
 /** ☰ (with the unread dot), the title (tap: Pin / Rename / Delete), New chat. */
@@ -70,7 +71,7 @@ fun ChatHeader(h: ChatHeaderUi) {
         if (h.subtitle != null) Text(h.subtitle, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp))
         else if (h.profile != null) Box(Modifier.padding(bottom = 6.dp)) { dev.dickey.hearth.feature.profiles.ProfileChip(h.profile, h.onProfile) }
         }
-        Box(Modifier.alpha(if (h.id == null) 0.4f else 1f)) { IconTap(HIcons.NewChat, "New chat", c.text, { if (h.id != null) h.onNewChat() }) }
+        Box(Modifier.alpha(if (h.canNew) 1f else 0.4f)) { IconTap(HIcons.NewChat, "New chat", c.text, { if (h.canNew) h.onNewChat() }) }
     }
 }
 

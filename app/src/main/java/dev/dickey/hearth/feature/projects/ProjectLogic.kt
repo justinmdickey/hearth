@@ -152,6 +152,10 @@ object ProjectLogic {
     fun hasFiles(p: Project) = p.state != ProjectState.Cloning && p.clone == null
     /** A chat needs files to work in, and an archived project runs nothing. */
     fun canNewChat(p: Project) = !p.archived && hasFiles(p)
+    /** What a new chat's project can be: the one the person came from ([from]) first, then the last used. */
+    fun newChatChoices(projects: List<Project>, from: String?): List<Project> =
+        projects.filter(::canNewChat).sortedWith(compareByDescending<Project> { it.id == from }.thenByDescending { maxOf(it.lastWorkedAt ?: 0L, it.updatedAt, it.createdAt) }.thenBy { it.id })
+    const val NO_PROJECT = "No project"
     /** Checks are shown where they can run. */
     fun showsChecks(p: Project) = !p.archived && hasFiles(p)
 

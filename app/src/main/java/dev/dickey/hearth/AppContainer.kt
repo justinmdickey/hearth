@@ -225,12 +225,22 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The open "Add a repo" and "Make this a project" sheets, kept here so a rotation does not lose what was typed or found. */
     @Volatile var addRepo: dev.dickey.hearth.feature.projects.AddRepoController? = null
     @Volatile var makeProject: dev.dickey.hearth.feature.projects.MakeProjectController? = null
-    /** The project the empty new chat belongs to (set by "New chat" on a project). Forgotten by the next plain New chat or when a chat opens. */
-    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Int>?>(null)
-    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current) { d, n, cur -> d?.takeIf { it.second == n && cur == null }?.first }
+    /** The project the empty new chat belongs to: set by "New chat" on a project or by its chip. Forgotten by the next New chat, when a chat opens, and with the profile. */
+    private val draftIn = kotlinx.coroutines.flow.MutableStateFlow<DraftIn?>(null)
+    private data class DraftIn(val project: String, val blank: Int, val profile: String?) { fun holds(n: Int, cur: String?, active: String?) = blank == n && cur == null && profile == active }
+    val draftProject: kotlinx.coroutines.flow.StateFlow<String?> = combine(draftIn, sessions.blanks, sessions.current, profiles.state) { d, n, cur, ps -> d?.takeIf { it.holds(n, cur, ps.active) }?.project }
         .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
-    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.second == sessions.blanks.value && sessions.current.value == null }?.first
-    suspend fun newProjectChat(projectId: String) { sessions.blank(); draftIn.value = projectId to sessions.blanks.value }
+    fun draftProjectNow(): String? = draftIn.value?.takeIf { it.holds(sessions.blanks.value, sessions.current.value, profiles.state.value.active) }?.project
+    /** Only the project changes: what is in the box stays as it is. */
+    fun setDraftProject(projectId: String?) { draftIn.value = projectId?.let { DraftIn(it, sessions.blanks.value, profiles.state.value.active) } }
+    suspend fun newProjectChat(projectId: String) { sessions.blank(); setDraftProject(projectId); cameFrom.value = projectId }
+    /** The project the person was in when they asked for the new chat: its chip offers that one first. */
+    val cameFrom = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** New chat: a plain one, wherever it is asked for. */
+    suspend fun newPlainChat() {
+        cameFrom.value = sessions.current.value?.let { id -> chatIndex.chats.value.firstOrNull { it.id == id }?.projectId } ?: draftProjectNow()
+        sessions.blank()
+    }
 
     /** The first message of a new chat, waiting for its session to open. */
     val pendingFirst = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.chat.PendingFirst>()

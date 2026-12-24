@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
         i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_SESSION)?.let { sid -> pendingSession.value = sid; c.scope.launch { runCatching { c.openAcrossProfiles(sid) } } }
         // 1.13: New chat from the widget opens the empty new chat; no session is made until the first message.
         when (val a = i.getStringExtra(dev.dickey.hearth.widget.WidgetIntents.EXTRA_ACTION)) {
-            dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.sessions.blank() } } }
+            dev.dickey.hearth.widget.WidgetIntents.NEW -> { pendingSession.value = ""; c.scope.launch { runCatching { c.newPlainChat() } } }
             dev.dickey.hearth.widget.WidgetIntents.LIVE, dev.dickey.hearth.widget.WidgetIntents.TRANSCRIBE -> { pendingSession.value = ""; c.chatCommand.value = a }
         }
         // Handled once: a rotation or a later launch from the home screen must not repeat it.

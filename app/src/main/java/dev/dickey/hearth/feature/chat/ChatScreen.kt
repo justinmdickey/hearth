@@ -5,11 +5,9 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,20 +21,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dickey.hearth.AppContainer
-import dev.dickey.hearth.data.Resolve
 import dev.dickey.hearth.data.VoiceConfig
+import dev.dickey.hearth.feature.projects.ProjectLogic
+import dev.dickey.hearth.feature.projects.ProjectPickChip
+import dev.dickey.hearth.feature.projects.ProjectPickSheet
 import dev.dickey.hearth.net.LinkState
-import dev.dickey.hearth.ui.components.AppHeader
-import dev.dickey.hearth.ui.components.HIcons
-import dev.dickey.hearth.ui.components.HeaderAction
-import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.Motion
-import androidx.compose.foundation.background
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -353,12 +349,12 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
      * written off the main thread and the box empties only when they are on disk (a second tap on Send meanwhile does nothing).
      * When the phone cannot write, nothing is sent and everything stays in the box, with one line saying so.
      */
-    private fun keptThen(cid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, then: () -> Unit) {
-        if (images.isEmpty()) { if (controller.keep(cid, text)) then() else notice(SAVE_FAILED); return }
+    private fun keptThen(cid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, failed: () -> Unit = {}, then: () -> Unit) {
+        if (images.isEmpty()) { if (controller.keep(cid, text)) then() else { failed(); notice(SAVE_FAILED) }; return }
         if (!keeping.compareAndSet(false, true)) return
         container.scope.launch {
             val ok = try { controller.keepOff(cid, text, images) } finally { keeping.set(false) }
-            if (ok) then() else notice(SAVE_FAILED)
+            if (ok) then() else { failed(); notice(SAVE_FAILED) }
         }
     }
 
@@ -371,15 +367,23 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         // Kept until the server has made the chat: if the app dies in between, the message is back in the new chat's box.
         val kid = SendIds.newId()
         val box = _composer.value
-        if (text.isEmpty() && images.isEmpty()) { emptyBox(box); createChat(kid, text, images, live) }
-        else keptThen(kid, text, images) { emptyBox(box); createChat(kid, text, images, live) }
+        // The chat goes where it was when it was sent, whatever is tapped while the server makes it.
+        val project = if (live) null else draftProject()?.id
+        starting.value = true
+        if (text.isEmpty() && images.isEmpty()) { emptyBox(box); createChat(kid, text, images, live, project) }
+        else keptThen(kid, text, images, failed = { starting.value = false }) { emptyBox(box); createChat(kid, text, images, live, project) }
     }
 
-    private fun createChat(kid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, live: Boolean) {
+    /** The first message is on its way: the project can no longer be changed. */
+    val starting = MutableStateFlow(false)
+    /** The project the new chat will be in, if the server still has it. */
+    private fun draftProject() = if (draft) container.projects.state.value.let { s -> if (s.available) s.byId(container.draftProjectNow()) else null } else null
+    /** The chip: only the project of the new chat changes. Not once something was sent, or waits to be. */
+    fun pickProject(project: String?) { if (draft && !starting.value && _composer.value.outbox.isEmpty()) container.setDraftProject(project) }
+
+    private fun createChat(kid: String, text: String, images: List<dev.dickey.hearth.model.ImageData>, live: Boolean, inProject: String?) {
         container.scope.launch {
             try {
-                // 1.29: "New chat" on a project makes the chat in that project.
-                val inProject = container.draftProjectNow().takeIf { !live }
                 val first = text.takeIf { images.isEmpty() && it.isNotEmpty() }
                 // 1.29: a model picked for this chat is honoured whatever the profile's own engine is.
                 val own = perChat() && draftModel.value != null
@@ -406,7 +410,11 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
                 container.sendLedger.remove(kid)
                 if (live) container.chatCommand.value = dev.dickey.hearth.widget.WidgetIntents.LIVE
                 container.sessions.openChat(r.chat.id)
+                // Not before the screen has gone to the chat: the chip must not come back for a moment.
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { container.sessions.current.first { it != null } }
+                starting.value = false
             } catch (e: Exception) {
+                starting.value = false
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _composer.update { ComposerLogic.giveBack(it, text, images).copy(notice = if ((e as? dev.dickey.hearth.net.ChatsException)?.offline == true) "Offline" else (e.message ?: "Couldn't start the chat")) }
                 saveBox(); container.sendLedger.remove(kid)
@@ -450,7 +458,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         val c = inv.command
         container.scope.launch {
             when (c.run to c.target) {
-                "client" to "new" -> if (!draft) { controller.persist(); container.sessions.blank() }   // the screen swaps to the empty new chat
+                "client" to "new" -> if (!draft) { controller.persist(); container.newPlainChat() } else if (container.draftProjectNow() != null && !starting.value && _composer.value.outbox.isEmpty()) container.newPlainChat()   // the screen swaps to the empty new chat
                 "client" to "compact" -> if (draft) notice("Nothing to compact") else controller.compact(inv.args)?.let { notice(it) }
                 "picker" to "model" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Model } else modelByName(inv.args)
                 "picker" to "effort" -> if (inv.args.isEmpty()) { sheet.value = ChatSheet.Effort } else {
@@ -497,7 +505,7 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         controller.persist(); voice.end(); jobs.forEach { it.cancel() }; jobs.clear(); uploading.values.forEach { it.cancel() }; controller.stop()
     }
     /** The model the chat runs (or, for the new chat, will run). */
-    fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value else controller.state.value.model) ?: profile()?.model
+    fun currentModel(): dev.dickey.hearth.model.ModelRef? = (if (draft) draftModel.value ?: draftProject()?.model else controller.state.value.model) ?: profile()?.model
     private fun engine(): String? = if (!draft && controller.claude()) dev.dickey.hearth.data.ProfileEngines.CLAUDE else profile()?.engine
 
     private suspend fun modelByName(arg: String) {
@@ -794,7 +802,12 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var pickedModel by remember { mutableStateOf<dev.dickey.hearth.model.ModelInfo?>(null) }
     var madeDefault by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
-    val dm by vm.draftModel.collectAsState()
+    // The project of the new chat, and its model where nothing else was picked (the server's own rule).
+    val projectsNow by container.projects.state.collectAsState()
+    val draftIn by container.draftProject.collectAsState()
+    val draftProject = projectsNow.takeIf { it.available && vm.draft }?.byId(draftIn)
+    val pickedDraft by vm.draftModel.collectAsState()
+    val dm = pickedDraft ?: draftProject?.model
     // The listed name first (the server names Claude Code aliases such as opus[1m] or best), then the stats' name, then the id.
     val listed = vm.pickerModels()
     fun listedRow(m: dev.dickey.hearth.model.ModelRef?) = ModelLogic.find(m, listed) ?: ps.models.firstOrNull { it.ref == m }
@@ -842,9 +855,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     // 1.29: the chat's own model was switched off (or lost its key) for this profile: say so above the message box; nothing answers with another model.
     LaunchedEffect(id, link) { if (id.isNotEmpty() && link == LinkState.Connected && vm.perChat()) container.profiles.loadAllowed(vm.profile()?.id ?: container.profiles.state.value.active, id) }
     val blockedLine = if (chat.model == null) null else vm.blocked()
-    val projectsNow by container.projects.state.collectAsState()
-    val draftProject by container.draftProject.collectAsState()
-    val projectNow = projectsNow.takeIf { it.available }?.byId(me?.projectId ?: draftProject.takeIf { id.isEmpty() })
+    val projectNow = draftProject ?: projectsNow.takeIf { it.available }?.byId(me?.projectId)
     val projectLine = projectNow?.takeIf { dev.dickey.hearth.feature.projects.ChangesLogic.chatLine(it, projectsNow.features, null) }
     // The project page's "Fix the checks": sent once, by the chat it is for and no other.
     val asked by container.chatAsk.collectAsState()
@@ -862,17 +873,23 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         if (id.isNotEmpty() && me != null && meta != known) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.transcripts.saveMeta(id, meta) }
     }
     var titleSheet by remember { mutableStateOf(false) }
+    // The new chat's project, on a chip over the message box until the first message goes.
+    val starting by vm.starting.collectAsState()
+    val cameFrom by container.cameFrom.collectAsState()
+    var projectSheet by remember { mutableStateOf(false) }
+    val choices = remember(projectsNow, cameFrom) { if (projectsNow.available) ProjectLogic.newChatChoices(projectsNow.projects, cameFrom) else emptyList() }
+    val chip = vm.draft && !starting && composer.outbox.isEmpty() && (choices.isNotEmpty() || draftProject != null)
+    if (projectSheet && chip) ProjectPickSheet(choices, draftProject?.id, onPick = vm::pickProject, onDismiss = { projectSheet = false })
     var renaming by remember { mutableStateOf(false) }
     val header = dev.dickey.hearth.feature.shell.ChatHeaderUi(
         id = id.ifEmpty { null }, title = if (id.isEmpty()) "New chat" else (me?.title ?: known["title"] ?: "Chat"), kind = me?.kind ?: dev.dickey.hearth.data.ChatKind.Chat,
         unreadElsewhere = chats.any { it.unread && it.id != id }, onMenu = shell.openDrawer, onTitle = { titleSheet = true }, profile = shell.profile ?: knownProfile, onProfile = shell.openProfiles,
-        onNewChat = { scope.launch { vm.controller.persist(); container.sessions.blank() } },
+        onNewChat = { scope.launch { if (!vm.draft) vm.controller.persist(); container.newPlainChat() } }, canNew = id.isNotEmpty() || (draftProject != null && !starting && composer.outbox.isEmpty()),
     ).let { h ->
         // 1.29: a project chat is headed by its project.
         val pr = projectNow
         if (pr == null) h else h.copy(title = pr.name, subtitle = dev.dickey.hearth.feature.projects.ProjectLogic.subtitle(pr, me?.title, id.isEmpty()), profile = null,
-            onTitle = { if (id.isEmpty()) shell.go("project/${pr.id}") else titleSheet = true },
-            onNewChat = { scope.launch { vm.controller.persist(); container.newProjectChat(pr.id) } })
+            onTitle = { if (id.isEmpty()) shell.go("project/${pr.id}") else titleSheet = true })
     }
     // Opening a chat reads it.
     LaunchedEffect(id, me?.unread) { if (id.isNotEmpty() && me?.unread == true) container.chatIndex.markRead(id) }
@@ -906,9 +923,10 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val actions = ChatActions(
         questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
-        aboveComposer = if (projectLine == null && blockedLine == null) null else ({
+        aboveComposer = if (projectLine == null && blockedLine == null && !chip) null else ({
             projectLine?.let { pr -> dev.dickey.hearth.feature.projects.ProjectChatLine(container, pr, shell.go) }
             blockedLine?.let { dev.dickey.hearth.feature.projects.Notice(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), tone = dev.dickey.hearth.feature.projects.Tone.Act, actions = listOf("Pick a model" to { vm.sheet.value = ChatSheet.Model })) }
+            if (chip) ProjectPickChip(draftProject?.name) { projectSheet = true }
         }),
         onSide = if (served.features.sideQuestions && can?.sideQuestions?.ok == true) ({ vm.side.open(vm.composer.value.text) }) else null, side = sideUi.waiting, onShowSide = vm.side::show,
         can = can, onAgain = if (served.features.again) ({ m, change -> if (vm.blocked() != null) vm.notice(ChatSeats.NOT_SENT) else vm.again.open(m.entryId!!, change) }) else null,
