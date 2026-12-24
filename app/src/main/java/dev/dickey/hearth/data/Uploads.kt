@@ -20,7 +20,7 @@ object FileLogic {
     /** The size and the reason, in one line. */
     fun tooBig(name: String, size: Long, max: Long) = "$name is ${LibraryLogic.size(size)}. The limit is ${LibraryLogic.size(max)}."
     fun tooBig(name: String, max: Long) = "$name is over the limit of ${LibraryLogic.size(max)}."
-    fun tooMany(max: Int) = "Up to $max files on a message"
+    fun tooMany(max: Int) = "Up to $max ${if (max == 1) "file" else "files"} on a message"
     fun unreadable(name: String) = "Couldn\u2019t read $name"
     const val STOPPED = "Upload stopped"
     const val OLD_SERVER = "This server can\u2019t take files yet"
