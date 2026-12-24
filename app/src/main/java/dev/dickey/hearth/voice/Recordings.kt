@@ -55,7 +55,7 @@ data class WaitingRecordings(val count: Int, val why: String?)
 
 /**
  * Every recording is a file from its first sound until its text has come, so neither a failed call nor the end of the app loses it.
- * It is filed under its chat ([start]; "" is the new chat), so it goes where the chat goes ([move]) and ends with it ([forget], [serverIs]).
+ * It is filed under its chat ([start]; "" is the new chat), so it goes where the chat goes ([move]) and ends with it ([forget], [forgetAll]).
  */
 class Recordings(private val dir: File) {
     private val lock = Any()
@@ -65,8 +65,6 @@ class Recordings(private val dir: File) {
     private val why = HashMap<String, String>()
     private val _waiting = MutableStateFlow<Map<String, WaitingRecordings>>(emptyMap())
     val waiting: StateFlow<Map<String, WaitingRecordings>> = _waiting.asStateFlow()
-    /** The server the recordings here belong to. */
-    private val home = File(dir, "server")
     init { synchronized(lock) { files().filter { it.length() < WORTH }.forEach { it.delete() }; say() } }
 
     private fun files() = dir.listFiles().orEmpty().filter { it.name.endsWith(".pcm") }.sortedBy { it.name.substringAfter('@') }
@@ -109,13 +107,8 @@ class Recordings(private val dir: File) {
         busy.values.filter { which(it.chat) }.forEach { it.gone = true }
         why.keys.removeAll(which); say()
     }
-    /** The server this phone is connected to, null = none. The recordings of another one can't be reached any more. */
-    fun serverIs(address: String?) = synchronized(lock) {
-        val was = runCatching { home.readText() }.getOrNull()
-        if (was == address) return@synchronized
-        if (was != null || address == null) forget { true }
-        if (address == null) home.delete() else runCatching { dir.mkdirs(); home.writeText(address) }
-    }
+    /** The phone was disconnected from its server. */
+    fun forgetAll() = forget { true }
 
     private inner class FileClip(@Volatile override var chat: String, @Volatile var file: File) : Clip {
         private var out: FileOutputStream? = null

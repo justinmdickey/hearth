@@ -111,11 +111,14 @@ class SpeechPageTest {
         assertEquals(setOf("b"), r.waiting.value.keys); assertEquals(1, tmp.root.list()!!.size)
     }
 
-    @Test fun `recordings belong to a server`() {
-        Recordings(tmp.root).also { it.keep("a"); it.keep(""); it.serverIs("https://one.example.com") }
-        val r = Recordings(tmp.root); r.serverIs("https://one.example.com"); assertEquals(setOf("a", ""), r.waiting.value.keys)
-        r.serverIs("https://two.example.com"); assertTrue(r.waiting.value.isEmpty())
-        r.keep("b"); r.serverIs(null); assertTrue(r.waiting.value.isEmpty()); assertEquals("nothing is left", 0, tmp.root.list()!!.size)
+    @Test fun `only disconnecting clears them all, another address does not`() {
+        val r = Recordings(tmp.root); r.keep("a"); r.keep("")
+        val address = kotlinx.coroutines.flow.MutableStateFlow<String?>("https://one.example.com"); val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        try {
+            RecordingKeeper(r, address, kotlinx.coroutines.flow.emptyFlow(), kotlinx.coroutines.flow.emptyFlow(), { null }, scope).start()
+            address.value = "https://two.example.com"; Thread.sleep(200); assertEquals(setOf("a", ""), r.waiting.value.keys)
+            address.value = null; until("cleared") { r.waiting.value.isEmpty() }; assertEquals("nothing is left", 0, tmp.root.list()!!.size)
+        } finally { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
     }
 
     @Test fun `a deleted chat takes its recordings along, Undo keeps them, and what can't be asked is kept`() = runBlocking {

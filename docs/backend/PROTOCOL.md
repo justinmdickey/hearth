@@ -910,7 +910,7 @@ after `unknown_model`, `model_is_live` and `model_not_allowed` the app reads the
 disk (not in backups) until the text has come, and offers "Try again" and "Delete" in the chat, also after a restart.
 A recording is filed under its chat: what was said in the new chat goes along when that chat gets its id. It goes with a chat that is deleted
 (half a minute later, when Undo is over) or purged, also when that happened while the phone was away (`GET /api/chats/:id` after a connection),
-and with the server when the app is disconnected or gets another address. A phone without room ends the recording and says so.
+and all go when the app is disconnected. Another address keeps them, except where the server there does not know the chat. A phone without room ends the recording and says so.
 
 Without a `model` an error has no `code`, and `fallback: true` means what it always did.
 

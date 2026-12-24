@@ -251,11 +251,11 @@ class DictationAppTest {
         next.retire()
     }
 
-    @Test fun `disconnecting and another server take every recording along`() {
+    @Test fun `disconnecting takes every recording along, another address does not`() {
         host.transcribe = { Triple(409, "unreachable", "Gateway isn't answering.") }
         val vm = recording(); vm.stopDictation(); until("waiting") { waits("c1") == 1 }; vm.retire()
         container.start()
-        runBlocking { container.settings.saveServer(ServerConfig(host.address, "another-token")) }; Thread.sleep(300); assertEquals("the same server", 1, waits("c1"))
+        runBlocking { container.settings.saveServer(ServerConfig("http://new-name.example.com", host.token)) }; Thread.sleep(300); assertEquals("the same server may have a new address", 1, waits("c1"))
         runBlocking { container.settings.signOut() }; until("disconnected") { waits("c1") == 0 }
         assertTrue(java.io.File(ApplicationProvider.getApplicationContext<Application>().noBackupFilesDir, "recordings").listFiles()!!.none { it.name.endsWith(".pcm") })
     }
