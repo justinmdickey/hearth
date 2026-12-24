@@ -113,7 +113,9 @@ class DeleteChatTest {
 
             // The server refuses: one line says so, the chat stays in the list and stays open.
             rule.waitUntil(30_000) { rule.waitForIdle(); container.sessions.current.value != "c1" && !onScreen("Undo") }
-            refuse = true; runBlocking { container.chatIndex.refresh(); container.sessions.openChat("c1") }
+            refuse = true; runBlocking { container.chatIndex.refresh() }
+            // The side menu is still open: its row opens the chat and closes it.
+            until { rule.onAllNodes(inMenu).fetchSemanticsNodes().isNotEmpty() }; rule.onNode(inMenu).performClick()
             until { container.sessions.current.value == "c1" && rule.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
             rule.onNode(title).performClick(); until { onScreen("Delete…") }
             rule.onNodeWithText("Delete…").performClick(); until { onScreen("Delete this chat?") }

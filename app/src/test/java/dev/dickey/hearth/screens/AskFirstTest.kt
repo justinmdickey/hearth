@@ -70,6 +70,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CopyOnWriteArrayList
 
+/** Robolectric never comes to rest with a text field in a dialog on a screen wider than this (robolectric issue 8460). */
+private const val NARROW = "w320dp-h800dp-xxhdpi"
+
 /** What cannot be got back is asked for before it goes: one tap removes nothing, Cancel changes nothing, the second tap removes. Invented data. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -99,6 +102,7 @@ class AskFirstTest {
         asksFirst(Asks.recording(1), "Delete\u2026", { gone })
     }
 
+    @Config(qualifiers = NARROW)
     @Test fun `a memory, and what was typed is still there after Cancel`() {
         var gone = 0; val fact = Fact("1", "Likes the window seat", "preference")
         show { MemoryContent(listOf(fact), {}, {}, { _, _ -> }, { gone++ }, {}) }
@@ -146,6 +150,7 @@ class AskFirstTest {
         } finally { container.client.disconnect(); container.scope.cancel(); host.stop() }
     }
 
+    @Config(qualifiers = NARROW)
     @Test fun `a folder of a profile`() = withServer { container, changes ->
         show { ProfileDetailScreen(container, "work", {}) }
         until { onScreen("garden") }
@@ -154,6 +159,7 @@ class AskFirstTest {
         until { !onScreen("garden") }
     }
 
+    @Config(qualifiers = NARROW)
     @Test fun `the key of a provider`() = withServer { container, changes ->
         show { ProviderEditScreen(container, "example") {} }
         until { onScreen("…abcd") }

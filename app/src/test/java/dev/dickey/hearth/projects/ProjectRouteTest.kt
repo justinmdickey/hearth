@@ -86,8 +86,8 @@ class ProjectRouteTest {
         fake.project("p1", "Soda tracker", state = "needs_you", files = 5, checks = "failed"); fake.checksOf("p1", status = "failed", summary = "2 of 44 tests failed")
         open()
         until { onScreen("Fix the checks") }
-        rule.onNodeWithText("Fix the checks").performScrollTo().performClick()
-        assertNotNull(container.chatAsk.value)
+        // The page still fills in around the row, so a tap may miss it: tapped until one is taken.
+        until { container.chatAsk.value != null || run { rule.onNodeWithText("Fix the checks").performScrollTo().performClick(); container.chatAsk.value != null } }
         // The chat took it; the page is still sliding away.
         container.chatAsk.value = null
         rule.onNodeWithText("Fix the checks").performClick()
