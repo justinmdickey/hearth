@@ -68,6 +68,8 @@ import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.InboxItem
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.InboxState
+import dev.dickey.hearth.feature.chat.ApprovalText
+import dev.dickey.hearth.feature.chat.bottomFade
 import dev.dickey.hearth.ui.components.ConnectionLine
 import dev.dickey.hearth.ui.components.Dot
 import dev.dickey.hearth.ui.components.HIcon
@@ -160,8 +162,7 @@ private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatS
             Text("Inbox", style = HearthType.title, color = c.text, maxLines = 1)
         }
         if (offline && state.list != null) ConnectionLine("Offline")
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val room = constraints.maxHeight
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.list == null && state.asked && offline -> StateBlock("Couldn't reach the server", action = "Try again", onAction = a.onRetry)
                 state.list == null -> QuietRing()
@@ -184,7 +185,7 @@ private fun InboxPage(state: InboxState, connected: Boolean, notSent: List<ChatS
                                 SwipeRow(row, enabled = !offline, onSwipe = { s ->
                                     when (s) { Swipe.Settle -> a.onSettle(row.item); Swipe.Snooze -> snoozeFor = row.key; Swipe.Wake -> a.onWake(row.item) }
                                 }) {
-                                    RowView(row, room, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
+                                    RowView(row, online = !offline, busy = row.key in state.answering, taps = taps, a = a)
                                 }
                             }
                         }
@@ -289,14 +290,14 @@ private class Target(val modifier: Modifier, val onClick: () -> Unit)
 /** Where the command of a row is. */
 private class Whole {
     var at: LayoutCoordinates? = null
-    /** All of it is in view: nothing is cut off by the list it scrolls in. As [look] last found it. */
+    /** Some of it is in view: the list it scrolls in has not taken it away altogether. As [look] last found it. */
     var inView = false
         private set
     /** Not while composing: there it would be the place from the layout before. */
     fun look(): Boolean {
         val p = at?.takeIf { it.isAttached }
         val seen = p?.boundsInWindow()
-        inView = p != null && seen != null && seen.height > p.size.height - 1f && seen.width > p.size.width - 1f
+        inView = p != null && seen != null && seen.height >= 1f && seen.width >= 1f
         return inView
     }
 }
@@ -330,7 +331,7 @@ private fun Taps.target(item: InboxItem, what: Any, command: Whole? = null, act:
 }
 
 @Composable
-private fun RowView(row: InboxRow, room: Int, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
+private fun RowView(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
     val open = taps.target(row.item, row.item.chat.id, act = a.onOpen)
     Row(
@@ -352,19 +353,19 @@ private fun RowView(row: InboxRow, room: Int, online: Boolean, busy: Boolean, ta
                 if (row.time.isNotEmpty()) Text(row.time, style = HearthType.caption, color = c.textMuted, maxLines = 1)
             }
             if (row.second.isNotEmpty()) Text(row.second, style = HearthType.body, color = if (row.kind == RowKind.Failed) c.error else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (row.kind == RowKind.Approval) ApprovalPart(row, room, online, busy, taps, a)
+            if (row.kind == RowKind.Approval) ApprovalPart(row, online, busy, taps, a)
             if (row.kind == RowKind.Unknown) Buttons { val t = taps.target(row.item, row.item.chat.id, act = a.onOpen); Pill("Open", filled = false, enabled = true, onClick = t.onClick, modifier = Modifier.weight(1f).testTag("open-" + row.key).then(t.modifier)); Spacer(Modifier.weight(1f)) }
         }
     }
 }
 
 /**
- * The exact text that runs, and what may be done about it from here. Allow is drawn only when the whole text is on the row:
- * it is measured at the row's own width and font size, and a text that would be cut gets Open instead. So does one that is too
- * tall to be seen together with its button in [room], the height of the list. Allow works only while all of the text is in view.
+ * The exact text that runs, and what may be done about it from here. A text longer than the row's six lines fades at the
+ * bottom and says how many more there are, measured at the row's own width and font size; Allow works at once. Text that is not
+ * whole gets Open instead. Allow does nothing once its text has been scrolled out of view altogether.
  */
 @Composable
-private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
+private fun ApprovalPart(row: InboxRow, online: Boolean, busy: Boolean, taps: Taps, a: InboxActions) {
     val c = Hearth.colors
     val approval = row.item.approval ?: return
     val shown = remember(approval.detail) { InboxLogic.shown(approval) }
@@ -375,17 +376,14 @@ private fun ApprovalPart(row: InboxRow, room: Int, online: Boolean, busy: Boolea
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         val inner = (constraints.maxWidth - with(density) { 24.dp.roundToPx() }).coerceAtLeast(1)
         val text = remember(shown, inner, measurer) { if (shown.isEmpty()) null else measurer.measure(shown, HearthType.code, constraints = Constraints(maxWidth = inner)) }
-        // The text with its padding, and the button under it.
-        val fits = text == null || text.size.height + with(density) { (24.dp + 48.dp).roundToPx() } <= room
-        // What was drawn has the last word: text that did not fit after all is never beside Allow.
-        var cut by remember(shown, inner) { mutableStateOf(false) }
-        val offer = if (cut) Offer.Part else InboxLogic.offer(approval, text?.lineCount, fits)
+        val offer = InboxLogic.offer(approval)
+        val below = if (offer == Offer.Whole) ((text?.lineCount ?: 0) - InboxLogic.WHOLE_LINES).coerceAtLeast(0) else 0
         Column(Modifier.fillMaxWidth()) {
             if (shown.isNotEmpty()) Text(
-                shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = TextOverflow.Ellipsis,
-                onTextLayout = { if (offer == Offer.Whole && it.hasVisualOverflow) cut = true },
-                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.look() }.clip(RoundedCornerShape(8.dp)).background(c.raised).padding(12.dp).testTag("approval-text-" + row.key),
+                shown, style = HearthType.code, color = c.text, maxLines = if (offer == Offer.Whole) InboxLogic.WHOLE_LINES else InboxLogic.PART_LINES, overflow = if (below > 0) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().onPlaced { command.at = it }.onGloballyPositioned { inView = command.look() }.clip(RoundedCornerShape(8.dp)).background(c.raised).bottomFade(below > 0, c.raised).padding(12.dp).testTag("approval-text-" + row.key),
             )
+            if (below > 0) Text(ApprovalText.more(below), style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (offer == Offer.Part) Text(InboxLogic.PART_HINT, style = HearthType.caption, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp))
             if (row.expired) Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { Text("Expired", style = HearthType.label, color = c.textSecondary) }
             else Buttons {

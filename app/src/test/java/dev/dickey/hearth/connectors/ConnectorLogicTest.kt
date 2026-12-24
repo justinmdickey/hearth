@@ -149,9 +149,9 @@ class ConnectorLogicTest {
 
     @Test fun `an Inbox row offers Allow only when its text names the connector and the tool, and nothing is deleted`() {
         fun a(detail: String, risk: String = "connector") = InboxApproval("a", "c", "send", risk, "use it", detail, false, detail.length, 0, 0, ConnectorAsk("m", "Example Mail", "send", destructive = risk == "connector_destructive"))
-        assertEquals(Offer.Whole, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}"), 4))
-        assertEquals(Offer.Part, InboxLogic.offer(a("{}"), 1))
-        assertEquals(Offer.Part, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}", "connector_destructive"), 4))
-        assertEquals(Offer.Part, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}").copy(connector = ConnectorAsk("", "", "")), 4))
+        assertEquals(Offer.Whole, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}")))
+        assertEquals(Offer.Part, InboxLogic.offer(a("{}")))
+        assertEquals(Offer.Part, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}", "connector_destructive")))
+        assertEquals(Offer.Part, InboxLogic.offer(a("Connector: Example Mail\nTool: send\n\n{}").copy(connector = ConnectorAsk("", "", ""))))
     }
 }

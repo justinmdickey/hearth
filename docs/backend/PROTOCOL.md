@@ -262,7 +262,7 @@ Rules:
 8. **A Hearth approval is a `confirm` whose `message` is the exact thing that runs**, whole: the command, the file call, the Home Assistant call with all its data. It is never a paraphrase and never cut silently. Servers after 0.26.0:
    - `message` carries up to 10,000 characters. Anything longer is **not asked about**: the tool call fails with a message telling the model to split it or put it in a file. (Before, `message` was cut at 2,000 characters while the whole command ran.)
    - Additive fields on the request, also on `GET /api/brain/approvals`: `truncated` (boolean; true = `message`/`detail` is NOT the whole thing) and `detailLength` (characters of the whole thing), plus `tool` and `risk` on the `confirm`. Older clients ignore them. A server that sends neither is an older one.
-   - **Client rule: no Allow when `truncated` is true**, and no Allow until the whole `message` has been reachable on screen. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
+   - **Client rule: no Allow when `truncated` is true.** Otherwise Allow works at once, however long the `message` is, and a box that shows only part of the `message` says how many more lines there are. The whole `message` can always be read in the chat. Deny is always offered. Draw `message` as plain monospace text with line breaks kept and control or direction-changing characters made visible.
    - `title` is a headline only ("Hearth wants to: …", cut at 300 characters with a visible "…"). Never show it as if it were the command.
    - Additive: `connector` when a connector of the Claude account asks (see "Connectors"). Its tool can have any name, `bash` too: never draw it as the shell.
    - The ntfy push for an approval says only that one is waiting. It never carries the title or the message.
@@ -1013,7 +1013,7 @@ Fake: `FakeInbox` (JVM tests); tests under `app/src/test/.../inbox/`.
 - The drawer number is the count of this profile's needs-you items. Another profile is only ever a dot on its chip: at connect and on a
   profile switch the app reads the other profiles' lists once and keeps a yes or no, and from `inbox.changed` of another profile it keeps the same.
 - An approval row shows `detail` through `ApprovalText.visible` and offers Allow only when the text is whole (`truncated` false, not
-  possibly cut by an older server) and drawn in at most six lines at the row's width; otherwise Open and Deny. A swipe never answers one.
+  possibly cut by an older server); otherwise Open and Deny. It draws six lines and says how many more there are. A swipe never answers one.
   A 404 on the answer shows "Expired" until the next list; it is not sent again.
 - Settle and snooze are sent when the Undo bar has gone (4 s) or the screen is left; Undo sends nothing. Nothing is queued while offline.
 - A run that ends in `error` notifies as "Failed" when the chat turns `needs_you`/`failed`; a chat that is `snoozed` does not notify for a finished run.
@@ -1075,7 +1075,7 @@ The question ends with an answer, with Stop, with the run, or after 5 minutes; w
 
 - Allow follows section 6. "Always allow" stands beside it under the same rule, only when `canAlwaysAllow` is true and the
   tool does not delete. It calls `PUT .../always` first and answers the approval only when that was taken.
-- A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it shows the
+- A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it has the
   whole `detail`, the detail names the connector and the tool, and the tool does not delete.
 - Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
 - Offline the last list shows and nothing can be changed.

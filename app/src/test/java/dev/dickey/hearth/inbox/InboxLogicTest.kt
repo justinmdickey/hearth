@@ -79,27 +79,14 @@ class InboxLogicTest {
         assertEquals("Shell · Run a command", r[0].second)
     }
 
-    @Test fun `Allow only beside a short whole command`() {
-        assertEquals(Offer.Whole, InboxLogic.offer(approval("rm notes/old.txt"), lines = 1))
-        assertEquals("not on screen together with its button", Offer.Part, InboxLogic.offer(approval("rm notes/old.txt"), lines = 1, fits = false))
-        // Not measured yet: no Allow.
-        assertEquals(Offer.Part, InboxLogic.offer(approval("rm notes/old.txt"), lines = null))
+    @Test fun `Allow beside any whole command, however long`() {
+        for (t in listOf("rm notes/old.txt", (1..7).joinToString("\n") { "echo $it" }, "x".repeat(1900))) assertEquals(Offer.Whole, InboxLogic.offer(approval(t)))
     }
 
-    @Test fun `seven lines can only be opened or denied`() {
-        val seven = (1..7).joinToString("\n") { "echo $it" }
-        assertEquals(Offer.Part, InboxLogic.offer(approval(seven), lines = 7))
-        assertEquals(Offer.Whole, InboxLogic.offer(approval((1..6).joinToString("\n") { "echo $it" }), lines = 6))
-        // Six lines of text that wrap into more at this width.
-        assertEquals(Offer.Part, InboxLogic.offer(approval((1..6).joinToString("\n") { "echo $it" }), lines = 9))
-        // One long line that wraps into seven.
-        assertEquals(Offer.Part, InboxLogic.offer(approval("x".repeat(400)), lines = 7))
-    }
-
-    @Test fun `a second command after a line break is on the row, or there is no Allow`() {
+    @Test fun `a second command after a line break is in the text of the row`() {
         val a = approval("ls\nrm -r notes")
         assertTrue(InboxLogic.shown(a).contains("rm -r notes"))
-        assertEquals(Offer.Whole, InboxLogic.offer(a, lines = 2))
+        assertEquals(Offer.Whole, InboxLogic.offer(a))
         // A carriage return cannot pass for nothing: it is written out, and what follows it is still there.
         val cr = approval("ls\rrm -r notes")
         assertFalse(InboxLogic.shown(cr).contains('\r')); assertTrue(InboxLogic.shown(cr).contains("rm -r notes"))
@@ -114,15 +101,15 @@ class InboxLogicTest {
     }
 
     @Test fun `text the server cut is never beside Allow`() {
-        assertEquals(Offer.Part, InboxLogic.offer(approval("ls", truncated = true), lines = 1))
-        assertEquals(Offer.Part, InboxLogic.offer(approval("ls", length = 5000), lines = 1))
-        assertEquals(Offer.Part, InboxLogic.offer(approval(""), lines = 0))
+        assertEquals(Offer.Part, InboxLogic.offer(approval("ls", truncated = true)))
+        assertEquals(Offer.Part, InboxLogic.offer(approval("ls", length = 5000)))
+        assertEquals(Offer.Part, InboxLogic.offer(approval("")))
     }
 
     @Test fun `two thousand characters from a server that does not say whether it cut them count as cut`() {
         val a = InboxParse.approval(buildJsonObject { put("id", "a1"); put("sessionId", "c1"); put("tool", "bash"); put("summary", "Run"); put("detail", "x".repeat(2000)) })!!
         assertTrue(a.truncated)
-        assertEquals(Offer.Part, InboxLogic.offer(a, lines = 1))
+        assertEquals(Offer.Part, InboxLogic.offer(a))
         val short = InboxParse.approval(buildJsonObject { put("id", "a1"); put("detail", "ls") })!!
         assertFalse(short.truncated)
     }

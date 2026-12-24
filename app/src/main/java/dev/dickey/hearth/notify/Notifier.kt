@@ -40,8 +40,8 @@ object NotifyLogic {
     fun approvalSummary(title: String): String = dev.dickey.hearth.feature.chat.ApprovalText.headline(title)
 
     /**
-     * What the notification of an approval shows and offers. Allow is there only when the notification shows the whole command:
-     * one short plain line. Anything longer, cut, or with hidden characters gets Open and Deny, and the chat shows the exact text.
+     * What the notification of an approval shows and offers. Allow is there for a whole shell command, long or short; where the
+     * notification shows only part of it, it says how much more there is. A cut one, or one with hidden characters, gets Open and Deny, and the chat shows the exact text.
      */
     fun approvalNote(card: dev.dickey.hearth.model.ApprovalCard): ApprovalNote {
         val t = dev.dickey.hearth.feature.chat.ApprovalText
@@ -171,17 +171,17 @@ class Notifier(private val ctx: Context) : Alerts {
     }
 
     /**
-     * Allow is offered only beside the whole command, and only on an unlocked phone (it asks to unlock first).
+     * Allow is offered only for a whole command, and only on an unlocked phone (it asks to unlock first).
      * Otherwise the buttons are Open and Deny. Deny never needs the phone unlocked.
      */
     fun approvalNotification(project: String, sessionId: String, approvalId: String, note: ApprovalNote): Notification {
         fun act(action: String, code: Int) = PendingIntent.getBroadcast(ctx, approvalId.hashCode() + code,
             Intent(ctx, ApprovalReceiver::class.java).setAction(action).putExtra(EXTRA_APPROVAL, approvalId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val text = if (note.canAllow) note.command else note.summary
+        val (text, whole) = if (note.canAllow) dev.dickey.hearth.feature.chat.ApprovalText.noteText(note.command) else note.summary to note.summary
         val first = if (note.canAllow) NotificationCompat.Action.Builder(0, "Allow", act(ACTION_ALLOW, 1)).setAuthenticationRequired(true).build()
             else NotificationCompat.Action.Builder(0, "Open", open(sessionId)).build()
         return NotificationCompat.Builder(ctx, CH_ASK).setSmallIcon(R.drawable.ic_stat_hearth)
-            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle(NotifyLogic.approvalTitle(project)).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(whole))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open(sessionId)).setSubText(profileOf(sessionId))
             .addAction(first).addAction(0, "Deny", act(ACTION_DENY, 2)).build()
     }

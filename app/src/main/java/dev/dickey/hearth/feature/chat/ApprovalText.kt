@@ -15,8 +15,11 @@ import kotlinx.serialization.json.JsonObject
 object ApprovalText {
     /** A server from before it said so cut the text here without a word. Text this long from one is treated as cut. */
     const val OLD_SERVER_CUT = 2000
-    /** The longest command a notification may offer Allow for: it must show whole on one line. */
-    const val NOTE_ALLOW_MAX = 60
+    /** A command up to this long, on one line, is a notification's text as it is. A longer one says how much more there is. */
+    const val NOTE_LINE = 60
+    /** What an open notification shows of a longer command. */
+    private const val NOTE_LINES = 8
+    private const val NOTE_CHARS = 400
 
     /**
      * [s] as it must be drawn: every character that draws as nothing, moves the text around it, or passes for a plain space or line
@@ -80,18 +83,34 @@ object ApprovalText {
     /** "Always allow" stands under the rule of Allow, only for a connector's tool the server says it may be, and never for one that deletes. */
     fun mayAlways(card: ApprovalCard) = card.connector.let { it != null && it.whole && it.canAlways && !it.destructive } && !card.truncated
 
-    /** Allow may be offered once the whole text has been on screen, and never for text that is not whole. */
-    fun mayAllow(card: ApprovalCard, endSeen: Boolean) = !card.truncated && endSeen
+    /** Allow works at once, however long the text is, and never for text that is not whole. */
+    fun mayAllow(card: ApprovalCard) = !card.truncated
+
+    /** What a box that is too small for its text says about the rest. */
+    fun more(lines: Int) = if (lines == 1) "1 more line" else "%,d more lines".format(java.util.Locale.US, lines)
 
     /** One short line under the text when Allow is held back, or null. */
-    fun hold(card: ApprovalCard, endSeen: Boolean): String? = when {
-        card.truncated -> card.detailLength?.takeIf { it > card.detail.length }?.let { "Only part of ${"%,d".format(java.util.Locale.US, it)} characters is shown, so it can’t be allowed" } ?: "Only part is shown, so it can’t be allowed"
-        !endSeen -> "Scroll to the end to allow"
-        else -> null
-    }
+    fun hold(card: ApprovalCard): String? = if (!card.truncated) null else card.detailLength?.takeIf { it > card.detail.length }?.let { "Only part of ${"%,d".format(java.util.Locale.US, it)} characters is shown, so it can’t be allowed" } ?: "Only part is shown, so it can’t be allowed"
 
-    /** A notification offers Allow only for a whole command that it shows whole: one short plain line. Only the shell: its text is the
+    /** A notification offers Allow only for a whole command without anything hidden in it, long or short. Only the shell: its text is the
      * command itself, while another tool's text does not say on its own what will be done with it. */
     fun noteMayAllow(detail: String, truncated: Boolean, tool: String?) =
-        tool == "bash" && !truncated && detail.isNotBlank() && detail.length <= NOTE_ALLOW_MAX && '\n' !in detail && '\t' !in detail && plain(detail) && detail == detail.trim()
+        tool == "bash" && !truncated && detail.isNotBlank() && '\t' !in detail && plain(detail) && detail == detail.trim()
+
+    /** The command as a notification shows it, closed and open. Where it does not show all of it, it says how much more there is. */
+    fun noteText(command: String): Pair<String, String> {
+        if (command.length <= NOTE_LINE && '\n' !in command) return command to command
+        fun part(lines: Int, chars: Int, between: String): String {
+            val head = command.lineSequence().take(lines).joinToString("\n").let { if (it.length <= chars) it else it.take(chars).let { h -> if (h.last().isHighSurrogate()) h.dropLast(1) else h } }
+            val rest = command.substring(head.length)
+            // The rest of a line that was cut is said in characters, unless whole lines follow it.
+            val left = rest.count { it == '\n' }
+            return when {
+                rest.isEmpty() -> head
+                left > 0 -> "$head$between${more(left)}"
+                else -> "$head$between${if (rest.length == 1) "1 more character" else "%,d more characters".format(java.util.Locale.US, rest.length)}"
+            }
+        }
+        return part(1, NOTE_LINE / 2, " \u2026 ") to part(NOTE_LINES, NOTE_CHARS, " \u2026\n")
+    }
 }

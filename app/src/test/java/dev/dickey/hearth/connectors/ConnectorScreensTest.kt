@@ -204,15 +204,14 @@ class ConnectorScreensTest {
     private fun letter(lines: Int) = "Connector: Example Mail\nTool: send_message\n\n{\n  \"to\": \"sam@example.com\",\n  \"body\": \"" + (1..lines).joinToString("\n") { "Line $it of the letter" } + "\"\n}"
     private fun toEnd() { rule.onNodeWithTag("approval-text").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }; rule.waitForIdle() }
 
-    @Test fun `the card - Allow and Always allow both wait for the end`() {
+    @Test fun `the card - Allow and Always allow both work at once`() {
         var allowed = 0; var always = 0
         var card by mutableStateOf(ApprovalCard("a", "use Example Mail: send_message (Work profile)", letter(30), tool = "send_message", connector = ask))
         show(pad = 16) { ApprovalCardView(card, { allowed++ }, {}, { always++ }) }
         rule.onNodeWithText("Hearth wants to use a connector").assertExists(); rule.onNodeWithText("Example Mail: send message").assertExists()
-        rule.onNodeWithText("Always allow").assertIsNotEnabled().performClick(); rule.onNodeWithText("Allow").assertIsNotEnabled().performClick(); assertEquals(0 to 0, allowed to always)
+        rule.onNodeWithText("Always allow").assertIsEnabled().performClick(); rule.onNodeWithText("Allow").assertIsEnabled().performClick(); assertEquals(1 to 1, allowed to always)
         shoot("card-long")
         toEnd(); shoot("card-long-end")
-        rule.onNodeWithText("Always allow").assertIsEnabled().performClick(); assertEquals(0 to 1, allowed to always)
         card = card.copy(busy = true); rule.waitForIdle(); for (b in listOf("Deny", "Always allow", "Allow")) rule.onNodeWithText(b).assertIsNotEnabled()
         card = card.copy(busy = false, status = ApprovalStatus.Allowed); rule.waitForIdle(); gone("Always allow"); shoot("card-allowed")
     }
@@ -234,7 +233,7 @@ class ConnectorScreensTest {
         val list = InboxParse.list(FakeInbox().also { it.items["work"] = rows }.list("work"), "work")
         show { InboxScreen(InboxState(available = true, profile = "work", list = list, asked = true), true, emptyList(), 1_798_003_600_000, InboxActions()) }
         rule.onNodeWithText("Connector · Example Mail · send message").assertExists(); rule.onNodeWithText("Connector · Example Mail · bash").assertExists()
-        assertEquals("one Allow: the row that shows it all", 1, rule.onAllNodes(hasText("Allow")).fetchSemanticsNodes().size)
+        assertEquals("one Allow: the row that names who asks and deletes nothing", 1, rule.onAllNodes(hasText("Allow")).fetchSemanticsNodes().size)
         shoot("inbox")
     }
 }

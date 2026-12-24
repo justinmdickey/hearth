@@ -25,7 +25,7 @@ enum class RowKind { Approval, NotSent, Failed, Unknown, Working, Done, Snoozed 
 /** What a swipe does. There is no swipe that answers an approval. */
 enum class Swipe(val label: String) { Settle("Settle"), Snooze("Snooze"), Wake("Wake") }
 
-/** What an approval row offers: [Whole] = the whole text is on the row, Allow and Deny; [Part] = Open and Deny, never Allow. */
+/** What an approval row offers: [Whole] = the app has the whole text, Allow and Deny; [Part] = Open and Deny, never Allow. */
 enum class Offer { Whole, Part }
 
 /** One row as it is drawn. [time] is the little time at the right ("2:05 PM", with "1 of 2" for one of several approvals). */
@@ -53,9 +53,9 @@ data class SnoozeChoice(val label: String, val at: String, val until: Long)
 
 /** Everything the Inbox decides, without a screen. */
 object InboxLogic {
-    /** An approval row shows its whole text in at most this many lines, or it does not offer Allow. */
+    /** An approval row shows this many lines of its text and says how many more there are. */
     const val WHOLE_LINES = 6
-    /** What a row that cannot show it all shows of it. */
+    /** What a row that can only be opened or denied shows of it. */
     const val PART_LINES = 2
     /** The key of a row this phone adds starts with this; the server's are chat and approval ids. */
     private const val NOT_SENT = "not-sent:"
@@ -147,18 +147,14 @@ object InboxLogic {
     fun shown(a: InboxApproval): String = ApprovalText.visible(a.detail)
 
     /**
-     * What you approve is what runs: Allow only when the row shows the whole text. [lines] is how many lines the text takes at
-     * the row's width and font size (null = not measured yet). Text the server cut, an empty text, and anything that needs more
-     * than [WHOLE_LINES] lines can only be opened or denied. So can a text that cannot be on screen together with its button ([fits]).
+     * What you approve is what runs: Allow only when the app has the whole text, however long it is. Text the server cut and an empty
+     * text can only be opened or denied.
      */
-    fun offer(a: InboxApproval, lines: Int?, fits: Boolean = true): Offer = when {
-        !fits -> Offer.Part
+    fun offer(a: InboxApproval): Offer = when {
         // The card says more about a connector than a row can: here Allow needs a text that itself names who asks, and nothing that deletes.
         a.connector != null && (!a.connector.whole || a.connector.destructive || !ConnectorLogic.namesItself(a.detail)) -> Offer.Part
         a.truncated || a.detail.isEmpty() -> Offer.Part
         (a.detailLength ?: 0) > a.detail.length -> Offer.Part
-        shown(a).count { it == '\n' } + 1 > WHOLE_LINES -> Offer.Part
-        lines == null || lines > WHOLE_LINES -> Offer.Part
         else -> Offer.Whole
     }
 

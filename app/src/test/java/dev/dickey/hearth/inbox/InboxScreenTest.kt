@@ -316,21 +316,21 @@ class InboxScreenTest {
         rule.onNodeWithTag("allow-a1").assertIsNotEnabled()
     }
 
-    @Test fun `a command of seven lines offers Open and Deny, never Allow`() {
-        val seven = (1..7).joinToString("\n") { "mv photos/roll-$it photos/sorted/" }
-        show({ state(listOf(approvalRow(shed, "a1", seven, summary = "Move 7 folders"))) })
-        assertEquals(0, rule.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().size)
-        rule.onNodeWithTag("open-a1").assertIsDisplayed().assertIsEnabled()
+    @Test fun `a command of seven lines can be allowed, and the row says there is one more`() {
+        val seven = (1..7).joinToString("\n") { "mv photos/roll-$it photos/sorted/" }; val did = ArrayList<String>()
+        show({ state(listOf(approvalRow(shed, "a1", seven, summary = "Move 7 folders"))) }, a = InboxActions(onAllow = { did += it.approval!!.detail }))
+        rule.onNodeWithText("1 more line").assertIsDisplayed()
         rule.onNodeWithTag("deny-a1").assertIsDisplayed().assertIsEnabled()
-        rule.onNodeWithText(InboxLogic.PART_HINT).assertIsDisplayed()
+        rule.onNodeWithText(InboxLogic.PART_HINT).assertDoesNotExist()
+        rule.onNodeWithTag("allow-a1").assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(listOf(seven), did)
     }
 
-    @Test fun `one long line that wraps past six lines at this width offers no Allow`() {
+    @Test fun `lines are counted as they wrap at this width`() {
         val long = "tar czf backup.tgz " + (1..40).joinToString(" ") { "notes/chapter-$it.md" }
-        assertTrue("short enough that only the width decides", long.length < 2000 && !long.contains('\n'))
         show({ state(listOf(approvalRow(shed, "a1", long, summary = "Pack 40 files"))) })
-        assertEquals(0, rule.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().size)
-        rule.onNodeWithTag("open-a1").assertIsDisplayed()
+        rule.onNodeWithText("more lines", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("allow-a1").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test fun `text the server cut offers no Allow, a whole short one does`() {
@@ -486,20 +486,25 @@ class InboxScreenTest {
         assertEquals("the chat is the same one", listOf("open Attic lists"), did)
     }
 
-    // ---- Allow only with the whole command in view
+    // ---- Allow with its command in view
 
     private val six = (1..6).joinToString("\n") { "mv roll-$it sorted/" }
     private fun sixes() = listOf("Shed", "Attic", "Fence", "Gutter", "Porch", "Cellar").mapIndexed { i, n -> approvalRow(chat("q$i", "$n list", "personal", "needs_you", "approval", since = ago(20 - i)), "p$i", six, created = ago(20 - i)) }
     private fun scroll(by: Float) { rule.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }; rule.waitForIdle() }
 
-    @Test fun `Allow does nothing while the top of its command is scrolled away, Deny does`() {
+    @Test fun `Allow works while part of its command is scrolled away, and not once all of it is`() {
         val did = ArrayList<String>()
         show({ state(sixes()) }, a = InboxActions(onAllow = { did += "allow " + it.id }, onDeny = { did += "deny " + it.id }))
         val list = rule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
         val text = rule.onNodeWithTag("approval-text-p1", useUnmergedTree = true).fetchSemanticsNode()
         rule.onNodeWithTag("allow-p1").assertIsEnabled()
-        // The first line is under the top bar: still inside the window, not inside the list.
-        val by = text.positionInRoot.y - list.top + 60f
+        // The first line is under the top bar: the rest is still there.
+        val part = text.positionInRoot.y - list.top + 60f
+        scroll(part)
+        rule.onNodeWithTag("allow-p1").assertIsDisplayed().assertIsEnabled()
+        scroll(-part)
+        // The whole text is under the top bar, the buttons are not.
+        val by = text.positionInRoot.y - list.top + text.size.height + 40f
         scroll(by)
         up += 1_000
         rule.onNodeWithTag("allow-p1").assertIsDisplayed().assertIsNotEnabled()
@@ -516,14 +521,13 @@ class InboxScreenTest {
         assertEquals(listOf("deny p1", "allow p1"), did)
     }
 
-    @Test fun `a command that cannot be on screen with its button gets Open, and Allow again when there is room`() {
+    @Test fun `a command that cannot be on screen with its button can be allowed too`() {
         show({ state(sixes()) })
         rule.onNodeWithTag("allow-p0").assertIsDisplayed().assertIsEnabled()
         height = 200
         rule.waitForIdle()
-        assertEquals(0, rule.onAllNodesWithText("Allow").fetchSemanticsNodes().size)
-        rule.onNodeWithTag("open-p0").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        rule.onNodeWithText(InboxLogic.PART_HINT).assertIsDisplayed()
+        rule.onNodeWithTag("allow-p0").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        assertEquals(0, rule.onAllNodesWithText("Open").fetchSemanticsNodes().size)
         shot("approval-no-room")
         height = 800
         rule.waitForIdle()
@@ -620,7 +624,7 @@ class InboxScreenTest {
     @Test fun shotLongCommand() {
         val seven = (1..7).joinToString("\n") { "mv photos/roll-$it photos/sorted/" }
         show({ state(listOf(approvalRow(shed, "a1", seven, summary = "Move 7 folders", created = ago(3))) + personal().drop(1)) })
-        rule.onNodeWithTag("open-a1").assertIsDisplayed()
+        rule.onNodeWithTag("allow-a1").assertIsDisplayed()
         shot("long-command")
     }
     @Test fun shotTwoApprovals() {
