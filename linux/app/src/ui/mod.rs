@@ -940,13 +940,16 @@ impl App {
         // The profile used last is remembered; a pretend server (dev) starts from the server's own.
         let last = if self.dev.is_some() { String::new() } else { Settings::load().profile };
         let result = rt::net(async move {
-            let server = api.profiles().await.ok();
+            // Two trips to the server, not four: what does not need the other's answer is asked together.
+            let (server, features) = tokio::join!(api.profiles(), api.check());
+            let (server, features) = (server.ok(), features.map(|f| Features::from_json(&f)).ok());
             // No list without a known profile: one asked for under none would mix them all.
             let profile = hearth_core::api::profile_to_list(&known, server.as_ref(), &last)?;
-            let chats = api.chats(&profile).await.ok()?;
             // A server from before projects has no such list, and none is asked for.
-            let features = api.check().await.map(|f| Features::from_json(&f)).ok();
-            let projects = if features.as_ref().map_or(before, |f| f.projects) { api.projects(&profile).await.ok() } else { Some(Vec::new()) };
+            let has_projects = features.as_ref().map_or(before, |f| f.projects);
+            let projects = async { if has_projects { api.projects(&profile).await.ok() } else { Some(Vec::new()) } };
+            let (chats, projects) = tokio::join!(api.chats(&profile), projects);
+            let chats = chats.ok()?;
             Some((server.map(|s| s.0).unwrap_or_default(), profile, chats, features, projects))
         })
         .await;

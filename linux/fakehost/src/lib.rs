@@ -104,6 +104,8 @@ impl Sess {
 
 #[derive(Default)]
 struct Inner {
+    /// How long every request waits before it is answered, in ms.
+    delay: u64,
     layouts: layouts::Layouts,
     compacted: Vec<Option<String>>,
     no_commands: bool,
@@ -679,6 +681,23 @@ impl FakeHost {
         }
     }
 
+    /// `n` copies of the long chat, as chats of their own (`chat-many-0` and on).
+    pub fn copy_long_chat(&self, n: usize) {
+        let mut g = self.inner.lock().unwrap();
+        let Some(entries) = g.sessions.get("chat-long").map(|s| s.entries.clone()) else { return };
+        for i in 0..n {
+            let id = format!("chat-many-{i}");
+            let made = Sess { title: format!("Long chat {}", i + 1), profile: "personal".to_owned(), status: "idle".to_owned(), entries: entries.clone(), ..Sess::default() };
+            g.sessions.insert(id.clone(), made);
+            g.order.push(id);
+        }
+    }
+
+    /// Every request is answered `ms` later.
+    pub fn answer_after(&self, ms: u64) {
+        self.inner.lock().unwrap().delay = ms;
+    }
+
     /// Replaces a chat's history (new entry ids), as a fork does: old cursors stop being valid.
     pub fn rewrite_history(&self, chat: &str, texts: &[(&str, &str)]) {
         let mut g = self.inner.lock().unwrap();
@@ -869,6 +888,10 @@ async fn break_paths(State((st, _)): State<AppState>, paths: String) -> StatusCo
 }
 
 async fn broken(State((st, _)): State<AppState>, ask: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let delay = st.lock().unwrap().delay;
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
     let hit = st.lock().unwrap().broken.iter().any(|b| ask.uri().path().starts_with(b.as_str()));
     if hit {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"internal","message":"Something went wrong"}))).into_response();

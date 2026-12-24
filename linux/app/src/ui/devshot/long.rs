@@ -7,18 +7,18 @@ use std::time::Instant;
 
 use super::*;
 
-fn ms(d: Duration) -> f64 {
+pub fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
 /// Memory of this program, in MB.
-fn memory() -> u64 {
+pub fn memory() -> u64 {
     let all = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     all.lines().find_map(|l| l.strip_prefix("VmRSS:")).and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024
 }
 
 /// Lays the window out and hands it to the renderer, now.
-fn frame(app: &App) -> Duration {
+pub fn frame(app: &App) -> Duration {
     let began = Instant::now();
     let window: &gtk::Widget = app.window.upcast_ref();
     window.allocate(window.width(), window.height(), -1, None);
@@ -29,13 +29,13 @@ fn frame(app: &App) -> Duration {
 }
 
 /// The longest time the window's thread was busy in one go, while `Watch` lives.
-struct Watch {
+pub struct Watch {
     longest: Rc<Cell<Duration>>,
     source: Option<glib::SourceId>,
 }
 
 impl Watch {
-    fn new() -> Watch {
+    pub fn new() -> Watch {
         let longest = Rc::new(Cell::new(Duration::ZERO));
         let (seen, last) = (longest.clone(), Cell::new(Instant::now()));
         let source = glib::timeout_add_local_full(Duration::from_millis(2), glib::Priority::HIGH, move || {
@@ -45,7 +45,7 @@ impl Watch {
         });
         Watch { longest, source: Some(source) }
     }
-    fn take(&self) -> f64 {
+    pub fn take(&self) -> f64 {
         ms(self.longest.replace(Duration::ZERO))
     }
 }

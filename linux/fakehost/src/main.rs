@@ -26,6 +26,14 @@ async fn main() {
     if let Some(n) = std::env::var("HEARTH_FAKE_MIXED").ok().and_then(|n| n.parse().ok()) {
         host.add_mixed_chat(n);
     }
+    // `HEARTH_FAKE_MANY=10`: that many copies of it, to open one after another.
+    if let Some(n) = std::env::var("HEARTH_FAKE_MANY").ok().and_then(|n| n.parse().ok()) {
+        host.copy_long_chat(n);
+    }
+    // `HEARTH_FAKE_DELAY=40`: every request takes that many ms longer, as one over a network does.
+    if let Some(ms) = std::env::var("HEARTH_FAKE_DELAY").ok().and_then(|n| n.parse().ok()) {
+        host.answer_after(ms);
+    }
     // `HEARTH_FAKE_RICH=1` adds a chat with a reply of every kind of card.
     if std::env::var("HEARTH_FAKE_RICH").is_ok_and(|v| !v.is_empty()) {
         host.add_rich_chat();

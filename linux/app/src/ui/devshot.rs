@@ -24,6 +24,7 @@ mod latest;
 mod layouts;
 mod links;
 mod listed;
+mod day;
 mod long;
 mod making;
 mod mend;
@@ -1318,6 +1319,10 @@ pub fn start(app: &Rc<App>) -> bool {
     if let Some(which) = std::env::var("HEARTH_BENCH").ok().filter(|v| !v.is_empty()) {
         let app = app.clone();
         glib::spawn_future_local(async move {
+            if which == "day" {
+                day::bench(app).await;
+                return;
+            }
             pause(600).await;
             if which == "stream" {
                 stream::bench(app).await;
