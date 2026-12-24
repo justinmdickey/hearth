@@ -207,6 +207,7 @@ pub struct ChatPane {
     pub blocked: super::blocked::Blocked,
     status: gtk::Label,
     stop_button: gtk::Button,
+    pub queue_row: super::queue_row::QueueRow,
     dismiss_button: gtk::Button,
     composer: gtk::Box,
     pub input: gtk::TextView,
@@ -434,6 +435,8 @@ impl ChatPane {
         composer.append(&tools);
 
         let bottom = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(20).margin_end(20).margin_bottom(12).margin_top(4).build();
+        let queue_row = super::queue_row::QueueRow::new();
+        bottom.append(&queue_row.root);
         bottom.append(&status_row);
         let aside = super::aside::Aside::new();
         bottom.append(&aside.line);
@@ -514,6 +517,7 @@ impl ChatPane {
             blocked,
             status,
             stop_button,
+            queue_row,
             dismiss_button,
             composer,
             input,
@@ -687,6 +691,7 @@ impl ChatPane {
             }
         });
         pane.aside.wire(&pane);
+        pane.queue_row.wire(&pane);
         pane.meters.wire(&pane);
         let (weak, away) = (Rc::downgrade(&pane), Rc::downgrade(&pane));
         pane.tray.wire(
@@ -1108,7 +1113,7 @@ impl ChatPane {
     }
 
     /// What is in the box now.
-    fn in_box(&self) -> Draft {
+    pub fn in_box(&self) -> Draft {
         let text = self.text();
         // A message that came back is one of ours only while its words are in the box.
         let came_back = self.came_back.borrow().iter().filter(|(words, _)| text.contains(words.as_str())).cloned().collect();
@@ -1235,6 +1240,7 @@ impl ChatPane {
         self.note_blank();
         self.own_notice.replace(None);
         self.allowed.replace(None);
+        self.queue_row.forget();
         self.seen_returned.set(0);
         self.seen_answers_failed.set(0);
         self.approval_rows.borrow_mut().clear();
@@ -1643,6 +1649,16 @@ impl ChatPane {
         let something = self.dictate.is_going() || !self.text().trim().is_empty() || !self.pending.borrow().is_empty() || !self.tray.is_empty();
         self.send_button.set_sensitive(something && self.preparing.get() == 0);
         self.pick.button.set_sensitive(self.cannot_move().is_none());
+        self.queue_row.draw(self);
+    }
+
+    pub fn put_in_box(self: &Rc<Self>, was: Draft) {
+        self.set_text(&was.text);
+        self.pending.replace(was.pictures);
+        self.tray.show(was.files);
+        self.draw_strip();
+        self.keep_now(false);
+        self.focus();
     }
 
     /// How many pictures are on the next message.
@@ -2311,6 +2327,7 @@ impl ChatPane {
         for back in &view.returned {
             if back.serial > self.seen_returned.get() {
                 self.seen_returned.set(back.serial);
+                let before = self.in_box();
                 self.set_text(&draft::merge_returned(&self.text(), &back.text));
                 if !back.images.is_empty() {
                     let mut all = back.images.clone();
@@ -2325,6 +2342,7 @@ impl ChatPane {
                 if back.same {
                     self.came_back.borrow_mut().push((back.text.clone(), back.id.clone()));
                 }
+                self.queue_row.came_back(self, back, before);
                 self.focus();
             }
         }
@@ -2474,5 +2492,7 @@ impl ChatPane {
         self.status.set_label(&text);
         self.stop_button.set_visible(running);
         self.status_row.set_visible(!text.is_empty() || running);
+        drop(view);
+        self.queue_row.draw(self);
     }
 }

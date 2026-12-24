@@ -33,6 +33,7 @@ mod pages;
 mod pick;
 mod profiles;
 mod questions;
+mod queue;
 mod reminders;
 mod rich;
 mod side;
@@ -1367,6 +1368,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "handoff" => handoff::walk(app, dir).await,
             "profiles" => profiles::walk(app, dir).await,
             "listed" => listed::walk(app, dir).await,
+            "queue" => queue::walk(app, dir).await,
             "tab" => tab::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,
             "layout" => layouts::walk(app, dir).await,

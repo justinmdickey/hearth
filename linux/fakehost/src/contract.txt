@@ -186,6 +186,7 @@ RES sessions.list : sessions:@session
 RES pi.ui_response : accepted answeredBy
 RES pi.command : response{id type command success error data*}
 RES abort : response{id type command success error data{queueKept}}
+RES clear_queue : response{id type command success error data{steering followUp messages{mode=steer|followUp text images{type data mimeType} attachments:@file mayBeRead}}}
 RES get_session_stats : response{id type command success error data{sessionFile sessionId userMessages assistantMessages toolCalls toolResults totalMessages tokens{input output cacheRead cacheWrite total} cost contextUsage{tokens contextWindow maxTokens percent breakdown{kind tokens}} model{provider modelId name resolvedModel} thinkingLevel rateLimit{+@ratelimit at}}}
 
 # What is in `event` of a pi.event. One of a type that is not here is let through: the app must live with new ones.

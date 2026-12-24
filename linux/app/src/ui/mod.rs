@@ -42,6 +42,7 @@ mod profiles_page;
 mod project_pick;
 mod projects;
 mod questions;
+mod queue_row;
 mod reminders;
 mod rich;
 mod rich_act;

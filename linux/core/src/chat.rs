@@ -27,6 +27,7 @@ use crate::again::Versions;
 use crate::api::ModelRef;
 use crate::attach::SentFile;
 use crate::cache::{Cache, Kept, SavedChat};
+use crate::cleared::{Cleared, Message};
 use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
@@ -102,6 +103,9 @@ impl Outgoing {
     }
 }
 
+/// Said when the server did not answer "Clear", or said no.
+const NOT_CLEARED: &str = "Couldn\u{2019}t clear the queue";
+
 /// A message handed back for the message box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Returned {
@@ -116,6 +120,9 @@ pub struct Returned {
     /// Its pictures, to go beside the box again.
     pub images: Vec<Picture>,
     pub files: Vec<SentFile>,
+    /// Taken back with [`Chat::clear_queue`]: message by message, for Undo. Empty when there is
+    /// nothing to undo, or when sending them again could get them answered twice.
+    pub each: Vec<Message>,
 }
 
 /// Everything the screen needs to draw one chat.
@@ -221,6 +228,7 @@ impl Default for ChatOptions {
 enum Cmd {
     Send(String, Vec<Picture>, Vec<SentFile>),
     Stop,
+    ClearQueue,
     Answer(String, Answer),
     Retry(String),
     DismissNotice,
@@ -241,6 +249,7 @@ enum Await {
     Attached(u64),
     Prompt { id: String, text: String, busy: bool },
     Abort { waiting: Vec<String> },
+    Clear,
     Answer,
     Effort { before: String },
     Compact,
@@ -251,6 +260,7 @@ enum Done {
     Attached(u64, Result<Value, WireError>),
     Prompt { id: String, text: String, busy: bool, result: Result<Value, WireError> },
     Abort { waiting: Vec<String>, result: Result<Value, WireError> },
+    Clear(Result<Value, WireError>),
     Answer(Result<Value, WireError>),
     Effort { before: String, result: Result<Value, WireError> },
     Compact(Result<Value, WireError>),
@@ -292,6 +302,7 @@ impl Chat {
             saved_mark: None,
             answers_failed: 0,
             returned: Vec::new(),
+            clearing: Vec::new(),
             retracted: None,
             serial: 0,
             model: None,
@@ -332,6 +343,11 @@ impl Chat {
     /// Stops the current run. Messages that wait are sent on as the next turn.
     pub fn stop(&self) {
         let _ = self.cmd.send(Cmd::Stop);
+    }
+
+    /// Takes every waiting message back; they return to the box as one (see [`Returned::each`]).
+    pub fn clear_queue(&self) {
+        let _ = self.cmd.send(Cmd::ClearQueue);
     }
 
     /// Answers a question by its request id.
@@ -454,6 +470,9 @@ struct Task {
     saved_mark: Option<(usize, Option<String>)>,
     answers_failed: u64,
     returned: Vec<Returned>,
+    /// What waited when the person asked for it back and no answer came yet. The server says only
+    /// once what it took out, so the next attach tells: see [`Task::lost_in_clear`].
+    clearing: Vec<String>,
     retracted: Option<(u64, String)>,
     serial: u64,
     model: Option<ModelRef>,
@@ -646,7 +665,7 @@ impl Task {
 
     /// True while a message is on its way or waits to go out.
     fn unsettled(&self) -> bool {
-        self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending))
+        self.outbox.iter().any(|o| matches!(o.state, OutState::Offline | OutState::Sending)) || !self.clearing.is_empty() || self.awaiting.values().any(|a| matches!(a, Await::Clear))
     }
 
     fn save(&mut self) {
@@ -700,6 +719,7 @@ impl Task {
             Await::Attached(serial) => Done::Attached(serial, result),
             Await::Prompt { id, text, busy } => Done::Prompt { id, text, busy, result: command(result) },
             Await::Abort { waiting } => Done::Abort { waiting, result: command(result) },
+            Await::Clear => Done::Clear(command(result)),
             Await::Answer => Done::Answer(result),
             Await::Effort { before } => Done::Effort { before, result: command(result) },
             Await::Compact => Done::Compact(command(result)),
@@ -738,7 +758,59 @@ impl Task {
             self.unanswered.insert(text.clone(), id.clone());
         }
         self.serial += 1;
-        self.returned.push(Returned { serial: self.serial, id, same, text, images, files });
+        self.returned.push(Returned { serial: self.serial, id, same, text, images, files, each: Vec::new() });
+    }
+
+    /// What waited is out of the server's queue: to the box as one message. Its ids are used up.
+    fn cleared(&mut self, data: &Value) {
+        let asked = std::mem::take(&mut self.clearing);
+        let ours: Vec<Message> = self.outbox.iter().filter(|o| asked.contains(&o.id)).map(|o| Message { text: o.text.clone(), images: o.images.clone(), files: o.files.clone() }).collect();
+        // An older server that says nothing about it: what was shown as waiting is what it took out.
+        let c = Cleared::from_json(data, &ours).unwrap_or_else(|| Cleared { each: ours, may_be_read: false });
+        for m in &c.each {
+            let name = crate::attach::as_waiting(&m.text, &m.files);
+            if let Some(i) = self.outbox.iter().position(|o| asked.contains(&o.id) && o.as_waiting() == name) {
+                let o = self.outbox.remove(i);
+                self.tried.remove(&o.id);
+                self.typed.remove(&o.id);
+            }
+        }
+        if c.each.is_empty() {
+            return;
+        }
+        // Nobody sees the box: each stays in the chat as not sent.
+        if !self.watched {
+            for m in c.each {
+                let id = ids::message_id();
+                self.typed.insert(id.clone(), now_ms());
+                self.outbox.push(Outgoing { id, text: m.text, images: m.images, files: m.files, state: OutState::NotSent });
+            }
+            return;
+        }
+        let all = c.as_one();
+        self.serial += 1;
+        self.returned.push(Returned { serial: self.serial, id: ids::message_id(), same: false, text: all.text, images: all.images, files: all.files, each: if c.may_be_read { Vec::new() } else { c.each } });
+    }
+
+    /// The answer to "Clear" got lost. What is neither in the queue nor in the chat now was taken
+    /// out by it, and shows as not sent: nobody else has it any more.
+    fn lost_in_clear(&mut self) {
+        if self.clearing.is_empty() || self.awaiting.values().any(|a| matches!(a, Await::Clear)) {
+            return;
+        }
+        let asked = std::mem::take(&mut self.clearing);
+        let mut queue: Vec<String> = self.transcript.queue().to_vec();
+        for o in self.outbox.iter_mut().filter(|o| o.state == OutState::Waiting) {
+            let name = o.as_waiting();
+            if let Some(i) = queue.iter().position(|q| *q == name) {
+                queue.remove(i);
+            } else if asked.contains(&o.id) {
+                self.tried.remove(&o.id);
+                o.id = ids::message_id();
+                self.typed.insert(o.id.clone(), now_ms());
+                o.state = OutState::NotSent;
+            }
+        }
     }
 
     /// A message to go out later: here when there is a connection, or from the file.
@@ -905,6 +977,12 @@ impl Task {
                 let waiting: Vec<String> = self.outbox.iter().filter(|o| o.state == OutState::Waiting).map(|o| o.id.clone()).collect();
                 self.command(json!({"id": ids::command_id("abort"), "type": "abort"}), Duration::from_secs(20), Await::Abort { waiting });
             }
+            Cmd::ClearQueue => {
+                if !self.awaiting.values().any(|a| matches!(a, Await::Clear)) {
+                    self.clearing = self.outbox.iter().filter(|o| o.state == OutState::Waiting).map(|o| o.id.clone()).collect();
+                    self.command(json!({"id": ids::command_id("clear"), "type": "clear_queue"}), Duration::from_secs(20), Await::Clear);
+                }
+            }
             Cmd::Answer(request_id, answer) => {
                 let mut response = json!({"type": "extension_ui_response", "id": request_id});
                 match answer {
@@ -924,7 +1002,7 @@ impl Task {
                         self.unanswered.insert(o.text.clone(), o.id.clone());
                     }
                     self.serial += 1;
-                    self.returned.push(Returned { serial: self.serial, id: o.id, same, text: o.text, images: o.images, files: o.files });
+                    self.returned.push(Returned { serial: self.serial, id: o.id, same, text: o.text, images: o.images, files: o.files, each: Vec::new() });
                 }
             }
             Cmd::KnowModel(model) => {
@@ -1052,6 +1130,7 @@ impl Task {
                 }
                 self.ask_stats();
                 self.arrived(effect.user_texts);
+                self.lost_in_clear();
                 self.check_tried();
                 if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
                     self.notice = None;
@@ -1064,6 +1143,7 @@ impl Task {
             Done::Attached(_, Err(WireError::Offline)) => self.attached = false,
             Done::Attached(_, Err(e)) => {
                 self.attached = false;
+                self.clearing.clear();
                 self.notice = Some(e.plain());
                 // The chat could not be asked: what waited on its answer is not sent blind.
                 for o in self.outbox.iter_mut().filter(|o| o.state == OutState::Offline) {
@@ -1128,6 +1208,16 @@ impl Task {
                 }
                 Err(e) => self.notice = Some(format!("Could not stop: {}", e.plain())),
             },
+            Done::Clear(Ok(data)) => self.cleared(&data),
+            Done::Clear(Err(e)) => {
+                self.notice = Some(NOT_CLEARED.to_owned());
+                match e {
+                    WireError::Offline => {}
+                    WireError::Timeout => self.attach(),
+                    // Refused: nothing was taken out.
+                    _ => self.clearing.clear(),
+                }
+            }
             Done::Effort { result: Ok(_), .. } => {}
             Done::Effort { before, result: Err(e) } => {
                 self.effort = before;

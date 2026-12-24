@@ -79,6 +79,7 @@ struct Sess {
     queue: Vec<(String, String)>,
     /// The files of messages that wait, by the message's id.
     queued_files: HashMap<String, Vec<Value>>,
+    queued_images: HashMap<String, Vec<Value>>,
     updated: i64,
     unread: bool,
     /// The model id it runs on (empty = the first one) and its effort level (empty = medium).
@@ -131,6 +132,7 @@ struct Inner {
     silent_prompts: bool,
     /// Prompts are taken and run, but their answer never arrives.
     mute_answers: bool,
+    old_queue: bool,
     paused: bool,
     /// What starts with one of these is answered with an error.
     broken: Vec<String>,
@@ -634,6 +636,11 @@ impl FakeHost {
     /// server stays away until `set_paused(false)`.
     pub fn mute_prompt_answers(&self, on: bool) {
         self.inner.lock().unwrap().mute_answers = on;
+    }
+
+    /// `clear_queue` gives texts only, as a server before `queueMessages` does.
+    pub fn old_queue(&self) {
+        self.inner.lock().unwrap().old_queue = true;
     }
 
     /// Forgets which command ids were taken, as a restart of the server does.
@@ -1362,6 +1369,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                         let s = g.sessions.get_mut(&sid).unwrap();
                         s.queue.push((cid.clone(), text));
                         s.queued_files.insert(cid.clone(), files);
+                        s.queued_images.insert(cid.clone(), images);
                         queue_update(&g, &sid);
                     } else {
                         begin_turn(&mut g, st, wake, &sid, &text, images, files);
@@ -1392,9 +1400,34 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                 }
                 "compact" => commands::compact(&mut g, st, tx, &id, &sid, c),
                 "clear_queue" => {
-                    let texts: Vec<String> = g.sessions.get_mut(&sid).map(|s| s.queue.drain(..).map(|(_, t)| t).collect()).unwrap_or_default();
-                    ok(tx, &id, answer(Some(json!({"steering": texts, "followUp": []}))));
+                    let old = g.old_queue;
+                    let s = g.sessions.get_mut(&sid).unwrap();
+                    let mut data = json!({"steering": waiting_texts(s), "followUp": []});
+                    let messages: Vec<Value> = std::mem::take(&mut s.queue)
+                        .into_iter()
+                        .map(|(cid, text)| {
+                            let read = text.contains("may be read");
+                            let mut m = json!({"mode": "steer", "text": text, "images": s.queued_images.remove(&cid).unwrap_or_default(), "attachments": s.queued_files.remove(&cid).unwrap_or_default()});
+                            if read {
+                                m["mayBeRead"] = json!(true);
+                            }
+                            m
+                        })
+                        .collect();
+                    if !old {
+                        data["messages"] = json!(messages);
+                    }
                     queue_update(&g, &sid);
+                    // The line goes down with the answer on it, and stays down until unpaused.
+                    if g.mute_answers {
+                        g.paused = true;
+                        for c in &g.conns {
+                            let _ = c.tx.send(Out::Close(1012));
+                        }
+                        g.conns.clear();
+                    } else {
+                        ok(tx, &id, answer(Some(data)));
+                    }
                 }
                 _ => ok(tx, &id, answer(None)),
             }
@@ -1754,6 +1787,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         let mut g = st.lock().unwrap();
         queue_update(&g, &sid);
         let files = g.sessions.get_mut(&sid).and_then(|s| s.queued_files.remove(&id)).unwrap_or_default();
-        begin_turn(&mut g, &st, &wake, &sid, &text, Vec::new(), files);
+        let images = g.sessions.get_mut(&sid).and_then(|s| s.queued_images.remove(&id)).unwrap_or_default();
+        begin_turn(&mut g, &st, &wake, &sid, &text, images, files);
     }
 }
