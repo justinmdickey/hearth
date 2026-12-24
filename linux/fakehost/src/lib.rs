@@ -14,7 +14,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -118,6 +118,9 @@ struct Inner {
     /// The chats settled and snoozed, and how many of those calls fail before one is taken.
     put_away: Vec<(String, Option<i64>)>,
     fail_put_away: u32,
+    /// The tools always allowed, and whether the next change to them fails.
+    always: Vec<(String, String, String)>,
+    fail_always: bool,
     releases: releases::Releases,
 }
 
@@ -273,6 +276,7 @@ impl FakeHost {
             .route("/api/chats/{id}/settle", post(inbox::settle))
             .route("/api/chats/{id}/snooze", post(inbox::snooze))
             .route("/api/inbox", get(inbox::list))
+            .route("/api/profiles/{id}/connectors/{connector}/always", put(inbox::always))
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
@@ -1278,6 +1282,8 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         // A run in a project's chat that was asked to change a file leaves one changed.
         if text == "fill the inbox" {
             g.fill_inbox();
+        } else if text == "a connector asks" {
+            g.connector_asks();
         } else if text == "the inbox runs out" {
             g.run_out();
         } else if text == "empty the inbox" {

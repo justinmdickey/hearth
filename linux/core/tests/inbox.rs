@@ -78,3 +78,19 @@ async fn an_older_server_has_no_inbox() {
     assert!(!Features::from_json(&api.check().await.unwrap()).inbox);
     assert!(api.inbox("personal").await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connectors_tool_is_always_allowed_and_asked_about_again() {
+    let host = FakeHost::start().await;
+    let api = api(&host);
+    host.connector_asks();
+    let list = api.inbox("personal").await.unwrap();
+    let asks: Vec<_> = list.items.iter().filter_map(|i| i.asked.as_ref()?.connector.clone()).collect();
+    assert_eq!(asks.iter().map(|a| a.may_always()).collect::<Vec<_>>(), [true, false]);
+    assert!(api.set_always("personal", &asks[0], true).await.is_err(), "the pretend server refuses the first");
+    assert!(host.always().is_empty());
+    api.set_always("personal", &asks[0], true).await.unwrap();
+    assert_eq!(host.always(), [("personal".to_owned(), "Example_Mail".to_owned(), "send_message".to_owned())]);
+    api.set_always("personal", &asks[0], false).await.unwrap();
+    assert!(host.always().is_empty());
+}

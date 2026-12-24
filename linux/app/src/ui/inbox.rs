@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::{glib, pango};
 use hearth_core::api::{Api, ChatSummary};
 use hearth_core::approval::{Hold, GUARD};
+use hearth_core::connector;
 use hearth_core::inbox::{self, Asked, Entry, Held, Inbox, Kind, Row};
 use hearth_core::json::JsonExt;
 use hearth_core::link::LinkState;
@@ -31,6 +32,7 @@ struct Question {
     hint: gtk::Label,
     buttons: gtk::Box,
     allow: gtk::Button,
+    always: gtk::Button,
     read: gtk::Button,
     /// The whole text is on the row, so Allow is there and not Open.
     whole: Cell<bool>,
@@ -247,13 +249,17 @@ impl InboxPage {
         let hint = label(inbox::PART_HINT, &["small", "dim"]);
         let buttons = gtk::Box::builder().spacing(8).margin_top(4).sensitive(false).build();
         let (deny, allow, read) = (pill("Deny", false), pill("Allow", true), pill("Open", false));
-        for (b, yes) in [(&deny, false), (&allow, true)] {
+        let always = pill(connector::ALWAYS, false);
+        for (b, yes, for_good) in [(&deny, false, false), (&allow, true, false), (&always, true, true)] {
             let (me, key) = (Rc::downgrade(self), row.key.clone());
-            b.connect_clicked(move |_| me.upgrade().into_iter().for_each(|me| me.pressed(&key, yes)));
+            b.connect_clicked(move |_| me.upgrade().into_iter().for_each(|me| me.pressed(&key, yes, for_good)));
         }
         go(&read);
-        for b in [&deny, &allow, &read] {
+        for b in [&deny, &always, &allow, &read] {
             buttons.append(b);
+        }
+        if asked.connector.as_ref().is_some_and(|c| c.destructive) {
+            below.append(&label(connector::DELETES, &["warning-text"]));
         }
         below.append(&frame);
         below.append(&hint);
@@ -262,7 +268,7 @@ impl InboxPage {
         } else {
             below.append(&buttons);
         }
-        let q = Question { asked: asked.clone(), text, frame, hint, buttons, allow, read, whole: Cell::new(true), hold: RefCell::new(Hold::new(Instant::now())) };
+        let q = Question { asked: asked.clone(), text, frame, hint, buttons, allow, always, read, whole: Cell::new(true), hold: RefCell::new(Hold::new(Instant::now())) };
         // Until it is measured, nothing says that the whole text is here.
         q.set_whole(false);
         q
@@ -375,7 +381,7 @@ impl InboxPage {
 
         let said = state.held.as_ref().map(|h| h.label.as_str()).or(state.note.as_deref());
         self.bar_text.set_label(said.unwrap_or_default());
-        self.undo.set_visible(state.held.is_some());
+        self.undo.set_visible(state.held.is_some() || state.allowed.is_some());
         self.bar.set_visible(said.is_some());
         self.look_soon();
     }
@@ -449,15 +455,15 @@ impl InboxPage {
         q.frame.compute_bounds(&self.scroller).is_some_and(|b| b.height() > 0.0 && b.y() >= -1.0 && b.y() + b.height() <= self.scroller.height() as f32 + 1.0)
     }
 
-    /// Deny or Allow of row `key`. For Allow the row is looked at once more.
-    fn pressed(self: &Rc<Self>, key: &str, yes: bool) {
+    /// Deny or Allow of row `key`, or Allow for good. For Allow the row is looked at once more.
+    fn pressed(self: &Rc<Self>, key: &str, yes: bool, for_good: bool) {
         let line = self.lines.borrow().iter().find(|l| l.row.borrow().key == key).cloned();
         let (Some(line), Some(app)) = (line, self.app.borrow().upgrade()) else { return };
         let Some(q) = &line.question else { return };
         if yes && !(q.whole.get() && self.whole(q) == Some(true) && self.in_view(q)) {
             return self.look();
         }
-        app.answer_inbox(key, &q.asked, yes);
+        app.answer_inbox(key, &q.asked, yes, for_good);
     }
 
     /// The rows as drawn (dev walk): the key, and which of Allow and Open a question has.
@@ -485,6 +491,7 @@ impl Question {
         self.text.set_ellipsize(if whole { pango::EllipsizeMode::None } else { pango::EllipsizeMode::End });
         self.hint.set_visible(!whole);
         self.allow.set_visible(whole);
+        self.always.set_visible(whole && self.asked.connector.as_ref().is_some_and(|c| c.may_always()));
         self.read.set_visible(!whole);
     }
 }
@@ -640,8 +647,46 @@ impl App {
         });
     }
 
-    /// Puts the row back. True when there was one.
+    /// "Always allowed: send", with Undo for as long as a settle has it.
+    fn say_always(self: &Rc<Self>, tool: connector::Ask) {
+        self.flush_inbox();
+        let said = tool.always_said();
+        self.with_inbox(|b| (b.note, b.allowed) = (Some(said.clone()), Some(tool.clone())));
+        self.draw_inbox();
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(inbox::HOLD, move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.with_inbox(|b| {
+                if b.allowed.as_ref() == Some(&tool) {
+                    b.allowed = None;
+                    b.note.take_if(|n| *n == said);
+                }
+            });
+            app.draw_inbox();
+        });
+    }
+
+    /// The tool asks again. The question that was answered stays answered.
+    fn undo_always(self: &Rc<Self>, tool: connector::Ask) {
+        self.with_inbox(|b| b.note = None);
+        self.draw_inbox();
+        let Some((api, profile, _)) = self.place() else { return };
+        let (app, generation) = (self.clone(), self.generation());
+        glib::spawn_future_local(async move {
+            let done = rt::net(async move { api.set_always(&profile, &tool, false).await }).await;
+            if app.generation() == generation && done.is_err() {
+                app.inbox_says(Some(connector::STILL_ALWAYS.to_owned()));
+            }
+        });
+    }
+
+    /// Undo: puts the row back, or lets a tool ask again. True when there was something.
     pub fn undo_put_away(self: &Rc<Self>) -> bool {
+        let tool = if self.shows(&View::Inbox) { self.with_inbox(|b| b.allowed.take()).flatten() } else { None };
+        if let Some(tool) = tool {
+            self.undo_always(tool);
+            return true;
+        }
         let was = self.shows(&View::Inbox) && self.with_inbox(|b| b.held.is_some()) == Some(true);
         if was {
             self.with_inbox(|b| b.undo());
@@ -702,7 +747,7 @@ impl App {
             if !self.shows(&View::Inbox) {
                 self.shell.pane.show_notice(&what);
             } else {
-                self.with_inbox(|b| b.note = Some(what.clone()));
+                self.with_inbox(|b| (b.note, b.allowed) = (Some(what.clone()), None));
                 let weak = Rc::downgrade(self);
                 glib::timeout_add_local_once(std::time::Duration::from_millis(2200), move || {
                     let Some(app) = weak.upgrade() else { return };
@@ -714,14 +759,31 @@ impl App {
         self.show_chats();
     }
 
-    /// Answers the approval of row `key`, as it was `seen`.
-    pub fn answer_inbox(self: &Rc<Self>, key: &str, seen: &Asked, allow: bool) {
+    /// Answers the approval of row `key`, as it was `seen`. `for_good`: the server is told first
+    /// that this tool may always run; when it refuses, nothing is answered.
+    pub fn answer_inbox(self: &Rc<Self>, key: &str, seen: &Asked, allow: bool, for_good: bool) {
+        let tool = seen.connector.clone().filter(|c| for_good && c.may_always());
+        if for_good && tool.is_none() {
+            return;
+        }
         let now = super::shell::clock().0;
         let id = self.with_inbox(|b| b.answer(key, seen, now)).flatten();
         self.draw_inbox();
-        let (Some(id), Some((api, ..))) = (id, self.place()) else { return };
+        let (Some(id), Some((api, profile, _))) = (id, self.place()) else { return };
         let (app, generation, key) = (self.clone(), self.generation(), key.to_owned());
         glib::spawn_future_local(async move {
+            if let Some(tool) = tool {
+                let (api, asked, at) = (api.clone(), tool.clone(), profile.clone());
+                let told = rt::net(async move { api.set_always(&at, &asked, true).await }).await;
+                if app.generation() != generation {
+                    return;
+                }
+                if told.is_err() {
+                    app.with_inbox(|b| b.answered(&key, Err(connector::NOT_ALWAYS.to_owned())));
+                    return app.inbox_says(Some(connector::NOT_ALWAYS.to_owned()));
+                }
+                app.say_always(tool);
+            }
             let done = rt::net(async move { api.answer_approval(&id, allow).await }).await;
             if app.generation() != generation {
                 return;

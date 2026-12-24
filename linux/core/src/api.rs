@@ -442,6 +442,12 @@ impl Api {
         }
     }
 
+    /// Lets one tool of a connector run without a question in `profile` from now on, or asks again.
+    pub async fn set_always(&self, profile: &str, ask: &crate::connector::Ask, allow: bool) -> Result<(), ApiError> {
+        let path = format!("/api/profiles/{}/connectors/{}/always", seg(profile), seg(&ask.id));
+        self.send(self.http.put(self.server.rest(&path)).json(&json!({ "tool": ask.tool, "allow": allow }))).await.map(|_| ())
+    }
+
     /// Makes an empty chat in `profile`.
     pub async fn create_chat(&self, profile: &str) -> Result<ChatSummary, ApiError> {
         let v = self.send(self.http.post(self.server.rest("/api/chats")).json(&json!({ "profile": profile }))).await?;
