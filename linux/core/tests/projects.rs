@@ -229,6 +229,12 @@ async fn a_ship_can_be_stopped_between_steps() {
     assert!(run.steps.iter().any(|s| s.word() == "Skipped") && run.steps.last().unwrap().word() != "Done");
     assert!(p.last_shipped.as_ref().unwrap().0 == "1.1.0");
 
+    // The list has no steps; the ship itself has them.
+    let listed = api.projects("personal").await.unwrap().into_iter().find(|p| p.id == "proj-recipes").unwrap();
+    assert!(listed.ship.is_some_and(|s| s.steps.is_empty() && !s.running()));
+    assert_eq!(api.ship("proj-recipes").await.unwrap().unwrap().steps.len(), 4);
+    assert!(api.ship("proj-garden").await.unwrap().is_none());
+
     // A late frame from before the stop does not bring the run back.
     host.push_frame(json!({"v":1,"type":"projects.ship","projectId":"proj-recipes","ship":{"id": run.id, "status":"running","steps":[]}}));
     host.push_frame(json!({"v":1,"type":"projects.changed","project":{"id":"proj-marker","profile":"personal","name":"Marker","updatedAt":1}}));

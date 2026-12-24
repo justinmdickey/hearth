@@ -65,7 +65,7 @@ pub(crate) async fn connect_home(State((st, _)): State<AppState>, headers: Heade
     }
     let mut g = st.lock().unwrap();
     if input["token"] != HOME_TOKEN {
-        return no(StatusCode::BAD_REQUEST, "bad_token", "Home Assistant does not accept this token.");
+        return no(StatusCode::BAD_REQUEST, "bad_request", "Home Assistant does not accept this token.");
     }
     if let Some(url) = input["url"].as_str() {
         url.clone_into(&mut g.controls.home_url);

@@ -27,6 +27,7 @@ mod attach;
 mod brain;
 mod commands;
 mod connectors;
+pub mod contract;
 mod controls;
 mod files;
 mod inbox;
@@ -71,6 +72,8 @@ struct Sess {
     status: String,
     run: Option<Run>,
     pending_ui: Vec<Value>,
+    /// When each of them was asked.
+    asked_at: HashMap<String, i64>,
     queue: Vec<(String, String)>,
     /// The files of messages that wait, by the message's id.
     queued_files: HashMap<String, Vec<Value>>,
@@ -88,6 +91,12 @@ struct Sess {
     /// The project it belongs to.
     project: Option<String>,
     kept: inbox::Kept,
+}
+
+impl Sess {
+    fn asked(&self, request: &Value) -> i64 {
+        self.asked_at.get(request["id"].as_str().unwrap_or("")).copied().unwrap_or(self.updated)
+    }
 }
 
 #[derive(Default)]
@@ -290,6 +299,12 @@ impl Inner {
         entry
     }
     /// Everybody hears of a chat that was deleted or restored.
+    /// `chats.changed` of one chat; the chat as it was told.
+    fn chat_told(&self, id: &str, change: &str) -> Value {
+        let view = self.chat_view(id);
+        self.push_all(json!({"v": 1, "type": "chats.changed", "change": change, "chatId": id, "chat": view}));
+        view
+    }
     fn told_of(&mut self, id: &str, change: &str) -> Value {
         self.moved(id, change);
         if let Some(p) = self.sessions[id].project.clone() {
@@ -307,13 +322,13 @@ impl Inner {
         let preview = last.and_then(|e| e.pointer("/message/content/0/text")).and_then(Value::as_str).unwrap_or("");
         json!({
             "id": id, "title": s.title, "titleSource": "user", "profile": s.profile, "kind": if id == "chat-week" { "auto" } else { "chat" },
-            "pinned": s.pinned, "deletedAt": s.gone, "unread": s.unread, "lastReadAt": null,
+            "pinned": s.pinned, "unread": s.unread, "lastReadAt": null,
             "createdAt": s.updated, "updatedAt": s.updated,
             "preview": preview.chars().take(140).collect::<String>(),
             "previewRole": last.and_then(|e| e.pointer("/message/role")).cloned().unwrap_or(Value::Null),
             "model": model_json(&s.model), "sessionId": self.wire_id(id),
             "automationId": null, "messageCount": s.entries.len(), "deletedAt": (!self.order.iter().any(|c| c == id)).then_some(s.updated),
-            "status": s.status, "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
+            "running": s.status != "idle", "projectId": s.project, "inbox": self.mark(id), "reminder": self.reminder(id),
             "engineSwitches": self.handoffs.get(id).map_or(0, Vec::len),
         })
     }
@@ -441,6 +456,7 @@ impl FakeHost {
             .route("/api/brain/checks", get(rich::checks).put(rich::set_check))
             .route("/repos/{owner}/{repo}/releases", get(releases::list))
             .route("/releases/download/{name}", get(releases::download))
+            .layer(axum::middleware::from_fn(contract::watch))
             .with_state((inner.clone(), wake.clone()));
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
@@ -597,8 +613,7 @@ impl FakeHost {
     pub fn move_chat(&self, chat: &str) {
         let mut g = self.inner.lock().unwrap();
         g.move_chat(chat);
-        let view = g.chat_view(chat);
-        g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
+        g.chat_told(chat, "updated");
     }
 
     /// The next `n` attaches of an idle chat get a snapshot that still says streaming, with the
@@ -736,12 +751,13 @@ fn ask_locked(g: &mut Inner, chat: &str, request_id: &str, title: &str, message:
     ask_request(g, chat, req);
 }
 
-fn ask_request(g: &mut Inner, chat: &str, mut req: Value) {
-    req["askedAt"] = json!(g.clock);
+fn ask_request(g: &mut Inner, chat: &str, req: Value) {
+    let now = g.clock;
     let request_id = req["id"].as_str().unwrap_or("").to_owned();
     let request_id = request_id.as_str();
     if let Some(s) = g.sessions.get_mut(chat) {
         s.pending_ui.push(req.clone());
+        s.asked_at.insert(request_id.to_owned(), now);
     }
     g.push(chat, json!({"v":1,"type":"pi.ui_request","sessionId":chat,"request":req}));
     let pending = g.sessions.get(chat).map(|s| s.pending_ui.clone()).unwrap_or_default();
@@ -918,7 +934,7 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
         return (StatusCode::BAD_REQUEST, Json(json!({"error":"bad_request","message":"No such model"}))).into_response();
     };
     if !model.4 {
-        return (StatusCode::CONFLICT, Json(json!({"error":"not_usable","message":"Sign in to Spark on the server first"}))).into_response();
+        return (StatusCode::CONFLICT, Json(json!({"error":"not_signed_in","message":"Sign in to Spark on the server first"}))).into_response();
     }
     let Some(s) = g.sessions.get_mut(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such chat"}))).into_response();
@@ -937,8 +953,7 @@ async fn set_chat_model(State((st, _)): State<AppState>, headers: HeaderMap, Pat
             handoff = g.hand_off(&id, &from, &was, wanted);
         }
     }
-    let view = g.chat_view(&id);
-    g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":view}));
+    let view = g.chat_told(&id, "updated");
     Json(json!({"chat": view, "switched": switched, "handoff": handoff})).into_response()
 }
 
@@ -1004,11 +1019,11 @@ async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(b
     let project = body.get("project").and_then(Value::as_str).map(str::to_owned);
     if let Some(p) = &project {
         if std::mem::take(&mut g.refuse_chat) {
-            return (StatusCode::CONFLICT, Json(json!({"error":"archived","message":"This project is archived"}))).into_response();
+            return (StatusCode::CONFLICT, Json(json!({"error":"conflict","message":"This project is archived"}))).into_response();
         }
         match g.projects.get(p) {
             None => return (StatusCode::NOT_FOUND, Json(json!({"error":"not_found","message":"No such project"}))).into_response(),
-            Some(p) if p.state == "cloning" => return (StatusCode::CONFLICT, Json(json!({"error":"not_ready","message":"The project is still downloading"}))).into_response(),
+            Some(p) if p.state == "cloning" => return (StatusCode::CONFLICT, Json(json!({"error":"conflict","message":"The project is still downloading"}))).into_response(),
             _ => {}
         }
     }
@@ -1023,8 +1038,7 @@ async fn create_chat(State((st, _)): State<AppState>, headers: HeaderMap, Json(b
     let effort = body["thinking"].as_str().unwrap_or("").to_owned();
     g.sessions.insert(id.clone(), Sess { title: String::new(), profile, status: "idle".to_owned(), updated: ts, project: project.clone(), model, effort, ..Sess::default() });
     g.order.push(id.clone());
-    let view = g.chat_view(&id);
-    g.push_all(json!({"v":1,"type":"chats.changed","reason":"created","chat":view}));
+    let view = g.chat_told(&id, "created");
     if let Some(p) = &project {
         g.project_changed(p);
     }
@@ -1097,6 +1111,9 @@ async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
         g.connects += 1;
         g.gaps.clone()
     };
+    // What each frame asked, by its id: an answer is held against that.
+    let asked: Arc<Mutex<HashMap<String, String>>> = Arc::default();
+    let waiting = asked.clone();
     let writer = tokio::spawn(async move {
         let mut seq = 0u64;
         while let Some(out) = rx.recv().await {
@@ -1107,6 +1124,11 @@ async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
                         seq += 1;
                     }
                     v["seq"] = json!(seq);
+                    contract::must(contract::Contract::get().frame(&v));
+                    if v["type"] == "result" && v["ok"] == true {
+                        let kind = waiting.lock().unwrap().remove(v["id"].as_str().unwrap_or("")).unwrap_or_default();
+                        contract::must(contract::Contract::get().answered(&kind, &v["data"]));
+                    }
                     if sink.send(Message::Text(v.to_string().into())).await.is_err() {
                         break;
                     }
@@ -1127,6 +1149,9 @@ async fn socket(sock: WebSocket, st: Shared, wake: Arc<Notify>) {
             break;
         }
         greeted = true;
+        contract::must(contract::Contract::get().asked(&m));
+        let kind = m["command"]["type"].as_str().or(m["type"].as_str()).unwrap_or("").to_owned();
+        asked.lock().unwrap().insert(m["id"].as_str().unwrap_or("").to_owned(), kind);
         on_frame(&st, &wake, conn_id, &tx, m);
     }
     st.lock().unwrap().conns.retain(|c| c.id != conn_id);
@@ -1156,7 +1181,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                 let entries = g.left_entries.get(&wire).unwrap_or(&g.sessions[&chat].entries).clone();
                 ok(tx, &id, json!({"sessionId":wire,"entries":entries,"leafId":entries.last().map(|e| e["id"].clone()),"state":{},"pendingUi":[],"queue":{"steering":[],"followUp":[]},"status":"idle","replacedHistory":false}))
             }
-            _ => fail(tx, &id, "unavailable", "This chat has moved on. Open it again."),
+            _ => fail(tx, &id, "pi_unavailable", "This chat has moved on. Open it again."),
         };
     }
     match m["type"].as_str().unwrap_or("") {
@@ -1213,7 +1238,7 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
         "pi.ui_response" => {
             if g.fail_answers > 0 {
                 g.fail_answers -= 1;
-                return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                return fail(tx, &id, "pi_unavailable", "The server is busy. Try again.");
             }
             let rid = m["response"]["id"].as_str().unwrap_or("").to_owned();
             let known = g.sessions.get_mut(&sid).map(|s| {
@@ -1254,11 +1279,11 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
                     }
                     if g.refuse_prompts > 0 {
                         g.refuse_prompts -= 1;
-                        return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                        return fail(tx, &id, "pi_unavailable", "The server is busy. Try again.");
                     }
                     if let Some(marker) = &g.refuse_marker {
                         if c["message"].as_str().unwrap_or("").contains(marker.as_str()) {
-                            return fail(tx, &id, "unavailable", "The server is busy. Try again.");
+                            return fail(tx, &id, "pi_unavailable", "The server is busy. Try again.");
                         }
                     }
                     if let Some((marker, ms)) = g.drop_marker.clone() {
@@ -1651,7 +1676,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         g.event(&sid, json!({"type":"agent_settled","subagentsRunning":if text == "Ask three helpers" { 1 } else { 0 }}));
         g.push(&sid, json!({"v":1,"type":"pi.event","sessionId":sid,"synthesized":true,"event":{"type":"entry_appended","entry":entry}}));
         g.status(&sid, "idle");
-        g.push_all(json!({"v":1,"type":"chats.changed","reason":"updated","chat":g.chat_view(&sid)}));
+        g.chat_told(&sid, "updated");
         // A run in a project's chat that was asked to change a file leaves one changed.
         if text == "refuse a file change" {
             g.refuse_file_changes(1);

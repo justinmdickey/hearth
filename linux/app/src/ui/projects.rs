@@ -141,6 +141,8 @@ pub struct WorkPanel {
     notice: RefCell<Option<String>>,
     busy: Cell<bool>,
     serial: Cell<u64>,
+    /// The ship whose steps were asked for.
+    steps_of: RefCell<String>,
     version: gtk::Entry,
     app: RefCell<Weak<App>>,
     on_diff: super::Callback<bool>,
@@ -218,6 +220,7 @@ impl WorkPanel {
             notice: RefCell::new(None),
             busy: Cell::new(false),
             serial: Cell::new(0),
+            steps_of: RefCell::default(),
             version,
             app: RefCell::new(Weak::new()),
             on_diff: RefCell::new(None),
@@ -312,6 +315,29 @@ impl WorkPanel {
         if stale || !same {
             self.load();
         }
+        self.load_steps();
+    }
+
+    /// The list says only how a ship stands. Its steps are asked for once, when none came by push.
+    fn load_steps(self: &Rc<Self>) {
+        let bare = self.project.borrow().as_ref().and_then(|p| Some((p.id.clone(), p.ship.as_ref().filter(|s| s.steps.is_empty())?.id.clone())));
+        let Some((id, ship)) = bare else { return };
+        if self.steps_of.replace(ship.clone()) == ship {
+            return;
+        }
+        let Some((app, api)) = self.api() else { return };
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            let project = id.clone();
+            let got = rt::net(async move { api.ship(&id).await }).await;
+            // What came by push meanwhile is newer than this answer.
+            let bare = me.project.borrow().as_ref().and_then(|p| p.ship.as_ref()).is_some_and(|s| s.id == ship && s.steps.is_empty());
+            match got {
+                Ok(Some(run)) if bare && run.id == ship => app.ship_news(&project, run),
+                Ok(_) => {}
+                Err(_) => me.steps_of.borrow_mut().clear(),
+            }
+        });
     }
 
     fn load(self: &Rc<Self>) {

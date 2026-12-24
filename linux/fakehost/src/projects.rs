@@ -38,7 +38,6 @@ pub(crate) struct Proj {
     /// Counts up whenever the files change.
     pub tree: u64,
     pub plans: u64,
-    pub seq: i64,
     /// AGENTS.md gives no exact steps for shipping.
     pub no_plan: bool,
     /// Its text, and how often it was written.
@@ -81,7 +80,7 @@ impl Inner {
             "chatCount": self.order.iter().filter(|c| self.sessions[*c].project.as_deref() == Some(id)).count(),
             // Checks that ran on other files are not passed checks.
             "checks": {"status": if p.checks["stale"] == true { &Value::Null } else { &p.checks["status"] }, "source": p.checks["source"], "summary": p.checks["summary"]},
-            "ship": p.ship,
+            "ship": p.ship.as_ref().map(|s| json!({"id": s["id"], "status": s["status"], "version": s["version"], "startedAt": s["startedAt"], "finishedAt": s["finishedAt"]})),
         });
         if p.state != "cloning" {
             v["changes"] = json!({"files": p.files.len(), "additions": add, "deletions": del});
@@ -109,10 +108,8 @@ impl Inner {
         let ts = self.tick();
         let Some(p) = self.projects.get_mut(id) else { return };
         p.updated = p.updated.max(ts);
-        p.seq += 1;
-        let seq = p.seq;
         let view = self.project_view(id);
-        self.push_all(json!({"v":1,"type":"projects.changed","seq":seq,"project":view}));
+        self.push_all(json!({"v":1,"type":"projects.changed","change":"updated","projectId":id,"profile":view["profile"],"project":view}));
     }
 
     /// A file of the project changes, as a run of one of its chats would change it: checks
@@ -132,8 +129,8 @@ impl Inner {
     }
 
     fn ship_changed(&self, id: &str) {
-        if let Some(ship) = self.projects.get(id).and_then(|p| p.ship.clone()) {
-            self.push_all(json!({"v":1,"type":"projects.ship","projectId":id,"ship":ship}));
+        if let Some((ship, profile)) = self.projects.get(id).and_then(|p| Some((p.ship.clone()?, &p.profile))) {
+            self.push_all(json!({"v":1,"type":"projects.ship","projectId":id,"profile":profile,"ship":ship}));
         }
     }
 }
@@ -216,7 +213,7 @@ pub(crate) fn seed(g: &mut Inner) {
             state: "idle".into(),
             worked: Some(t - 2 * day),
             files: vec![file("notes/ridge.md", "untracked", 18, 0)],
-            checks: checks("unknown", "agents", None, Some("make test"), Some(false)),
+            checks: checks("unknown", "command", None, Some("make test"), Some(false)),
             ..Proj::default()
         },
     );
@@ -411,7 +408,7 @@ pub(crate) async fn changes(State((st, _)): State<AppState>, headers: HeaderMap,
     let g = st.lock().unwrap();
     let Some(p) = g.projects.get(&id) else { return not_found() };
     if p.state == "cloning" {
-        return conflict("not_ready", "The project is still downloading");
+        return conflict("conflict", "The project is still downloading");
     }
     let files: Vec<Value> = p.files.iter().map(|(path, status, a, d, binary, old)| json!({"path": path, "status": status, "additions": a, "deletions": d, "binary": binary, "oldPath": old})).collect();
     let (a, d) = p.files.iter().fold((0, 0), |(a, d), f| (a + f.2, d + f.3));
@@ -489,25 +486,26 @@ pub(crate) async fn checks_run(State((st, _)): State<AppState>, headers: HeaderM
     if let Some(r) = refuse(&st, &headers) {
         return r;
     }
-    let ms = {
+    let (ms, started) = {
         let mut g = st.lock().unwrap();
         let chunk = g.chunk_ms;
         let Some(p) = g.projects.get_mut(&id) else { return not_found() };
         if p.checks["command"].is_null() {
-            return conflict("no_checks", "This project has no checks set up");
+            return conflict("conflict", "This project has no checks set up");
         }
         if p.checks["accepted"] == json!(false) {
             return conflict("not_accepted", "Accept the check command first");
         }
         if p.checks["status"] == "running" {
-            return conflict("running", "The checks are already running");
+            return conflict("busy", "The checks are already running");
         }
         p.checks["status"] = json!("running");
         p.checks["summary"] = Value::Null;
         p.checks["stale"] = json!(false);
+        let started = p.checks.clone();
         g.checks_runs.push(id.clone());
         g.project_changed(&id);
-        chunk * 40
+        (chunk * 40, started)
     };
     let st2 = st.clone();
     tokio::spawn(async move {
@@ -530,17 +528,22 @@ pub(crate) async fn checks_run(State((st, _)): State<AppState>, headers: HeaderM
         }
         g.project_changed(&id);
     });
-    Json(json!({"ok": true})).into_response()
+    (StatusCode::ACCEPTED, Json(started)).into_response()
 }
 
 fn steps_for(p: &Proj, version: &str) -> Vec<Value> {
     let files: Vec<&str> = p.files.iter().map(|f| f.0.as_str()).collect();
     vec![
-        json!({"n": 1, "title": "Save the changes", "status": "pending", "kind": "command", "command": format!("git commit -m \"Version {version}\""), "files": files, "output": ""}),
-        json!({"n": 2, "title": format!("Tag version {version}"), "status": "pending", "kind": "command", "command": format!("git tag v{version}"), "output": ""}),
-        json!({"n": 3, "title": "Send it to the server it came from", "status": "pending", "kind": "command", "command": "git push --follow-tags", "output": ""}),
-        json!({"n": 4, "title": "Watch the release build", "status": "pending", "kind": "wait", "output": ""}),
+        json!({"n": 1, "title": "Save the changes", "kind": "command", "command": format!("git commit -m \"Version {version}\""), "files": files}),
+        json!({"n": 2, "title": format!("Tag version {version}"), "kind": "command", "command": format!("git tag v{version}")}),
+        json!({"n": 3, "title": "Send it to the server it came from", "kind": "command", "command": "git push --follow-tags"}),
+        json!({"n": 4, "title": "Watch the release build", "kind": "wait"}),
     ]
+}
+
+/// The same steps as a run has them: without what they do, with what came out.
+fn running_steps(p: &Proj, version: &str) -> Vec<Value> {
+    steps_for(p, version).iter().map(|s| json!({"n": s["n"], "title": s["title"], "kind": s["kind"], "status": "pending", "startedAt": null, "finishedAt": null, "output": ""})).collect()
 }
 
 fn next_version(last: &str) -> String {
@@ -607,7 +610,7 @@ pub(crate) async fn ship_run(State((st, _)): State<AppState>, headers: HeaderMap
         if version.is_empty() {
             return conflict("version_needed", "This project needs a version first");
         }
-        let ship = json!({"id": format!("ship-{plan}"), "version": version, "status": "running", "startedAt": ts, "finishedAt": null, "stopRequested": false, "steps": steps_for(p, &version)});
+        let ship = json!({"id": format!("ship-{plan}"), "version": version, "status": "running", "startedAt": ts, "finishedAt": null, "stopRequested": false, "steps": running_steps(p, &version)});
         p.ship = Some(ship.clone());
         p.state = "working".into();
         p.detail = None;
@@ -670,7 +673,7 @@ pub(crate) async fn ship_stop(State((st, _)): State<AppState>, headers: HeaderMa
     let Some(p) = g.projects.get_mut(&id) else { return not_found() };
     match p.ship.as_mut().filter(|s| s["status"] == "running") {
         Some(ship) => ship["stopRequested"] = json!(true),
-        None => return conflict("not_running", "Nothing is shipping"),
+        None => return conflict("conflict", "Nothing is shipping"),
     }
     let ship = p.ship.clone();
     g.ship_changed(&id);

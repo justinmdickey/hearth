@@ -25,7 +25,7 @@ impl Default for Access {
                 json!({"id":"work","name":"Work","icon":"briefcase","template":"work","archived":false,"active":false,"engine":"durable","model":null,"permissions":{"shell":"off"},"knowledgeDirs":[]}),
             ],
             sources: vec![
-                json!({"id":"example","name":"Example AI","configured":true,"enabled":true,"builtin":true,"status":"ok","modelCount":4,"keyHint":"sk-…a1b2"}),
+                json!({"id":"example","name":"Example AI","configured":true,"enabled":true,"builtin":true,"status":"ok","modelCount":4,"keyHint":"…a1b2"}),
                 json!({"id":"shed","name":"Shed models","configured":true,"enabled":true,"builtin":false,"status":"error","error":"No answer","modelCount":0,"keyHint":null,"baseUrl":"https://models.example.com/v1"}),
             ],
             off: vec!["personal/shed".to_owned()],
@@ -89,7 +89,7 @@ pub(crate) async fn archive(State((st, _)): State<AppState>, headers: HeaderMap,
     let mut g = st.lock().unwrap();
     let Some(p) = g.access.profiles.iter_mut().find(|p| p["id"] == id.as_str()) else { return gone() };
     p["archived"] = json!(true);
-    Json(json!({"ok": true})).into_response()
+    Json(json!({ "profile": p })).into_response()
 }
 
 fn shown(a: &Access, profile: &str) -> Value {
@@ -139,7 +139,7 @@ pub(crate) async fn sources(State((st, _)): State<AppState>, headers: HeaderMap)
 /// The key "bad" is refused by the provider, as a real one would be.
 fn with_key(s: &mut Value, key: &Value) {
     let Some(k) = key.as_str() else { return };
-    s["keyHint"] = if k.is_empty() { Value::Null } else { json!("sk-…c3d4") };
+    s["keyHint"] = if k.is_empty() { Value::Null } else { json!("…c3d4") };
     let bad = k == "bad";
     s["status"] = json!(if bad { "error" } else { "ok" });
     s["error"] = if bad { json!("HTTP 401") } else { Value::Null };
