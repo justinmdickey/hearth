@@ -9,6 +9,7 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 
 ## Next
 
+- **Live widgets.** Figures and graphs that stay up to date, in a chat, on a profile's Home and on a project's page. [#47](https://github.com/justinmdickey/hearth/issues/47)
 - **Desktop: first real release**, which updates itself. [#40](https://github.com/justinmdickey/hearth/issues/40)
 - **Project dashboard.** Live widgets on a project's page. [#41](https://github.com/justinmdickey/hearth/issues/41)
 - **A crashed web page no longer closes the app.** [#43](https://github.com/justinmdickey/hearth/issues/43)
