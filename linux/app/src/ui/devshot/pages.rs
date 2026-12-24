@@ -197,7 +197,10 @@ pub async fn walk(app: Rc<App>, dir: String) {
     let rooms = |pid: u32| ["user", "pid", "net", "mnt"].map(|n| std::fs::read_link(format!("/proc/{pid}/ns/{n}")).ok());
     let web = engine().into_iter().find(|e| e.0.starts_with("WebKitWebProces")).unwrap_or_else(|| fail("no page process"));
     let (ours, theirs) = (rooms(std::process::id()), rooms(web.1));
-    if ours.iter().zip(&theirs).any(|(a, b)| a == b) {
+    // Root (CI's container) may make the other rooms without a new room for users, and then the
+    // engine makes none. A person cannot, so there all four must differ.
+    let root = std::fs::metadata("/proc/self").is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0);
+    if theirs.iter().any(Option::is_none) || ours.iter().zip(&theirs).skip(usize::from(root)).any(|(a, b)| a == b) {
         fail(&format!("a page's process is not in the sandbox: {ours:?} {theirs:?}"));
     }
     println!("check ok: the page's process is in the sandbox");
