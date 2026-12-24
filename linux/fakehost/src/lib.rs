@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Notify};
 
 mod inbox;
+mod line;
 mod make;
 mod projects;
 mod releases;
@@ -243,10 +244,13 @@ pub struct FakeHost {
     inner: Shared,
     wake: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
+    ends: tokio::sync::watch::Sender<bool>,
+    lines: tokio::sync::mpsc::Receiver<()>,
 }
 
 impl Drop for FakeHost {
     fn drop(&mut self) {
+        self.ends.send_replace(true);
         self.task.abort();
     }
 }
@@ -307,10 +311,22 @@ impl FakeHost {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind a local port");
         let addr = listener.local_addr().expect("local address");
         inner.lock().unwrap().releases.base = format!("http://{addr}");
+        let (ends, ended) = tokio::sync::watch::channel(false);
+        let (open, lines) = tokio::sync::mpsc::channel(1);
+        let listener = line::Lines { listener, ends: ended, open };
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        FakeHost { addr, inner, wake, task }
+        FakeHost { addr, inner, wake, task, ends, lines }
+    }
+
+    /// Ends the host and waits until it no longer listens and every connection is closed: what is
+    /// asked after this gets no answer. A plain drop ends it as well, but a little later.
+    pub async fn stop(mut self) {
+        self.ends.send_replace(true);
+        self.task.abort();
+        let closed = async { while self.lines.recv().await.is_some() {} };
+        tokio::time::timeout(Duration::from_secs(10), closed).await.expect("the pretend server's connections close");
     }
 
     /// The address to type into the app: `http://127.0.0.1:<port>`.

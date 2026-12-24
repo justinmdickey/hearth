@@ -71,7 +71,7 @@ async fn a_device_reads_and_acts_with_the_phones_words() {
     assert_eq!(api.device("light.desk").await, Err(DeviceError("The home server does not answer".to_owned())));
     host.fail_devices(1);
     assert_eq!(api.device_act("light.desk", "turn_on", None, None).await, Err(DeviceError("The server said no (502)".to_owned())));
-    drop(host);
+    host.stop().await;
     assert_eq!(api.device("light.desk").await, Err(DeviceError("Can't reach the server".to_owned())));
 }
 
