@@ -67,7 +67,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) shareIntent(intent)
         setContent {
             val look by container.settings.appearance.collectAsState(Appearance())
-            val dark = when (look.theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
+            val profileState by container.profiles.state.collectAsState()
+            val profileAccents by container.profiles.accents.collectAsState()
+            // A layout of Home may bring a theme and an accent; what the person chose since then wins.
+            val layoutState by container.layout.state.collectAsState()
+            val home = layoutState.of(profileState.active)
+            val theme = home.theme(look.theme)
+            val dark = when (theme) { ThemeChoice.Dark -> true; ThemeChoice.Light -> false; ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme() }
             androidx.compose.runtime.DisposableEffect(dark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -75,9 +81,7 @@ class MainActivity : ComponentActivity() {
                 )
                 onDispose {}
             }
-            val profileState by container.profiles.state.collectAsState()
-            val profileAccents by container.profiles.accents.collectAsState()
-            HearthTheme(look.theme, container.profiles.accentFor(profileState, profileAccents, look.accent)) {
+            HearthTheme(theme, home.accent(container.profiles.accentFor(profileState, profileAccents, look.accent))) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     // A link to an older chat: it opens over whatever page is there, or a line says why not.
                     val openChat = androidx.compose.runtime.remember { { l: dev.dickey.hearth.feature.chat.ChatLink ->
@@ -161,6 +165,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
     val profileState by container.profiles.state.collectAsState()
     // Between a switch and the new list nothing of the other profile may show.
     val inboxState = inboxNow.of(profileState.active)
+    val layouts by container.layout.state.collectAsState()
+    val layoutNow = layouts.of(profileState.active)
     val profileAccents by container.profiles.accents.collectAsState()
     LaunchedEffect(link) { if (link == dev.dickey.hearth.net.LinkState.Connected) container.profiles.refresh() }
     val profileUi = if (profileState.available == true && profileState.profiles.any { !it.archived }) {
@@ -219,7 +225,8 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
         drawerContent = {
             androidx.compose.material3.ModalDrawerSheet(drawerContainerColor = dev.dickey.hearth.ui.theme.Hearth.colors.surface, drawerShape = androidx.compose.ui.graphics.RectangleShape, windowInsets = WindowInsets(0)) {
                 dev.dickey.hearth.feature.shell.DrawerPanel(plainChats, current, waiting, link == dev.dickey.hearth.net.LinkState.Connected, drawerActions, search = { container.chatIndex.search(it) }, profile = profileUi, onProfile = { showProfiles = true }, projects = drawerProjects, notSent = notSent, note = sendNote,
-                    inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") })
+                    inbox = dev.dickey.hearth.feature.inbox.drawerInbox(inboxState, route == "inbox", dev.dickey.hearth.feature.inbox.InboxLogic.notSent(notSent, chats, inboxState).size) { page("inbox") },
+                    arranged = dev.dickey.hearth.feature.home.MenuNow(profileState.active, layoutNow.shown?.menu))
             }
         },
     ) {
@@ -250,7 +257,7 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
                 androidx.activity.compose.BackHandler(enabled = !drawer.isOpen && toProject != null) {
                     toProject?.let { r -> container.projectReturn.value = null; under = r.under; r.trail.forEach { nav.navigate(it) { launchSingleTop = true } } }
                 }
-                ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it })) } }
+                ChatScreen(container, dev.dickey.hearth.feature.chat.ShellActions(profile = profileUi, openProfiles = { showProfiles = true }, openDrawer = { scope.launch { drawer.open() } }, openSettings = { page("settings") }, openStt = { nav.navigate("stt") }, go = { nav.navigate(it) }, makeProject = { makingId = it }, openChat = { cid, inbox -> openChat(cid, null, fromInbox = inbox) }, openProject = { openProject(it) })) } }
             composable("files") { Page { dev.dickey.hearth.feature.library.FilesPage(container, onBack = { nav.popBackStack() }, onOpenPage = { container.viewing.value = LibraryRef.Artifact(it); nav.navigate("view") }, onOpenFile = { container.viewing.value = LibraryRef.File(it); nav.navigate("view") }, onShowInChat = showInChat) } }
             composable("view") { Page { ViewerScreen(container, onBack = { nav.popBackStack() }, onShowInChat = showInChat) } }
             composable("brain") { Page { BrainScreen(container, { nav.popBackStack() }) { nav.navigate(it) } } }
@@ -274,7 +281,9 @@ fun HearthNav(container: AppContainer, pending: androidx.compose.runtime.Mutable
             composable("changes/{id}/file?path={path}", arguments = listOf(androidx.navigation.navArgument("path") { defaultValue = "" })) { e -> Page { dev.dickey.hearth.feature.projects.ChangeFileRoute(container, e.arguments?.getString("id").orEmpty(), e.arguments?.getString("path").orEmpty()) { nav.popBackStack() } } }
             composable("checks/{id}") { e -> Page { dev.dickey.hearth.feature.projects.ChecksRoute(container, e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }) { nav.navigate(it) } } }
             composable("profile/{id}/instructions") { e -> Page { dev.dickey.hearth.feature.projects.InstructionsRoute(container, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } } }
-            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onProfiles = { nav.navigate("profiles") }, onDeleted = { nav.navigate("deleted") }) } }
+            composable("settings") { Page { SettingsScreen(container, { nav.popBackStack() }, { nav.navigate("server") }, { nav.navigate("stt") }, { nav.navigate("tts") }, { nav.navigate("licences") }, { nav.navigate("providers") }, onHidden = { nav.navigate("hidden") }, onProfiles = { nav.navigate("profiles") }, onDeleted = { nav.navigate("deleted") }) } }
+            composable("hidden") { Page { dev.dickey.hearth.feature.shell.HiddenMenuPage(layoutNow.shown?.menu?.hidden.orEmpty().sorted(), { nav.navigate(it.name.lowercase()) }) { nav.popBackStack() } } }
+            composable("chats") { Page { dev.dickey.hearth.feature.shell.ChatsPage(plainChats, current, drawerActions, notSent) { nav.popBackStack() } } }
             composable("deleted") { Page { dev.dickey.hearth.feature.settings.DeletedChatsRoute(container) { nav.popBackStack() } } }
             composable("providers") { Page { dev.dickey.hearth.feature.profiles.ProvidersScreen(container, { nav.popBackStack() }, { nav.navigate("provider/$it") }, { nav.navigate("provideradd") }) } }
             composable("provideradd") { Page { dev.dickey.hearth.feature.profiles.ProviderAddScreen(container) { nav.popBackStack() } } }

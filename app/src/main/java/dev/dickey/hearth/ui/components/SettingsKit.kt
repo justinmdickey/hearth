@@ -149,22 +149,27 @@ fun AccentRow(selected: AccentChoice, onPick: (AccentChoice) -> Unit) {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Accent", style = HearthType.rowTitle, color = c.text, modifier = Modifier.heightIn(min = 40.dp).padding(top = 8.dp))
-        // Eight of them do not fit a narrow phone at the size of a finger: what is over goes on a second line.
-        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            AccentChoice.entries.forEach { a ->
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).selectable(a == selected, role = Role.RadioButton) { onPick(a) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier.size(if (a == selected) 40.dp else 30.dp)
-                            .then(if (a == selected) Modifier.border(2.dp, c.text, CircleShape) else Modifier)
-                            .padding(if (a == selected) 5.dp else 0.dp).background(Color(a.value), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { if (a == selected) HIcon(HIcons.Check, "Selected", c.onAccent, size = 20.dp) }
-                }
+        // Eight of them do not fit a narrow phone at the size of a finger: what is over goes on a second line, under the first ones.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val all = AccentChoice.entries
+            val n = (maxWidth / 48.dp).toInt().coerceIn(1, all.size)
+            val gap = if (n > 1) (maxWidth - 48.dp * n) / (n - 1) else 0.dp
+            Column {
+                all.chunked(n).forEach { line -> Row(horizontalArrangement = Arrangement.spacedBy(gap)) { line.forEach { AccentDot(it, it == selected) { onPick(it) } } } }
             }
         }
+    }
+}
+
+@Composable
+private fun AccentDot(a: AccentChoice, on: Boolean, onPick: () -> Unit) {
+    val c = Hearth.colors
+    Box(Modifier.size(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton, onClick = onPick), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(if (on) 40.dp else 30.dp).then(if (on) Modifier.border(2.dp, c.text, CircleShape) else Modifier)
+                .padding(if (on) 5.dp else 0.dp).background(Color(a.value), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { if (on) HIcon(HIcons.Check, "Selected", c.onAccent, size = 20.dp) }
     }
 }
 

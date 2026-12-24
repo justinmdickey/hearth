@@ -181,6 +181,8 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
 
     fun text(t: String) = _composer.update { it.copy(text = t, notice = null, quiet = null) }
     fun notice(line: String?) = _composer.update { it.copy(notice = line, quiet = null) }
+    /** A shortcut on Home: its words are in the box, to change or to send. Never sent by themselves. */
+    fun putPrompt(prompt: String) { _composer.update { it.copy(text = dev.dickey.hearth.feature.home.LayoutLogic.put(it.text, prompt), notice = null, quiet = null) }; write() }
     /** The message box, ready to type in. */
     fun write() = _composer.update { it.copy(writeSeq = it.writeSeq + 1) }
     /** One quiet line: a command did what was asked. */
@@ -731,7 +733,9 @@ class ShellActions(val openDrawer: () -> Unit = {}, val openSettings: () -> Unit
     /** 1.29: open another page by its route (a project's changes, checks, page). */
     val go: (String) -> Unit = {},
     /** 1.29: "Make this a project" was chosen for this chat. */
-    val makeProject: (String) -> Unit = {})
+    val makeProject: (String) -> Unit = {},
+    /** From Home: a chat (true = out of the Inbox part), a project. */
+    val openChat: (String, Boolean) -> Unit = { _, _ -> }, val openProject: (dev.dickey.hearth.model.Project) -> Unit = {})
 
 /** The profile whose Connectors page a chat leads to, or null: an older server, or a chat that Claude does not answer. */
 internal fun connectorsOf(f: dev.dickey.hearth.model.ServerFeatures, model: dev.dickey.hearth.model.ModelRef?, profile: String?): String? =
@@ -943,9 +947,12 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     var speakJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // New chat: just the mark. No canned questions: they were never the person's own.
     val draftProfile by vm.draftProfile.collectAsState()
+    val homeState by container.layout.state.collectAsState()
+    val home = homeState.of(ps.active)
     val empty: (@Composable () -> Unit)? = if (!vm.draft) null else ({
-        // 1.14: a new chat always goes into the active profile; no profile chips here.
-        dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        // 1.14: a new chat always goes into the active profile; no profile chips here. A new chat of a project is about that project: no Home.
+        if (draftProject != null || home.shown?.sections.isNullOrEmpty() && !home.notice) dev.dickey.hearth.feature.shell.NewChatEmpty(emptyList(), ps.active, {}, modifier = Modifier.fillMaxSize())
+        else dev.dickey.hearth.feature.home.HomeRoute(container, home, vm::putPrompt, shell.openChat, shell.openProject, shell.go)
     })
 
     // Shared by another app, for this chat and no other.
@@ -956,6 +963,8 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val writeIn by container.writeIn.collectAsState()
     LaunchedEffect(writeIn, id) { if (writeIn != null && writeIn == id) { kotlinx.coroutines.delay(400); if (container.writeIn.compareAndSet(id, null)) vm.write() } }
     val actions = ChatActions(
+        canUndoHome = { ch -> home.custom && home.profile == ch.profile && home.rev == ch.rev },
+        onUndoHome = { ch -> container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
         questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
         aboveComposer = if (projectLine == null && blockedLine == null && !chip) null else ({

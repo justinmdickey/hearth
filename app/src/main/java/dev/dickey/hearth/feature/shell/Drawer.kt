@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,10 +41,21 @@ import dev.dickey.hearth.data.ChatGroups
 import dev.dickey.hearth.data.ChatKind
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.SearchHit
+import dev.dickey.hearth.feature.home.LayoutLogic
+import dev.dickey.hearth.feature.home.MenuNow
+import dev.dickey.hearth.feature.home.MenuPart
+import dev.dickey.hearth.feature.home.MenuTouch
+import dev.dickey.hearth.feature.home.touched
+import dev.dickey.hearth.feature.inbox.LocalTapClock
+import dev.dickey.hearth.ui.components.AppHeader
 import dev.dickey.hearth.ui.components.Chevron
+import dev.dickey.hearth.ui.components.GROUP_SIDE
+import dev.dickey.hearth.ui.components.Group
+import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.HIcon
 import dev.dickey.hearth.ui.components.HIcons
 import dev.dickey.hearth.ui.components.RunDot
+import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
@@ -95,14 +107,29 @@ fun DrawerPanel(
     note: String? = null,
     /** The Inbox row, above everything else in the list. Null on a server without the Inbox: no row at all. */
     inbox: DrawerInbox? = null,
+    /** The arrangement the assistant gave the menu, for the profile on screen. Without one it is the menu it always was. */
+    arranged: MenuNow = MenuNow(null, null),
 ) {
     val c = Hearth.colors
+    val clock = LocalTapClock.current
+    val touch = remember { MenuTouch() }
+    val now = touch.hold(arranged)
+    SideEffect { touch.drawn(now, clock.uptime()) }
+    val menu = now.menu
+    // From top to bottom. What comes after the last list stands in the row at the bottom, the rest where it is named.
+    val parts = when {
+        menu != null -> LayoutLogic.menuOrder(menu, if (projects != null) MenuPart.entries else listOf(MenuPart.Files, MenuPart.Brain, MenuPart.Controls, MenuPart.Chats))
+        projects != null -> MenuPart.entries
+        else -> listOf(MenuPart.Chats)
+    }
+    val lists = parts.indexOfLast { it == MenuPart.Projects || it == MenuPart.Chats } + 1
+    val badge = if (waiting > 0) waiting.toString() else null
     var query by remember { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     val searchingNow = query.isNotBlank()
     LaunchedEffect(searchingNow) { if (searchingNow) projects?.onSearch?.invoke() }
     LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
-    Column(Modifier.fillMaxSize().background(c.surface)) {
+    Column(Modifier.fillMaxSize().background(c.surface).touched(touch, clock, drop = true)) {
         // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
         if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { onProfile() } }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(c.block).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -122,38 +149,43 @@ fun DrawerPanel(
                 }
             }
         }
-        if (query.isBlank() && projects == null) {
+        if (query.isBlank() && projects == null && menu == null) {
             Column(Modifier.padding(horizontal = 8.dp)) {
                 NavRow(HIcons.File, "Files", null, a.onFiles)
                 NavRow(HIcons.Book, "Brain", null, a.onBrain)
-                NavRow(HIcons.Shield, "Controls", if (waiting > 0) waiting.toString() else null, a.onControls)
+                NavRow(HIcons.Shield, "Controls", badge, a.onControls)
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
             if (query.isBlank() && note != null) item(key = "send-note") { Text(note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
             if (query.isBlank()) {
                 if (inbox != null) item(key = "inbox") { InboxNavRow(inbox) }
-                if (projects != null) {
-                    item(key = "cap-projects") { Cap("Projects") }
-                    if (projects.note != null) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
-                    items(projects.projects.size, key = { "project-" + projects.projects[it].id }) { i ->
-                        val p = projects.projects[i]
-                        dev.dickey.hearth.feature.projects.ProjectRow(p, p.id == projects.currentId, projects.now, today, { projects.onOpen(p) }, { projects.onLong(p) })
+                for (part in parts.take(lists)) when (part) {
+                    MenuPart.Projects -> if (projects != null) {
+                        item(key = "cap-projects") { Cap("Projects") }
+                        if (projects.note != null) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
+                        items(projects.projects.size, key = { "project-" + projects.projects[it].id }) { i ->
+                            val p = projects.projects[i]
+                            dev.dickey.hearth.feature.projects.ProjectRow(p, p.id == projects.currentId, projects.now, today, { projects.onOpen(p) }, { projects.onLong(p) })
+                        }
+                        if (projects.total > projects.projects.size) item(key = "project-all") {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).rowTap(projects.onAll).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("All projects · ${projects.total}", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
+                                Chevron()
+                            }
+                        }
+                        item(key = "project-new") { dev.dickey.hearth.feature.projects.NewProjectRow(projects.onNew) }
+                        if (projects.total == 0) item(key = "project-none") { Text("A project is a folder of code with its own chats. Add a repo, or start from an idea.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
                     }
-                    if (projects.total > projects.projects.size) item(key = "project-all") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).rowTap(projects.onAll).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("All projects · ${projects.total}", style = HearthType.rowTitle, color = c.textSecondary, modifier = Modifier.weight(1f))
-                            Chevron()
+                    MenuPart.Chats -> {
+                        val sections = ChatGroups.group(chats, today)
+                        if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); State("No chats") }
+                        for (s in sections) {
+                            item(key = "cap-" + s.label) { Cap(if (projects != null) "Chats · " + s.label else s.label) }
+                            items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today, notSent = s.chats[it].id in notSent) }
                         }
                     }
-                    item(key = "project-new") { dev.dickey.hearth.feature.projects.NewProjectRow(projects.onNew) }
-                    if (projects.total == 0) item(key = "project-none") { Text("A project is a folder of code with its own chats. Add a repo, or start from an idea.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
-                }
-                val sections = ChatGroups.group(chats, today)
-                if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); State("No chats") }
-                for (s in sections) {
-                    item(key = "cap-" + s.label) { Cap(if (projects != null) "Chats · " + s.label else s.label) }
-                    items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today, notSent = s.chats[it].id in notSent) }
+                    else -> tool(part, a)?.let { (icon, open) -> item(key = "tool-" + part.name) { Box(Modifier.padding(horizontal = 8.dp)) { NavRow(icon, part.label, badge.takeIf { part == MenuPart.Controls }, open) } } }
                 }
             } else {
                 val (found, old) = dev.dickey.hearth.feature.projects.ProjectLogic.search(query, projects?.all.orEmpty(), projects?.archived.orEmpty())
@@ -173,10 +205,8 @@ fun DrawerPanel(
         // What stays when the list scrolls begins at a line.
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
         // 1.29: with projects in the list, Files / Brain / Controls sit in one row at the bottom.
-        if (projects != null && query.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ToolTab(HIcons.File, "Files", null, a.onFiles, Modifier.weight(1f))
-            ToolTab(HIcons.Book, "Brain", null, a.onBrain, Modifier.weight(1f))
-            ToolTab(HIcons.Shield, "Controls", if (waiting > 0) waiting.toString() else null, a.onControls, Modifier.weight(1f))
+        if (lists < parts.size && query.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            parts.drop(lists).forEach { p -> tool(p, a)?.let { (icon, open) -> ToolTab(icon, p.label, badge.takeIf { p == MenuPart.Controls }, open, Modifier.weight(1f)) } }
         }
         Row(Modifier.fillMaxWidth().rowTap(a.onSettings, onClickLabel = "Settings").padding(horizontal = 16.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(c.accentMuted), contentAlignment = Alignment.Center) { Text("H", style = HearthType.title, color = c.accentText) }
@@ -188,6 +218,36 @@ fun DrawerPanel(
                 }
             }
             HIcon(HIcons.Gear, "Settings", c.textSecondary, size = 22.dp)
+        }
+    }
+}
+
+/** The page of a [part] of the menu that is not a list. */
+private fun tool(part: MenuPart, a: DrawerActions): Pair<ImageVector, () -> Unit>? = when (part) {
+    MenuPart.Files -> HIcons.File to a.onFiles
+    MenuPart.Brain -> HIcons.Book to a.onBrain
+    MenuPart.Controls -> HIcons.Shield to a.onControls
+    MenuPart.Projects, MenuPart.Chats -> null
+}
+
+/** What the layout hides in the menu, to open from Settings. */
+@Composable
+fun HiddenMenuPage(hidden: List<MenuPart>, onOpen: (MenuPart) -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    AppHeader(LayoutLogic.HIDDEN, onBack = onBack)
+    if (hidden.isEmpty()) StateBlock("Nothing is hidden")
+    else Group(Modifier.padding(horizontal = GROUP_SIDE, vertical = 16.dp).fillMaxWidth()) { hidden.forEach { p -> GroupRow(p.label, onClick = { onOpen(p) }) } }
+}
+
+/** The chats, as a page: where they are while the menu does not list them. */
+@Composable
+fun ChatsPage(chats: List<ChatSummary>, currentId: String?, a: DrawerActions, notSent: Set<String> = emptySet(), today: LocalDate = LocalDate.now(), onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    AppHeader("Chats", onBack = onBack)
+    val sections = ChatGroups.group(chats, today)
+    if (sections.isEmpty()) StateBlock("No chats")
+    else LazyColumn(Modifier.fillMaxSize()) {
+        for (s in sections) {
+            item(key = "cap-" + s.label) { Cap(s.label) }
+            items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today, notSent = s.chats[it].id in notSent) }
         }
     }
 }

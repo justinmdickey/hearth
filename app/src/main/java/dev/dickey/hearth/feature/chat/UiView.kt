@@ -69,6 +69,14 @@ fun UiView(b: UiBlock) {
     Box(Modifier.onGloballyPositioned { UiGuard.drawn(ctx, key) }) { UiViewBody(b) }
 }
 
+/** [b] on a card of Home: the same drawing without frames of its own, as plain text, with nothing to tap. */
+@Composable
+fun UiStill(b: UiBlock) = androidx.compose.runtime.CompositionLocalProvider(LocalStill provides true) { UiNodeView(b.root, UiCtx("still", emptyList(), emptyList(), b.index)) }
+
+/** A frame of its own around a figure; on a card of Home the card is the frame. */
+@Composable
+private fun Modifier.figure(vertical: Int = 16): Modifier = if (LocalStill.current) this else groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = vertical.dp)
+
 @Composable
 private fun UiViewBody(b: UiBlock) {
     val id = blockId(b.index)
@@ -134,8 +142,8 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
-        "text" -> { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
-        "stat" -> Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        "text" -> if (LocalStill.current) StillText(n.s("text").orEmpty().trim(), HearthType.body) else { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
+        "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 T(n.s("value").orEmpty(), HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
@@ -148,7 +156,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
             val col = if (n.s("level") != null) n.tone(c) else c.accentText
             val text = Blocks18.plain(v) + (n.s("unit") ?: "")
-            Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().figure(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
                 } else {
@@ -186,13 +194,13 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "list" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) (it["text"] as? JsonPrimitive)?.content.orEmpty() to (it["detail"] as? JsonPrimitive)?.content else (it as? JsonPrimitive)?.content.orEmpty() to null
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { T(t, HearthType.rowTitle); d?.let { T(it, HearthType.body, c.textSecondary) } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
             }
         }
         "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
         "image" -> PictureView(MdBlock.Picture(n.s("alt").orEmpty(), Markdown.safePath(n.s("src").orEmpty()).orEmpty()))
-        "chart" -> Ui18.chartOf(n)?.let { ChartView(it, 3000 + x.index) }
-        "table" -> Ui18.tableOf(n)?.let { TableView(it, 3100 + x.index) }
+        "chart" -> Ui18.chartOf(n)?.let { Titled(n) { ChartView(it, 3000 + x.index) } }
+        "table" -> Ui18.tableOf(n)?.let { Titled(n) { TableView(it, 3100 + x.index) } }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
         "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
@@ -206,6 +214,26 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         }
         "choices" -> UiChoices(n, x.choiceId(n))
     }
+}
+
+/** Text on a card of Home: bold, italic and code as in a chat. A link is only its words, a little quieter: there is nothing to tap. */
+@Composable
+private fun StillText(text: String, style: androidx.compose.ui.text.TextStyle, color: Color = Hearth.colors.text) {
+    val c = Hearth.colors
+    val shown = remember(text, c) { androidx.compose.ui.text.buildAnnotatedString {
+        Markdown.inline(text).forEach { s ->
+            val plain = spansToAnnotated(listOf(s.copy(link = null)), c)
+            if (s.link == null) append(plain) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = c.textSecondary)); append(plain); pop() }
+        }
+    } }
+    androidx.compose.material3.Text(shown, style = style, color = color)
+}
+
+/** On a card of Home a chart or a table has its name over it. */
+@Composable
+private fun Titled(n: UiNode, content: @Composable () -> Unit) {
+    if (!LocalStill.current) { content(); return }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { n.s("title")?.takeIf { it.isNotBlank() }?.let { T(it, HearthType.body, Hearth.colors.textSecondary) }; content() }
 }
 
 /**

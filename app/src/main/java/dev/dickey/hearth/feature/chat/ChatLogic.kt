@@ -29,6 +29,8 @@ sealed interface Row {
     data class Approval(val card: ApprovalCard) : Row { override val key get() = "apr:${card.id}" }
     /** What the agent asked and waits for, at the end of the chat. */
     data class Ask(val card: QuestionCard) : Row { override val key get() = "qst:${card.q.id}" }
+    /** The assistant gave Home another layout in the work above this: what it did, with Undo. */
+    data class HomeChanged(override val key: String, val change: dev.dickey.hearth.feature.home.LayoutChange) : Row
     data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
 }
 
@@ -143,6 +145,7 @@ object ChatLogic {
                 out += Row.Working(groupKey, run, state, before, subs)
                 // What waits for Allow or Deny stands in the chat, never only among the steps.
                 cards(*run.map { it.key }.toTypedArray())
+                run.lastOrNull { s -> (s as? StepItem)?.layout != null }?.let { s -> out += Row.HomeChanged("home:${s.key}", (s as StepItem).layout!!) }
                 i = j
                 continue
             }
