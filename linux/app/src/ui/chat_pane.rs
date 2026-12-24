@@ -208,6 +208,8 @@ pub struct ChatPane {
     status: gtk::Label,
     stop_button: gtk::Button,
     pub queue_row: super::queue_row::QueueRow,
+    /// The seconds of a run are being counted.
+    counting: Cell<bool>,
     dismiss_button: gtk::Button,
     composer: gtk::Box,
     pub input: gtk::TextView,
@@ -518,6 +520,7 @@ impl ChatPane {
             status,
             stop_button,
             queue_row,
+            counting: Cell::new(false),
             dismiss_button,
             composer,
             input,
@@ -2452,6 +2455,25 @@ impl ChatPane {
             self.draw_picker();
         }
         self.meters.draw(self);
+        self.count_time();
+    }
+
+    /// The line above the box says how long the run goes on, each second while one does.
+    fn count_time(self: &Rc<Self>) {
+        let runs = |pane: &ChatPane| pane.view.borrow().as_ref().is_some_and(|v| v.running);
+        if !runs(self) || self.counting.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let Some(pane) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if !runs(&pane) {
+                pane.counting.set(false);
+                return glib::ControlFlow::Break;
+            }
+            pane.draw_status();
+            glib::ControlFlow::Continue
+        });
     }
 
     fn notice(&self) -> Option<String> {
@@ -2472,9 +2494,9 @@ impl ChatPane {
             } else if !v.approvals.is_empty() {
                 text = "Waiting for your answer".to_owned();
             } else if v.compacting {
-                text = "Compacting".to_owned();
+                text = v.now.line("Compacting", super::shell::clock().0);
             } else if running {
-                text = "Working".to_owned();
+                text = v.now.line("Working", super::shell::clock().0);
             }
         }
         let is_notice = notice.is_some();

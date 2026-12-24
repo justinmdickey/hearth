@@ -269,6 +269,8 @@ pub struct Project {
     pub ship: Option<ShipRun>,
     /// The project has a repository.
     pub has_repo: bool,
+    /// Where the repository is: `github`, `forgejo` or `other`. Empty without one.
+    pub repo_source: String,
     /// The lines and the version of its AGENTS.md; `None` when it has none, or it is not known.
     pub agents: Option<(i64, String)>,
     /// It ships by itself when AGENTS.md says so and the checks pass.
@@ -301,6 +303,7 @@ impl Project {
             checks: CheckSummary::from_json(v.get("checks")),
             last_shipped: v.get("lastShipped").and_then(|s| Some((s.str_at("version")?.to_owned(), s.i64_at("at").unwrap_or(0)))),
             ship: ShipRun::from_json(v.get("ship")),
+            repo_source: v.get("repo").and_then(|r| r.str_at("source")).unwrap_or("").to_owned(),
             has_repo: v.get("repo").is_some_and(|r| r.str_at("fullName").is_some()),
             agents: v.get("agents").filter(|a| a.bool_at("exists") == Some(true)).map(|a| (a.i64_at("lines").unwrap_or(0), a.str_at("version").unwrap_or("").to_owned())),
             auto_ship: v.bool_at("autoShip") == Some(true),
@@ -713,6 +716,12 @@ pub struct Changes {
     /// The list was cut: there are more files than shown.
     pub truncated: bool,
     pub message: Option<String>,
+    /// What the files were compared with: `default-branch`, `upstream` or `head`.
+    pub base: String,
+    /// When it was read (ms since 1970).
+    pub at: Option<i64>,
+    /// The folders of the project's other working copies. Their changes are not in here.
+    pub others: Vec<String>,
 }
 
 impl Changes {
@@ -740,7 +749,31 @@ impl Changes {
             totals: v.get("totals").map(Totals::from_json).unwrap_or_default(),
             truncated: v.bool_at("truncated") == Some(true),
             message: v.str_at("message").map(str::to_owned),
+            base: v.get("base").and_then(|b| b.str_at("kind")).unwrap_or("").to_owned(),
+            at: v.i64_at("at"),
+            others: v.arr_at("worktrees").iter().filter(|w| w.bool_at("current") != Some(true)).filter_map(|w| w.str_at("path")).filter(|p| *p != ".").map(|p| p.rsplit('/').next().unwrap_or(p).to_owned()).collect(),
         }
+    }
+
+    /// "Compared with the main copy · 9:41 AM". `source` is where the project's repository is.
+    pub fn compared(&self, source: &str, offset_secs: i64) -> Option<String> {
+        let with = match self.base.as_str() {
+            "default-branch" => "Compared with the main copy".to_owned(),
+            "upstream" => format!(
+                "Compared with the copy on {}",
+                match source {
+                    "github" => "GitHub",
+                    "forgejo" => "Forgejo",
+                    _ => "the server it came from",
+                }
+            ),
+            "head" => "Changes since the last save point".to_owned(),
+            _ => return None,
+        };
+        Some(match self.at {
+            Some(at) => format!("{with} \u{b7} {}", crate::chat_list::clock_label(at, offset_secs)),
+            None => with,
+        })
     }
 }
 

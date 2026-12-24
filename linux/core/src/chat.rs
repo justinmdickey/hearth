@@ -168,6 +168,42 @@ pub struct ChatView {
     pub limit: Option<RateLimit>,
     /// What the run that ended last did, until the next begins.
     pub last_run: Option<LastRun>,
+    /// Since when the run goes on (or the shrinking), and what the server says about it.
+    pub now: RunNow,
+}
+
+/// A run that is going on, for the line above the box.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunNow {
+    /// Milliseconds since 1970. `None` when nothing runs.
+    pub since: Option<i64>,
+    /// "Running a command · 1 subagent", from a server that says so. May be empty.
+    pub doing: String,
+}
+
+impl RunNow {
+    /// Reads a `run_status` event that arrived at `now`. Any of its fields may be missing.
+    fn heard(&mut self, event: &Value, now: i64) {
+        if let Some(ms) = event.i64_at("elapsedMs").filter(|ms| *ms >= 0) {
+            self.since = Some(now - ms);
+        }
+        let tool = event.get("tool").and_then(|t| t.str_at("name")).filter(|n| !n.trim().is_empty()).map(crate::steps::going);
+        let count = |key: &str, one: &str| event.i64_at(key).filter(|n| *n > 0).map(|n| format!("{n} {one}{}", if n == 1 { "" } else { "s" }));
+        self.doing = [tool, count("subagents", "subagent"), count("backgroundTasks", "background task")].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+    }
+
+    /// "Working · 13 s · Running a command" at the time `now`.
+    pub fn line(&self, what: &str, now: i64) -> String {
+        let mut parts = vec![what.to_owned()];
+        if let Some(since) = self.since {
+            let s = ((now - since) / 1000).max(0);
+            parts.push(if s < 60 { format!("{s} s") } else { format!("{} min", s / 60) });
+        }
+        if !self.doing.is_empty() {
+            parts.push(self.doing.clone());
+        }
+        parts.join(" \u{b7} ")
+    }
 }
 
 impl ChatView {
@@ -192,6 +228,7 @@ impl ChatView {
             context: None,
             limit: None,
             last_run: None,
+            now: RunNow::default(),
         }
     }
 }
@@ -302,6 +339,8 @@ impl Chat {
             saved_mark: None,
             answers_failed: 0,
             returned: Vec::new(),
+            now: RunNow::default(),
+            shrinking: false,
             clearing: Vec::new(),
             retracted: None,
             serial: 0,
@@ -470,6 +509,9 @@ struct Task {
     saved_mark: Option<(usize, Option<String>)>,
     answers_failed: u64,
     returned: Vec<Returned>,
+    now: RunNow,
+    /// The time in `now` counts the shrinking, not a run.
+    shrinking: bool,
     /// What waited when the person asked for it back and no answer came yet. The server says only
     /// once what it took out, so the next attach tells: see [`Task::lost_in_clear`].
     clearing: Vec<String>,
@@ -599,7 +641,20 @@ impl Task {
         self.save();
     }
 
+    /// Keeps the time of the run that goes on. It stays through a reconnect.
+    fn keep_time(&mut self) {
+        let shrinking = self.transcript.compacting();
+        if !self.transcript.running() || shrinking != self.shrinking {
+            self.now = RunNow::default();
+        }
+        self.shrinking = shrinking;
+        if self.transcript.running() && self.now.since.is_none() {
+            self.now.since = Some(now_ms());
+        }
+    }
+
     fn publish(&mut self) {
+        self.keep_time();
         // On disk from Send until the server has answered for it: waiting, on its way, or not sent.
         // One that came back is kept as not sent until the box says it has it.
         let keep = |id: &str, text: &str, images: &[Picture], files: &[SentFile], unsent: bool| Kept {
@@ -652,6 +707,7 @@ impl Task {
             context: self.context.clone(),
             limit: self.limit.clone(),
             last_run: self.meter.last.filter(|_| !self.transcript.ends_with_the_server()),
+            now: self.now.clone(),
         };
         self.view.send_if_modified(|current| {
             if **current == view {
@@ -766,7 +822,7 @@ impl Task {
         let asked = std::mem::take(&mut self.clearing);
         let ours: Vec<Message> = self.outbox.iter().filter(|o| asked.contains(&o.id)).map(|o| Message { text: o.text.clone(), images: o.images.clone(), files: o.files.clone() }).collect();
         // An older server that says nothing about it: what was shown as waiting is what it took out.
-        let c = Cleared::from_json(data, &ours).unwrap_or_else(|| Cleared { each: ours, may_be_read: false });
+        let c = Cleared::from_json(data, &ours).unwrap_or(Cleared { each: ours, may_be_read: false });
         for m in &c.each {
             let name = crate::attach::as_waiting(&m.text, &m.files);
             if let Some(i) = self.outbox.iter().position(|o| asked.contains(&o.id) && o.as_waiting() == name) {
@@ -892,6 +948,10 @@ impl Task {
                 let effect = self.transcript.apply_event(&event);
                 self.arrived(effect.user_texts);
                 match event.str_at("type") {
+                    Some("run_status") if self.transcript.running() => {
+                        self.keep_time();
+                        self.now.heard(&event, now_ms());
+                    }
                     Some("agent_start") => self.meter.began(self.born.elapsed()),
                     Some("compaction_end") => self.ask_stats(),
                     Some("claude_rate_limit") => {
@@ -1130,6 +1190,10 @@ impl Task {
                 }
                 self.ask_stats();
                 self.arrived(effect.user_texts);
+                // Opened in the middle of a run: it began with the person's last message.
+                if self.transcript.running() && !self.transcript.compacting() && self.now.since.is_none() {
+                    self.now.since = self.transcript.last_user_at().map(|at| at.min(now_ms()));
+                }
                 self.lost_in_clear();
                 self.check_tried();
                 if self.notice.as_deref() == Some(WireError::Offline.plain().as_str()) {
@@ -1255,5 +1319,22 @@ impl Task {
                 self.notice = Some(format!("Your answer did not go through: {}", e.plain()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_of_a_run_says_how_long_and_what() {
+        let mut now = RunNow { since: Some(100_000), doing: String::new() };
+        assert_eq!(now.line("Working", 113_400), "Working · 13 s");
+        assert_eq!(now.line("Working", 99_000), "Working · 0 s", "a clock that went back");
+        now.heard(&json!({"type": "run_status", "elapsedMs": 360_000, "tool": {"name": "Bash"}, "subagents": 1, "backgroundTasks": 2}), 1_000_000);
+        assert_eq!(now.line("Working", 1_000_000), "Working · 6 min · Running a command · 1 subagent · 2 background tasks");
+        now.heard(&json!({"type": "run_status"}), 1_000_000);
+        assert_eq!(now.line("Compacting", 1_005_000), "Compacting · 6 min", "it ends with the next one");
+        assert_eq!(RunNow::default().line("Working", 5), "Working");
     }
 }

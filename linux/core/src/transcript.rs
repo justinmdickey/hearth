@@ -463,6 +463,11 @@ impl Transcript {
         Some(self.entries[from..].iter().filter_map(|e| e.get("message")).filter(|m| m.str_at("role") == Some("user")).map(message_text).collect())
     }
 
+    /// When the person's last stored message was written (ms since 1970), if it says so.
+    pub fn last_user_at(&self) -> Option<i64> {
+        self.entries.iter().rev().filter_map(|e| e.get("message")).find(|m| m.str_at("role") == Some("user"))?.i64_at("timestamp").filter(|at| *at > 1_000_000_000_000)
+    }
+
     /// The server took a message while nothing ran: a run starts now, before the server says so.
     pub fn begin_run(&mut self) {
         self.memo.rev += 1;

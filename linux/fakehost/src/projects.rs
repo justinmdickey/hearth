@@ -412,7 +412,10 @@ pub(crate) async fn changes(State((st, _)): State<AppState>, headers: HeaderMap,
     }
     let files: Vec<Value> = p.files.iter().map(|(path, status, a, d, binary, old)| json!({"path": path, "status": status, "additions": a, "deletions": d, "binary": binary, "oldPath": old})).collect();
     let (a, d) = p.files.iter().fold((0, 0), |(a, d), f| (a + f.2, d + f.3));
-    Json(json!({"isRepo": true, "branch": "main", "files": files, "totals": {"files": files.len(), "additions": a, "deletions": d}, "truncated": false, "at": g.clock})).into_response()
+    Json(json!({"isRepo": true, "branch": "main", "files": files, "totals": {"files": files.len(), "additions": a, "deletions": d}, "truncated": false, "at": g.clock,
+        "base": {"kind": "default-branch", "ref": "main", "commit": "0a1b2c3"},
+        "worktrees": if id == "proj-recipes" { json!([{"path": ".", "current": true}, {"path": "../recipe-box-scale", "current": false}]) } else { json!([]) }}))
+    .into_response()
 }
 
 pub(crate) async fn diff(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {

@@ -805,7 +805,8 @@ fn wire_row_menus(app: &Rc<App>) {
     });
     let actions = gio::SimpleActionGroup::new();
     actions.add_action(&action);
-    let again: [(&str, fn(&Rc<App>)); 2] = [("again", |app| app.retry_lists()), ("search", |app| app.search_for(app.shell.search.text().as_str()))];
+    type Does = fn(&Rc<App>);
+    let again: [(&str, Does); 2] = [("again", |app| app.retry_lists()), ("search", |app| app.search_for(app.shell.search.text().as_str()))];
     for (name, does) in again {
         let (action, weak) = (gio::SimpleAction::new(name, None), Rc::downgrade(app));
         action.connect_activate(move |_, _| weak.upgrade().iter().for_each(does));

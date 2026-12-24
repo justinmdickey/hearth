@@ -68,6 +68,21 @@ pub(super) async fn alone(app: Rc<App>, dir: String) {
     page.work.open_diff("src/list.rs", "+9 \u{2212}2");
     until("the diff is open", || page.work.diff_text().contains("Lines 4 to 12")).await;
     shot(&app, &dir, "project-diff").await;
+    // ---- from one file to the next, and what the list was compared with ----
+    let beside = |tip: &'static str| find(&root, &|w| w.is::<gtk::Button>() && w.is_mapped() && w.tooltip_text().as_deref() == Some(tip)).and_downcast::<gtk::Button>();
+    while let Some(b) = beside("Previous file") {
+        b.emit_clicked();
+        pause(50).await;
+    }
+    for n in 1..=5 {
+        until("the place among the files", || has_text(&root, &format!("{n} of 5")) && beside("Previous file").is_some() == (n > 1) && beside("Next file").is_some() == (n < 5)).await;
+        if let Some(b) = beside("Next file") {
+            b.emit_clicked();
+        }
+    }
+    page.work.show_tab("Changes");
+    until("what it was compared with", || has_text(&root, "Compared with the main copy · ") && has_text(&root, "A second working copy · recipe-box-scale")).await;
+    shot(&app, &dir, "project-compared").await;
     page.work.show_tab("Changes");
     app.open_project("proj-kite");
     until("a small project is open", || has_text(&root, "Kite plans")).await;

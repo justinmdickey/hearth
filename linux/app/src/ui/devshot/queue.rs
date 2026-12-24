@@ -18,8 +18,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
     };
     let shown = |words: &str| pane.queue_row.root.is_mapped() && has_text(&row, words);
 
-    say("Give me a long answer");
+    say("Take a while over a long answer");
     until("it runs", || !idle(&app)).await;
+    until("how long, and what", || has_text(pane.root.upcast_ref(), "Working · 6 min · Running a command · 1 subagent")).await;
     if pane.queue_row.root.is_visible() {
         fail("a line about waiting messages, and none waits");
     }

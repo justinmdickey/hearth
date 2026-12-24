@@ -68,6 +68,11 @@ pub fn step_line(step: &Step) -> String {
     }
 }
 
+/// What a tool of this name does right now, when nothing more is known: "Running a command".
+pub fn going(tool: &str) -> String {
+    step_line(&Step { call_id: String::new(), name: tool.to_owned(), args: Value::Null, state: StepState::Running, result: String::new(), at: (None, None) })
+}
+
 /// A command that is nothing but a run of tests, after a change of folder at most.
 fn tests(command: &str) -> bool {
     let c = command.trim();

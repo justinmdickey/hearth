@@ -107,7 +107,7 @@ PUT /api/projects/{id}/agents < text baseVersion -> +@agents
 POST /api/projects/{id}/agents-draft < -> agentsMd drafted=model|template exists version
 POST /api/projects/{id}/repo < -> project:@project
 GET /api/profiles/{id}/repos ? q limit -> sources{id name status=ok|not_signed_in|error account message} repos{source fullName name private updatedAt defaultBranch description projectId}
-GET /api/projects/{id}/changes ? worktree -> isRepo message branch detached head base files{path status additions deletions binary oldPath} totals{files additions deletions untracked} truncated worktrees* fingerprint at
+GET /api/projects/{id}/changes ? worktree -> isRepo message branch detached head base{kind ref commit} files{path status additions deletions binary oldPath} totals{files additions deletions untracked} truncated worktrees* fingerprint at
 GET /api/projects/{id}/diff ? path worktree context -> path status binary truncated diff additions deletions oldPath
 GET /api/projects/{id}/checks -> +@checks
 POST /api/projects/{id}/checks/run < -> +@checks
@@ -201,6 +201,7 @@ EV message_end : message:@message
 EV tool_execution_start : toolCallId toolName args*
 EV tool_execution_update : toolCallId toolName args* partialResult*
 EV tool_execution_end : toolCallId toolName result{content* details*} isError
+EV run_status : text elapsedMs tool{callId name ageMs} subagents backgroundTasks
 EV queue_update : steering followUp
 EV compaction_start : reason
 EV compaction_end : reason result* aborted willRetry errorMessage

@@ -1521,6 +1521,9 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         let mut g = st.lock().unwrap();
         g.status(&sid, "streaming");
         g.event(&sid, json!({"type":"agent_start"}));
+        if text.to_lowercase().contains("take a while") {
+            g.event(&sid, json!({"type":"run_status","text":"Bash","elapsedMs":360_000,"tool":{"callId":"call-1","name":"Bash","ageMs":4000},"subagents":1,"backgroundTasks":0}));
+        }
         g.chunk_ms
     };
     let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);

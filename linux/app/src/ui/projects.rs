@@ -133,6 +133,7 @@ pub struct WorkPanel {
     diff_counts: gtk::Label,
     diff_view: gtk::TextView,
     diff_note: gtk::Label,
+    beside: gtk::CenterBox,
     /// The panel names its project at the top (beside a chat); the project's own page does not.
     titled: bool,
     project: RefCell<Option<Project>>,
@@ -190,6 +191,8 @@ impl WorkPanel {
         diff_box.append(&diff_head);
         diff_box.append(&diff_note);
         diff_box.append(&diff_scroll);
+        let beside = gtk::CenterBox::builder().visible(false).build();
+        diff_box.append(&beside);
 
         stack.add_named(&changes_box, Some("Changes"));
         stack.add_named(&checks_box, Some("Checks"));
@@ -213,6 +216,7 @@ impl WorkPanel {
             diff_counts,
             diff_view,
             diff_note,
+            beside,
             titled,
             project: RefCell::new(None),
             changes: RefCell::new(None),
@@ -457,7 +461,21 @@ impl WorkPanel {
                 if c.truncated {
                     let more = group::part();
                     b.append(&more);
-                    more.append(&label("There are more changed files than fit here.", &["small", "muted"]));
+                    more.append(&label(&format!("Showing the first {} of {} files.", projects::num(c.files.len() as i64), projects::num(c.totals.files)), &["small", "muted"]));
+                }
+                let foot = group::part();
+                if !c.others.is_empty() {
+                    let others = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+                    others.append(&label("Also in this project", &["small", "muted"]));
+                    c.others.iter().for_each(|o| others.append(&label(&format!("A second working copy \u{b7} {}", rules::visible(o)), &["dim"])));
+                    others.append(&label("Its changes are not in this list, and Ship does not send them.", &["small", "muted"]));
+                    foot.append(&others);
+                }
+                if let Some(with) = c.compared(&p.repo_source, super::shell::clock().1) {
+                    foot.append(&label(&with, &["small", "muted", "compared"]));
+                }
+                if foot.first_child().is_some() {
+                    b.append(&foot);
                 }
             }
         }
@@ -470,6 +488,7 @@ impl WorkPanel {
         self.diff_title.set_label(&rules::visible(path));
         self.diff_counts.set_label(counts);
         self.diff_view.buffer().set_text("");
+        self.draw_beside(path);
         self.diff_note.set_label("Reading the file");
         self.diff_note.set_visible(true);
         self.show_tab("diff");
@@ -485,6 +504,45 @@ impl WorkPanel {
                 Err(e) => me.diff_note.set_label(&format!("Couldn’t read the file. {}", e.plain())),
             }
         });
+    }
+
+    /// The files before and after the open one, by name, and "2 of 5" between them.
+    fn draw_beside(self: &Rc<Self>, path: &str) {
+        let files = self.changes.borrow().as_ref().and_then(|c| c.as_ref().ok().map(|c| c.files.clone())).unwrap_or_default();
+        let at = files.iter().position(|f| f.path == path).filter(|_| files.len() > 1);
+        self.beside.set_visible(at.is_some());
+        let Some(at) = at else { return };
+        let step = |to: Option<usize>, icon: &str, what: &str| {
+            let holder = gtk::Box::builder().hexpand(true).build();
+            if let Some(f) = to.and_then(|i| files.get(i)) {
+                let name = gtk::Label::builder().label(rules::visible(f.name())).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+                let inside = gtk::Box::builder().spacing(6).build();
+                if what == "Previous file" {
+                    inside.append(&icons::image(icon));
+                    inside.append(&name);
+                } else {
+                    inside.append(&name);
+                    inside.append(&icons::image(icon));
+                    holder.set_halign(gtk::Align::End);
+                }
+                let b = gtk::Button::builder().child(&inside).tooltip_text(what).build();
+                b.add_css_class("quiet");
+                b.update_property(&[gtk::accessible::Property::Label(&format!("{what}, {}", f.name()))]);
+                let (me, path, counts) = (Rc::downgrade(self), f.path.clone(), f.counts());
+                b.connect_clicked(move |_| {
+                    if let Some(me) = me.upgrade() {
+                        me.open_diff(&path, &counts);
+                    }
+                });
+                holder.append(&b);
+            }
+            holder
+        };
+        self.beside.set_start_widget(Some(&step(at.checked_sub(1), "back", "Previous file")));
+        let place = label(&format!("{} of {}", at + 1, files.len()), &["small", "muted"]);
+        place.set_wrap(false);
+        self.beside.set_center_widget(Some(&place));
+        self.beside.set_end_widget(Some(&step(Some(at + 1), "chevron", "Next file")));
     }
 
     fn draw_diff(&self, diff: &FileDiff) {
