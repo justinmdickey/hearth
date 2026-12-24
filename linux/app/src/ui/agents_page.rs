@@ -1,4 +1,4 @@
-//! A project's AGENTS.md: read and edit. What is typed is kept on this computer until it is
+//! A project's AGENTS.md, or the instructions of a profile: read and edit. What is typed is kept on this computer until it is
 //! saved, and a text somebody else changed meanwhile is never overwritten: the person sees both
 //! and chooses. The rules are in `hearth_core::doc`.
 
@@ -23,7 +23,8 @@ type Act = (&'static str, fn(&AgentsPage, &Rc<App>));
 
 pub struct AgentsPage {
     pub root: adw::ToolbarView,
-    back: gtk::Button,
+    title: gtk::Label,
+    pub back: gtk::Button,
     pub save: gtk::Button,
     discard: gtk::Button,
     /// What is to say or to choose, above the text.
@@ -32,6 +33,7 @@ pub struct AgentsPage {
     text_box: gtk::Box,
     /// Two versions beside each other, or the one that was set aside.
     versions: gtk::Box,
+    /// The project; of a profile's instructions its key with [`PROFILE`] in front.
     project: RefCell<String>,
     name: RefCell<String>,
     /// The edits of this session, by project.
@@ -44,6 +46,13 @@ pub struct AgentsPage {
     drafting: Cell<bool>,
     /// What to know about a text that was just put in the box.
     lead: RefCell<Option<&'static str>>,
+}
+
+/// In front of a profile's id, where a project's would stand.
+const PROFILE: &str = "profile:";
+
+fn of_profile(key: &str) -> Option<&str> {
+    key.strip_prefix(PROFILE)
 }
 
 fn text_view(editable: bool) -> gtk::TextView {
@@ -64,7 +73,8 @@ fn boxed(v: &gtk::TextView) -> gtk::Box {
 
 impl AgentsPage {
     pub fn new() -> AgentsPage {
-        let (root, back, body) = page(&gtk::Label::new(Some("AGENTS.md")));
+        let title = gtk::Label::new(None);
+        let (root, back, body) = page(&title);
         let top = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
         let text = text_view(true);
         text.set_size_request(-1, 220);
@@ -85,6 +95,7 @@ impl AgentsPage {
         root.add_bottom_bar(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(720).child(&row).build());
         AgentsPage {
             root,
+            title,
             back,
             save,
             discard,
@@ -138,6 +149,9 @@ impl AgentsPage {
                 return page.draw(&app);
             }
             let id = page.project.borrow().clone();
+            if of_profile(&id).is_some() {
+                return app.back_to_settings();
+            }
             app.open_project(&id);
         });
     }
@@ -179,6 +193,14 @@ impl AgentsPage {
         self.showing_aside.set(false);
         self.drafting.set(false);
         self.lead.replace(None);
+        let project = of_profile(id).is_none();
+        self.title.set_label(if project { "AGENTS.md" } else { "Instructions" });
+        // Instructions are read as words, not as a file.
+        if project {
+            self.text.add_css_class("mono");
+        } else {
+            self.text.remove_css_class("mono");
+        }
         if !self.edits.borrow().contains_key(id) {
             let kept = self.load(&draft_key(id));
             self.edits.borrow_mut().insert(id.to_owned(), Edit::open(&kept));
@@ -192,7 +214,13 @@ impl AgentsPage {
         let (app, generation, id) = (app.clone(), app.generation(), self.project.borrow().clone());
         glib::spawn_future_local(async move {
             let asked = id.clone();
-            let got = rt::net(async move { api.agents(&asked).await }).await;
+            let got = rt::net(async move {
+                match of_profile(&asked) {
+                    Some(profile) => api.instructions(profile).await,
+                    None => api.agents(&asked).await,
+                }
+            })
+            .await;
             if app.generation() != generation {
                 return;
             }
@@ -226,7 +254,13 @@ impl AgentsPage {
         let (app, generation, id) = (app.clone(), app.generation(), self.project.borrow().clone());
         glib::spawn_future_local(async move {
             let (asked, sent) = (id.clone(), text.clone());
-            let done = rt::net(async move { api.save_agents(&asked, &sent, &base).await }).await;
+            let done = rt::net(async move {
+                match of_profile(&asked) {
+                    Some(profile) => api.save_instructions(profile, &sent, &base).await,
+                    None => api.save_agents(&asked, &sent, &base).await,
+                }
+            })
+            .await;
             if app.generation() != generation {
                 return;
             }
@@ -322,7 +356,11 @@ impl AgentsPage {
         self.discard.set_visible(e.base.is_some() && e.dirty() && !e.saving && e.theirs.is_none());
         self.discard.set_sensitive(true);
 
-        self.top.append(&label("Claude and the local models both follow it", &["small", "muted"]));
+        let about = match of_profile(&self.project.borrow()) {
+            Some(_) => format!("{} · Read at the start of every chat in this profile.", self.name.borrow()),
+            None => "Claude and the local models both follow it".to_owned(),
+        };
+        self.top.append(&label(&about, &["small", "muted"]));
         if e.loading && !known {
             self.top.append(&waiting("Loading"));
         }
@@ -476,6 +514,22 @@ fn read_only(text: &str) -> gtk::Box {
 }
 
 impl App {
+    /// The instructions of a profile, from its page in Settings: Back goes there again.
+    pub fn open_instructions(self: &Rc<Self>, profile: &str, name: &str) {
+        self.set_view(View::Instructions);
+        self.show_chats();
+        self.shell.close_drawer();
+        self.close_settings();
+        self.shell.agents.open(self, &format!("{PROFILE}{profile}"), name);
+    }
+
+    /// Settings as they were left for a page beside them.
+    pub(super) fn back_to_settings(self: &Rc<Self>) {
+        self.back_to_chat();
+        self.stack.set_visible_child_name("settings");
+        self.settings.profiles.back.grab_focus();
+    }
+
     /// A project's AGENTS.md, to read and edit.
     pub fn open_agents(self: &Rc<Self>, id: &str) {
         let Some(name) = self.session.borrow().as_ref().and_then(|s| s.projects.by_id(id).map(|p| p.name.clone())) else { return };

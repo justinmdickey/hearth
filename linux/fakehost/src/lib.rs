@@ -410,6 +410,7 @@ impl FakeHost {
             .route("/api/profiles/{id}/connectors/{connector}", get(connectors::one).patch(connectors::set))
             .route("/api/profiles/{id}/connectors/{connector}/sign-in", post(connectors::sign_in))
             .route("/api/profiles/{id}/connectors/{connector}/check", post(connectors::check))
+            .route("/api/profiles/{id}/instructions", get(access::instructions).put(access::save_instructions))
             .route("/api/profiles/{id}/access", get(access::read).patch(connectors::access))
             .route("/api/profiles/{id}/layout", get(layouts::read))
             .route("/api/profiles/{id}/layout/restore", post(layouts::restore))

@@ -206,6 +206,8 @@ pub enum View {
     MakeProject,
     /// A project's AGENTS.md.
     Agents(String),
+    /// The instructions of a profile.
+    Instructions,
 }
 
 /// A callback a widget is given after it is built.
@@ -1043,7 +1045,7 @@ impl App {
             let marked = match &s.view {
                 View::Chat => chat_project.as_ref().map(|p| p.id.clone()),
                 View::Project(id) | View::Agents(id) => Some(id.clone()),
-                View::Inbox | View::Files | View::Brain | View::Controls | View::AllProjects | View::AddRepo | View::MakeProject => None,
+                View::Inbox | View::Files | View::Brain | View::Controls | View::AllProjects | View::AddRepo | View::MakeProject | View::Instructions => None,
             };
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
@@ -1112,7 +1114,7 @@ impl App {
             View::Files => self.draw_files(),
             View::Brain => self.draw_brain(),
             View::Controls => self.draw_controls(),
-            View::Chat | View::AddRepo | View::MakeProject => {}
+            View::Chat | View::AddRepo | View::MakeProject | View::Instructions => {}
         }
     }
 
@@ -1144,7 +1146,7 @@ impl App {
             View::AllProjects => "projects",
             View::AddRepo => "add-repo",
             View::MakeProject => "make-project",
-            View::Agents(_) => "agents",
+            View::Agents(_) | View::Instructions => "agents",
         };
         if view != View::Inbox {
             self.flush_inbox();

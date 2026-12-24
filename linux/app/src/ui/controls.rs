@@ -215,10 +215,7 @@ impl ControlsPage {
                 Part::Connector(_) => Part::Connectors,
                 Part::Connectors if self.connectors.leads_to_settings() => {
                     self.part.replace(Part::List);
-                    app.back_to_chat();
-                    // It still shows the account.
-                    app.stack.set_visible_child_name("settings");
-                    app.settings.profiles.back.grab_focus();
+                    app.back_to_settings();
                     return true;
                 }
                 Part::Connectors if self.connectors.leads_to_chat() => {

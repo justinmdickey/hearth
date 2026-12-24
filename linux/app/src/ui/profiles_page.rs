@@ -507,6 +507,8 @@ impl App {
         let own = Group::new("Profile");
         let of = id.to_owned();
         self.typed_row(&own.body, "Name", &p.name, move |app, name| app.change_this(&of, json!({ "name": name })));
+        let (app, of, name) = (Rc::downgrade(self), id.to_owned(), p.name.clone());
+        own.body.append(&opens("instructions", "Instructions", "Read at the start of every chat", "", move |_| app.upgrade().iter().for_each(|app| app.open_instructions(&of, &name))));
         groups.append(&own.root);
         self.draw_access(groups, &p);
 

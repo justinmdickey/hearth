@@ -59,6 +59,17 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("models and logins", || has_text(&root, "4 models · key ends a1b2") && has_text(&root, "Signed in · one account for every profile") && has_text(&root, "example-person") && has_text(&root, "10 PM to 7 AM")).await;
     pause(300).await;
     shot(&app, &dir, "profile").await;
+    open(&root, "instructions");
+    let page = &app.shell.agents;
+    until("the instructions", || !app.settings_open() && page.edit().text.starts_with("Answer in plain words.")).await;
+    page.text.buffer().set_text("Answer in plain words.\nKeep it short.\n");
+    until("they can be saved", || pressable(page.root.upcast_ref(), "Save")).await;
+    pause(300).await;
+    shot(&app, &dir, "instructions").await;
+    click(page.root.upcast_ref(), "Save");
+    until("they are saved", || has_text(page.root.upcast_ref(), "Saved") || (!page.edit().dirty() && !page.edit().saving)).await;
+    page.back.emit_clicked();
+    until("back on the profile", || app.settings_open() && has_text(&root, "Knowledge folders")).await;
     let example = by_name(&root, "switch-example").and_downcast::<gtk::Switch>().unwrap_or_else(|| fail("no switch"));
     example.set_active(false);
     until("it says what that does", || has_text(app.window.upcast_ref(), "Example AI is off in Personal. 2 chats were using it.")).await;

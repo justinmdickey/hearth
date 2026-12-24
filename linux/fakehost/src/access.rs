@@ -6,18 +6,21 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::{refuse, AppState, FakeHost};
+use crate::{refuse, AppState, FakeHost, Inner};
 
 pub(crate) struct Access {
     pub profiles: Vec<Value>,
     sources: Vec<Value>,
     /// `profile/provider` that is off.
     off: Vec<String>,
+    /// The instructions of a profile that has its own.
+    instructions: std::collections::HashMap<String, String>,
 }
 
 impl Default for Access {
     fn default() -> Self {
         Access {
+            instructions: Default::default(),
             profiles: vec![
                 json!({"id":"personal","name":"Personal","icon":"home","template":"personal","autocompactPercent":70,"archived":false,"active":true,"engine":"durable","model":null,
                     "permissions":{"shell":"workspace"},"permissionLevels":{"shell":"ask","files":"allow","devices":"allow","weather":"allow","web":"allow"},"knowledgeDirs":["/srv/notes/garden"],
@@ -183,7 +186,42 @@ pub(crate) async fn delete_source(State((st, _)): State<AppState>, headers: Head
     StatusCode::NO_CONTENT.into_response()
 }
 
+fn said(g: &Inner, id: &str) -> Value {
+    let text = g.access.instructions.get(id).cloned().unwrap_or_else(|| "Answer in plain words.\nAsk before anything that can't be undone.\n".to_owned());
+    json!({"version": format!("v{}", text.len()), "text": text})
+}
+
+pub(crate) async fn instructions(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let g = st.lock().unwrap();
+    let mut now = said(&g, &id);
+    now["addendum"] = json!("");
+    now["shared"] = json!(!g.access.instructions.contains_key(&id));
+    Json(now).into_response()
+}
+
+pub(crate) async fn save_instructions(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = refuse(&st, &headers) {
+        return r;
+    }
+    let mut g = st.lock().unwrap();
+    let now = said(&g, &id);
+    if body["baseVersion"] != now["version"] {
+        return (StatusCode::CONFLICT, Json(json!({"error": "conflict", "message": "These instructions were changed somewhere else since you opened them.", "current": now}))).into_response();
+    }
+    let Some(profile) = g.access.profiles.iter().find(|p| p["id"] == id.as_str()).cloned() else { return gone() };
+    g.access.instructions.insert(id.clone(), body["text"].as_str().unwrap_or("").to_owned());
+    Json(json!({"profile": profile, "version": said(&g, &id)["version"]})).into_response()
+}
+
 impl FakeHost {
+    /// Another device writes a profile's instructions.
+    pub fn write_instructions(&self, profile: &str, text: &str) {
+        self.inner.lock().unwrap().access.instructions.insert(profile.to_owned(), text.to_owned());
+    }
+
     /// A profile as the server keeps it, and how often the models were read again.
     pub fn profile(&self, id: &str) -> (Value, usize) {
         let g = self.inner.lock().unwrap();
