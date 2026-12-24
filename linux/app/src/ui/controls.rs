@@ -193,7 +193,7 @@ impl ControlsPage {
     pub fn open(self: &Rc<Self>, app: &Rc<App>, part: Part) {
         self.connectors.opened(app, &part);
         if self.part.replace(part) == Part::List {
-            self.connectors.from_list();
+            self.connectors.shown_from_list();
         }
         self.drawn.replace(None);
         app.draw_controls();

@@ -145,6 +145,10 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pause(300).await;
     shot(&app, &dir, "server").await;
     app.settings_back();
+    until("the settings", || app.settings.profile_rows[3].0.is_mapped()).await;
+    app.settings.profile_rows[3].0.grab_focus();
+    pause(300).await;
+    shot(&app, &dir, "about").await;
     app.settings.profile_rows[3].0.emit_clicked();
     until("the licenses", || has_text(&root, "Licenses") && has_text(&root, "Mermaid") && has_text(&root, "LGPL and BSD")).await;
     pause(300).await;
