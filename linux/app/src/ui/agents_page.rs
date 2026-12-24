@@ -93,7 +93,7 @@ impl AgentsPage {
         row.set_margin_end(16);
         row.append(&save);
         row.append(&discard);
-        root.add_bottom_bar(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::columns::WIDEST).tightening_threshold(super::columns::WIDEST).child(&row).build());
+        root.add_bottom_bar(&adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(super::brain::READS).tightening_threshold(super::brain::READS).child(&row).build());
         AgentsPage {
             root,
             title,
