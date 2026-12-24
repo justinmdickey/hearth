@@ -292,8 +292,8 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
 
 /** One quiet grey line that is not a message: "Stopped", "Ended without a reply". */
 @Composable
-fun NoteLine(text: String) {
-    Text(text, style = HearthType.caption, color = Hearth.colors.textMuted, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+fun NoteLine(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = HearthType.caption, color = Hearth.colors.textMuted, modifier = modifier.fillMaxWidth().padding(vertical = 4.dp))
 }
 
 @Composable

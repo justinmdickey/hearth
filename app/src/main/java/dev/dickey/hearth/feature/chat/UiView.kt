@@ -88,15 +88,15 @@ private fun UiViewBody(b: UiBlock) {
     }
 }
 
-/** The layout could not be drawn: one quiet line, and the text behind a collapsed "Show source". Never the raw text as the bubble. */
+/** The layout could not be drawn: one quiet line, and the text behind a closed "Source". Never the raw text as the bubble. */
 @Composable
 fun UiFailedView(b: UiFailed) {
     val c = Hearth.colors
     var open by rememberSaveable(b.source) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        androidx.compose.material3.Text("This layout could not be drawn", style = HearthType.body, color = c.textSecondary)
-        androidx.compose.material3.Text(if (open) "Hide source" else "Show source", style = HearthType.caption, color = c.accentText, modifier = Modifier.heightIn(min = 32.dp).clickable { open = !open })
-        if (open) androidx.compose.material3.Text(b.source, style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth())
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
+        androidx.compose.material3.Text("This layout could not be drawn", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+        dev.dickey.hearth.ui.components.FoldLine("Source", open) { open = !open }
+        if (open) androidx.compose.material3.Text(b.source, style = HearthType.caption, color = c.textMuted, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
     }
 }
 

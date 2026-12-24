@@ -42,10 +42,12 @@ class StreamingTest {
         assertTrue("a step of ${steps.max()} letters", steps.max() <= 24)
         assertTrue("moves often", steps.count { it > 0 } > c.size * 2)
     }
+    private companion object { val answers = java.util.concurrent.ConcurrentHashMap<Int, Triple<String, List<Pair<Long, String>>, List<Seen>>>() }
+    /** One long answer at [rate] words a second, played once for all tests that only look at it. */
+    private fun answer(rate: Int) = answers.getOrPut(rate) { val full = words.repeat(rate); val c = bursts(full, rate); Triple(full, c, play(c, c.last().first, c.last().first)) }
     @Test fun `never more than 400 ms behind, at 30, 200 and 600 words a second`() {
         for (rate in listOf(30, 200, 600)) {
-            val full = words.repeat(rate); val c = bursts(full, rate); val end = c.last().first
-            val seen = play(c, end, end)
+            val (full, c, seen) = answer(rate)
             for (x in seen) {
                 val due = c.filter { it.first <= x.at - 400 }.sumOf { it.second.length }
                 assertTrue("$rate a second: ${due - x.shown} letters late at ${x.at}", x.shown >= full.take(due).trimEnd().length)
@@ -134,7 +136,7 @@ class StreamingTest {
     }
     @Test fun `nothing for long in the middle, and no frame brings much more than its share`() {
         for (rate in listOf(30, 200, 600)) {
-            val full = words.repeat(rate); val c = bursts(full, rate); val seen = play(c, c.last().first, c.last().first - 300).drop(40)
+            val (_, c, all) = answer(rate); val seen = all.filter { it.at <= c.last().first - 300 }.drop(40)
             val share = rate * 6.0 * 16 / 1000
             assertTrue("$rate: ${seen.zipWithNext { a, b -> b.shown - a.shown }.max()} in a frame, the share is $share", seen.zipWithNext { a, b -> b.shown - a.shown }.max() <= share * 4 + 14)
             val moves = seen.zipWithNext().filter { (a, b) -> b.shown > a.shown }.map { it.second.at }; assertTrue("$rate: still for ${moves.zipWithNext { a, b -> b - a }.max()} ms", moves.zipWithNext { a, b -> b - a }.max() <= 200)

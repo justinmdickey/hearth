@@ -112,7 +112,7 @@ fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRe
 fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) {
     val c = Hearth.colors
     var asking by androidx.compose.runtime.saveable.rememberSaveable(chat.id) { mutableStateOf(false) }
-    if (asking) { DeleteChatStep(chat.title, onDelete, onDismiss); return }
+    if (asking) { dev.dickey.hearth.ui.components.AskStep(dev.dickey.hearth.ui.components.Ask("Delete this chat?", chat.title, DELETE_CHAT_NOTE, "Delete"), onDelete, onDismiss); return }
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Text(chat.title, style = HearthType.title, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
         if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
@@ -130,20 +130,12 @@ fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, on
 /** What is true of a deleted chat: Undo at once, and Settings, Deleted chats until the server removes it for good. */
 const val DELETE_CHAT_NOTE = "You can restore it for 30 days."
 
+/** The server refused, or there was no answer: the chat is still there. */
+fun notDeleted(title: String) = "Couldn\u2019t delete $title"
+
+/** Asks on a sheet of its own, before something goes that has no sheet: [onYes] once, on the button only. */
 @Composable
-private fun DeleteChatStep(title: String, onDelete: () -> Unit, onCancel: () -> Unit) {
-    val c = Hearth.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp, bottom = 16.dp)) {
-        // Said by TalkBack when it takes the place of the rows.
-        Text("Delete this chat?", style = HearthType.title, color = c.text, modifier = Modifier.semantics { heading(); liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-        Text(title, style = HearthType.rowTitle, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
-        Text(DELETE_CHAT_NOTE, style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            dev.dickey.hearth.ui.components.PillButton("Cancel", onCancel, Modifier.weight(1f), quiet = true)
-            dev.dickey.hearth.ui.components.PillButton("Delete", onDelete, Modifier.weight(1f), danger = true)
-        }
-    }
-}
+fun AskSheet(ask: dev.dickey.hearth.ui.components.Ask, onYes: () -> Unit, onCancel: () -> Unit) = HSheet(onCancel, full = true) { dev.dickey.hearth.ui.components.AskStep(ask, onYes, onCancel) }
 
 /** The empty new chat: the Hearth mark and, when asked for, one chip per profile. [suggestions] are drawn only when given; the app gives none. */
 @Composable

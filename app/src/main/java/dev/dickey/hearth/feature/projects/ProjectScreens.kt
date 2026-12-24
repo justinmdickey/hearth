@@ -148,7 +148,7 @@ private fun ChatsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
     var all by rememberSaveable(p.id) { mutableStateOf(false) }
     val chats = ProjectLogic.pageOrder(ui.chats)
     SettingsSection("Chats") {
-        if (chats.isEmpty()) Text(if (ui.loading) "Loading" else "No chats yet", style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        if (chats.isEmpty()) Text(if (ui.loading) "Loading" else if (ui.problem != null) "Couldn\u2019t load the chats" else "No chats yet", style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         val fold = !all && chats.size > ProjectLogic.PAGE_CHATS + 1
         (if (fold) chats.take(ProjectLogic.PAGE_CHATS) else chats).forEach { chat -> androidx.compose.runtime.key(chat.id) { PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } } }
         if (fold) ActionRow("All chats · ${chats.size}", { all = true })
@@ -269,6 +269,7 @@ fun DocEditorPage(
     var compare by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
     var aside by remember { mutableStateOf<String?>(null) }
+    var dropping by remember { mutableStateOf(false) }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -305,8 +306,9 @@ fun DocEditorPage(
     if (discarding) ConfirmDialog("Discard what you typed?", "The saved text comes back.", "Discard", onDiscard) { discarding = false }
     val theirs = s.theirs
     if (compare && theirs != null) TwoVersions(title, s.text, theirs.text, onKeepMine = { compare = false; onKeepMine() }, onKeepSaved = { compare = false; onUseTheirs() }) { compare = false }
+    if (dropping) dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.setAside(), { dropping = false; onDeleteAside() }) { dropping = false; aside = asideText() }
     aside?.let { t ->
-        dev.dickey.hearth.ui.components.HDialog("Set aside", { aside = null }, confirm = { TextAction("Delete this copy", { aside = null; onDeleteAside() }, color = c.error) }, dismissLabel = "Close", body = {
+        dev.dickey.hearth.ui.components.HDialog("Set aside", { aside = null }, confirm = { TextAction("Delete this copy\u2026", { aside = null; dropping = true }, color = c.error) }, dismissLabel = "Close", body = {
             Column {
                 Text("This version was replaced. It stays on this phone until you delete it.", style = HearthType.caption, color = c.textMuted)
                 Box(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { androidx.compose.foundation.text.selection.SelectionContainer { Text(t.ifEmpty { "(empty)" }, style = HearthType.code, color = c.textSecondary) } }
@@ -346,13 +348,13 @@ private fun androidx.compose.ui.semantics.SemanticsPropertyReceiver.selectedTab(
 
 /** The list of archived projects, each with Restore. */
 @Composable
-fun ArchivedProjectsPage(projects: List<Project>?, problem: String?, onBack: () -> Unit, onRestore: (Project) -> Unit, onOpen: (Project) -> Unit) {
+fun ArchivedProjectsPage(projects: List<Project>?, problem: String?, onBack: () -> Unit, onRestore: (Project) -> Unit, onOpen: (Project) -> Unit, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Archived projects", onBack = onBack)
         LoadLine(projects == null && problem == null)
         when {
-            problem != null && projects == null -> StateBlock(problem)
+            problem != null && projects == null -> StateBlock(problem, action = "Try again", onAction = onRetry)
             projects != null && projects.isEmpty() -> StateBlock("No archived projects")
             else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Archiving never deletes a file. Restore brings a project back to the side menu.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp))

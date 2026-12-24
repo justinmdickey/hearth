@@ -196,6 +196,41 @@ class ProjectsDataTest {
         assertNull(r.state.value.byId("p_w"))
     }
 
+    private fun pushShip(run: JsonObject) = frames.tryEmit(Frame("projects.ship", null, null, buildJsonObject { put("type", "projects.ship"); put("projectId", "p_1"); put("profile", "personal"); put("ship", run) }))
+    private fun steps(r: ProjectsRepository) = r.state.value.byId("p_1")?.ship?.steps?.map { it.title + " " + it.status }
+
+    @Test fun `the steps of a ship stay when its project changes, and are asked for when they were never told`() = runBlocking {
+        val one = fake.shipRun("s1", steps = arrayOf("Merge" to "running", "Publish" to "pending"))
+        val p = fake.project("p_1", "Soda tracker", state = "working", ship = one)
+        val r = repo(); r.refresh()
+        eventually(what = "the steps of a ship that was going on already") { steps(r) == listOf("Merge running", "Publish pending") }
+        val two = fake.shipRun("s1", steps = arrayOf("Merge" to "done", "Publish" to "running")); fake.ships["p_1"] = two; pushShip(two)
+        eventually(what = "the next step") { steps(r) == listOf("Merge done", "Publish running") }
+        val asked = fake.requests.count { it.endsWith("/p_1/ship") }
+        push("changes", fake.brief(with(p, "stateDetail" to "one more file"))); push("created", fake.project("p_9", "Marker"))
+        eventually(what = "the marker") { r.state.value.byId("p_9") != null }
+        assertEquals("one more file", r.state.value.byId("p_1")!!.stateDetail)
+        assertEquals(listOf("Merge done", "Publish running"), steps(r)); assertEquals("nothing had to be asked", asked, fake.requests.count { it.endsWith("/p_1/ship") })
+        // Away while it failed: the list tells the end, the steps are asked for.
+        val end = fake.shipRun("s1", status = "failed", steps = arrayOf("Merge" to "done", "Publish" to "failed"), message = "Step 2 failed: Publish.", finishedAt = 1_798_003_900_000)
+        fake.project("p_1", "Soda tracker", state = "needs_you", detail = "ship_failed", ship = end)
+        connected.tryEmit(2)
+        eventually(what = "how it ended") { r.state.value.byId("p_1")!!.ship!!.let { it.status == "failed" && it.message != null } && steps(r) == listOf("Merge done", "Publish failed") }
+        // The next run is another one: the old steps are not its steps.
+        assertTrue(ProjectParse.ship(end)!!.told(ProjectParse.project(fake.brief(fake.project("p_2", "X", ship = fake.shipRun("s2"))))!!.ship)!!.steps.isEmpty())
+    }
+
+    @Test fun `after a reconnect the frame numbers start again`() = runBlocking {
+        val base = fake.project("p_1", "Soda tracker", state = "working", updatedAt = 1_798_003_700_000)
+        val r = repo(); r.refresh()
+        push("state", with(base, "state" to "needs_you"), seq = 40)
+        eventually(what = "needs you") { r.state.value.byId("p_1")?.state == ProjectState.NeedsYou }
+        val lists = fake.requests.count { it.startsWith("GET /api/projects") }
+        connected.tryEmit(2); eventually(what = "read again") { fake.requests.count { it.startsWith("GET /api/projects") } > lists && r.state.value.byId("p_1")?.state == ProjectState.Working }
+        push("state", with(base, "state" to "ready_to_ship"), seq = 3)
+        eventually(what = "ready") { r.state.value.byId("p_1")?.state == ProjectState.ReadyToShip }
+    }
+
     @Test fun `ship news moves forward only`() = runBlocking {
         fake.project("p_1", "Soda tracker", state = "working")
         val r = repo(); r.refresh()
@@ -216,6 +251,20 @@ class ProjectsDataTest {
         assertTrue(s.available); assertTrue(s.saved); assertEquals("Soda tracker", s.projects.single().name); assertEquals(ProjectState.ReadyToShip, s.projects.single().state)
         assertFalse(again.refresh())
         assertEquals(1, again.state.value.projects.size); assertNotNull(again.state.value.problem)
+    }
+
+    @Test fun `a list that could not be read is not a server without projects, and not an empty list`() = runBlocking {
+        fake.project("p_1", "Soda tracker"); fake.project("p_2", "Work thing", profile = "work")
+        val r = repo(cache = null)
+        fake.failNext("GET /api/projects", 503, "down", "The server is resting.")
+        assertFalse(r.refresh())
+        r.state.value.let { assertTrue(it.available); assertFalse(it.loaded); assertEquals("The server is resting.", it.problem) }
+        assertTrue(r.refresh())
+        r.state.value.let { assertTrue(it.loaded); assertNull(it.problem); assertEquals(listOf("p_1"), it.projects.map { p -> p.id }) }
+        // Another profile that cannot be read: still projects, none of the first one.
+        profile = "work"; fake.failNext("GET /api/projects", 503, "down", "The server is resting.")
+        assertFalse(r.reload())
+        r.state.value.let { assertTrue(it.available); assertFalse(it.loaded); assertEquals("work", it.profile); assertTrue(it.projects.isEmpty()) }
     }
 
     @Test fun `switching profile shows nothing of the other one`() = runBlocking {

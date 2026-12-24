@@ -55,6 +55,13 @@ jobs:
           name: review
           path: docs/screenshots/**
           if-no-files-found: ignore
+      - name: How long each test took (agent branches)
+        if: always() && startsWith(github.ref, 'refs/heads/agent/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-times
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

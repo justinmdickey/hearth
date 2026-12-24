@@ -90,7 +90,19 @@ data class ReleaseFiles(val version: String, val changed: List<String> = emptyLi
 data class ShipRun(
     val id: String, val planId: String?, val version: String?, val status: String, val startedAt: Long?, val finishedAt: Long?,
     val stopRequested: Boolean, val steps: List<ShipStep>, val message: String?,
+    /** The short form a project carries: which run and how it stands, without its steps. */
+    val brief: Boolean = false,
 ) {
+    /** How many steps are over, whichever way. */
+    val over get() = steps.count { it.finishedAt != null || it.status in setOf("done", "failed", "skipped") }
+
+    /** The news of the short form [now] on what is held here in full: the steps stay. A run that ended never runs again. */
+    fun told(now: ShipRun?): ShipRun? = when {
+        now == null || !now.brief || brief || now.id != id -> now
+        !running && now.running -> this
+        else -> copy(status = now.status, version = now.version ?: version, finishedAt = now.finishedAt)
+    }
+
     val running get() = status == "running"
     val done get() = status == "done"
 }
@@ -207,7 +219,7 @@ object ProjectParse {
     fun ship(o: JsonObject?): ShipRun? {
         o ?: return null
         val id = o.str("id") ?: return null
-        return ShipRun(id, o.str("planId"), o.str("version"), o.str("status") ?: "unknown", o.long("startedAt"), o.long("finishedAt"), o.bool("stopRequested") == true, o.objs("steps").map(::step), o.str("message"))
+        return ShipRun(id, o.str("planId"), o.str("version"), o.str("status") ?: "unknown", o.long("startedAt"), o.long("finishedAt"), o.bool("stopRequested") == true, o.objs("steps").map(::step), o.str("message"), brief = o["steps"] == null)
     }
 
     fun worktree(o: JsonObject) = GitWorktree(o.str("path").orEmpty(), o.str("branch"), o.str("head"), o.bool("detached") == true, o.bool("current") == true)

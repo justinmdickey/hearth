@@ -28,6 +28,7 @@ import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.model.Project
 import dev.dickey.hearth.model.ProjectState
+import dev.dickey.hearth.feature.shell.ListNow
 import dev.dickey.hearth.net.LinkState
 import dev.dickey.hearth.net.ProjectDetail
 import dev.dickey.hearth.net.ProjectsException
@@ -217,19 +218,22 @@ fun InstructionsRoute(container: AppContainer, profile: String, onBack: () -> Un
 fun ArchivedRoute(container: AppContainer, onBack: () -> Unit, go: (String) -> Unit) {
     val st by container.projects.state.collectAsState()
     var problem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(st.profile) { problem = container.projects.loadArchived() }
-    ArchivedProjectsPage(st.archived, problem, onBack, onRestore = { ProjectDo.restore(container, it) }, onOpen = { go("project/${it.id}") })
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(st.profile, tick) { problem = null; problem = container.projects.loadArchived() }
+    ArchivedProjectsPage(st.archived, problem, onBack, onRestore = { ProjectDo.restore(container, it) }, onOpen = { go("project/${it.id}") }, onRetry = { tick++ })
 }
 
 /** Every project of the profile, most urgent first. */
 @Composable
-fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack: () -> Unit, onOpen: (Project) -> Unit, onLong: (Project) -> Unit, onNew: () -> Unit, onArchived: () -> Unit) {
+fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack: () -> Unit, onOpen: (Project) -> Unit, onLong: (Project) -> Unit, onNew: () -> Unit, onArchived: () -> Unit, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     Column(Modifier.fillMaxSize()) {
         AppHeader("Projects", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "New project", onClick = onNew)))
+        dev.dickey.hearth.ui.components.LoadLine(projects.isEmpty() && listed == ListNow.Loading)
+        if (projects.isEmpty() && listed == ListNow.Failed) { dev.dickey.hearth.ui.components.StateBlock("Couldn\u2019t load the projects", action = "Try again", onAction = onRetry); return@Column }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (projects.isNotEmpty()) SettingsSection(null) { ProjectLogic.order(projects).forEach { p -> ProjectGroupRow(p, now, today, { onOpen(p) }, { onLong(p) }) } }
-            else Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            else if (listed == ListNow.Ready) Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("No projects yet", style = HearthType.title, color = c.textSecondary)
                 Spacer(Modifier.height(8.dp))
                 PillButton("New project", onNew, quiet = true)
@@ -243,8 +247,9 @@ fun AllProjectsPage(projects: List<Project>, now: Long, today: LocalDate, onBack
 @Composable
 fun AllProjectsRoute(container: AppContainer, onBack: () -> Unit, onOpen: (Project) -> Unit, onNew: () -> Unit, go: (String) -> Unit) {
     val st by container.projects.state.collectAsState()
+    val link by container.client.state.collectAsState()
     var long by remember { mutableStateOf<Project?>(null) }
-    AllProjectsPage(st.projects, System.currentTimeMillis(), LocalDate.now(), onBack, onOpen, { long = it }, onNew, { go("projects/archived") })
+    AllProjectsPage(st.projects, System.currentTimeMillis(), LocalDate.now(), onBack, onOpen, { long = it }, onNew, { go("projects/archived") }, listed = ListNow.of(st.loaded, st.problem, link), onRetry = container::retryLists)
     ProjectOptions(container, long?.let { st.byId(it.id) }, onPage = { go("project/${it.id}") }, onDismiss = { long = null })
 }
 

@@ -190,7 +190,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
             val key = d.removePrefix("perm:")
             val cur = p.levels[key]
             PickerDialog(PERMISSION_ROWS.first { it.first == key }.second, listOf("allow" to "Allow", "ask" to "Ask", "off" to "Off"), cur ?: "allow", { lv -> patch { put("permissionLevels", buildJsonObject { put(key, lv) }) } }) { dlg = null }
-        } else if (d != null && d.startsWith("dir:")) { val dir = d.removePrefix("dir:"); EditDialog("Folder path", dir, { v -> if (v.isNotBlank()) patch { put("knowledgeDirs", JsonArray(p.knowledgeDirs.map { if (it == dir) v.trim() else it }.map(::JsonPrimitive))) } }, { dlg = null }, onRemove = { patch { put("knowledgeDirs", JsonArray(p.knowledgeDirs.filter { it != dir }.map(::JsonPrimitive))) } }) }
+        } else if (d != null && d.startsWith("dir:")) { val dir = d.removePrefix("dir:"); EditDialog("Folder path", dir, { v -> if (v.isNotBlank()) patch { put("knowledgeDirs", JsonArray(p.knowledgeDirs.map { if (it == dir) v.trim() else it }.map(::JsonPrimitive))) } }, { dlg = null }, removeStep = { back -> dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.folder(dir, p.name), { dlg = null; patch { put("knowledgeDirs", JsonArray(p.knowledgeDirs.filter { it != dir }.map(::JsonPrimitive))) } }, back) }) }
     }
 }
 
@@ -277,7 +277,7 @@ fun ProviderEditScreen(container: AppContainer, id: String, onBack: () -> Unit) 
         "name" -> EditDialog("Name", p.name, { if (it.isNotBlank()) save { container.profiles.setProvider(p.id, name = it.trim()) } }, { dlg = null })
         "url" -> EditDialog("Address", p.baseUrl, { if (it.isNotBlank()) save { container.profiles.setProvider(p.id, baseUrl = it.trim()) } }, { dlg = null }, placeholder = "https://host/v1")
         "key" -> EditDialog("${p.name} key", "", { v -> if (v.isNotBlank()) save { container.profiles.setProvider(p.id, apiKey = v.trim()) } }, { dlg = null },
-            onRemove = if (p.keyHint != null) ({ save { container.profiles.setProvider(p.id, apiKey = "") } }) else null, secret = true, placeholder = "Paste key")
+            removeStep = if (p.keyHint != null) ({ back -> dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.providerKey(p.name), { dlg = null; save { container.profiles.setProvider(p.id, apiKey = "") } }, back) }) else null, secret = true, placeholder = "Paste key")
         "delete" -> ConfirmDialog("Delete ${p.name}?", deleteWarning(p.name, container.profiles.profilesUsing(p.id)), "Delete", { scope.launch { if (container.profiles.deleteProvider(p.id)) onBack() } }, { dlg = null })
     }
 }

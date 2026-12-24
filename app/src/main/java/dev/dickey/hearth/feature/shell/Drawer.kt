@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,6 +78,8 @@ class DrawerActions(
     val onOpenChat: (id: String, messageId: String?) -> Unit = { _, _ -> },
     val onLongChat: (ChatSummary) -> Unit = {},
     val onFiles: () -> Unit = {}, val onBrain: () -> Unit = {}, val onControls: () -> Unit = {}, val onSettings: () -> Unit = {},
+    /** "Try again" where the chats or the projects could not be loaded. */
+    val onRetry: () -> Unit = {},
 )
 
 /** 1.29: what the drawer shows of projects. Null on a server without them: the drawer is then exactly the one from before. */
@@ -91,13 +94,16 @@ class DrawerProjects(
     val all: List<dev.dickey.hearth.model.Project> = projects, val archived: List<dev.dickey.hearth.model.Project> = emptyList(),
     /** A search began: the archived projects are read now, so they can be found. */
     val onSearch: () -> Unit = {},
+    /** Whether the projects are there: an empty list says "none yet" only when they are. */
+    val listed: ListNow = ListNow.Ready,
 )
 
 /** The drawer: a search pill, Files / Brain / Controls, the chats grouped by day, and the account row (Settings) at the bottom. */
 @Composable
 fun DrawerPanel(
     chats: List<ChatSummary>, currentId: String?, waiting: Int, connected: Boolean, a: DrawerActions,
-    search: suspend (String) -> List<SearchHit> = { emptyList() },
+    /** Null = the server could not be asked. */
+    search: suspend (String) -> List<SearchHit>? = { emptyList() },
     today: LocalDate = LocalDate.now(), initialQuery: String = "",
     profile: dev.dickey.hearth.feature.profiles.ProfileUi? = null, onProfile: () -> Unit = {},
     projects: DrawerProjects? = null,
@@ -109,6 +115,7 @@ fun DrawerPanel(
     inbox: DrawerInbox? = null,
     /** The arrangement the assistant gave the menu, for the profile on screen. Without one it is the menu it always was. */
     arranged: MenuNow = MenuNow(null, null),
+    listed: ListNow = ListNow.Ready,
 ) {
     val c = Hearth.colors
     val clock = LocalTapClock.current
@@ -128,7 +135,15 @@ fun DrawerPanel(
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     val searchingNow = query.isNotBlank()
     LaunchedEffect(searchingNow) { if (searchingNow) projects?.onSearch?.invoke() }
-    LaunchedEffect(query) { if (query.isBlank()) hits = emptyList() else { delay(150); hits = search(query.trim()) } }
+    // The words the hits belong to: until they are those typed, the search is still going on.
+    var answered by remember { mutableStateOf("") }
+    var searchFailed by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(query, again) {
+        searchFailed = false
+        if (query.isBlank()) hits = emptyList() else { delay(150); val got = search(query.trim()); hits = got.orEmpty(); searchFailed = got == null }
+        answered = query
+    }
     Column(Modifier.fillMaxSize().background(c.surface).touched(touch, clock, drop = true)) {
         // 1.13.1: the profile switcher, back at the top of the drawer. Hidden on a server without profiles.
         if (profile != null) Box(Modifier.padding(start = 12.dp, top = 8.dp)) { dev.dickey.hearth.feature.profiles.ProfileTitle(profile, live = false) { onProfile() } }
@@ -163,7 +178,7 @@ fun DrawerPanel(
                 for (part in parts.take(lists)) when (part) {
                     MenuPart.Projects -> if (projects != null) {
                         item(key = "cap-projects") { Cap("Projects") }
-                        if (projects.note != null) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
+                        if (projects.note != null && projects.listed == ListNow.Ready) item(key = "projects-note") { Text(projects.note, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
                         items(projects.projects.size, key = { "project-" + projects.projects[it].id }) { i ->
                             val p = projects.projects[i]
                             dev.dickey.hearth.feature.projects.ProjectRow(p, p.id == projects.currentId, projects.now, today, { projects.onOpen(p) }, { projects.onLong(p) })
@@ -175,11 +190,12 @@ fun DrawerPanel(
                             }
                         }
                         item(key = "project-new") { dev.dickey.hearth.feature.projects.NewProjectRow(projects.onNew) }
-                        if (projects.total == 0) item(key = "project-none") { Text("A project is a folder of code with its own chats. Add a repo, or start from an idea.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
+                        if (projects.total == 0 && projects.listed != ListNow.Ready) item(key = "project-wait") { Waiting(projects.listed, "Couldn\u2019t load the projects", a.onRetry) }
+                        else if (projects.total == 0) item(key = "project-none") { Text("A project is a folder of code with its own chats. Add a repo, or start from an idea.", style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
                     }
                     MenuPart.Chats -> {
                         val sections = ChatGroups.group(chats, today)
-                        if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); State("No chats") }
+                        if (sections.isEmpty()) item { if (projects != null) Cap("Chats"); if (listed == ListNow.Ready) State("No chats") else Waiting(listed, "Couldn\u2019t load the chats", a.onRetry) }
                         for (s in sections) {
                             item(key = "cap-" + s.label) { Cap(if (projects != null) "Chats · " + s.label else s.label) }
                             items(s.chats.size, key = { s.chats[it].id }) { ChatRow(s.chats[it], s.chats[it].id == currentId, a, today, notSent = s.chats[it].id in notSent) }
@@ -199,7 +215,11 @@ fun DrawerPanel(
                 items(msgs.size) { HitRow(msgs[it], query.trim(), a, today) }
                 if (old.isNotEmpty()) item { Cap("Archived") }
                 items(old.size) { i -> dev.dickey.hearth.feature.projects.ProjectRow(old[i], false, projects?.now ?: 0L, today, { projects?.onOpen?.invoke(old[i]) }, { projects?.onLong?.invoke(old[i]) }, second = "archived project") }
-                if (titles.isEmpty() && msgs.isEmpty() && found.isEmpty() && old.isEmpty()) item { State(if (query.trim().length < 2) "Type two letters" else "No matches") }
+                val none = titles.isEmpty() && msgs.isEmpty() && found.isEmpty() && old.isEmpty()
+                if (query.trim().length < 2) { if (none) item { State("Type two letters") } }
+                else if (answered != query) { if (none) item { State("Searching") } }
+                else if (searchFailed) item { Failure("Couldn\u2019t search the messages") { again++; answered = "" } }
+                else if (none) item { State("No matches") }
             }
         }
         // What stays when the list scrolls begins at a line.
@@ -240,10 +260,10 @@ fun HiddenMenuPage(hidden: List<MenuPart>, onOpen: (MenuPart) -> Unit, onBack: (
 
 /** The chats, as a page: where they are while the menu does not list them. */
 @Composable
-fun ChatsPage(chats: List<ChatSummary>, currentId: String?, a: DrawerActions, notSent: Set<String> = emptySet(), today: LocalDate = LocalDate.now(), onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+fun ChatsPage(chats: List<ChatSummary>, currentId: String?, a: DrawerActions, notSent: Set<String> = emptySet(), today: LocalDate = LocalDate.now(), listed: ListNow = ListNow.Ready, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
     AppHeader("Chats", onBack = onBack)
     val sections = ChatGroups.group(chats, today)
-    if (sections.isEmpty()) StateBlock("No chats")
+    if (sections.isEmpty()) NoRows(listed, "No chats", "Couldn\u2019t load the chats", a.onRetry)
     else LazyColumn(Modifier.fillMaxSize()) {
         for (s in sections) {
             item(key = "cap-" + s.label) { Cap(s.label) }
@@ -271,6 +291,14 @@ private fun InboxNavRow(inbox: DrawerInbox) {
 }
 
 @Composable private fun State(t: String) = Text(t, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp))
+
+/** One quiet line where a list is not there yet, or could not be loaded. */
+@Composable private fun Waiting(now: ListNow, failed: String, onRetry: () -> Unit) = if (now == ListNow.Failed) Failure(failed, onRetry) else State("Loading")
+
+@Composable private fun Failure(t: String, onRetry: () -> Unit) = Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(t, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.weight(1f))
+    dev.dickey.hearth.ui.components.TextAction("Try again", onRetry)
+}
 
 @Composable private fun Cap(t: String) = Text(t.uppercase(), style = HearthType.settingsLabel, color = Hearth.colors.textMuted, modifier = Modifier.padding(start = 24.dp, end = 16.dp, top = 14.dp, bottom = 4.dp))
 

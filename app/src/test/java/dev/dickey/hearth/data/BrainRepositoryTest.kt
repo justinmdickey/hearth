@@ -53,6 +53,16 @@ class BrainRepositoryTest {
         assertTrue(r.items.value.isEmpty()); assertTrue(host.brain.items.getValue("memory").isEmpty())
     }
 
+    @Test fun `an empty list is not one that could not be read`() = runBlocking {
+        val r = memory(); assertFalse(r.loaded.value); assertNull(r.problem.value)
+        token = "wrong"; r.refresh()
+        assertFalse(r.loaded.value); assertTrue(!r.problem.value.isNullOrBlank())
+        token = host.token; r.refresh()
+        assertTrue(r.loaded.value); assertNull(r.problem.value); assertNull(r.error.value); assertTrue(r.items.value.isEmpty())
+        token = "wrong"; r.refresh(); assertTrue("what was loaded stays", r.loaded.value); assertNull(r.problem.value); assertTrue(!r.error.value.isNullOrBlank())
+        r.reset(); assertFalse("another profile starts again", r.loaded.value)
+    }
+
     @Test fun `a failed delete puts the row back`() = runBlocking {
         host.brain.seed("memory", "a", "name" to "A", "body" to "x")
         val r = memory(); r.refresh()

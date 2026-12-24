@@ -3,6 +3,7 @@ package dev.dickey.hearth.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,6 +141,18 @@ fun Chevron() = HIcon(HIcons.Chevron, null, Hearth.colors.textMuted, size = 20.d
 /** The mark of a row that unfolds what stands under it. */
 @Composable
 fun FoldMark(open: Boolean) = HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, Hearth.colors.textMuted, size = 20.dp)
+
+/** One line that unfolds what stands under it: a word for what that is, and the mark. The whole row is the target. */
+@Composable
+fun FoldLine(text: String, open: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onToggle).semantics { stateDescription = if (open) "Open" else "Closed" }.padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(text, style = HearthType.caption, color = Hearth.colors.textSecondary, modifier = Modifier.weight(1f))
+        FoldMark(open)
+    }
+}
 
 /** How wide the longest word of [text] is: a title gets at least that, so it is not broken inside a word. */
 @Composable

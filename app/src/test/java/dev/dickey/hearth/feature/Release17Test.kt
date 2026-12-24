@@ -54,7 +54,7 @@ class Release17Test {
         api = LibraryApi(OkHttpClient(), server = { cfg })
         fun art(n: Int, title: String, pinned: Boolean = false, auto: Pair<String, String>? = null) =
             FakeLibrary.Art(artifactId("s1", "m$n", 0), title, "2026-12-%02dT10:00:00.000Z".format(n), pinned, "s1", "m$n", auto, "<html><body>$title</body></html>")
-        listOf(art(1, "Cabin cost splitter"), art(2, "Seed starting calendar"), art(3, "Weekly power report", auto = "weekly-report" to "Sunday report"), art(4, "paint colour picker"), art(5, "Bike gear ratio chart", pinned = true))
+        listOf(art(1, "Cabin cost splitter"), art(2, "Seed starting calendar"), art(3, "Weekly power report", auto = "weekly-report" to "Sunday report"), art(4, "paint color picker"), art(5, "Bike gear ratio chart", pinned = true))
             .forEach { lib.artifacts.add(it) }
         lib.files.add(FakeLibrary.Fil("invite.png", "2026-12-18T10:00:00.000Z", png, "image/png"))
         lib.files.add(FakeLibrary.Fil("sub/guests.csv", "2026-12-17T10:00:00.000Z", "a,b\n1,2\n".toByteArray(), "text/csv", session = "s1", message = "m2"))
@@ -93,7 +93,7 @@ class Release17Test {
         val second = api.artifacts(limit = 2, cursor = first.next)
         assertEquals(2, second.items.size); assertEquals("4", second.next)
         assertNull(api.artifacts(limit = 2, cursor = "4").next)
-        assertEquals(listOf("Bike gear ratio chart", "Cabin cost splitter", "paint colour picker", "Seed starting calendar", "Weekly power report"), api.artifacts(sort = LibSort.Name).items.map { it.title })
+        assertEquals(listOf("Bike gear ratio chart", "Cabin cost splitter", "paint color picker", "Seed starting calendar", "Weekly power report"), api.artifacts(sort = LibSort.Name).items.map { it.title })
         val byAuto = api.artifacts(q = "sunday").items.single()
         assertEquals("Weekly power report", byAuto.title); assertEquals("Sunday report", byAuto.automation?.name); assertEquals("weekly-report", byAuto.automation?.id)
         assertEquals("s1", byAuto.session); assertEquals("m3", byAuto.message)

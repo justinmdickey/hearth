@@ -42,15 +42,15 @@ class SubagentCardTest {
         HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { content() }
     }
 
-    private val running = """{"type":"subagent_status","sessionId":"s1","callId":"c1","description":"Colour exploration mockup","state":"running","elapsedMs":134000,"step":"Re-running the flaky gauge integration test"}"""
-    private val done = """{"type":"subagent_status","sessionId":"s1","callId":"c2","description":"Colour exploration mockup","state":"done","elapsedMs":392000,"result":"Landing brief updated."}"""
+    private val running = """{"type":"subagent_status","sessionId":"s1","callId":"c1","description":"Color exploration mockup","state":"running","elapsedMs":134000,"step":"Re-running the flaky gauge integration test"}"""
+    private val done = """{"type":"subagent_status","sessionId":"s1","callId":"c2","description":"Color exploration mockup","state":"done","elapsedMs":392000,"result":"Landing brief updated."}"""
     private val failed = """{"type":"subagent_status","sessionId":"s1","callId":"c3","description":"Rewrite the changelog","state":"failed","elapsedMs":600000,"error":"Hit the time limit."}"""
 
     @Test fun `a running frame carries description and step into the card`() {
         val t = event(running)
         val s = t.subagentStatuses["c1"]!!
         assertEquals(SubagentState.Running, s.state)
-        assertEquals("Colour exploration mockup", s.description)
+        assertEquals("Color exploration mockup", s.description)
         assertEquals("Re-running the flaky gauge integration test", s.step)
         assertEquals("2:14", SubagentCardLogic.meta(s))
     }
@@ -58,7 +58,7 @@ class SubagentCardTest {
     @Test fun `the running card renders the description and the step line`() {
         val s = event(running).subagentStatuses["c1"]!!
         show { SubagentCardView(s, {}) }
-        rule.onNodeWithText("Colour exploration mockup").assertExists()
+        rule.onNodeWithText("Color exploration mockup").assertExists()
         rule.onNodeWithText("Re-running the flaky gauge integration test").assertExists()
         rule.onNodeWithText("2:14").assertExists()
     }
@@ -96,7 +96,7 @@ class SubagentCardTest {
 
     @Test fun `an older status frame is replaced and mmss formats`() {
         var t = event(running)
-        t = TranscriptReducer.applyEvent(t, parseObject("""{"type":"subagent_status","sessionId":"s1","callId":"c1","description":"Colour exploration mockup","state":"done","elapsedMs":61000}""")!!)
+        t = TranscriptReducer.applyEvent(t, parseObject("""{"type":"subagent_status","sessionId":"s1","callId":"c1","description":"Color exploration mockup","state":"done","elapsedMs":61000}""")!!)
         assertEquals(SubagentState.Done, t.subagentStatuses["c1"]!!.state)
         assertEquals("1:01", SubagentCardLogic.mmss(61_000)!!)
         assertEquals(null, SubagentCardLogic.mmss(null))

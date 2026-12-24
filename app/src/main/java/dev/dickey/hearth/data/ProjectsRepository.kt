@@ -34,6 +34,7 @@ import java.io.File
 /**
  * What the app knows about projects in the profile on screen.
  * [available] false = the server has no projects (older server): no projects UI anywhere, the app looks as it did before.
+ * [loaded] false while [available] = this server has projects, and those of this profile are not here yet ([problem] = could not be read).
  * [saved] true = this is the copy from the phone, the server has not answered yet (offline opening).
  */
 data class ProjectsState(
@@ -116,7 +117,7 @@ class ProjectsRepository(
     suspend fun reload(): Boolean {
         val p = profile()
         val saved = cache?.load(p)
-        _state.value = if (saved != null && saved.first.projects) ProjectsState(available = true, features = saved.first, profile = p, projects = saved.second.filter { !it.archived }, loaded = true, saved = true) else ProjectsState(profile = p)
+        _state.value = if (saved != null && saved.first.projects) ProjectsState(available = true, features = saved.first, profile = p, projects = saved.second.filter { !it.archived }, loaded = true, saved = true) else _state.value.features.let { f -> ProjectsState(available = f.projects, features = f, profile = p) }        // what the server can do is the same for every profile
         return refresh()
     }
 
@@ -132,6 +133,7 @@ class ProjectsRepository(
 
     private suspend fun read(): Boolean {
         val p = profile()
+        if (!_state.value.loaded) _state.update { it.copy(problem = null) }
         val feats = try { features() } catch (_: Exception) {
             // Could not ask: keep what is shown (the saved copy), say so.
             _state.update { it.copy(problem = "Offline. Showing the last saved copy.") }
@@ -144,13 +146,16 @@ class ProjectsRepository(
                 val list = api.list(p)
                 // A push arrived while the list was on its way: the list may be older than the push. Ask again.
                 if (pushes != before && attempt < 2) continue
-                _state.update { ProjectsState(available = true, features = feats, profile = p, projects = list.filter { !it.archived }, archived = if (it.profile == p) it.archived else null, loaded = true) }
+                val ran = _state.value.projects.filter { it.ship?.running == true }.map { it.id }
+                _state.update { ProjectsState(available = true, features = feats, profile = p, projects = list.filter { !it.archived }.map { n -> n.told(it.byId(n.id)) }, archived = if (it.profile == p) it.archived else null, loaded = true) }
                 cache?.save(p, feats, list)
+                // Steps that went by while nobody was connected were not pushed to this phone.
+                _state.value.projects.forEach { if (it.ship?.running == true || it.id in ran || lacksSteps(it)) askSteps(it.id) }
                 p?.let { cache?.setLast(it) }
                 return true
             } catch (e: ProjectsException) {
                 if (e.oldServer) { _state.value = ProjectsState(features = feats.copy(projects = false), profile = p, loaded = true); return true }
-                _state.update { it.copy(features = feats, problem = if (e.offline) "Offline. Showing the last saved copy." else e.message) }
+                _state.update { it.copy(available = true, features = feats, profile = if (it.loaded) it.profile else p, problem = if (e.offline) "Offline. Showing the last saved copy." else e.message) }
                 return false
             }
         }
@@ -166,7 +171,7 @@ class ProjectsRepository(
 
     private fun onChanged(raw: JsonObject) {
         pushes++
-        if (!_state.value.available) { if (_state.value.loaded && !_state.value.features.projects) return; scope.launch { refresh() }; return }
+        if (!_state.value.available || !_state.value.loaded) { if (_state.value.loaded && !_state.value.features.projects) return; scope.launch { refresh() }; return }
         if (raw.str("change") == "removed") { raw.str("projectId")?.let { forget(it) }; return }
         val p = ProjectParse.project(raw.obj("project"))
         if (p == null) { scope.launch { refresh() }; return }
@@ -178,15 +183,31 @@ class ProjectsRepository(
 
     /** Put [p] in the lists. An object older than the one held (by `updatedAt`) is dropped: a late answer never undoes a newer state. */
     fun apply(p: Project) {
+        val before = _state.value.byId(p.id)?.ship
         _state.update { s ->
             val held = s.byId(p.id)
             if (held != null && p.updatedAt != 0L && held.updatedAt > p.updatedAt) return@update s
             // A push may not carry the ship run in full; the one held is kept when it is the same run.
-            val q = if (p.ship == null && held?.ship != null && p.state == dev.dickey.hearth.model.ProjectState.Working && held.ship.running) p.copy(ship = held.ship) else p
+            val q = if (p.ship == null && held?.ship != null && p.state == dev.dickey.hearth.model.ProjectState.Working && held.ship.running) p.copy(ship = held.ship) else p.told(held)
             if (q.archived) s.copy(projects = s.projects.filter { it.id != q.id }, archived = s.archived?.let { a -> listOf(q) + a.filter { it.id != q.id } })
             else s.copy(projects = if (s.projects.any { it.id == q.id }) s.projects.map { if (it.id == q.id) q else it } else listOf(q) + s.projects, archived = s.archived?.filter { it.id != q.id })
         }
         save()
+        val now = _state.value.projects.firstOrNull { it.id == p.id } ?: return
+        // Its end was told by the project, and the push with the last steps may have been missed.
+        if (lacksSteps(now) || before?.running == true && now.ship?.id == before.id && !now.ship.running) askSteps(p.id)
+    }
+
+    /** A project carries its ship without the steps: those held for the same run stay. */
+    private fun Project.told(held: Project?): Project = held?.ship?.let { copy(ship = it.told(ship)) } ?: this
+    /** A ship that is on screen (it runs, or its end waits for the person) and came without its steps. */
+    private fun lacksSteps(p: Project) = p.ship?.let { it.brief && (it.running || !it.done && p.state == dev.dickey.hearth.model.ProjectState.NeedsYou) } == true
+    private val asking = HashSet<String>()
+    private fun askSteps(id: String) {
+        if (!_state.value.features.ship || !synchronized(asking) { asking.add(id) }) return
+        scope.launch {
+            try { api.ship(id)?.let { applyShip(id, it) } } catch (_: ProjectsException) { } finally { synchronized(asking) { asking.remove(id) } }
+        }
     }
 
     private fun onShip(raw: JsonObject) {
@@ -202,6 +223,8 @@ class ProjectsRepository(
                 if (p.id != projectId) p else {
                     val held = p.ship
                     if (held != null && held.id == run.id && !held.running && run.running) p
+                    // An answer that was asked for before the last push.
+                    else if (held != null && held.id == run.id && held.running && run.running && run.over < held.over) p
                     else if (held != null && held.id != run.id && (held.startedAt ?: 0L) > (run.startedAt ?: 0L)) p
                     else p.copy(ship = run)
                 }
@@ -224,7 +247,7 @@ class ProjectsRepository(
     /** Try to make the repo again. Null = made (the card goes); else the reason now, which the card shows. */
     suspend fun retryRepo(id: String): String? = createRepo(id).also { e -> _repoProblems.update { if (e == null) it - id else it + (id to e) } }
 
-    private fun save() { val s = _state.value; if (s.available) cache?.save(s.profile, s.features, s.projects) }
+    private fun save() { val s = _state.value; if (s.available && s.loaded) cache?.save(s.profile, s.features, s.projects) }
 
     // ---- what the person does. Each answers null on success, else one plain line.
 

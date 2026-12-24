@@ -193,8 +193,8 @@ class VoiceModelsScreensTest {
         val box = ComposerState(dictationAvailable = true, recordings = dev.dickey.hearth.voice.WaitingRecordings(1, "Example Gateway isn't answering."))
         show(500) { ChatContent(null, ChatState(attached = true, transcript = Transcript(items = listOf(UserItem("u:1", "Which plan is cheapest?")))), 0L, box, ChatActions(onRetryRecording = { again = true }, onDropRecording = { gone = true })) }
         rule.onNodeWithText("Example Gateway isn't answering. Your recording is kept.").assertIsDisplayed()
-        rule.onNodeWithText("Try again").performClick(); rule.onNodeWithText("Delete").performClick(); assertTrue(again && gone)
-        shoot("dictation-kept")
+        rule.onNodeWithText("Try again").performClick(); shoot("dictation-kept")
+        rule.onNodeWithText("Delete…").performClick(); rule.waitForIdle(); assertTrue(again && !gone); rule.onNodeWithText("Delete").performClick(); assertTrue(gone)
     }
 
     private fun settings(model: String?) = SettingsUi(null, null, SttConfig(), TtsConfig(), NotifyPrefs(), Appearance(), sttModel = model)

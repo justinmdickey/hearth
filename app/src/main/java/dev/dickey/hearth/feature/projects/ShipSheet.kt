@@ -93,13 +93,11 @@ fun ShipSheetContent(project: String, s: ShipSheetUi, a: ShipSheetActions) {
                 title("Ship $project?")
                 Text("Hearth will do exactly this, in order:", style = HearthType.body, color = c.textSecondary)
                 Steps(plan, s.commands, greyed = false)
+                if (plan.steps.any { !it.command.isNullOrBlank() || it.files.isNotEmpty() }) dev.dickey.hearth.ui.components.FoldLine("Commands", s.commands) { a.onCommands(!s.commands) }
                 plan.alreadyDone.forEach { (t, why) -> Text("Already done: $t. $why", style = HearthType.caption, color = c.textMuted) }
                 plan.warnings.forEach { Notice(it, tone = Tone.Act) }
                 s.problem?.let { Notice(it) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (plan.steps.any { !it.command.isNullOrBlank() || it.files.isNotEmpty() }) PlainButton(if (s.commands) "Hide commands" else "Show commands", { a.onCommands(!s.commands) })
-                    PlainButton("Change version", { a.onAskVersion(true) })
-                }
+                PlainButton("Change version", { a.onAskVersion(true) })
                 Text("Nothing else is touched. You can stop it between steps.", style = HearthType.caption, color = c.textMuted)
                 buttons {
                     val label = plan.version?.let { "Ship $it" } ?: "Ship"

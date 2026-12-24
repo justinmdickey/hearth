@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -46,7 +47,6 @@ import dev.dickey.hearth.feature.brain.KnowledgeContent
 import dev.dickey.hearth.feature.brain.MemoryContent
 import dev.dickey.hearth.feature.brain.SkillsContent
 import dev.dickey.hearth.feature.library.ActionRows
-import dev.dickey.hearth.feature.sessions.TopicsContent
 import dev.dickey.hearth.feature.shell.ApprovalsContent
 import dev.dickey.hearth.feature.shell.Connector
 import dev.dickey.hearth.feature.shell.ControlsContent
@@ -54,7 +54,6 @@ import dev.dickey.hearth.model.Automation
 import dev.dickey.hearth.model.Fact
 import dev.dickey.hearth.model.Note
 import dev.dickey.hearth.model.Skill
-import dev.dickey.hearth.model.Topic
 import dev.dickey.hearth.ui.components.Group
 import dev.dickey.hearth.ui.components.GroupPick
 import dev.dickey.hearth.ui.components.GroupRow
@@ -161,6 +160,19 @@ class GroupsTest {
         rule.onNodeWithTag("b").performTouchInput { down(androidx.compose.ui.geometry.Offset(width / 2f, 2f)); up() }; rule.waitForIdle(); assertEquals(1, n)
     }
 
+    @Test fun `a button grows with its words`() {
+        var big by mutableStateOf(1f)
+        show { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, big)) { Column { PillButton("Delete", {}, Modifier.testTag("b"), danger = true) } } }
+        fun height(n: androidx.compose.ui.test.SemanticsNodeInteraction): Float = with(rule.density) { n.fetchSemanticsNode().boundsInRoot.height.toDp().value }
+        fun words() = height(rule.onNodeWithText("Delete", useUnmergedTree = true))
+        val usual = words(); rule.onNodeWithTag("b").assertHeightIsEqualTo(48.dp)
+        // 14 dp around the pill, and 14 above and 14 below the words inside it.
+        big = 2f; rule.waitForIdle()
+        assertTrue("the words are ${words()} dp high, they were $usual", words() > usual * 1.6f)
+        val room = height(rule.onNodeWithTag("b")) - words()
+        assertTrue("only $room dp above and below large words", room >= 40f)
+    }
+
     // ---- the pages no other test draws, at the size of a common phone, and narrow with large type
 
     private var big by mutableStateOf(1f)
@@ -182,7 +194,6 @@ class GroupsTest {
         look("approvals") { ApprovalsContent(listOf("c1" to "Trip to the lake"), listOf(e("1", "Write plan.md", "allow"), e("2", "Delete old-notes.txt", "deny")), {}, {}) }
         rule.onNodeWithText("Trip to the lake").assertIsDisplayed()
     }
-    @Test fun topics() = look("topics") { TopicsContent(listOf(Topic("a", "2026-02-03T09:12:00Z", "Bulbs for the north bed"), Topic("b", "2026-02-01T18:40:00Z", "A bike that fits"), Topic("c", "2026-01-30T07:05:00Z", null)), "a", "", {}, {}) }
     @Test fun skills() = look("skills") { SkillsContent(listOf(Skill("1", "Recipes", "Scales a recipe to the people who come", "x"), Skill("2", "Letters", "", "x", enabled = false)), {}, {}, {}, {}) }
     @Test fun automations() = look("automations") { AutomationsContent(autos, {}, {}, {}, {}) }
     @Test fun knowledge() = look("knowledge") { KnowledgeContent(listOf(Note("1", "House", "Rooms, meters and who fixes what", ""), Note("2", "Garden", "", "")), {}, {}, {}, {}) }

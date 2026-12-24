@@ -141,7 +141,7 @@ class InboxScreenTest {
         InboxState(available = true, profile = "personal", list = InboxParse.list(FakeInbox().also { it.items["personal"] = rows }.list("personal"), "personal"), offline = offline, asked = true, expired = expired)
 
     /** A chat of this phone with a message that did not go. */
-    private val unsent = listOf(ChatSummary("s1", "Paint colours", profileId = "personal", lastAt = ago(30)))
+    private val unsent = listOf(ChatSummary("s1", "Paint colors", profileId = "personal", lastAt = ago(30)))
 
     private var theme by mutableStateOf(ThemeChoice.Dark)
     private var up = 0L

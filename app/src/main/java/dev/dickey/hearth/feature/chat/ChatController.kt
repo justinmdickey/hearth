@@ -169,6 +169,7 @@ class ChatController(
     fun start() {
         prime()
         sends?.let { s -> s.ledger.opened(s.chat); opened = true; jobs += s.ledger.changes.onEach { showKept() }.launchIn(scope) }
+        if (!holding) { holding = true; sessions.hold(sessionId) }
         sessions.open.value = sessionId
         sessions.info(sessionId)?.created?.let { c -> runCatching { java.time.Instant.parse(c).toEpochMilli() }.getOrNull() }?.let { t -> _state.update { it.copy(freshAt = t) } }
         scope.launch {
@@ -187,6 +188,9 @@ class ChatController(
         jobs += client.state.onEach { _ -> _state.update { if (client.isConnected || !it.attached) it else it.copy(attached = false) } }.launchIn(scope)
         if (client.isConnected) scope.launch { attach(); sendKept() }
     }
+
+    /** This chat holds its session: from [start] to [stop]. */
+    private var holding = false
 
     /** The saved copy, without listening to anything: [start] begins with it, and a chat nobody has open is settled from it unseen. */
     fun prime() {
@@ -328,13 +332,28 @@ class ChatController(
         return sendKeptLocked(queue = false).clear
     }
 
-    /** The person lets go of a message shown as not sent. */
-    fun removeUnsent(n: Int) {
-        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return
+    /** The person lets go of a message shown as not sent. What comes back is Undo, or null when nothing was removed. */
+    suspend fun removeUnsent(n: Int): (suspend () -> Unit)? {
+        val w = _state.value.transcript.unsent.firstOrNull { it.n == n } ?: return null
         // A Retry has this row: the message is going out, and it is too late to take it back.
-        if ((w.kept ?: "n:$n") in retrying) return
-        w.kept?.let { sends?.ledger?.remove(it) }
-        _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+        val claim = w.kept ?: "n:$n"
+        if (!retrying.add(claim)) return null
+        try {
+            val ledger = sends?.ledger
+            val copy = w.kept?.let { ledger?.get(it) }
+            // Its pictures go from the disk with it, so Undo holds them.
+            val images = copy?.let { ledger?.images(it.id) } ?: w.images
+            w.kept?.let { ledger?.remove(it) }
+            _state.update { it.copy(transcript = it.transcript.copy(unsent = it.transcript.unsent.filterNot { u -> u.n == n })) }
+            return {
+                if (copy != null && ledger != null) {
+                    // Under its own id and in its own place, but it never goes out by itself: the person looks at it, and Retry sends it.
+                    val back = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ledger.put(copy.copy(images = images, pics = 0, state = KeptSend.UNSENT)) }
+                    if (back == null) _state.update { it.copy(error = SAVE_FAILED) }
+                    showKept()
+                } else _state.update { st -> if (st.transcript.unsent.any { it.n == n }) st else st.copy(transcript = st.transcript.copy(unsent = st.transcript.unsent + w)) }
+            }
+        } finally { retrying.remove(claim) }
     }
 
     private fun applyEarlier(page: dev.dickey.hearth.model.TimelinePage, replace: Boolean) {
@@ -353,10 +372,12 @@ class ChatController(
     fun stop() {
         jobs.forEach { it.cancel() }; jobs.clear()
         if (opened) { opened = false; sends?.let { it.ledger.closed(it.chat) } }
-        if (sessions.open.value == sessionId) sessions.open.value = null
+        if (holding) { holding = false; sessions.release(sessionId) }
+        // Opened again already (the new one started before this one ended): it is on screen, and it keeps the session.
+        if (sessions.open.value == sessionId && !sessions.isHeld(sessionId)) sessions.open.value = null
         persist()
         // Skip the detach if the chat was reopened meanwhile: a late detach would drop the new controller's subscription.
-        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.open.value == sessionId } } }
+        if (client.isConnected && !sessions.isRunning(sessionId)) scope.launch { runCatching { client.detachUnless(sessionId) { sessions.isHeld(sessionId) } } }
     }
 
     suspend fun attach(): Boolean = attachLock.withLock {
@@ -764,7 +785,7 @@ class ChatController(
         val texts = if (server.isNotEmpty()) server + before.copy(queued = server).queueTexts().drop(server.size) else before.queueTexts()
         val left = before.waiting.toMutableList()
         val mine = texts.map { t -> left.firstOrNull { it.isThis(t) }?.also { left.remove(it) } }
-        return Cleared(texts.mapIndexed { i, t -> mine[i]?.text ?: t }.filter { it.isNotBlank() }.joinToString("\n\n"), mine.flatMap { it?.images.orEmpty() })
+        return Cleared.of(texts.mapIndexed { i, t -> Cleared(mine[i]?.text ?: t, mine[i]?.images.orEmpty()) })
     }
 
     /**

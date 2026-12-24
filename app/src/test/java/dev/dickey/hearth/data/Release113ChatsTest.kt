@@ -169,11 +169,34 @@ class Release113ChatsTest {
         server.enqueue(resp(404, """{"error":"x"}"""))
         server.start()
         val idx = index(server, MutableSharedFlow(), this)
-        assertTrue(idx.search("t").isEmpty())
-        assertEquals("e1", idx.search("tax").single().messageId)
+        assertEquals(emptyList<SearchHit>(), idx.search("t"))
+        assertEquals("e1", idx.search("tax")!!.single().messageId)
         assertEquals(1, server.requestCount)
         idx.refresh()
         assertNotNull(idx.problem.value)
+        server.close()
+    }
+
+    @Test fun `an empty list says nothing until the server gave it, and a search that failed is not one without hits`() = runTest(UnconfinedTestDispatcher()) {
+        val server = MockWebServer()
+        server.enqueue(resp(503, """{"error":"x"}""")); server.enqueue(ok("""{"chats":[],"nextBefore":null,"unreadCount":0}"""))
+        server.enqueue(resp(503, """{"error":"x"}""")); server.enqueue(resp(503, """{"error":"x"}""")); server.enqueue(resp(503, """{"error":"x"}"""))
+        server.start()
+        val idx = index(server, MutableSharedFlow(), this)
+        assertFalse(idx.loaded.value); assertNull(idx.problem.value)
+        idx.refresh(); assertFalse(idx.loaded.value); assertNotNull(idx.problem.value)
+        idx.refresh(); assertTrue(idx.loaded.value); assertNull(idx.problem.value)
+        idx.refresh(); assertTrue("what was loaded stays", idx.loaded.value)
+        assertNull(idx.search("tax"))
+        idx.reload(); assertFalse("another profile starts again", idx.loaded.value)
+        server.close()
+    }
+
+    @Test fun `past approvals that could not be read are not none, an older server has none`() = runTest(UnconfinedTestDispatcher()) {
+        val server = MockWebServer()
+        server.enqueue(resp(503, """{"error":"x"}""")); server.enqueue(ok("""{"entries":[],"nextBefore":null}""")); server.enqueue(resp(404, "")); server.start()
+        val idx = index(server, MutableSharedFlow(), this)
+        assertNull(idx.approvals()); assertEquals(0, idx.approvals()!!.size); assertEquals(0, idx.approvals()!!.size)
         server.close()
     }
 

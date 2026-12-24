@@ -61,7 +61,6 @@ import dev.dickey.hearth.ui.components.GROUP_SIDE
 import dev.dickey.hearth.ui.components.GroupLabel
 import dev.dickey.hearth.ui.components.GroupRow
 import dev.dickey.hearth.ui.components.PillButton
-import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.buttonLine
 import dev.dickey.hearth.ui.components.rowTap
 import dev.dickey.hearth.ui.theme.Hearth
@@ -226,12 +225,12 @@ private fun InboxLine(r: InboxRow, onClick: () -> Unit) {
 fun HomeChangedCard(change: LayoutChange, onUndo: (() -> Unit)?) {
     val c = Hearth.colors
     Group(Modifier.fillMaxWidth().testTag("home-changed")) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(LayoutLogic.CHANGED, style = HearthType.rowTitle, color = c.text)
                 if (change.note.isNotEmpty()) Text(change.note, style = HearthType.body, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            if (onUndo != null) TextAction("Undo", onUndo)
+            if (onUndo != null) PillButton("Undo", onUndo, Modifier.padding(start = 12.dp), quiet = true)
         }
     }
 }

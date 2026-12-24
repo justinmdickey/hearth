@@ -67,6 +67,8 @@ interface ChatIndex {
     val unreadCount: StateFlow<Int>
     /** The server could not be asked (offline, or older than 1.13): one line, else null. */
     val problem: StateFlow<String?>
+    /** The server has given the list of this profile. Until then an empty [chats] says nothing. */
+    val loaded: StateFlow<Boolean>
     suspend fun refresh(): Boolean
     /** 1.14: the profile changed. Forget the old list first (nothing of the other profile may show), then ask again. */
     suspend fun reload(): Boolean = refresh()
@@ -87,12 +89,14 @@ interface ChatIndex {
     /** A user rename; [title] null hands naming back to the server. Returns false when refused. */
     suspend fun rename(id: String, title: String?): Boolean
     suspend fun setPinned(id: String, pinned: Boolean)
-    /** Leaves the list at once (a tombstone); [restore] is the Undo. */
-    suspend fun delete(id: String)
+    /** Leaves the list at once (a tombstone); [restore] is the Undo. False when the server refused or did not answer: the chat is in the list again. */
+    suspend fun delete(id: String): Boolean
     suspend fun restore(id: String)
     suspend fun markRead(id: String)
-    suspend fun search(query: String, limit: Int = 30): List<SearchHit>
-    suspend fun approvals(): List<ApprovalEntry>
+    /** Null when the server could not be asked. */
+    suspend fun search(query: String, limit: Int = 30): List<SearchHit>?
+    /** Null when the log could not be read; empty on a server that keeps none. */
+    suspend fun approvals(): List<ApprovalEntry>?
 }
 
 private val NOWHERE = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
@@ -157,6 +161,8 @@ class ServerChatIndex(
     override val unreadCount: StateFlow<Int> = _unread.asStateFlow()
     private val _problem = MutableStateFlow<String?>(null)
     override val problem: StateFlow<String?> = _problem.asStateFlow()
+    private val _loaded = MutableStateFlow(false)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
     private val _elsewhere = MutableStateFlow<Map<String, ChatSummary>>(emptyMap())
     override val elsewhere: StateFlow<Map<String, ChatSummary>> = _elsewhere.asStateFlow()
 
@@ -191,14 +197,16 @@ class ServerChatIndex(
     private fun upsert(c0: ChatSummary) = if (!mine(c0)) Unit else _chats.update { l -> val c = ChatOrder.settle(l.firstOrNull { it.id == c0.id }, c0); (listOf(c) + l.filter { it.id != c.id }).sortedWith(compareByDescending<ChatSummary> { it.lastAt }.thenBy { it.id }) }
     private fun recount() { _unread.value = _chats.value.count { it.unread } }
 
-    override suspend fun reload(): Boolean { _chats.value = emptyList(); _unread.value = 0; return refresh() }
+    override suspend fun reload(): Boolean { _loaded.value = false; _chats.value = emptyList(); _unread.value = 0; return refresh() }
 
     override suspend fun refresh(): Boolean = try {
+        // Nothing to show yet: asking again is not a failure any more.
+        if (!_loaded.value) _problem.value = null
         val asked = api.activeProfile()
         val p = api.list(limit = 200)
         // The profile was switched while the answer was on its way: it is not this list.
         if (asked != null && api.activeProfile() != asked) return false
-        _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; true
+        _chats.update { old -> ChatOrder.settle(old, p.chats) }; _unread.value = p.unread; _problem.value = null; _loaded.value = true; true
     } catch (e: ChatsException) { _problem.value = if (e.oldServer) "This server is older than Hearth 1.13" else e.message; false }
 
     override suspend fun create(text: String?, profile: String?, model: ModelRef?, kind: String?, thinking: String?): CreatedChat {
@@ -233,19 +241,19 @@ class ServerChatIndex(
     override suspend fun setPinned(id: String, pinned: Boolean) { optimistic(id, { it.copy(pinned = pinned) }) { api.patch(id, pinned = pinned) } }
     override suspend fun markRead(id: String) { if (_chats.value.firstOrNull { it.id == id }?.unread == true) optimistic(id, { it.copy(unread = false) }) { api.patch(id, lastRead = true) } }
 
-    override suspend fun delete(id: String) {
+    override suspend fun delete(id: String): Boolean {
         val before = _chats.value
         _chats.update { l -> l.filter { it.id != id } }; recount()
-        try { api.delete(id) } catch (e: ChatsException) { _chats.value = before; recount() }
+        return try { api.delete(id); true } catch (e: ChatsException) { _chats.value = before; recount(); false }
     }
     override suspend fun restore(id: String) { try { api.restore(id)?.let { upsert(it); recount() } } catch (_: ChatsException) { refresh() } }
 
-    override suspend fun search(query: String, limit: Int): List<SearchHit> {
+    override suspend fun search(query: String, limit: Int): List<SearchHit>? {
         val q = query.trim(); if (q.length < 2) return emptyList()
-        return try { api.search(q, limit).hits } catch (_: ChatsException) { emptyList() }
+        return try { api.search(q, limit).hits } catch (_: ChatsException) { null }
     }
 
-    override suspend fun approvals(): List<ApprovalEntry> = try { api.approvalsLog().first } catch (_: ChatsException) { emptyList() }
+    override suspend fun approvals(): List<ApprovalEntry>? = try { api.approvalsLog().first } catch (e: ChatsException) { if (e.oldServer) emptyList() else null }
 }
 
 /** 1.15: which profile a chat is in, as far as this phone knows. */

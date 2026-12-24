@@ -244,6 +244,8 @@ class FakePiHost(val token: String = "test-token") {
                 n++; synchronized(heard) { heard.write(bytes.toByteArray()) }; sttFrames.add("audio:${bytes.size}"); sc.script[n]?.let { webSocket.send(it) }
                 if (n == sc.breakAt) webSocket.cancel()
             }
+            // Hangs up when the phone does, as the server does; an open side makes stop() wait 5 s.
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
         }).build()
     }
 

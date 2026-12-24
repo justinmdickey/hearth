@@ -93,7 +93,7 @@ class SendHub(
         val run = c.sendKeptLocked(queue = true) { !ledger.isLive(chat) && !blocked(chat, c) }
         if (blocked(chat, c)) ledger.of(chat, here).filter { (it.state == KeptSend.QUEUE || it.state == KeptSend.FLIGHT) && !it.tried && ledger.tooOld(it) }.forEach { e -> ledger.update(e.id) { it.copy(state = KeptSend.UNSENT) } }
         // Nobody is looking at this chat: let go of it again, unless a run is live in it now.
-        if (run.went == 0 && client.isConnected && !sessions.isRunning(session)) client.detachUnless(session) { sessions.open.value == session || ledger.isLive(chat) }
+        if (run.went == 0 && client.isConnected && !sessions.isRunning(session)) client.detachUnless(session) { sessions.isHeld(session) || ledger.isLive(chat) }
     }
 
     companion object {

@@ -20,7 +20,7 @@ class UiNode(val type: String, val p: JsonObject, val kids: List<UiNode> = empty
 /** The `ui` block: a validated tree. [index] counts `ui` blocks in the message (the block id, with the entry id). */
 data class UiBlock(val title: String?, val root: UiNode, val index: Int = 0, val partial: Boolean = false) : MdBlock
 
-/** A `ui` block that could not be drawn at all: a small card, with the source behind "Show source". */
+/** A `ui` block that could not be drawn at all: a small card, with the source behind "Source". */
 data class UiFailed(val source: String) : MdBlock
 
 /** The `ui` block (see the server's primitives spec): JSON or tag syntax, validated as a whole; anything wrong returns null (shown as code). */

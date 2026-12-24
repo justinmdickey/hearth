@@ -50,8 +50,8 @@ class BoardScreensTest {
         Cancel queued messages | CI green, branch up | ready | Ship: cancel queued messages
         Vision fix (server) | PR #1 green | ready | Ship: vision fix (hearth-server PR #1)
         Per-message queue cancel | needs a server command | next
-        Colour exploration | issue #5, mockups first | next
-        footer: Ship the vision fix to unblock colour work
+        Color exploration | issue #5, mockups first | next
+        footer: Ship the vision fix to unblock color work
         ```
     """.trimIndent()
 
@@ -89,7 +89,7 @@ class BoardScreensTest {
         rule.onNodeWithText("Deployed").assertExists()
         rule.onNodeWithText("Ready — not deployed").assertExists()
         rule.onNodeWithText("Next").assertExists()
-        rule.onNodeWithText("Ship the vision fix to unblock colour work").assertExists()
+        rule.onNodeWithText("Ship the vision fix to unblock color work").assertExists()
     }
 
     @Test fun `a ready item has no button - shipping is said in words`() {

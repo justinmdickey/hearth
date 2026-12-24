@@ -242,6 +242,17 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     fun draftProjectNow(): String? = draftIn.value?.takeIf { it.holds(sessions.blanks.value, sessions.current.value, profiles.state.value.active) }?.project
     /** Only the project changes: what is in the box stays as it is. */
     fun setDraftProject(projectId: String?) { draftIn.value = projectId?.let { DraftIn(it, sessions.blanks.value, profiles.state.value.active) } }
+    /**
+     * Delete, after the question. Outlives the screen it was asked on: the answer may come when another chat is open, or while
+     * this one is closing, and Undo must be offered all the same. [reopen] = Undo also opens the chat again, when this closed it.
+     */
+    fun deleteChat(id: String, title: String, reopen: Boolean) { scope.launch {
+        if (!chatIndex.delete(id)) { snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.shell.notDeleted(title))); return@launch }
+        val closed = sessions.current.value == id
+        if (closed) sessions.blank()
+        snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack("Deleted $title", undo = { scope.launch { chatIndex.restore(id); if (closed && reopen) sessions.openChat(id) } }))
+    } }
+
     suspend fun newProjectChat(projectId: String) { sessions.blank(); setDraftProject(projectId); cameFrom.value = projectId }
     /** The project the person was in when they asked for the new chat: its chip offers that one first. */
     val cameFrom = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -283,6 +294,9 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         inbox.reload()
         layout.refresh()
     }
+
+    /** "Try again" of the menu: connect if the connection is gone (the lists are read then), else read them again. */
+    fun retryLists() { if (!client.isConnected) client.reconnectNow() else scope.launch { chatIndex.refresh(); projects.refresh() } }
 
     /**
      * Switch profile like switching account: the lists follow, the old profile's last chat is remembered, and this one's last chat
@@ -380,7 +394,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         sessions = { projectsApi.sessions(it) },
         read = { sid ->
             val data = client.request("sessions.attach", sid)
-            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.open.value == sid } }
+            if (!sessions.isRunning(sid)) runCatching { client.detachUnless(sid) { sessions.isHeld(sid) } }
             data["entries"].let { it as? kotlinx.serialization.json.JsonArray }?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.orEmpty()
         },
         cache = transcripts,

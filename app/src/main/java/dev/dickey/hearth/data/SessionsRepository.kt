@@ -77,6 +77,15 @@ class SessionsRepository(
     val startedAt: StateFlow<Map<String, Long>> = _startedAt.asStateFlow()
     /** The conversation on screen; it never needs a finish notification. */
     val open = MutableStateFlow<String?>(null)
+    /**
+     * How many chats that follow the server hold each session. A chat stays alive behind the one on screen, and a chat opened again
+     * may start before the old one has ended, so what is on screen does not say who still needs the server's events: only this does.
+     */
+    private val holds = HashMap<String, Int>()
+    fun hold(id: String) = synchronized(holds) { holds[id] = (holds[id] ?: 0) + 1 }
+    fun release(id: String) = synchronized(holds) { val n = (holds[id] ?: 0) - 1; if (n > 0) holds[id] = n else holds.remove(id) }
+    /** Nobody may detach a session that is held. Ask it under the session's attach lock ([PiHostClient.detachUnless]). */
+    fun isHeld(id: String): Boolean = synchronized(holds) { id in holds }
     val current: StateFlow<String?> = settings.currentSession.stateIn(scope, SharingStarted.Eagerly, null)
     /** False until the saved current chat has been read, so the screen does not flash the empty new chat. */
     val currentLoaded: StateFlow<Boolean> = settings.currentSession.map { true }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -184,31 +193,7 @@ class SessionsRepository(
     /** /new: a fresh durable session; the old one is archived (hidden) here. */
     suspend fun startNew(): String = lock.withLock { create(settings.currentSession.first()).also { runCatching { onTarget(it) } } }
 
-    /** Be on this conversation (a profile's topic): nothing is archived or hidden, it just becomes the open one. */
-    suspend fun adopt(id: String) = lock.withLock {
-        settings.setCurrentSession(id); created += id
-        runCatching { onTarget(id) }
-    }
-
-    /** Reopen an earlier conversation. The one on screen is kept in the earlier list. */
-    suspend fun switchTo(id: String) = lock.withLock {
-        settings.currentSession.first()?.takeIf { it != id }?.let { settings.archive(it) }
-        settings.setCurrentSession(id)
-        created += id
-        runCatching { onTarget(id) }
-    }
-
-    /** Earlier conversations, newest first: everything the server lists except the current one and test/e2e ones. */
-    fun earlier(): List<SessionInfo> {
-        val cur = current.value
-        return all.value.filter { it.id != cur && (!it.title.isNullOrBlank() || !it.name.isNullOrBlank() || it.firstMessage.isNotBlank() || it.messageCount > 0) && !isTestName(it.name) }.sortedByDescending { it.modified.orEmpty() }.take(60)
-    }
-
     suspend fun archived(): List<String> = settings.archivedIds()
-
-    companion object {
-        fun isTestName(n: String?): Boolean = n != null && (n.startsWith("test-") || n.startsWith("e2e-") || n == "test" || n == "e2e")
-    }
 
     suspend fun retry() { _resolve.value = Resolve.Loading; refresh(); ensureCurrent() }
 

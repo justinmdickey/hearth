@@ -177,6 +177,8 @@ data class EndpointUi(
     val saved: Boolean = false, val ok: Boolean? = null, val checking: Boolean = false, val error: String? = null,
     /** More than one model and none chosen yet: the picker opens. */
     val choose: Boolean = false,
+    /** What the phone keeps now, whatever is typed over it: what Remove is about. */
+    val savedAddress: String = "", val savedKey: Boolean = false,
 )
 
 class EndpointActions(
@@ -191,6 +193,7 @@ class EndpointActions(
 fun EndpointForm(ui: EndpointUi, a: EndpointActions) {
     val c = Hearth.colors
     var open by rememberSaveable { mutableStateOf("") }
+    var asking by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(ui.choose) { if (ui.choose) { open = "model"; a.onChosen() } }
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = GROUP_SIDE), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -212,10 +215,11 @@ fun EndpointForm(ui: EndpointUi, a: EndpointActions) {
         }
         Row(Modifier.padding(horizontal = GROUP_SIDE, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillButton(if (ui.checking) "Checking\u2026" else "Connect", a.onConnect, enabled = !ui.checking && ui.address.isNotBlank())
-            if (ui.saved) PillButton("Remove", a.onRemove, enabled = !ui.checking, quiet = true)
+            if (ui.saved) PillButton("Remove\u2026", { asking = true }, enabled = !ui.checking, quiet = true)
         }
         if (ui.error != null) Text(ui.error, style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 28.dp).semantics { liveRegion = LiveRegionMode.Polite })
     }
+    if (asking && ui.saved) dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.speech(ui.savedAddress.ifBlank { ui.address }, ui.savedKey || ui.keySaved), { asking = false; a.onRemove() }) { asking = false }
     if (open == "model" && ui.found != null) SpeechPicker("Model", ui.found.fit.map { PickOption(it, it) }, ui.found.rest.map { PickOption(it, it) }, "Show all models", { it == ui.model }, { open = ""; a.onPickModel(it) }) { open = "" }
     if (open == "voice" && ui.voices != null) SpeechPicker("Voice", ui.voices.map { PickOption(it, it) }, emptyList(), "", { it == ui.voice }, { open = ""; a.onPickVoice(it) }) { open = "" }
 }
@@ -249,7 +253,7 @@ private fun EndpointPart(container: AppContainer, kind: SpeechKind, saved: Endpo
         }
     }
     fun other(address: String = ui.address, key: String = ui.key) { ui = ui.copy(address = address, key = key, found = null, voices = null, asked = false, error = null, ok = null) }
-    EndpointForm(ui.copy(saved = isSaved, keySaved = saved.key.isNotBlank() && ui.address.trim() == saved.address), EndpointActions(
+    EndpointForm(ui.copy(saved = isSaved, savedAddress = saved.address, savedKey = saved.key.isNotBlank(), keySaved = saved.key.isNotBlank() && ui.address.trim() == saved.address), EndpointActions(
         onAddress = { other(address = it) }, onKey = { other(key = it) }, onModel = { ui = ui.copy(model = it) }, onVoice = { ui = ui.copy(voice = it) },
         onPickModel = { connect(model = it) }, onPickVoice = { connect(voice = it) }, onChosen = { ui = ui.copy(choose = false) },
         onConnect = { connect() }, onRemove = { scope.launch { save(null); ui = EndpointUi(voice = saved.voice?.let { EndpointCheck.VOICE }) } },

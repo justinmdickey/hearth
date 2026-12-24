@@ -84,6 +84,7 @@ class Release19Test {
     @Test fun `a server without profiles is reported as such and costs nothing`() = runBlocking {
         server.enqueue(json("""{"error":"not_found"}""", 404).let { MockResponse.Builder().code(404).body("not found").build() })
         assertFalse(repo.refresh()); assertEquals(false, repo.state.value.available)
+        server.enqueue(MockResponse.Builder().code(404).body("not found").build())                 // it asks once more, and is told the same
         assertNull(repo.newTopic())
     }
 

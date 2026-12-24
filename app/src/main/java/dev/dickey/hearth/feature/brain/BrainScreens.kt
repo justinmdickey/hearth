@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -62,6 +63,8 @@ import dev.dickey.hearth.ui.components.OpenRow
 import dev.dickey.hearth.ui.components.PickerDialog
 import dev.dickey.hearth.ui.components.SearchBox
 import dev.dickey.hearth.ui.components.SettingsSection
+import dev.dickey.hearth.feature.shell.ListNow
+import dev.dickey.hearth.feature.shell.NoRows
 import dev.dickey.hearth.ui.components.StateBlock
 import dev.dickey.hearth.ui.components.TextAction
 import dev.dickey.hearth.ui.components.TextRow
@@ -79,15 +82,16 @@ private val LIST = androidx.compose.foundation.layout.PaddingValues(top = 12.dp,
 // ---------------- Brain hub ----------------
 
 @Composable
-fun BrainContent(memory: Int, knowledge: Int, skills: Int, onBack: () -> Unit, onOpen: (String) -> Unit) {
+fun BrainContent(memory: Int?, knowledge: Int?, skills: Int?, onBack: () -> Unit, onOpen: (String) -> Unit, failed: Boolean = false, onRetry: () -> Unit = {}) {
     Column(Modifier.fillMaxSize()) {
         AppHeader("Brain", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsSection(null) {
-                OpenRow("Memory", memory.toString()) { onOpen("memory") }
-                OpenRow("Knowledge", knowledge.toString()) { onOpen("knowledge") }
-                OpenRow("Skills", skills.toString()) { onOpen("skills") }
+                OpenRow("Memory", memory?.toString().orEmpty()) { onOpen("memory") }
+                OpenRow("Knowledge", knowledge?.toString().orEmpty()) { onOpen("knowledge") }
+                OpenRow("Skills", skills?.toString().orEmpty()) { onOpen("skills") }
             }
+            if (failed) NoRows(ListNow.Failed, "", "Couldn\u2019t load the Brain", onRetry)
         }
     }
 }
@@ -109,11 +113,29 @@ fun ErrorLine(message: String?, onDismiss: () -> Unit, modifier: Modifier = Modi
     Text(message, style = HearthType.body, color = c.error, modifier = modifier.fillMaxWidth().background(c.raised).clickable(onClick = onDismiss).padding(16.dp))
 }
 
+/** Where the list of one kind stands. */
+@Composable
+private fun listed(r: dev.dickey.hearth.data.BrainRepository<*>): ListNow {
+    val loaded by r.loaded.collectAsState(); val problem by r.problem.collectAsState()
+    return ListNow.of(loaded, problem)
+}
+
+/** The line at the bottom, unless the page itself already says that the list could not be loaded. */
+@Composable
+private fun BoxScope.Said(r: dev.dickey.hearth.data.BrainRepository<*>) {
+    val err by r.error.collectAsState(); val problem by r.problem.collectAsState()
+    ErrorLine(err.takeIf { it != problem }, r::dismissError, Modifier.align(Alignment.BottomCenter))
+}
+
 @Composable
 fun BrainScreen(c: AppContainer, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val m by c.memory.items.collectAsState(); val s by c.skills.items.collectAsState(); val k by c.knowledge.items.collectAsState()
+    val scope = rememberCoroutineScope()
+    val mn = listed(c.memory); val sn = listed(c.skills); val kn = listed(c.knowledge)
     LaunchedEffect(Unit) { c.refreshBrain() }
-    BrainContent(m.size, k.size, s.size, onBack, onOpen)
+    // A number is only written once it is known.
+    BrainContent(m.size.takeIf { mn == ListNow.Ready }, k.size.takeIf { kn == ListNow.Ready }, s.size.takeIf { sn == ListNow.Ready }, onBack, onOpen,
+        failed = ListNow.Failed in listOf(mn, sn, kn), onRetry = { scope.launch { c.refreshBrain() } })
 }
 
 // ---------------- Memory ----------------
@@ -130,7 +152,7 @@ object MemoryLogic {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit, onEdit: (Fact, String) -> Unit, onForget: (Fact) -> Unit, onUndo: (Fact) -> Unit, startSearching: Boolean = false) {
+fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit, onEdit: (Fact, String) -> Unit, onForget: (Fact) -> Unit, onUndo: (Fact) -> Unit, startSearching: Boolean = false, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     var searching by remember { mutableStateOf(startSearching) }
     var query by remember { mutableStateOf("") }
@@ -146,7 +168,7 @@ fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit
         if (searching) SearchBox(query, { query = it }, "Search", Modifier.padding(horizontal = GROUP_SIDE, vertical = 4.dp))
         Box(Modifier.weight(1f)) {
             val groups = MemoryLogic.grouped(facts, query)
-            if (facts.isEmpty()) StateBlock("Nothing remembered yet")
+            if (facts.isEmpty()) NoRows(listed, "Nothing remembered yet", "Couldn\u2019t load the memory", onRetry)
             else if (groups.isEmpty()) StateBlock("No results")
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
                 groups.forEach { (g, list) ->
@@ -169,27 +191,27 @@ fun MemoryContent(facts: List<Fact>, onBack: () -> Unit, onAdd: (String) -> Unit
         }
     }
     if (adding) EditDialog("Remember", "", { if (it.isNotBlank()) onAdd(it) }, { adding = false }, singleLine = false)
-    editing?.let { f -> EditDialog("Memory", f.text, { if (it.isNotBlank()) onEdit(f, it) }, { editing = null }, onRemove = { onForget(f) }, singleLine = false).also { } }
+    editing?.let { f -> EditDialog("Memory", f.text, { if (it.isNotBlank()) onEdit(f, it) }, { editing = null }, removeStep = { back -> dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.memory(f.text), { editing = null; onForget(f) }, back) }, singleLine = false) }
 }
 
 @Composable
 fun MemoryScreen(c: AppContainer, onBack: () -> Unit) {
-    val facts by c.memory.items.collectAsState(); val err by c.memory.error.collectAsState(); val scope = rememberCoroutineScope()
+    val facts by c.memory.items.collectAsState(); val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { c.memory.refresh() }
     Box(Modifier.fillMaxSize()) {
         MemoryContent(facts, onBack,
             onAdd = { t -> scope.launch { c.memory.create(Fact("", t)) } },
             onEdit = { f, t -> scope.launch { c.memory.upsert(f.copy(text = t, description = "")) } },
             onForget = { f -> scope.launch { c.memory.remove(f.id) } },
-            onUndo = { f -> scope.launch { c.memory.upsert(f) } })
-        ErrorLine(err, c.memory::dismissError, Modifier.align(Alignment.BottomCenter))
+            onUndo = { f -> scope.launch { c.memory.upsert(f) } }, listed = listed(c.memory), onRetry = { scope.launch { c.memory.refresh() } })
+        Said(c.memory)
     }
 }
 
 // ---------------- Skills ----------------
 
 @Composable
-fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Skill) -> Unit, onRemove: (Skill) -> Unit, openId: String? = null) {
+fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Skill) -> Unit, onRemove: (Skill) -> Unit, openId: String? = null, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     var adding by remember { mutableStateOf(false) }
     var editId by remember { mutableStateOf(openId) }
@@ -197,7 +219,7 @@ fun SkillsContent(skills: List<Skill>, onBack: () -> Unit, onAdd: (String) -> Un
     if (editing != null) { SkillEditor(editing, { editId = null }, onSave, onRemove); return }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Skills", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
-        if (skills.isEmpty()) StateBlock("No skills yet")
+        if (skills.isEmpty()) NoRows(listed, "No skills yet", "Couldn\u2019t load the skills", onRetry)
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
             itemsIndexed(skills, key = { _, it -> it.id }) { i, s ->
                 GroupSwitchRow(s.name, s.enabled, { onSave(s.copy(enabled = it)) }, Modifier.groupRow(i, skills.size), second = s.description.ifBlank { null }, onOpen = { editId = s.id }, secondLines = 2, titleColor = if (s.enabled) null else c.textMuted)
@@ -233,18 +255,18 @@ private fun SkillEditor(s: Skill, onBack: () -> Unit, onSave: (Skill) -> Unit, o
 
 @Composable
 fun SkillsScreen(c: AppContainer, onBack: () -> Unit) {
-    val list by c.skills.items.collectAsState(); val err by c.skills.error.collectAsState(); val scope = rememberCoroutineScope()
+    val list by c.skills.items.collectAsState(); val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { c.skills.refresh() }
     Box(Modifier.fillMaxSize()) {
-        SkillsContent(list, onBack, { n -> scope.launch { c.skills.create(Skill("", n)) } }, { scope.launch { c.skills.upsert(it) } }, { scope.launch { c.skills.remove(it.id) } })
-        ErrorLine(err, c.skills::dismissError, Modifier.align(Alignment.BottomCenter))
+        SkillsContent(list, onBack, { n -> scope.launch { c.skills.create(Skill("", n)) } }, { scope.launch { c.skills.upsert(it) } }, { scope.launch { c.skills.remove(it.id) } }, listed = listed(c.skills), onRetry = { scope.launch { c.skills.refresh() } })
+        Said(c.skills)
     }
 }
 
 // ---------------- Automations ----------------
 
 @Composable
-fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit, openId: String? = null) {
+fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Automation) -> Unit, onRemove: (Automation) -> Unit, openId: String? = null, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     val c = Hearth.colors
     var adding by remember { mutableStateOf(false) }
     var editId by remember { mutableStateOf(openId) }
@@ -252,7 +274,7 @@ fun AutomationsContent(items: List<Automation>, onBack: () -> Unit, onAdd: (Stri
     if (editing != null) { AutomationEditor(editing, { editId = null }, onSave, onRemove); return }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Automations", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
-        if (items.isEmpty()) StateBlock("No automations yet")
+        if (items.isEmpty()) NoRows(listed, "No automations yet", "Couldn\u2019t load the automations", onRetry)
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
             itemsIndexed(items, key = { _, it -> it.id }) { i, a ->
                 val row = Modifier.groupRow(i, items.size)
@@ -365,41 +387,41 @@ fun SchedulePickerContent(days: Set<Int>, onDays: (Set<Int>) -> Unit, time: andr
 /** One automation's page: On, Name, When, Tell me, What, Run now, Open chat, Remove. */
 @Composable
 fun AutomationPage(c: AppContainer, id: String, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
-    val list by c.automations.items.collectAsState(); val err by c.automations.error.collectAsState(); val scope = rememberCoroutineScope()
+    val list by c.automations.items.collectAsState(); val scope = rememberCoroutineScope()
     var note by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { c.automations.refresh() }
     val a = list.firstOrNull { it.id == id }
     Box(Modifier.fillMaxSize()) {
-        if (a == null) { Column(Modifier.fillMaxSize()) { AppHeader("Automation", onBack = onBack); StateBlock("Not found") } }
+        if (a == null) { Column(Modifier.fillMaxSize()) { AppHeader("Automation", onBack = onBack); NoRows(listed(c.automations), "Not found", "Couldn\u2019t load the automation") { scope.launch { c.automations.refresh() } } } }
         else AutomationEditor(a, onBack, { scope.launch { c.automations.upsert(it) } }, { scope.launch { c.automations.remove(it.id) } },
             onRun = { scope.launch { note = "Running"; note = try { c.brainApi.runAutomation(a.id); c.automations.refresh(); "Started" } catch (e: dev.dickey.hearth.net.BrainException) { e.message } } },
             onOpenChat = onOpenChat, note = note)
-        ErrorLine(err, c.automations::dismissError, Modifier.align(Alignment.BottomCenter))
+        Said(c.automations)
     }
 }
 
 @Composable
 fun AutomationsScreen(c: AppContainer, onBack: () -> Unit) {
-    val list by c.automations.items.collectAsState(); val err by c.automations.error.collectAsState(); val scope = rememberCoroutineScope()
+    val list by c.automations.items.collectAsState(); val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { c.automations.refresh() }
     Box(Modifier.fillMaxSize()) {
         // New ones start off, every day at 8; the server needs a valid schedule and a prompt, both are edited next.
-        AutomationsContent(list, onBack, { n -> scope.launch { c.automations.create(Automation("", n, schedule = "0 8 * * *", prompt = n, enabled = false)) } }, { scope.launch { c.automations.upsert(it) } }, { scope.launch { c.automations.remove(it.id) } })
-        ErrorLine(err, c.automations::dismissError, Modifier.align(Alignment.BottomCenter))
+        AutomationsContent(list, onBack, { n -> scope.launch { c.automations.create(Automation("", n, schedule = "0 8 * * *", prompt = n, enabled = false)) } }, { scope.launch { c.automations.upsert(it) } }, { scope.launch { c.automations.remove(it.id) } }, listed = listed(c.automations), onRetry = { scope.launch { c.automations.refresh() } })
+        Said(c.automations)
     }
 }
 
 // ---------------- Knowledge ----------------
 
 @Composable
-fun KnowledgeContent(items: List<Note>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Note) -> Unit, onRemove: (Note) -> Unit, openId: String? = null) {
+fun KnowledgeContent(items: List<Note>, onBack: () -> Unit, onAdd: (String) -> Unit, onSave: (Note) -> Unit, onRemove: (Note) -> Unit, openId: String? = null, listed: ListNow = ListNow.Ready, onRetry: () -> Unit = {}) {
     var adding by remember { mutableStateOf(false) }
     var editId by remember { mutableStateOf(openId) }
     val editing = items.firstOrNull { it.id == editId }
     if (editing != null) { NoteEditor(editing, { editId = null }, onSave, onRemove); return }
     Column(Modifier.fillMaxSize()) {
         AppHeader("Knowledge", onBack = onBack, actions = listOf(HeaderAction(HIcons.Plus, "Add") { adding = true }))
-        if (items.isEmpty()) StateBlock("No notes yet")
+        if (items.isEmpty()) NoRows(listed, "No notes yet", "Couldn\u2019t load the notes", onRetry)
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = LIST) {
             itemsIndexed(items, key = { _, it -> it.id }) { i, n -> GroupRow(n.name, Modifier.groupRow(i, items.size), second = n.description.ifBlank { null }, onClick = { editId = n.id }) }
         }
@@ -433,10 +455,10 @@ private fun NoteEditor(n: Note, onBack: () -> Unit, onSave: (Note) -> Unit, onRe
 
 @Composable
 fun KnowledgeScreen(c: AppContainer, onBack: () -> Unit) {
-    val list by c.knowledge.items.collectAsState(); val err by c.knowledge.error.collectAsState(); val scope = rememberCoroutineScope()
+    val list by c.knowledge.items.collectAsState(); val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { c.knowledge.refresh() }
     Box(Modifier.fillMaxSize()) {
-        KnowledgeContent(list, onBack, { n -> scope.launch { c.knowledge.create(Note("", n)) } }, { scope.launch { c.knowledge.upsert(it) } }, { scope.launch { c.knowledge.remove(it.id) } })
-        ErrorLine(err, c.knowledge::dismissError, Modifier.align(Alignment.BottomCenter))
+        KnowledgeContent(list, onBack, { n -> scope.launch { c.knowledge.create(Note("", n)) } }, { scope.launch { c.knowledge.upsert(it) } }, { scope.launch { c.knowledge.remove(it.id) } }, listed = listed(c.knowledge), onRetry = { scope.launch { c.knowledge.refresh() } })
+        Said(c.knowledge)
     }
 }

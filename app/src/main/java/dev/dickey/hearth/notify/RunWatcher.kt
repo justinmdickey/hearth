@@ -181,9 +181,8 @@ class RunWatcher(
             val since = cached.lastOrNull()?.str("id")
             val data = client.request("sessions.attach", id) { if (since != null) put("since", since) }
             val entries = data.arr("entries")?.mapNotNull { it as? JsonObject } ?: emptyList()
-            // Detach only if the user is not in that chat.
-            // The chat may have been opened while this was reading: then its screen holds the session and it stays attached.
-            runCatching { client.detachUnless(id) { sessions.open.value == id } }
+            // Detach only when no chat holds the session: one opened while this was reading, or alive behind the one on screen, still needs it.
+            runCatching { client.detachUnless(id) { sessions.isHeld(id) } }
             val t = TranscriptReducer.fromEntries(entries)
             Reply((t.items.lastOrNull { it is AssistantItem && it.text.isNotBlank() } as? AssistantItem)?.text, (t.items.lastOrNull { it is dev.dickey.hearth.feature.chat.UserItem } as? dev.dickey.hearth.feature.chat.UserItem)?.automation)
         } catch (_: Exception) { null }
