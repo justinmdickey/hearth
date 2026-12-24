@@ -47,7 +47,6 @@ import dev.dickey.hearth.feature.brain.KnowledgeContent
 import dev.dickey.hearth.feature.brain.MemoryContent
 import dev.dickey.hearth.feature.brain.SkillsContent
 import dev.dickey.hearth.feature.library.ActionRows
-import dev.dickey.hearth.feature.sessions.TopicsContent
 import dev.dickey.hearth.feature.shell.ApprovalsContent
 import dev.dickey.hearth.feature.shell.Connector
 import dev.dickey.hearth.feature.shell.ControlsContent
@@ -55,7 +54,6 @@ import dev.dickey.hearth.model.Automation
 import dev.dickey.hearth.model.Fact
 import dev.dickey.hearth.model.Note
 import dev.dickey.hearth.model.Skill
-import dev.dickey.hearth.model.Topic
 import dev.dickey.hearth.ui.components.Group
 import dev.dickey.hearth.ui.components.GroupPick
 import dev.dickey.hearth.ui.components.GroupRow
@@ -196,7 +194,6 @@ class GroupsTest {
         look("approvals") { ApprovalsContent(listOf("c1" to "Trip to the lake"), listOf(e("1", "Write plan.md", "allow"), e("2", "Delete old-notes.txt", "deny")), {}, {}) }
         rule.onNodeWithText("Trip to the lake").assertIsDisplayed()
     }
-    @Test fun topics() = look("topics") { TopicsContent(listOf(Topic("a", "2026-02-03T09:12:00Z", "Bulbs for the north bed"), Topic("b", "2026-02-01T18:40:00Z", "A bike that fits"), Topic("c", "2026-01-30T07:05:00Z", null)), "a", "", {}, {}) }
     @Test fun skills() = look("skills") { SkillsContent(listOf(Skill("1", "Recipes", "Scales a recipe to the people who come", "x"), Skill("2", "Letters", "", "x", enabled = false)), {}, {}, {}, {}) }
     @Test fun automations() = look("automations") { AutomationsContent(autos, {}, {}, {}, {}) }
     @Test fun knowledge() = look("knowledge") { KnowledgeContent(listOf(Note("1", "House", "Rooms, meters and who fixes what", ""), Note("2", "Garden", "", "")), {}, {}, {}, {}) }

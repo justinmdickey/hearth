@@ -6,8 +6,6 @@ import dev.dickey.hearth.data.PlainSecretBox
 import dev.dickey.hearth.data.SessionsRepository
 import dev.dickey.hearth.data.SettingsStore
 import dev.dickey.hearth.eventually
-import dev.dickey.hearth.feature.sessions.earlierDetail
-import dev.dickey.hearth.feature.sessions.earlierTitle
 import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.SessionInfo
 import dev.dickey.hearth.net.Backoff
@@ -79,28 +77,6 @@ class Release162Test {
         assertEquals(0, host.requestsOfType("sessions.create").size)
     }
 
-    @Test fun `switching reopens another conversation and keeps the one you left`() = runBlocking {
-        settings.setCurrentSession("mine")
-        open()
-        val sessions = SessionsRepository(client, settings, scope)
-        eventually(what = "listed") { sessions.sessions.value.any { it.id == "other" } }
-        sessions.switchTo("other")
-        assertEquals("other", settings.currentSession.first())
-        assertTrue("mine" in sessions.archived())
-        eventually(what = "current") { sessions.current.value == "other" }
-        assertFalse(sessions.earlier().any { it.id == "other" })
-    }
-
-    @Test fun `the earlier list is newest first, drops empty and test conversations, and titles fall back`() {
-        fun s(id: String, name: String?, mod: String, n: Int, first: String = "") = SessionInfo(id, name, modified = mod, messageCount = n, firstMessage = first)
-        assertEquals("Plan", earlierTitle(s("a", "Plan", "2026-12-01T00:00:00Z", 2)))
-        assertEquals("what is for dinner", earlierTitle(s("a", null, "2026-12-01T00:00:00Z", 2, " what is for dinner ")))
-        assertEquals("Server title", earlierTitle(SessionInfo("a", "Plan", title = "Server title")))
-        assertEquals("Untitled", earlierTitle(s("a", " ", "2026-12-01T00:00:00Z", 2)))
-        assertTrue(earlierDetail(s("a", null, "2026-12-01T10:30:00Z", 1)).endsWith("1 message"))
-        assertTrue(SessionsRepository.isTestName("e2e-18-x") && SessionsRepository.isTestName("test") && !SessionsRepository.isTestName("testing notes"))
-    }
-
     @Test fun `the probe never detaches the saved conversation, and a prompt is accepted afterwards`() = runBlocking {
         host.strictAttach = true
         host.session("mine", "Mine")
@@ -145,24 +121,6 @@ class Release162Test {
         assertTrue(host.requestsOfType("sessions.attach").size > before)
         assertTrue(host.requestsOfType("pi.command").any { it.obj("command")?.str("type") == "compact" })
         c.stop()
-    }
-
-    @Test fun `the real server reports 0 messages for every session, so the earlier list does not rely on it`() = runBlocking {
-        fun real(id: String, name: String?, first: String, mod: String) = kotlinx.serialization.json.buildJsonObject {
-            put("id", id); name?.let { put("name", it) }; put("cwd", "/w"); put("created", mod); put("modified", mod); put("messageCount", 0); put("firstMessage", first); put("running", false); put("status", "idle"); put("approvals", "on")
-        }
-        host.sessions.clear()
-        host.sessions.add(real("cur", "Now", "hi", "2026-12-19T06:00:00.000Z"))
-        host.sessions.add(real("a", null, "what is the weather", "2026-12-19T05:00:00.000Z"))
-        host.sessions.add(real("b", "Trip plan", "", "2026-12-18T05:00:00.000Z"))
-        host.sessions.add(real("c", "e2e-18-check", "x", "2026-12-17T05:00:00.000Z"))
-        host.sessions.add(real("d", null, "", "2026-12-16T05:00:00.000Z"))        // nothing in it
-        settings.setCurrentSession("cur")
-        open()
-        val sessions = SessionsRepository(client, settings, scope)
-        eventually(what = "listed") { sessions.sessions.value.size == 5 && sessions.current.value == "cur" }
-        assertEquals(listOf("a", "b"), sessions.earlier().map { it.id })
-        assertTrue(!earlierDetail(sessions.earlier().first()).contains("0 messages"))
     }
 
     /** 1.7.2: the probe attaches the saved conversation and the chat attaches it again on the same connection; a daemon that adds a subscription per attach

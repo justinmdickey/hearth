@@ -193,31 +193,7 @@ class SessionsRepository(
     /** /new: a fresh durable session; the old one is archived (hidden) here. */
     suspend fun startNew(): String = lock.withLock { create(settings.currentSession.first()).also { runCatching { onTarget(it) } } }
 
-    /** Be on this conversation (a profile's topic): nothing is archived or hidden, it just becomes the open one. */
-    suspend fun adopt(id: String) = lock.withLock {
-        settings.setCurrentSession(id); created += id
-        runCatching { onTarget(id) }
-    }
-
-    /** Reopen an earlier conversation. The one on screen is kept in the earlier list. */
-    suspend fun switchTo(id: String) = lock.withLock {
-        settings.currentSession.first()?.takeIf { it != id }?.let { settings.archive(it) }
-        settings.setCurrentSession(id)
-        created += id
-        runCatching { onTarget(id) }
-    }
-
-    /** Earlier conversations, newest first: everything the server lists except the current one and test/e2e ones. */
-    fun earlier(): List<SessionInfo> {
-        val cur = current.value
-        return all.value.filter { it.id != cur && (!it.title.isNullOrBlank() || !it.name.isNullOrBlank() || it.firstMessage.isNotBlank() || it.messageCount > 0) && !isTestName(it.name) }.sortedByDescending { it.modified.orEmpty() }.take(60)
-    }
-
     suspend fun archived(): List<String> = settings.archivedIds()
-
-    companion object {
-        fun isTestName(n: String?): Boolean = n != null && (n.startsWith("test-") || n.startsWith("e2e-") || n == "test" || n == "e2e")
-    }
 
     suspend fun retry() { _resolve.value = Resolve.Loading; refresh(); ensureCurrent() }
 
