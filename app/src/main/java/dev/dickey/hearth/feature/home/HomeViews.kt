@@ -230,7 +230,7 @@ fun HomeChangedCard(change: LayoutChange, onUndo: (() -> Unit)?) {
                 Text(LayoutLogic.CHANGED, style = HearthType.rowTitle, color = c.text)
                 if (change.note.isNotEmpty()) Text(change.note, style = HearthType.body, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            if (onUndo != null) PillButton("Undo", onUndo, quiet = true)
+            if (onUndo != null) PillButton("Undo", onUndo, Modifier.padding(start = 12.dp), quiet = true)
         }
     }
 }
