@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -135,6 +136,23 @@ fun Modifier.rowPress(source: androidx.compose.foundation.interaction.Interactio
 @Composable
 fun Chevron() = HIcon(HIcons.Chevron, null, Hearth.colors.textMuted, size = 20.dp)
 
+/** The mark of a row that unfolds what stands under it. */
+@Composable
+fun FoldMark(open: Boolean) = HIcon(if (open) HIcons.ChevronDown else HIcons.Chevron, null, Hearth.colors.textMuted, size = 20.dp)
+
+/** How wide the longest word of [text] is: a title gets at least that, so it is not broken inside a word. */
+@Composable
+private fun longestWord(text: String, style: TextStyle): Int {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(1)
+    return remember(text, style, measurer) { kotlin.math.ceil(measurer.measure(text, style).multiParagraph.intrinsics.minIntrinsicWidth).toInt() }
+}
+
+/** Takes what [word] and [after] leave of the room, and 80 dp at the least. */
+private fun Modifier.leaves(word: Int, after: androidx.compose.ui.unit.Dp): Modifier = layout { m, limits ->
+    val p = m.measure(if (limits.hasBoundedWidth) limits.copy(minWidth = 0, maxWidth = (limits.maxWidth - word - after.roundToPx()).coerceAtLeast(80.dp.roundToPx()).coerceAtMost(limits.maxWidth)) else limits)
+    layout(p.width, p.height) { p.placeRelative(0, 0) }
+}
+
 /**
  * The row of a group: a title, a second line, what it is now at the right, and the mark that says a tap opens it. A row without
  * [onClick] says something and opens nothing, so it has no mark. [leading] is a tile or a dot, [trailing] stands before the mark.
@@ -167,7 +185,7 @@ fun GroupRow(
             }
             under?.invoke()
         }
-        if (value != null) { Spacer(Modifier.width(12.dp)); Text(value, style = HearthType.body, color = valueColor ?: c.textSecondary, maxLines = valueLines, textAlign = TextAlign.End, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (valueLines > 1) 200.dp else 160.dp)) }
+        if (value != null) { Spacer(Modifier.width(12.dp)); val word = longestWord(title, titleStyle); Text(value, style = HearthType.body, color = valueColor ?: c.textSecondary, maxLines = valueLines, textAlign = TextAlign.End, overflow = TextOverflow.Ellipsis, modifier = Modifier.leaves(word, if (chevron) 24.dp else 0.dp).widthIn(max = if (valueLines > 1) 200.dp else 160.dp)) }
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
         if (chevron) { Spacer(Modifier.width(4.dp)); Chevron() }
     }

@@ -128,6 +128,21 @@ class VoiceModelsScreensTest {
         shoot("speech-provider")
     }
 
+    @Test fun `speech page - a long name takes a second line before it is cut`() {
+        val name = "Example Gateway in the garden"
+        show(500) { SttContent(ui(SttChoice.Model("gw:a", "a-speech-model-with-a-name", name, false), SttModelList(listOf(SttModel("gw:a", "a-speech-model-with-a-name", name, false, true)))), SttActions()) }
+        scale = 1.6f; rule.waitForIdle()
+        for (words in listOf(name, "a-speech-model-with-a-name")) {
+            val got = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
+            rule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(got)
+            assertEquals(words, 2, got.single().lineCount); assertTrue("$words is cut", !got.single().hasVisualOverflow)
+        }
+        val title = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithText("Service", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(title)
+        assertEquals("the title is not broken inside its word", 1, title.single().lineCount)
+        shoot("speech-long-name")
+    }
+
     @Test fun `speech page - Hearth's own models say Live`() {
         show(500) { SttContent(ui(), SttActions(onPick = { picked = it })) }
         rule.onNodeWithText("Model").performClick(); assertEquals(2, rule.onAllNodes(hasText("Live")).fetchSemanticsNodes().size)

@@ -400,7 +400,7 @@ fun DetailsView(b: DetailsBlock, index: Int) {
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             T(b.summary, HearthType.rowTitle, modifier = Modifier.weight(1f))
-            T(if (open) "−" else "+", HearthType.title, c.textSecondary)
+            dev.dickey.hearth.ui.components.FoldMark(open)
         }
         if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             blocks.forEachIndexed { i, blk -> BlockView(blk, 1000 * (index + 1) + i) }
