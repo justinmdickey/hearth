@@ -339,7 +339,63 @@ object UiPieces {
         val out = LinkedHashMap(normMark(c))
         pickKey(out, "text", listOf("value", "label"))
         num(out["text"])?.let { out["text"] = J(plain(it)) }
+        return withSpark(JsonObject(out), "text")
+    }
+
+    private const val SPARK = 60
+    private val sparkCuts = Regex("[|,;\\s]+")
+
+    /** The course of a value as a small line: 2 to 60 numbers, oldest first, null where one is missing. Null: that is no line. */
+    private fun sparkOf(v: JsonElement?): JsonArray? {
+        val list: List<JsonElement> = v as? JsonArray ?: str(v)?.split(sparkCuts)?.filter { it.isNotEmpty() }?.map(::J) ?: return null
+        val all = list.map { x -> if (num(x) != null) x else str(x)?.trim()?.takeIf(numeric::matches)?.toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonNull }
+        if (all.count { it !is JsonNull } < 2) return null
+        // More than a small line can show are thinned out evenly; the first and the newest stay.
+        return JsonArray(if (all.size <= SPARK) all else List(SPARK) { i -> all[(i.toLong() * (all.size - 1) / (SPARK - 1)).toInt()] })
+    }
+
+    /** A stat, pair, item or cell with its `spark` read: one that is no line is left out, and its newest number stands in [to] when no words do. */
+    private fun withSpark(o: JsonObject, to: String?): JsonObject {
+        if ("spark" !in o && "sparkline" !in o) return o
+        val out = LinkedHashMap(o); val line = sparkOf(out["spark"]?.takeIf { it !is JsonNull } ?: out["sparkline"]); out.remove("sparkline"); out.remove("spark")
+        if (line == null) return JsonObject(out)
+        out["spark"] = line
+        if (to != null && (out[to] == null || out[to] is JsonNull)) { val last = line.mapNotNull(::num).last(); out[to] = J(if (abs(last) < 1) UiTrim.numberWords(last) else number(last)) }
         return JsonObject(out)
+    }
+
+    /** The numbers of a small line, null where one is missing. */
+    fun spark(o: JsonObject): List<Double?>? = (o["spark"] as? JsonArray)?.map(::num)
+
+    /** The points of a small line in a box of 1 by 1, in runs without a gap: a level course lies in the middle. */
+    fun sparkRuns(values: List<Double?>): List<List<Pair<Float, Float>>> {
+        val seen = values.filterNotNull(); if (seen.size < 2) return emptyList()
+        val lo = seen.min(); val span = seen.max() - lo
+        val runs = ArrayList<MutableList<Pair<Float, Float>>>(); var open = false
+        values.forEachIndexed { i, v ->
+            if (v == null) { open = false; return@forEachIndexed }
+            if (!open) { runs += ArrayList<Pair<Float, Float>>(); open = true }
+            runs.last() += (i / (values.size - 1f)) to (if (span > 0) (1 - (v - lo) / span).toFloat() else 0.5f)
+        }
+        return runs
+    }
+
+    /** A stat that counts down: `until` is the moment, and `value` the same moment in words, for wherever nothing can count. */
+    private fun withUntil(o: JsonObject): JsonObject {
+        if ("until" !in o) return o
+        val out = LinkedHashMap(o); val until = str(out.remove("until")); val words = UiTime.words(until) ?: return JsonObject(out)
+        out.remove("unit"); out["until"] = J(until!!.trim()); out["value"] = J(words)
+        return JsonObject(out)
+    }
+
+    /** A timer that names a moment instead of a length is a stat that counts down to it. */
+    private fun countsDown(raw: JsonObject): JsonObject? {
+        if (listOf("seconds", "minutes", "duration", "time", "length").any { it in raw }) return null
+        val o = LinkedHashMap(raw); o["type"] = J("stat")
+        pickKey(o, "until", listOf("to", "target", "date", "at", "deadline", "ends", "end")); pickKey(o, "label", listOf("title", "name", "text"))
+        if (UiTime.words(str(o["until"])) == null) return null
+        if (o["label"] == null) o["label"] = J("Time left")
+        return withUntil(JsonObject(o))
     }
 
     private val numeric = Regex("^-?\\d+(\\.\\d+)?$")
@@ -637,9 +693,12 @@ object UiPieces {
         if (t == "steps") return steps(raw)
         if (t == "list" || t == "pairs") {
             val items = raw["items"] as? JsonArray ?: return raw
-            if (items.none { it is JsonObject && normMark(it) !== it }) return raw
-            return JsonObject(LinkedHashMap(raw).also { it["items"] = JsonArray(items.map { x -> if (x is JsonObject) normMark(x) else x }) })
+            fun read(x: JsonObject) = withSpark(normMark(x), if (t == "pairs") "value" else null)
+            if (items.none { it is JsonObject && read(it) !== it }) return raw
+            return JsonObject(LinkedHashMap(raw).also { it["items"] = JsonArray(items.map { x -> if (x is JsonObject) read(x) else x }) })
         }
+        if (t == "stat") return withUntil(withSpark(if (t == t0) raw else JsonObject(typed()), "value"))
+        if (t == "timer") countsDown(raw)?.let { return it }
         if (t == "table") {
             val rows = raw["rows"] as? JsonArray ?: return raw
             val read = tableCells(rows)
@@ -874,7 +933,7 @@ object UiPieces {
     fun unitUnder(unit: String?): Boolean = unit != null && unit.trim().let { it.length > 6 || ' ' in it }
 
     /** A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers. */
-    fun listBare(ordered: Boolean, items: List<JsonElement>): Boolean = !ordered && items.any { it is JsonObject && (listOf("bar", "ring", "dots", "detail").any { k -> k in it && it[k] !is JsonNull }) }
+    fun listBare(ordered: Boolean, items: List<JsonElement>): Boolean = !ordered && items.any { it is JsonObject && (listOf("bar", "ring", "dots", "spark", "detail").any { k -> k in it && it[k] !is JsonNull }) }
 
     /**
      * Which figures share a line in [width] (dp, at text scale [scale]): each line takes figures while their words fit whole, at
@@ -1036,7 +1095,9 @@ object UiPieces {
         m == null -> 0f
         "bar" in m -> 72f
         "dots" in m -> 8f + 11f * (num(m["of"]) ?: 5.0).toInt().coerceIn(1, 10)
-        "ring" in m || "icon" in m -> 28f
+        "ring" in m -> 28f
+        "spark" in m -> 72f
+        "icon" in m -> 28f
         else -> 0f
     }
 
@@ -1045,8 +1106,16 @@ object UiPieces {
         "bar" in m -> value(m["bar"], vars)?.let { number(it) + " of 100" }
         "ring" in m -> value(m["ring"], vars)?.let { number(it) + " of 100" }
         "dots" in m -> num(m["dots"])?.let { number(it) + " of " + number(num(m["of"]) ?: 5.0) }
+        "spark" in m -> sparkWords(spark(m).orEmpty())
         "icon" in m -> str(m["icon"])
         else -> null
+    }
+
+    /** A small line in words: where it began and ended, and its ends in between. "50 to 60, lowest 48, highest 63". */
+    fun sparkWords(values: List<Double?>): String? {
+        val seen = values.filterNotNull(); if (seen.size < 2) return null
+        fun n(v: Double) = if (abs(v) < 1) UiTrim.numberWords(v) else number(v)
+        return "${n(seen.first())} to ${n(seen.last())}, lowest ${n(seen.min())}, highest ${n(seen.max())}"
     }
 
     /** Whether the columns left in the grid (all but [under]) fit [width]. */

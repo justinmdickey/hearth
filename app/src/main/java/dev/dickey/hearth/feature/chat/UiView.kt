@@ -46,6 +46,8 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -122,13 +124,13 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "draw" -> DrawPart(n)
         "lanes" -> LanesPart(n)
         // A row of nothing but figures: short ones share a line, a long one gets its own; any other row wraps as it always did.
-        "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) { val place = remember { OnScreen() }; BoxWithConstraints(Modifier.fillMaxWidth().then(place.modifier)) {
             // Short figures share a line where their words fit whole; long ones get a line each.
-            val figures = n.kids.map { k -> val v = live.figure(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
+            val figures = n.kids.map { k -> val v = k.s("until")?.let { countdownWords(it, place).text.padEnd(11) } ?: live.figure(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
             val rows = UiPieces.statRows(figures, maxWidth.value.toDouble(), LocalDensity.current.fontScale.toDouble())
             var at = 0
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(need.toFloat())) { UiNodeView(n.kids[first + i], x) } } } } }
-        } else if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
+        } } else if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
         "grid" -> UiWrap(columns = 2) {
@@ -159,18 +161,24 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             }
         }
         "text" -> if (LocalStill.current) StillText(live.fill(n.s("text").orEmpty()).trim(), HearthType.body) else { val words = live.fill(n.s("text").orEmpty()); val blocks = remember(words) { Markdown.parse(words) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
-        "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
+        "stat" -> { val place = remember { OnScreen() }; Column(Modifier.fillMaxWidth().then(place.modifier).figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter. The figure is never
             // broken: a unit that does not fit beside it, or that is a note, goes under it.
-            val (figure, unit) = UiPieces.statParts(live.figure(n.s("value").orEmpty()), n.s("unit"))
+            val until = n.s("until"); val counted = until?.let { countdownWords(it, place).text }
+            val (figure, unit) = if (counted != null) counted to null else UiPieces.statParts(live.figure(n.s("value").orEmpty()), n.s("unit"))
+            val over = counted != null && (counted == "Just ended" || counted.startsWith("Ended "))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                T(figure, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
+                T(figure, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold, fontFeatureSettings = if (until != null) "tnum" else null), if (over) c.textSecondary else if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
                 if (unit != null && !UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary, Modifier.alignByBaseline())
             }
             if (unit != null && UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary)
+            UiPieces.spark(n.p)?.let { line ->
+                val words = UiPieces.sparkWords(line).orEmpty()
+                SparkLine(line, if (n.s("level") != null) n.tone(c) else c.accent, Modifier.fillMaxWidth().padding(vertical = 4.dp).height(28.dp).semantics { contentDescription = words })
+            }
             n.s("delta")?.let { d -> T((when (n.s("trend")) { "up" -> "↑ "; "down" -> "↓ "; else -> "" }) + d, HearthType.caption, c.textMuted) }
-        }
+        } }
         "meter" -> {
             val lo = n.n("min") ?: 0.0; val hi = n.n("max") ?: 100.0; val v = n.n("value") ?: UiPieces.value(n.p["value"], live.vars) ?: 0.0
             val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
@@ -213,7 +221,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
         }
         // A list that is ticked, opened or carries marks has its own drawing; any other list is drawn as it always was.
-        "list" -> if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        "list" -> if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "spark", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) live.fill((it["text"] as? JsonPrimitive)?.content.orEmpty()) to (it["detail"] as? JsonPrimitive)?.content?.let(live::fill) else live.fill((it as? JsonPrimitive)?.content.orEmpty()) to null
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }

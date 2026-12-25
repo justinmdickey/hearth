@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +62,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.dickey.hearth.reply.LocalMsg
 import dev.dickey.hearth.reply.LocalReplyEnv
 import dev.dickey.hearth.ui.components.HSwitch
@@ -129,7 +135,7 @@ internal fun IconMark(name: String, tint: Color, size: Dp = scaled(18)) {
     }
 }
 
-private fun JsonObject.hasMark() = "bar" in this || "ring" in this || "dots" in this || "icon" in this
+private fun JsonObject.hasMark() = "bar" in this || "ring" in this || "dots" in this || "spark" in this || "icon" in this
 
 /** The mark of a list item, a pair or a table cell: a small bar, a ring, dots or an icon. It says in words what it shows. */
 @Composable
@@ -156,9 +162,56 @@ internal fun MarkView(m: JsonObject) {
                 drawArc(col, -90f, 360f * f, false, Offset(w / 2, w / 2), Size(d, d), style = Stroke(w))
             }
         }
+        "spark" in m -> SparkLine(UiPieces.spark(m).orEmpty(), col, said.width(64.dp).height(20.dp))
         "icon" in m -> IconMark(UiPieces.str(m["icon"]).orEmpty(), if (tone == null) c.text else toneColor(tone, c))
     }
 }
+
+/** The course of a value as a thin line that ends in a dot: the newest number, which stands beside it in words. */
+@Composable
+internal fun SparkLine(values: List<Double?>, col: Color, modifier: Modifier) {
+    val runs = remember(values) { UiPieces.sparkRuns(values) }
+    Canvas(modifier) {
+        val dot = 2.5.dp.toPx(); val line = Stroke(1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun at(p: Pair<Float, Float>) = Offset(dot + p.first * (size.width - 2 * dot), dot + p.second * (size.height - 2 * dot))
+        for (run in runs) {
+            val path = Path().apply { moveTo(at(run[0]).x, at(run[0]).y); run.forEach { lineTo(at(it).x, at(it).y) } }
+            drawPath(path, col, style = line)
+        }
+        runs.lastOrNull()?.lastOrNull()?.let { drawCircle(col, dot, at(it)) }
+    }
+}
+
+/** Whether something is on the screen: it hangs on [modifier], and scrolled out of sight it is not. */
+internal class OnScreen {
+    var seen by mutableStateOf(true)
+        private set
+    val modifier: Modifier = Modifier.onGloballyPositioned { seen = !it.boundsInWindow().isEmpty }
+}
+
+/**
+ * The words of a figure that counts down to [until]. They are worked out again only when they change (at most a minute
+ * apart, so that a changed clock is noticed), and only while [place] is on the screen.
+ */
+@Composable
+internal fun countdownWords(until: String, place: OnScreen): UiTime.Said {
+    val still = LocalStill.current || LocalReplyEnv.current.reduceMotion
+    val zone = java.time.ZoneId.systemDefault(); val clock = LocalUiClock.current
+    val at = remember(until, zone) { UiTime.millis(until, zone) } ?: return UiTime.Said("", 0)
+    val day = remember(until) { UiTime.isDay(until) }
+    var now by remember(until) { mutableLongStateOf(clock()) }
+    val owner = LocalLifecycleOwner.current
+    val seen = place.seen
+    LaunchedEffect(owner, at, still, seen) {
+        if (seen) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { now = clock(); kotlinx.coroutines.delay(UiTime.countdown(at - now, still, day).next.coerceIn(20L, 60_000L)) }
+        }
+    }
+    return UiTime.countdown(at - now, still, day)
+}
+
+/** The time of day, for figures that count down; a test sets its own. */
+internal val LocalUiClock = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
 
 /** Words with their mark: an icon stands in front of them, any other mark after them. */
 @Composable
@@ -167,7 +220,7 @@ internal fun Marked(m: JsonObject?, modifier: Modifier = Modifier, fill: Boolean
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // In a table the mark stands right behind its words; in a row of its own it goes to the far end.
         val words = if (fill) Modifier.weight(1f) else Modifier
-        if ("icon" in m && "bar" !in m && "ring" !in m && "dots" !in m) { MarkView(m); content(words) } else { content(words); MarkView(m) }
+        if ("icon" in m && "bar" !in m && "ring" !in m && "dots" !in m && "spark" !in m) { MarkView(m); content(words) } else { content(words); MarkView(m) }
     }
 }
 
@@ -257,7 +310,7 @@ internal fun ListPart(n: UiNode) {
             val t = live.fill(if (o != null) UiPieces.str(o["text"]).orEmpty() else (it as? JsonPrimitive)?.content.orEmpty())
             val d = o?.let { x -> UiPieces.str(x["detail"]) }?.let(live::fill)
             val on = store["$base:$i"] == "1"
-            val icon = o != null && "icon" in o && "bar" !in o && "ring" !in o && "dots" !in o
+            val icon = o != null && "icon" in o && "bar" !in o && "ring" !in o && "dots" !in o && "spark" !in o
             val tap = (check || (reveal && d != null)) && !still
             val row = if (tap) Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = if (check) Role.Checkbox else Role.Button) { v -> if (v) store["$base:$i"] = "1" else store.remove("$base:$i") } else Modifier.fillMaxWidth()
             Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = if (tap) Alignment.CenterVertically else Alignment.Top) {

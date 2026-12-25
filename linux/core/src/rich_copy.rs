@@ -412,6 +412,21 @@ fn nodes(all: &[Node]) -> String {
     out
 }
 
+/// Items on a scale, a line for each row: where one begins, and its label.
+fn lanes(n: &Node) -> String {
+    let labels = n.words("labels");
+    let rows = n.arr("rows").into_iter().flatten().filter_map(Value::as_object).filter_map(|r| {
+        let said = r.get("items").and_then(Value::as_array).into_iter().flatten().filter_map(|b| {
+            let place = labels.get(b.get("from")?.as_f64()? as usize)?;
+            Some(b.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).map_or_else(|| place.clone(), |l| format!("{place} {l}")))
+        });
+        let said = said.collect::<Vec<_>>().join(", ");
+        let name = r.get("label").and_then(Value::as_str)?;
+        (!said.is_empty()).then(|| format!("{name}: {said}"))
+    });
+    under(&n.s("title").unwrap_or_default(), &rows.collect::<Vec<_>>().join("\n"))
+}
+
 /// A piece of a layout as words.
 fn node(n: &Node) -> String {
     let s = |k: &str| n.s(k).filter(|t| !t.is_empty());
@@ -446,6 +461,7 @@ fn node(n: &Node) -> String {
         "image" => s("alt").unwrap_or_default(),
         "chart" => n.chart().map(|c| chart(&c)).unwrap_or_default(),
         "table" => n.table().map(|g| table(&std::iter::once(g.columns).chain(g.rows).collect::<Vec<_>>())).unwrap_or_default(),
+        "lanes" => lanes(n),
         "timeline" => n.timeline().map(|t| timeline(&t)).unwrap_or_default(),
         "board" => n.board().map(|b| board(&b)).unwrap_or_default(),
         "map" => n.map().map(|m| map(&m)).unwrap_or_default(),

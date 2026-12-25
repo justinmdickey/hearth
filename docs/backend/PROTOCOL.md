@@ -1258,6 +1258,14 @@ older block draws exactly as before. Version 2 adds:
   `bar`, `ring`, `dots` (with `of`) or `icon` (a name from `docs/fixtures/ui-icons.json`), and a `tone`.
 - **`stat`** takes `big`; **`list`** takes `check` (ticked on the device, kept there) and `reveal` (the detail stays
   covered until asked for); **`timer`** takes `seconds` and a `label` and counts down on the device.
+- **A small line**: a `stat`, an item of `list` or `pairs`, or a table cell may carry `spark`, 2 to 60 numbers, oldest first
+  (`null` for a missing one). In a cell, pair or stat without words of its own the newest number is its words.
+- **A figure that counts down**: a `stat` with `until` (`2026-12-31T23:59:00-05:00`; without an offset it is the time of the
+  device, a day alone is counted in days) and no `value`. Once over it says how long ago that was. It is worked out only
+  while it is on the screen, and shows no seconds where the device asks for less motion. A copy has the moment itself.
+
+An app from before `spark` and `until` ignores both; the server writes the moment, or the newest number, into the reply as
+the words it shows.
 
 Rules both apps keep, tested against `ui-parity.json` (the same file as the server's), `docs/fixtures/ui-draw.json` and
 `docs/fixtures/ui-icons.json`: a part that breaks a rule falls back to its words, never to an empty frame; a table wider

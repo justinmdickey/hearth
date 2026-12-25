@@ -274,7 +274,8 @@ object Markdown {
             val text = (listOf(m.groupValues[2]) + body.drop(1)).filter { it.isNotBlank() }.joinToString(" ")
             return MdBlock.Callout(kind, inline(text))
         }
-        return MdBlock.Quote(inline(body.filter { it.isNotBlank() }.joinToString(" ")))
+        // Who said it, behind a dash, has a line of its own.
+        return MdBlock.Quote(inline(body.map { it.trim() }.filter { it.isNotEmpty() }.reduceOrNull { all, l -> all + (if (l.startsWith("— ")) "\n" else " ") + l }.orEmpty()))
     }
 
     // ---- tables ----

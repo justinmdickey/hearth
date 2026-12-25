@@ -128,7 +128,7 @@ pub fn cut(s: &str, max: usize) -> String {
 }
 
 /// A number as every app writes it: whole numbers plainly, others with up to six places.
-fn number_words(d: f64) -> String {
+pub(crate) fn number_words(d: f64) -> String {
     if !d.is_finite() {
         return String::new();
     }
@@ -178,7 +178,13 @@ fn gather(v: &Value, out: &mut Vec<String>, depth: usize) {
         return;
     }
     let Some(o) = v.as_object() else { return };
-    let own: Vec<String> = FALLBACK_WORDS.iter().map(|k| scalar_words(o.get(*k))).filter(|t| !t.is_empty()).collect();
+    let own: Vec<String> = FALLBACK_WORDS
+        .iter()
+        .map(|k| match scalar_words(o.get(*k)) {
+            // A figure that counts down is the moment it counts to.
+            t if t.is_empty() && *k == "value" => o.get("until").and_then(Value::as_str).and_then(crate::rich_time::words).unwrap_or_default(),
+            t => t,
+        }).filter(|t| !t.is_empty()).collect();
     if !own.is_empty() {
         out.push(own.join(" · "));
     }

@@ -124,6 +124,12 @@ fn every_kind_of_block_has_words() {
         ("```device\nentity: light.desk\nname: Desk\n```", "Desk"),
         ("```calc\nBill = slider 10 to 200, start 50\nTip: ${Bill * 0.2}\n```", "Bill: 50\nTip: $10"),
         ("```board Releases\nRecipe box | Shopping list | ready\n```", "Releases\nReady, not deployed\n- Recipe box: Shopping list"),
+        ("```ui\n{\"type\":\"stat\",\"label\":\"Race\",\"until\":\"2026-06-13T09:00\"}\n```", "Race: Jun 13, 2026, 9:00 AM"),
+        ("```ui\n{\"type\":\"pairs\",\"items\":[{\"label\":\"Weight\",\"spark\":[71,70.2]}]}\n```", "Weight: 70.2"),
+        (
+            "```ui\n{\"type\":\"lanes\",\"title\":\"Thursday\",\"labels\":[\"1 PM\",\"2 PM\",\"3 PM\"],\"rows\":[{\"label\":\"Ada\",\"items\":[{\"from\":0,\"to\":1,\"label\":\"free\"},{\"from\":2}]},{\"label\":\"Ben\",\"items\":[]}]}\n```",
+            "Thursday\nAda: 1 PM free, 3 PM",
+        ),
         ("```artifact Garden plan\n<p>hi</p>\n```", "Garden plan"),
         ("```mermaid\ngraph TD\n```", "```mermaid\ngraph TD\n```"),
         ("```ui\n{\"type\":\"nothing-known\",\"x\":[1,2\n```", "```\n{\"type\":\"nothing-known\",\"x\":[1,2\n```"),

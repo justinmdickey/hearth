@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use hearth_core::rich_blocks::{Chart, ChartKind};
 use hearth_core::rich_pieces::{self as pieces, Obj, Vars};
+use hearth_core::rich_time as time;
 use hearth_core::rich_ui::{Node, Ui};
 use serde_json::Value;
 
@@ -149,6 +150,36 @@ fn icon(cr: &gtk::cairo::Context, name: &str, x: f64, y: f64, size: f64) {
     let _ = cr.stroke();
 }
 
+/// The course of a value as a thin line that ends in a dot: the newest number, which stands beside it in words.
+fn spark_line(said: &str, line: Vec<Option<f64>>, width: (i32, i32), height: i32, color: impl Fn(&Pen) -> gdk::RGBA + 'static) -> Canvas {
+    let runs = pieces::spark_runs(&line);
+    Canvas::new(
+        said,
+        width,
+        move |_, _| height,
+        move |pen| {
+            const DOT: f64 = 2.5;
+            let (w, h) = (f64::from(pen.w) - 2.0 * DOT, f64::from(height) - 2.0 * DOT);
+            pen.lines(|cr| {
+                cr.set_line_width(1.75);
+                cr.set_line_cap(gtk::cairo::LineCap::Round);
+                cr.set_line_join(gtk::cairo::LineJoin::Round);
+                set_color(cr, &color(pen));
+                for run in &runs {
+                    // A number alone between two gaps is a dot: a line to itself with round ends.
+                    cr.move_to(DOT + run[0].0 * w, DOT + run[0].1 * h);
+                    run.iter().for_each(|(x, y)| cr.line_to(DOT + x * w, DOT + y * h));
+                    let _ = cr.stroke();
+                }
+                if let Some((x, y)) = runs.last().and_then(|r| r.last()) {
+                    cr.arc(DOT + x * w, DOT + y * h, DOT, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
+            });
+        },
+    )
+}
+
 /// The mark of an item or a cell: a small bar, a ring, dots or an icon. `None` when it has none.
 pub fn mark(m: &Obj, vars: &Vars) -> Option<gtk::Widget> {
     let said = pieces::mark_words(m, vars)?;
@@ -206,6 +237,8 @@ pub fn mark(m: &Obj, vars: &Vars) -> Option<gtk::Widget> {
                 });
             },
         )
+    } else if let Some(line) = pieces::spark(m) {
+        spark_line(&said, line, (64, 64), 20, move |pen| tone(pen, &t, pen.c.accent))
     } else {
         let name = s(m, "icon")?;
         Canvas::new(
@@ -243,7 +276,7 @@ fn has_mark(m: &Obj) -> bool {
 }
 
 fn only_icon(m: &Obj) -> bool {
-    m.contains_key("icon") && !["bar", "ring", "dots"].iter().any(|k| m.contains_key(*k))
+    m.contains_key("icon") && !["bar", "ring", "dots", "spark"].iter().any(|k| m.contains_key(*k))
 }
 
 // ---------- what the person sets ----------
@@ -419,6 +452,94 @@ pub fn timer(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
 
 // ---------- a figure ----------
 
+/// A moment in milliseconds. Without an offset it is the time of this computer.
+fn moment(until: &str) -> Option<(i64, bool)> {
+    let m = time::read(until)?;
+    let here = || glib::DateTime::from_local(m.year, m.month, m.day, m.hour, m.minute, f64::from(m.second)).ok().map(|t| t.to_unix() * 1000);
+    Some((m.millis().or_else(here)?, m.whole_day))
+}
+
+/// Whether `w` is where the person can see it: on a page that is open, and not scrolled away.
+fn in_sight(w: &gtk::Widget) -> bool {
+    let window = w.root().and_downcast::<gtk::Window>();
+    if !w.is_mapped() || window.is_some_and(|w| w.is_suspended()) {
+        return false;
+    }
+    let Some(page) = w.ancestor(gtk::ScrolledWindow::static_type()) else { return true };
+    w.compute_bounds(&page).is_none_or(|b| b.y() + b.height() > 0.0 && b.y() < page.height() as f32)
+}
+
+/// Keeps `shown` at the words of a countdown. They are worked out again only when they change (at
+/// most a minute apart, so that a changed clock is noticed), and only while `shown` is in sight.
+fn count_down(shown: &gtk::Label, until: &str) {
+    let Some((at, day)) = moment(until) else { return };
+    let waits: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let weak = shown.downgrade();
+    let say = move || {
+        let label = weak.upgrade()?;
+        let still = !label.settings().is_gtk_enable_animations();
+        let (text, next) = time::countdown(at - now(), still, day);
+        // Read out in words, not as a clock that is old when it has been said.
+        label.update_property(&[gtk::accessible::Property::Label(&time::countdown(at - now(), true, day).0)]);
+        if at <= now() && text != "Today" {
+            label.add_css_class("dim");
+        }
+        if label.text() != text {
+            label.set_label(&text);
+        }
+        in_sight(label.upcast_ref()).then(|| next.clamp(20, 60_000) as u64)
+    };
+    fn wait(say: Rc<dyn Fn() -> Option<u64>>, waits: Rc<RefCell<Option<glib::SourceId>>>) {
+        if waits.borrow().is_some() {
+            return;
+        }
+        let Some(next) = say() else { return };
+        let again = waits.clone();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(next), move || {
+            again.take();
+            wait(say, again);
+        });
+        waits.replace(Some(id));
+    }
+    let say: Rc<dyn Fn() -> Option<u64>> = Rc::new(say);
+    say();
+    let pending = waits.clone();
+    // Where it is after a scroll is known only once the page has been laid out again: a moment later.
+    let soon = Rc::new(Cell::new(false));
+    let look = Rc::new(move || {
+        if soon.replace(true) {
+            return;
+        }
+        let (say, waits, soon) = (say.clone(), waits.clone(), soon.clone());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
+            soon.set(false);
+            wait(say, waits);
+        });
+    });
+    // What brings it back into sight: its page opens, is scrolled, or the window is shown again.
+    let heard: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>> = Rc::default();
+    let (kept, hears) = (heard.clone(), look);
+    shown.connect_map(move |w| {
+        let mut all = Vec::new();
+        if let Some(page) = w.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() {
+            let (bar, look) = (page.vadjustment(), hears.clone());
+            let id = bar.connect_value_changed(move |_| look());
+            all.push((bar.upcast(), id));
+        }
+        if let Some(window) = w.root().and_downcast::<gtk::Window>() {
+            let look = hears.clone();
+            let id = window.connect_suspended_notify(move |_| look());
+            all.push((window.upcast(), id));
+        }
+        kept.replace(all).into_iter().for_each(|(o, id)| o.disconnect(id));
+        hears();
+    });
+    shown.connect_unmap(move |_| {
+        heard.take().into_iter().for_each(|(o, id)| o.disconnect(id));
+        pending.take().into_iter().for_each(glib::SourceId::remove);
+    });
+}
+
 pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     let p = plate(0);
     p.append(&words(&n.s("label").unwrap_or_default(), &["dim"]));
@@ -429,6 +550,10 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     // A figure is never broken inside: its unit moves down first.
     let shown = draw::text(&figure, &[if n.b("big") { "big" } else { "stat-value" }, "nums", level]);
     shown.set_wrap_mode(gtk::pango::WrapMode::Word);
+    if let Some(until) = n.s("until") {
+        shown.set_label("");
+        count_down(&shown, &until);
+    }
     line.append(&shown);
     if let Some(u) = unit.as_ref().filter(|u| !pieces::unit_under(u)) {
         let u = words(u, &["dim"]);
@@ -440,6 +565,21 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     // A unit that is a note goes under the figure, never beside it.
     if let Some(u) = unit.as_ref().filter(|u| pieces::unit_under(u)) {
         p.append(&words(u, &["dim"]));
+    }
+    if let Some(line) = pieces::spark(&n.props) {
+        let said = pieces::spark_words(&line).unwrap_or_default();
+        let t = match n.s("level").as_deref() {
+            Some("success") => "good",
+            Some("warning") => "warn",
+            Some("error") => "bad",
+            Some("info") => "info",
+            _ => "",
+        };
+        let c = spark_line(&said, line, (80, 200), 28, move |pen| tone(pen, t, pen.c.accent));
+        c.set_hexpand(true);
+        c.set_margin_top(4);
+        c.set_margin_bottom(4);
+        p.append(&c);
     }
     if let Some(d) = n.s("delta") {
         let arrow = match n.s("trend").as_deref() {

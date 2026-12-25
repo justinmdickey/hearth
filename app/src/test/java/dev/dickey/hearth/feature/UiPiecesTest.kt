@@ -28,7 +28,7 @@ import java.io.File
 
 /** The newer parts of the `ui` block (issue #38): values and the words that follow them, drawings, tables, timers. Invented data only. */
 class UiPiecesTest {
-    private val replies = listOf("workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits")
+    private val replies = listOf("workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits", "moments", "asked")
     private fun reply(name: String) = javaClass.classLoader!!.getResource("fixtures/ui-pieces/$name.md")!!.readText()
     private fun ui(md: String): UiBlock = Markdown.parse(md).filterIsInstance<UiBlock>().single()
     private fun doc(name: String) = Json.parseToJsonElement((File("../docs/fixtures/$name").takeIf { it.exists() } ?: File("docs/fixtures/$name")).readText()).jsonObject
@@ -60,6 +60,12 @@ class UiPiecesTest {
         assertEquals("\u2014", UiPieces.fill("{1 / 0}", rate))
         // A block without values leaves braces alone: they are only words there.
         assertEquals("{rate}", UiPieces.fill("{rate}", emptyMap()))
+    }
+
+    @Test fun `a small line and its words`() {
+        assertEquals("50 to 0.25, lowest 0.25, highest 63", UiPieces.sparkWords(listOf(50.0, null, 48.0, 63.0, 0.25)))
+        assertEquals(listOf(listOf(0f to 1f, 0.25f to 0f), listOf(0.75f to 0.5f)), UiPieces.sparkRuns(listOf(1.0, 3.0, null, 2.0, null)))
+        assertEquals(listOf(listOf(0f to 0.5f, 1f to 0.5f)), UiPieces.sparkRuns(listOf(4.0, 4.0)))
     }
 
     @Test fun `a value the person sets moves everything named after it`() {

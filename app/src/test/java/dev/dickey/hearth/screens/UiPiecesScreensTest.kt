@@ -55,13 +55,15 @@ class UiPiecesScreensTest {
     private var theme by mutableStateOf(ThemeChoice.Dark)
     private var large by mutableStateOf(false)
     private var text by mutableStateOf("")
+    /** The time for figures that count down: June 1, 2026, noon in UTC, unless a test moves it. */
+    private var clock = 1780315200000L
 
     private fun show(md: String) {
         text = md
         rule.setContent {
             HearthTheme(theme, AccentChoice.Gold) {
                 val d = LocalDensity.current
-                CompositionLocalProvider(LocalReplyEnv provides ReplyEnv(), LocalMsg provides MsgCtx("k1", "e1", false), LocalDensity provides Density(d.density, if (large) 1.3f else 1f)) {
+                CompositionLocalProvider(LocalReplyEnv provides ReplyEnv(), LocalMsg provides MsgCtx("k1", "e1", false), dev.dickey.hearth.feature.chat.LocalUiClock provides { clock }, LocalDensity provides Density(d.density, if (large) 1.3f else 1f)) {
                     Column(Modifier.testTag("shot").width(420.dp).background(Hearth.colors.background).padding(16.dp)) { MarkdownText(text, false) }
                 }
             }
@@ -177,6 +179,20 @@ class UiPiecesScreensTest {
         has("1 sixth has no room")
     }
 
+    @Test fun `a figure counts down by itself and says when it was over`() {
+        show(block("""{"type":"stack","row":true,"children":[{"type":"stat","label":"Bread out","until":"2026-06-01T12:01:05Z"},{"type":"stat","label":"Guests","until":"2026-06-03T14:00:00Z"}]}"""))
+        has("1:05"); has("2 days 2 h")
+        clock += 5_000; rule.mainClock.advanceTimeBy(1_100); rule.waitForIdle(); has("1:00")
+        clock += 60_000; rule.mainClock.advanceTimeBy(1_100); rule.waitForIdle(); has("Just ended")
+        clock += 5 * 60_000; rule.mainClock.advanceTimeBy(60_100); rule.waitForIdle(); has("Ended 5 min ago"); has("2 days 1 h")
+    }
+
+    @Test fun `a small line stands beside its words, and a cell of nothing else says its newest number`() {
+        show(block("""{"type":"stack","children":[{"type":"table","columns":["City","Rain"],"rows":[["Oslo",{"spark":[3,5,4,9]}],["Rome",{"text":"dry","spark":[2,1,1]}]]},{"type":"pairs","items":[{"label":"Weight","spark":[71,70.5,70.2]}]},{"type":"stat","label":"Sleep","value":"7 h","spark":[6,8,7]}]}"""))
+        has("9"); has("dry"); has("70.2"); has("7 h")
+        assertEquals(4, listOf("3 to 9, lowest 3, highest 9", "2 to 1, lowest 1, highest 2", "71 to 70.2, lowest 70.2, highest 71", "6 to 7, lowest 6, highest 8").count { w -> rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(w, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() })
+    }
+
     /** The pictures in docs/screenshots/ui-pieces: an example reply dark, light and with large type. One reply a test: all of them in one run out of memory. */
     private fun pictures(name: String) {
         show(reply(name))
@@ -194,5 +210,7 @@ class UiPiecesScreensTest {
     @Test fun `pictures of the planets`() = pictures("planets")
     @Test fun `pictures of the heat pump`() = pictures("heatpump")
     @Test fun `pictures of the controls`() = pictures("controls")
+    @Test fun `pictures of figures that move`() = pictures("moments")
+    @Test fun `pictures of a quote and of when everyone is free`() = pictures("asked")
     @Test fun `pictures of the tents`() = pictures("fits")
 }
