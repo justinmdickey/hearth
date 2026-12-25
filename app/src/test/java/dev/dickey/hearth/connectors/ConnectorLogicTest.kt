@@ -15,7 +15,10 @@ import dev.dickey.hearth.model.ConnectorState
 import dev.dickey.hearth.model.ConnectorTool
 import dev.dickey.hearth.model.ServerFeatures
 import dev.dickey.hearth.net.InboxParse
+import dev.dickey.hearth.net.arr
+import dev.dickey.hearth.net.obj
 import dev.dickey.hearth.net.parseObject
+import dev.dickey.hearth.net.str
 import dev.dickey.hearth.notify.NotifyLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,11 +52,11 @@ class ConnectorLogicTest {
     @Test fun `every state in a word or two`() {
         fun s(st: ConnectorState, on: Boolean = true) = ConnectorLogic.state(c("X", st, on), on)
         assertEquals("Ready" to Tone.Quiet, s(ConnectorState.Ready))
-        assertEquals("Sign in" to Tone.Act, s(ConnectorState.NeedsSignIn))
+        assertEquals("Needs a sign-in" to Tone.Act, s(ConnectorState.NeedsSignIn))
         assertEquals("Connecting" to Tone.Quiet, s(ConnectorState.Connecting))
         assertEquals("Not answering" to Tone.Act, s(ConnectorState.NotAnswering))
         assertEquals("Blocked by your organization" to Tone.Quiet, s(ConnectorState.Blocked))
-        assertEquals("Off" to Tone.Quiet, s(ConnectorState.NeedsSignIn, on = false))
+        assertEquals("Off" to Tone.Quiet, s(ConnectorState.NeedsSignIn, on = false)); assertEquals("Blocked by your organization" to Tone.Quiet, s(ConnectorState.Blocked, on = false))
         assertEquals("Not known" to Tone.Quiet, s(ConnectorState.Unknown))
     }
 
@@ -69,6 +72,30 @@ class ConnectorLogicTest {
         assertTrue(ConnectorLogic.waits(c("Calendar", ConnectorState.Off, false).copy(canSignIn = true)))
         assertFalse(ConnectorLogic.waits(c("Notes", ConnectorState.Off, false))); assertFalse("it is on and says what is wrong itself", ConnectorLogic.waits(c("Chat", ConnectorState.NotAnswering).copy(canSignIn = true)))
         assertEquals("1 needs a sign-in", ConnectorLogic.waiting(1)); assertEquals("16 need a sign-in", ConnectorLogic.waiting(16))
+    }
+
+    // ---- the default, and what cannot work (docs/fixtures/connector-default.json: the server's own answers)
+
+    private val shared = parseObject(dev.dickey.hearth.feature.Release115SlashTest.fixture("connector-default.json"))!!
+    private fun answer(i: Int) = ((shared.arr("steps")!![i]) as kotlinx.serialization.json.JsonObject).obj("answer")!!
+
+    @Test fun `the server's answers - which follow the default, which were set here, and one that goes back`() {
+        assertTrue(ServerFeatures.of(shared.obj("features")).connectorDefault); assertFalse("an older server", ServerFeatures.of(parseObject("""{"connectors":1}""")).connectorDefault)
+        val l = ConnectorParse.list(shared.obj("list")!!); fun lines(l: ConnectorList) = l.connectors.map { ConnectorLogic.row(it, it.on, "Work", true) }.map { it.title.removePrefix("Example ") + ": " + it.line }
+        assertEquals(listOf("Mail: Ready \u00b7 Set here", "Calendar: Needs a sign-in", "Board: Blocked by your organization", "Notes: Off \u00b7 Set here", "Files: Blocked by your organization \u00b7 Set here"), lines(l))
+        assertEquals(listOf("Set here", "Follows the default"), l.connectors.take(2).map(ConnectorLogic::whose)); assertNull("not said, not claimed", ConnectorLogic.whose(c("X")))
+        val back = ConnectorParse.connector(answer(0).obj("connector"))!!; assertTrue(back.on); assertEquals(true, back.followsDefault); assertEquals("next_message", answer(0).str("applies"))
+        val later = ConnectorParse.list(answer(1)); assertEquals("it changes with the default again, one set here does not", listOf("Mail" to true, "Notes" to false), later.connectors.take(2).map { it.name.removePrefix("Example ") to it.on })
+        assertFalse(ConnectorParse.connector(answer(2).obj("connector"))!!.on); assertEquals("now", answer(2).str("applies"))
+        for (x in l.connectors) assertEquals(x, ConnectorParse.connector(ConnectorParse.write(x)))
+    }
+
+    @Test fun `one that is blocked is never switched on, waits for nothing, and says who can change it`() {
+        val l = ConnectorParse.list(shared.obj("list")!!).connectors.associateBy { it.name.removePrefix("Example ") }
+        fun can(n: String, on: Boolean = l.getValue(n).on) = ConnectorLogic.row(l.getValue(n), on, "Work", true).canSwitch
+        assertTrue("on: it can be switched off", can("Board")); assertFalse("off: on would not help", can("Files")); assertTrue(can("Notes")); assertFalse("offline", ConnectorLogic.row(l.getValue("Notes"), false, "Work", false).canSwitch)
+        for (n in listOf("Board", "Files")) { assertEquals(ConnectorLogic.ADMIN, ConnectorLogic.why(l.getValue(n))); assertFalse(ConnectorLogic.waits(l.getValue(n).copy(canSignIn = true))) }
+        val cal = l.getValue("Calendar"); assertNull("the button says it", ConnectorLogic.why(cal)); assertEquals("no button: the server's sentence", "Sign in to Example Calendar on claude.ai.", ConnectorLogic.why(cal.copy(canSignIn = false)))
     }
 
     // ---- one connector

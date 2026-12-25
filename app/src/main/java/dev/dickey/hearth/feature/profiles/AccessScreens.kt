@@ -52,9 +52,9 @@ private fun toneOf(t: Tone) = Hearth.colors.let { c -> when (t) { Tone.Bad -> c.
 
 /** A provider: its name and state open its page, its switch acts in place. Two targets, each at least 48dp. */
 @Composable
-fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, lines: Int = 2, onChange: (Boolean) -> Unit) {
+fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, lines: Int = 2, secondLines: Int = 2, onChange: (Boolean) -> Unit) {
     GroupSwitchRow(
-        r.title, r.on, onChange, second = r.line.ifEmpty { null }, onOpen = onOpen, enabled = r.canSwitch, titleLines = lines, secondLines = 2, titleColor = if (r.on) null else Hearth.colors.textSecondary,
+        r.title, r.on, onChange, second = r.line.ifEmpty { null }, onOpen = onOpen, enabled = r.canSwitch, titleLines = lines, secondLines = secondLines, titleColor = if (r.on) null else Hearth.colors.textSecondary,
         switchLabel = r.switchLabel, spoken = r.spoken, secondLeading = if (r.tone != Tone.Quiet) ({ Dot(toneOf(r.tone)) }) else null,
     )
 }

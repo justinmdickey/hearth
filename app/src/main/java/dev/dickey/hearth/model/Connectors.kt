@@ -28,6 +28,10 @@ data class ConnectorTool(
 data class AccountConnector(
     val id: String, val name: String, val state: ConnectorState, val on: Boolean, val message: String? = null,
     val toolCount: Int = 0, val canSignIn: Boolean = false, val tools: List<ConnectorTool>? = null,
+    /** False = the person switched it in this profile. Null = the server did not say. */
+    val followsDefault: Boolean? = null,
+    /** The organization doesn't allow it, also said while it is off here. */
+    val blocked: Boolean = false,
 )
 
 /** The connectors of one profile. [available] false = there are none to show, and [message] is the server's reason. */
@@ -52,7 +56,7 @@ object ConnectorParse {
         return AccountConnector(
             id, o.str("name")?.takeIf { it.isNotBlank() } ?: id, ConnectorState.of(o.str("state")), o.bool("on") == true, o.str("message")?.takeIf { it.isNotBlank() },
             (o.long("toolCount") ?: 0L).coerceIn(0L, 100_000L).toInt(), o.bool("canSignIn") == true,
-            o.arr("tools")?.mapNotNull { tool(it as? JsonObject) },
+            o.arr("tools")?.mapNotNull { tool(it as? JsonObject) }, o.bool("followsDefault"), o.bool("blocked") == true,
         )
     }
 
@@ -86,6 +90,7 @@ object ConnectorParse {
     }
     fun write(c: AccountConnector): JsonObject = buildJsonObject {
         put("id", c.id); put("name", c.name); put("state", c.state.wire); put("on", c.on); put("message", text(c.message)); put("toolCount", c.toolCount); put("canSignIn", c.canSignIn)
+        c.followsDefault?.let { put("followsDefault", it) }; put("blocked", c.blocked)
         c.tools?.let { ts -> put("tools", JsonArray(ts.map { t -> buildJsonObject { put("name", t.name); put("readOnly", t.readOnly); put("destructive", t.destructive); put("asks", t.asks); put("alwaysAllowed", t.always); put("canAlwaysAllow", t.canAlways) } })) }
     }
     private fun text(s: String?) = s?.let(::JsonPrimitive) ?: JsonNull

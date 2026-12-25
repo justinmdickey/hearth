@@ -32,6 +32,11 @@ async fn each_switch_and_permission_reaches_the_server_as_it_was_meant() {
     assert!(p.switch("Example_Notes", false));
     assert!(!p.switched("Example_Notes", api.set_connector("personal", "Example_Notes", false).await), "off counts at once");
 
+    // Back to the default, which is off: a choice that said on is gone, and the default counts again.
+    assert!(p.follow("Example_Chat"));
+    assert!(!p.switched("Example_Chat", api.follow_default("personal", "Example_Chat").await));
+    assert_eq!((p.one("Example_Chat").unwrap().on, p.one("Example_Chat").unwrap().follows_default), (false, Some(true)));
+
     let asked = p.load();
     p.opened("Example_Mail", asked, api.connector("personal", "Example_Mail").await);
     let tools = |p: &Page| p.one("Example_Mail").unwrap().tools.clone().unwrap();
@@ -47,7 +52,7 @@ async fn each_switch_and_permission_reaches_the_server_as_it_was_meant() {
     let asked = p.set_new(true).unwrap();
     assert!(p.new_set(asked, api.set_new_connectors("personal", true).await));
     let on = |p: &Page, id: &str| p.list.as_ref().unwrap().connectors.iter().any(|c| c.id == id && c.on);
-    assert!(on(&p, "Example_Drive") && !on(&p, "Example_Notes"), "one switched by hand stays");
+    assert!(on(&p, "Example_Drive") && on(&p, "Example_Chat") && !on(&p, "Example_Notes"), "one switched by hand stays");
 
     assert!(p.set_used(false) && p.used_set(api.use_connectors("personal", false).await));
     load(&api, &mut p, "personal", false).await;
@@ -57,6 +62,7 @@ async fn each_switch_and_permission_reaches_the_server_as_it_was_meant() {
     let as_meant = [
         ("PATCH Example_Notes", json!({"on": true})),
         ("PATCH Example_Notes", json!({"on": false})),
+        ("PATCH Example_Chat", json!({"followsDefault": true})),
         ("PUT Example_Mail/always", json!({"tool": "send_message", "allow": true})),
         ("PUT Example_Mail/always", json!({"tool": "send_message", "allow": false})),
         ("PATCH ", json!({"newConnectors": "on"})),

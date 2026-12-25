@@ -1044,6 +1044,8 @@ Fake: `FakeInbox` (JVM tests); tests under `app/src/test/.../inbox/`.
 The connectors of the server's claude.ai account (mail, a calendar, ...) in Claude Code chats. There is one Claude account
 per server, so every profile sees the same ones; each profile has its own switches and its own "always allow".
 `GET /api/server-info` has `features.connectors: 1`. Absent: nothing of this shows anywhere in the app.
+`features.connectorDefault: 1`: one connector can go back to the default, and each has `blocked`. Absent: the way back does
+not show. The server's own answers to both apps' tests: `docs/fixtures/connector-default.json`.
 
 ### Calls
 
@@ -1053,6 +1055,7 @@ per server, so every profile sees the same ones; each profile has its own switch
 | `PATCH /api/profiles/:id/connectors` | `{"newConnectors": "on" or "off"}`, the profile's default. Answers the whole list, without asking Claude. |
 | `GET /api/profiles/:id/connectors/:connector` | `{"connector": Connector}` with `tools`. |
 | `PATCH /api/profiles/:id/connectors/:connector` | `{"on": bool}` answers `{"connector", "applies"}`. Off counts at once (`now`), on from the next message (`next_message`). |
+| the same call | `{"followsDefault": true}` takes the person's choice away: the profile's default counts again, now and whenever it changes. The same answer; `next_message` only when that switched it on. |
 | `POST .../:connector/sign-in` | `{}` answers `{"url", "message"}`. No link: 502 `no_link`. |
 | `POST .../:connector/check` | `{}` tries it again and answers `{"connector", "message"}`; the message is shown. |
 | `PUT .../:connector/always` | `{"tool", "allow"}` answers `{"connector"}`. 409 for a tool that only reads or that deletes. |
@@ -1061,14 +1064,16 @@ per server, so every profile sees the same ones; each profile has its own switch
 ```json
 { "profile": "work", "available": true, "reason": null, "message": null, "newConnectors": "off", "checkedAt": 1790000000000, "checking": false,
   "connectors": [
-    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "followsDefault": false, "toolCount": 12, "canSignIn": false,
+    { "id": "Example_Mail", "name": "Example Mail", "state": "ready", "message": null, "on": true, "followsDefault": false, "toolCount": 12, "canSignIn": false, "blocked": false,
       "tools": [ { "name": "send", "readOnly": false, "destructive": false, "asks": true, "alwaysAllowed": false, "canAlwaysAllow": true } ] } ] }
 ```
 
 - `state`: `ready`, `needs_sign_in`, `connecting`, `not_answering`, `blocked` (by the organization), `off` (in this profile).
   An unknown one is never drawn as ready. `message` is a sentence to show as it is, or null.
+- `blocked` is also true while a connector is off here, when `state` hides it. Such a one can be switched off, not on: the app
+  shows "Blocked by your organization" and who can change that, and no sign-in, check or permissions.
 - `newConnectors` is the profile's default and starts `off` everywhere. It counts for every connector that nobody switched
-  by hand in this profile (`followsDefault: true`), also one that is in the list already. There is no way back from by hand.
+  by hand in this profile (`followsDefault: true`), also one that is in the list already. One switched by hand (`false`) stays as it is until it goes back to the default.
 - The list is shown in the order it comes in: on first, then ready, needing a sign-in, the rest, then by name. The app folds
   those that need a sign-in under one line; for one that is off `canSignIn` says so, as its `state` is hidden.
 - `available: false` comes with an empty list, a `reason` and a `message`. The app shows the message; for
@@ -1099,6 +1104,8 @@ The question ends with an answer, with Stop, with the run, or after 5 minutes; w
 - A notification names the connector and the tool and never offers Allow. An Inbox row offers Allow only when it has the
   whole `detail`, the detail names the connector and the tool, and the tool does not delete; "Always allow" too, under the
   card's rule. The row shows 12 lines then and says how many more there are.
+- A row whose switch was set by hand says "Set here". Its page says "Set here" or "Follows the default", and for the first has
+  "Follow the default", which acts at once.
 - On the connector's page each tool with `canAlwaysAllow` is "Ask" or "Always allow". One that deletes says that it always asks.
 - Only https links on exactly `claude.ai` or `claude.com` are opened. Back in the app the page calls `check` once.
 - Offline the last list shows and nothing can be changed.

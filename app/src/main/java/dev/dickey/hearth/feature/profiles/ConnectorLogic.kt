@@ -22,6 +22,11 @@ object ConnectorLogic {
     const val OFFLINE = "Offline. This is the last list."
     const val NONE = "No connectors. Add them on claude.ai."
     const val NEXT_MESSAGE = "On from the next message"
+    const val NEW_SAYS = "The default for those not set here"
+    const val SET_HERE = "Set here"
+    const val FOLLOWS = "Follows the default"
+    const val FOLLOW = "Follow the default"
+    const val ADMIN = "Only its admin can change that, on claude.ai."
     const val ASK = "Ask"
     const val ALWAYS = "Always allow"
     const val ALWAYS_ASKS = "Can delete or overwrite. Always asks."
@@ -35,25 +40,36 @@ object ConnectorLogic {
 
     /** The state in a word or two, and whether it needs the person. */
     fun state(c: AccountConnector, on: Boolean): Pair<String, Tone> = when {
+        blocked(c) -> "Blocked by your organization" to Tone.Quiet
         !on -> "Off" to Tone.Quiet
         c.state == ConnectorState.Ready -> "Ready" to Tone.Quiet
-        c.state == ConnectorState.NeedsSignIn -> "Sign in" to Tone.Act
+        c.state == ConnectorState.NeedsSignIn -> "Needs a sign-in" to Tone.Act
         c.state == ConnectorState.Connecting -> "Connecting" to Tone.Quiet
         c.state == ConnectorState.NotAnswering -> "Not answering" to Tone.Act
-        c.state == ConnectorState.Blocked -> "Blocked by your organization" to Tone.Quiet
         // Just switched on: how it is comes with the server's answer.
         c.state == ConnectorState.Off -> "Checking" to Tone.Quiet
         else -> "Not known" to Tone.Quiet
     }
 
     fun row(c: AccountConnector, on: Boolean, profile: String, canSwitch: Boolean): AccessRow {
-        val (line, tone) = state(c, on)
+        val (word, tone) = state(c, on)
+        val line = if (c.followsDefault == false) "$word \u00b7 $SET_HERE" else word
         val name = name(c.name)
-        return AccessRow(c.id, name, line, tone, on, canSwitch, "$name. $line. Opens details.", "Use $name in $profile")
+        return AccessRow(c.id, name, line, tone, on, canSwitch && maySwitch(c, on), "$name. $line. Opens details.", "Use $name in $profile")
     }
 
+    /** The organization doesn't allow it; the server says so while it is off too. */
+    fun blocked(c: AccountConnector) = c.blocked || c.state == ConnectorState.Blocked
+    /** One that is blocked can be switched off, never on: that would not help. */
+    fun maySwitch(c: AccountConnector, on: Boolean) = on || !blocked(c)
+    /** What stands under the state on its page. A button that says the same makes it unneeded. */
+    fun why(c: AccountConnector): String? = if (blocked(c)) ADMIN else c.message.takeIf { c.state != ConnectorState.NeedsSignIn || !c.canSignIn }
+    /** Where its switch comes from, or null when the server did not say. */
+    fun whose(c: AccountConnector): String? = c.followsDefault?.let { if (it) FOLLOWS else SET_HERE }
+    fun defaultIs(on: Boolean) = "The default is " + if (on) "on" else "off"
+
     /** Waits for a sign-in, also while it is off: the server hides the state then, but still says that one can be started. */
-    fun waits(c: AccountConnector) = c.state == ConnectorState.NeedsSignIn || !c.on && c.canSignIn
+    fun waits(c: AccountConnector) = !blocked(c) && (c.state == ConnectorState.NeedsSignIn || !c.on && c.canSignIn)
     fun waiting(n: Int) = if (n == 1) "1 needs a sign-in" else "$n need a sign-in"
 
     /** The server's order. Rows keep the places they had in [order] while the page is open, so none moves under the finger; new ones go last. */

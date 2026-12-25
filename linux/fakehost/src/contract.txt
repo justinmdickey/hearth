@@ -41,7 +41,7 @@
 @origin = id name
 @artifact = id title created pinned session message automation:@origin
 @libfile = path name type mime size modified pinned session message automation:@origin
-@connector = id name state message on followsDefault toolCount readOnlyToolCount lastSeenAt canSignIn alwaysAllowed tools{name readOnly destructive asks alwaysAllowed canAlwaysAllow}
+@connector = id name state message on followsDefault toolCount readOnlyToolCount lastSeenAt canSignIn alwaysAllowed blocked tools{name readOnly destructive asks alwaysAllowed canAlwaysAllow}
 @connectors = profile available reason message newConnectors=on|off checkedAt checking connectors:@connector
 @can = ok reason
 @session = id cwd name parentSessionId created modified messageCount firstMessage running status approvals scope toolsProfile engine path
@@ -156,7 +156,7 @@ POST /api/devices/{entity}/action < action data* session -> ok state:@device
 GET /api/profiles/{id}/connectors ? refresh -> +@connectors
 PATCH /api/profiles/{id}/connectors < newConnectors=on|off -> +@connectors
 GET /api/profiles/{id}/connectors/{connector} -> connector:@connector
-PATCH /api/profiles/{id}/connectors/{connector} < on -> connector:@connector applies=now|next_message
+PATCH /api/profiles/{id}/connectors/{connector} < on followsDefault -> connector:@connector applies=now|next_message
 POST /api/profiles/{id}/connectors/{connector}/sign-in < -> url message
 POST /api/profiles/{id}/connectors/{connector}/check < -> connector:@connector message
 PUT /api/profiles/{id}/connectors/{connector}/always < tool allow -> connector:@connector

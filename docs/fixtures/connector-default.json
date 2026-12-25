@@ -1,0 +1,222 @@
+{
+ "features": {
+  "connectors": 1,
+  "connectorDefault": 1
+ },
+ "list": {
+  "profile": "work",
+  "available": true,
+  "reason": null,
+  "message": null,
+  "newConnectors": "on",
+  "checkedAt": 1790000000000,
+  "checking": false,
+  "connectors": [
+   {
+    "id": "Example_Mail",
+    "name": "Example Mail",
+    "state": "ready",
+    "message": null,
+    "on": true,
+    "followsDefault": false,
+    "toolCount": 4,
+    "readOnlyToolCount": 1,
+    "lastSeenAt": 1790000000000,
+    "canSignIn": false,
+    "alwaysAllowed": [],
+    "blocked": false
+   },
+   {
+    "id": "Example_Calendar",
+    "name": "Example Calendar",
+    "state": "needs_sign_in",
+    "message": "Sign in to Example Calendar on claude.ai.",
+    "on": true,
+    "followsDefault": true,
+    "toolCount": 0,
+    "readOnlyToolCount": 0,
+    "lastSeenAt": 1790000000000,
+    "canSignIn": true,
+    "alwaysAllowed": [],
+    "blocked": false
+   },
+   {
+    "id": "Example_Board",
+    "name": "Example Board",
+    "state": "blocked",
+    "message": "The organization does not allow Example Board here. Only its admin can change that on claude.ai.",
+    "on": true,
+    "followsDefault": true,
+    "toolCount": 0,
+    "readOnlyToolCount": 0,
+    "lastSeenAt": 1790000000000,
+    "canSignIn": false,
+    "alwaysAllowed": [],
+    "blocked": true
+   },
+   {
+    "id": "Example_Notes",
+    "name": "Example Notes",
+    "state": "off",
+    "message": null,
+    "on": false,
+    "followsDefault": false,
+    "toolCount": 4,
+    "readOnlyToolCount": 1,
+    "lastSeenAt": 1790000000000,
+    "canSignIn": false,
+    "alwaysAllowed": [],
+    "blocked": false
+   },
+   {
+    "id": "Example_Files",
+    "name": "Example Files",
+    "state": "off",
+    "message": null,
+    "on": false,
+    "followsDefault": false,
+    "toolCount": 0,
+    "readOnlyToolCount": 0,
+    "lastSeenAt": 1790000000000,
+    "canSignIn": false,
+    "alwaysAllowed": [],
+    "blocked": true
+   }
+  ]
+ },
+ "steps": [
+  {
+   "call": "PATCH /api/profiles/work/connectors/Example_Notes",
+   "body": {
+    "followsDefault": true
+   },
+   "answer": {
+    "connector": {
+     "id": "Example_Notes",
+     "name": "Example Notes",
+     "state": "ready",
+     "message": null,
+     "on": true,
+     "followsDefault": true,
+     "toolCount": 4,
+     "readOnlyToolCount": 1,
+     "lastSeenAt": 1790000000000,
+     "canSignIn": false,
+     "alwaysAllowed": [],
+     "blocked": false
+    },
+    "applies": "next_message"
+   }
+  },
+  {
+   "call": "PATCH /api/profiles/work/connectors",
+   "body": {
+    "newConnectors": "off"
+   },
+   "answer": {
+    "profile": "work",
+    "available": true,
+    "reason": null,
+    "message": null,
+    "newConnectors": "off",
+    "checkedAt": 1790000000000,
+    "checking": false,
+    "connectors": [
+     {
+      "id": "Example_Mail",
+      "name": "Example Mail",
+      "state": "ready",
+      "message": null,
+      "on": true,
+      "followsDefault": false,
+      "toolCount": 4,
+      "readOnlyToolCount": 1,
+      "lastSeenAt": 1790000000000,
+      "canSignIn": false,
+      "alwaysAllowed": [],
+      "blocked": false
+     },
+     {
+      "id": "Example_Notes",
+      "name": "Example Notes",
+      "state": "off",
+      "message": null,
+      "on": false,
+      "followsDefault": true,
+      "toolCount": 4,
+      "readOnlyToolCount": 1,
+      "lastSeenAt": 1790000000000,
+      "canSignIn": false,
+      "alwaysAllowed": [],
+      "blocked": false
+     },
+     {
+      "id": "Example_Calendar",
+      "name": "Example Calendar",
+      "state": "off",
+      "message": null,
+      "on": false,
+      "followsDefault": true,
+      "toolCount": 0,
+      "readOnlyToolCount": 0,
+      "lastSeenAt": 1790000000000,
+      "canSignIn": true,
+      "alwaysAllowed": [],
+      "blocked": false
+     },
+     {
+      "id": "Example_Board",
+      "name": "Example Board",
+      "state": "off",
+      "message": null,
+      "on": false,
+      "followsDefault": true,
+      "toolCount": 0,
+      "readOnlyToolCount": 0,
+      "lastSeenAt": 1790000000000,
+      "canSignIn": false,
+      "alwaysAllowed": [],
+      "blocked": true
+     },
+     {
+      "id": "Example_Files",
+      "name": "Example Files",
+      "state": "off",
+      "message": null,
+      "on": false,
+      "followsDefault": false,
+      "toolCount": 0,
+      "readOnlyToolCount": 0,
+      "lastSeenAt": 1790000000000,
+      "canSignIn": false,
+      "alwaysAllowed": [],
+      "blocked": true
+     }
+    ]
+   }
+  },
+  {
+   "call": "PATCH /api/profiles/work/connectors/Example_Mail",
+   "body": {
+    "followsDefault": true
+   },
+   "answer": {
+    "connector": {
+     "id": "Example_Mail",
+     "name": "Example Mail",
+     "state": "off",
+     "message": null,
+     "on": false,
+     "followsDefault": true,
+     "toolCount": 4,
+     "readOnlyToolCount": 1,
+     "lastSeenAt": 1790000000000,
+     "canSignIn": false,
+     "alwaysAllowed": [],
+     "blocked": false
+    },
+    "applies": "now"
+   }
+  }
+ ]
+}

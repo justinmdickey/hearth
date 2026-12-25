@@ -16,7 +16,7 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 
 - **Small apps inside Hearth**, made and changed by asking. [#42](https://github.com/justinmdickey/hearth/issues/42)
 - **Five more reply blocks:** sparkline, quote, poll, countdown, overlap. Decided together with the rich replies work. [#27](https://github.com/justinmdickey/hearth/issues/27)
-- **Connectors:** back to the default for one of them. [#44](https://github.com/justinmdickey/hearth/issues/44)
+- **Connectors:** signing in, and a blocked one, tried with a real account. [#44](https://github.com/justinmdickey/hearth/issues/44)
 
 ## Ideas, not decided
 

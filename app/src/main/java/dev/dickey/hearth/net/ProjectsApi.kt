@@ -156,8 +156,11 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun connectors(profile: String, refresh: Boolean = false): ConnectorList =
         ConnectorParse.list(call("GET", "api", "profiles", profile, "connectors", query = mapOf("refresh" to if (refresh) "1" else null), timeoutSec = CLAUDE_SECONDS))
     open suspend fun connector(profile: String, id: String): AccountConnector = one(call("GET", "api", "profiles", profile, "connectors", id, timeoutSec = CLAUDE_SECONDS))
-    open suspend fun setConnector(profile: String, id: String, on: Boolean): ConnectorChange =
-        call("PATCH", "api", "profiles", profile, "connectors", id, body = buildJsonObject { put("on", on) }).let { ConnectorChange(one(it), it.str("applies") == "next_message") }
+    open suspend fun setConnector(profile: String, id: String, on: Boolean): ConnectorChange = change(profile, id) { put("on", on) }
+    /** Takes the person's choice away: the profile's default counts again, now and later (`features.connectorDefault`). */
+    open suspend fun followDefault(profile: String, id: String): ConnectorChange = change(profile, id) { put("followsDefault", true) }
+    private suspend fun change(profile: String, id: String, what: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+        call("PATCH", "api", "profiles", profile, "connectors", id, body = buildJsonObject(what)).let { ConnectorChange(one(it), it.str("applies") == "next_message") }
     /** The profile's default for connectors nobody switched by hand. Gives the whole list after it: several rows can have changed. */
     open suspend fun setNewConnectors(profile: String, on: Boolean): ConnectorList =
         ConnectorParse.list(call("PATCH", "api", "profiles", profile, "connectors", body = buildJsonObject { put("newConnectors", if (on) "on" else "off") }))

@@ -81,7 +81,7 @@ class ConnectorRouteTest {
         show { ConnectorsScreen(container, "work", {}) { _, _ -> } }
         until { onScreen("Example Mail") }
         val mail = { rule.onNodeWithContentDescription("Use Example Mail in this profile") }
-        mail().assertIsOn().performClick(); until { fake.bodies.any { it.toString() == """{"on":false}""" } && onScreen("Off") }
+        mail().assertIsOn().performClick(); until { fake.bodies.any { it.toString() == """{"on":false}""" } && onScreen("Off \u00b7 Set here") }
         until { container.connectors.state.value.getValue("work").moving.isEmpty() }   // a tap while the last one is on its way does nothing
         mail().assertIsOff().performClick(); until { fake.bodies.any { it.toString() == """{"on":true}""" } }
         until { runCatching { mail().assertIsOn() }.isSuccess }
@@ -112,6 +112,15 @@ class ConnectorRouteTest {
         show { ConnectorsScreen(container, "work", {}, { went = it }) { _, _ -> } }
         until { onScreen("Claude is switched off for the Work profile. Connectors only work in Claude chats.") }
         rule.onNodeWithText("Open Claude").performClick(); assertEquals("work", went)
+    }
+
+    @Test fun `back to the default from the connector's page, and an older server does not offer it`() {
+        show { ConnectorScreen(container, "work", "Example_Mail", {}) }
+        until { onScreen("Set here") }; assertFalse(onScreen(ConnectorLogic.FOLLOW))
+        fake.features["connectorDefault"] = 1; fake.connectorsNew["work"] = "off"; runBlocking { container.projects.refresh() }
+        until { onScreen(ConnectorLogic.FOLLOW) }; rule.onNodeWithText(ConnectorLogic.FOLLOW).performClick()
+        until { onScreen("Follows the default") && !onScreen(ConnectorLogic.FOLLOW) }
+        rule.onNodeWithText("Use in this profile").assertIsOff(); assertEquals(listOf("""{"followsDefault":true}"""), fake.bodies.map { it.toString() })
     }
 
     @Test fun `sign in opens the browser, and coming back checks by itself`() {
