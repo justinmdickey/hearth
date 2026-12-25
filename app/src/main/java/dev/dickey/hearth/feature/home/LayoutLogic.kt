@@ -39,8 +39,8 @@ data class MenuLayout(val order: List<MenuPart>, val hidden: Set<MenuPart>)
 /** One layout as this app can draw it. [sections] may be empty: then Home is the standard one, and the layout sets the menu or colors. */
 data class HomeLayout(val theme: ThemeChoice?, val accent: AccentChoice?, val sections: List<HomeSection>, val menu: MenuLayout? = null)
 
-/** "Layout changed": what the assistant's tool says it did, for the card in the chat. */
-data class LayoutChange(val profile: String, val rev: Long, val previous: Long, val note: String)
+/** What the assistant's tool says it did, for the card in the chat: a change of Home, or of the page of [project]. */
+data class LayoutChange(val profile: String, val rev: Long, val previous: Long, val note: String, val project: String? = null)
 
 /**
  * Reads the layout document of a server (PROTOCOL.md "Home layout"). Nothing in it can stop the app: a part that is unknown or wrong is
@@ -52,6 +52,10 @@ object LayoutLogic {
     private val nodes = setOf("text", "stat", "meter", "pairs", "list", "tags", "table", "chart", "timeline", "stack", "grid")
 
     const val CHANGED = "Layout changed"
+    const val PAGE_CHANGED = "Project page changed"
+    const val PAGE_AS_BEFORE = "The page is as it was before"
+    /** On a project's page without cards. */
+    const val ASK_FOR_CARD = "Ask in a chat here for a card on this page."
     const val BROKEN = "Your custom home couldn\u2019t be shown. This is the standard one."
     const val BROKEN_NEW = "The newest home couldn\u2019t be shown. This is the one before."
     const val AS_BEFORE = "The layout is as it was before"
@@ -88,6 +92,11 @@ object LayoutLogic {
         if (sections.isEmpty() && !understood) return null
         return HomeLayout(theme, accent, sections, menu)
     }
+
+    /** The cards of a project's page, as many as there are. */
+    fun cards(page: JsonObject?): List<HomeSection.Card> = try {
+        page?.takeIf { it.long("v") == 1L }?.arr("cards").orEmpty().mapNotNull { e -> (e as? JsonObject)?.takeIf { it.str("type") == "card" }?.let(::card) }.distinctBy { it.id }
+    } catch (_: Exception) { emptyList() } catch (_: StackOverflowError) { emptyList() }
 
     /** The menu of a layout, without the names this version does not know. Null = nothing in it changes anything. */
     private fun menu(o: JsonObject?): MenuLayout? {
@@ -150,8 +159,10 @@ object LayoutLogic {
     /** `details` of the layout tool's result. Only a whole new layout gets a card with Undo: new figures on a card do not. */
     fun change(details: JsonObject?): LayoutChange? {
         details ?: return null
-        if (details.str("kind") != "layout" || details.str("action") != "set") return null
-        return LayoutChange(details.str("profile") ?: return null, details.long("rev") ?: return null, details.long("previous") ?: return null, text(details, "note", 200).orEmpty())
+        val kind = details.str("kind")
+        if (kind != "layout" && kind != "page" || details.str("action") != "set") return null
+        val project = if (kind == "page") details.str("projectId") ?: return null else null
+        return LayoutChange(details.str("profile") ?: return null, details.long("rev") ?: return null, details.long("previous") ?: return null, text(details, "note", 200).orEmpty(), project)
     }
 
     /** The chats of Home: the ones that are in no project, latest first. */

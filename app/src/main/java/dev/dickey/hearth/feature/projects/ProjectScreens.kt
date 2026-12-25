@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.data.ChatSummary
 import dev.dickey.hearth.data.InboxMark
+import dev.dickey.hearth.feature.home.HearthCard
+import dev.dickey.hearth.feature.home.HomeSection
+import dev.dickey.hearth.feature.home.LayoutLogic
+import dev.dickey.hearth.feature.home.LiveNow
+import dev.dickey.hearth.feature.home.LiveSheet
+import dev.dickey.hearth.feature.home.PageNow
+import dev.dickey.hearth.feature.home.PageTouch
+import dev.dickey.hearth.feature.home.touched
+import dev.dickey.hearth.feature.inbox.LocalTapClock
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.SheetItem
 import dev.dickey.hearth.feature.shell.whenLabel
@@ -79,6 +89,8 @@ data class ProjectPageUi(
     val repoProblem: String? = null, val repoBusy: Boolean = false,
     /** The auto ship switch; null = not offered here. */
     val autoShip: AutoShipUi? = null,
+    /** The assistant's cards here; null = this server has none, or they were not read yet. [reading]: the live ones being read because the person asked. */
+    val cards: List<HomeSection.Card>? = null, val reading: Set<String> = emptySet(),
 )
 
 /** [busy] while the server is asked; [notice] when it did not work. */
@@ -90,9 +102,11 @@ class ProjectPageActions(
     val onRetryRepo: () -> Unit = {}, val onShip: () -> Unit = {}, val onFix: () -> Unit = {}, val onOutput: (String) -> Unit = {}, val onStop: () -> Unit = {},
     /** The switch, with the release files as they are on screen. */
     val onAutoShip: (Boolean, dev.dickey.hearth.model.ReleaseFiles?) -> Unit = { _, _ -> }, val onResume: (dev.dickey.hearth.model.ReleaseFiles) -> Unit = {},
+    /** Reads a live card now, and opens the page with its switch. Null = this server has none. */
+    val onRefreshCard: ((String) -> Unit)? = null, val onLiveCards: () -> Unit = {},
 )
 
-/** The project page: a new chat, its chats, what changed and the checks, AGENTS.md, where it lives. A download, a missing repo and a ship run are said at the top. */
+/** The project page: a new chat, the assistant's cards, its chats, what changed and the checks, AGENTS.md, where it lives. A download, a missing repo and a ship run are said at the top. */
 @Composable
 fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
     val c = Hearth.colors
@@ -104,7 +118,12 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             if (ui.problem != null) StateBlock(ui.problem, action = "Try again", onAction = a.onRetry) else if (!ui.loading) StateBlock("This project is no longer here")
             return@Column
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        // The cards come a moment after the page and change by themselves: no tap may land on what was somewhere else.
+        val clock = LocalTapClock.current
+        val touch = remember { PageTouch() }
+        val cards = touch.hold(PageNow(p.id, ui.cards))
+        SideEffect { touch.drawn(cards, clock.uptime()) }
+        Column(Modifier.fillMaxSize().touched(touch, clock, drop = true).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Try again" to a.onRetry))
             if (p.archived) Notice("This project is archived. Its files are untouched, and nothing can run in it until it is restored.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Restore" to a.onRestore))
             ClonePart(p, a)
@@ -114,6 +133,7 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
 
             ui.offer.run?.let { ShipPart(it, ui.now, ui.stopping, ui.shipNotice, a.onStop, a.onShip, a.onOutput) }
 
+            cards.cards?.let { CardsPart(p, it, ui, a) }
             if (ui.chats.isNotEmpty() || ProjectLogic.hasFiles(p)) ChatsPart(p, ui, a)
             ChangesPart(p, ui, a)
 
@@ -140,6 +160,16 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             }
         }
     }
+}
+
+/** What the assistant put on this page. Without anything, one line says how to ask for it. */
+@Composable
+private fun CardsPart(p: Project, cards: List<HomeSection.Card>, ui: ProjectPageUi, a: ProjectPageActions) {
+    var menu by rememberSaveable(p.id) { mutableStateOf<String?>(null) }
+    if (cards.isEmpty()) { if (ProjectLogic.canNewChat(p)) Text(LayoutLogic.ASK_FOR_CARD, style = HearthType.body, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = GROUP_SIDE + 16.dp).padding(top = 16.dp)); return }
+    val at = LiveNow(ui.now, !ui.offline, ui.reading, rests = p.archived)
+    cards.forEach { s -> androidx.compose.runtime.key(s.id) { HearthCard(s, at, if (a.onRefreshCard != null) ({ menu = s.id }) else null) } }
+    cards.firstOrNull { it.id == menu }?.let { s -> LiveSheet(s, a.onRefreshCard.takeIf { !p.archived }, a.onLiveCards) { menu = null } }
 }
 
 /** The project's chats: the ones that need the person, then the working ones, then the newest. A long list is folded. */

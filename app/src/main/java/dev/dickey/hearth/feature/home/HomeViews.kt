@@ -51,7 +51,6 @@ import dev.dickey.hearth.feature.inbox.InboxRow
 import dev.dickey.hearth.feature.inbox.InboxSection
 import dev.dickey.hearth.feature.inbox.LocalTapClock
 import dev.dickey.hearth.feature.inbox.RowKind
-import dev.dickey.hearth.feature.live.Live
 import dev.dickey.hearth.feature.live.LiveFoot
 import dev.dickey.hearth.feature.live.LiveLine
 import dev.dickey.hearth.feature.live.LiveLogic
@@ -175,7 +174,7 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
                     is HomeSection.Actions -> FlowRow(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                         s.items.forEach { Shortcut(it, tap { a.onPrompt(it.prompt) }) }
                     }
-                    is HomeSection.Card -> Card(s, u, if (a.onRefresh != null) tap { menu = s.id } else null)
+                    is HomeSection.Card -> HearthCard(s, LiveNow(u.now, u.connected, u.reading), if (a.onRefresh != null) tap { menu = s.id } else null)
                     is HomeSection.Inbox -> u.inbox?.let { rows ->
                         GroupLabel(if (u.needsYou > 0) "Inbox · ${u.needsYou}" else "Inbox", Modifier.fillMaxWidth().semantics { heading() })
                         Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth()) {
@@ -203,13 +202,14 @@ fun HomeContent(ui: HomeUi, a: HomeActions, modifier: Modifier = Modifier) {
             }
         }
     }
-    (state.shown?.sections?.firstOrNull { it is HomeSection.Card && it.id == menu } as? HomeSection.Card)?.let { s -> s.live?.let { LiveSheet(s, it, a) { menu = null } } }
+    (state.shown?.sections?.firstOrNull { it is HomeSection.Card && it.id == menu } as? HomeSection.Card)?.let { s -> LiveSheet(s, a.onRefresh, a.onLiveCards) { menu = null } }
 }
 
-/** What can be done with the live card that was tapped. */
+/** What can be done with the live card that was tapped. [onRefresh] null = nothing reads it now. */
 @Composable
-private fun LiveSheet(s: HomeSection.Card, live: Live, a: HomeActions, onDismiss: () -> Unit) = HSheet(onDismiss) {
-    LiveMenu(s.title, if (live.state == LiveState.Off) null else ({ onDismiss(); a.onRefresh?.invoke(live.id) })) { onDismiss(); a.onLiveCards() }
+fun LiveSheet(s: HomeSection.Card, onRefresh: ((String) -> Unit)?, onLiveCards: () -> Unit, onDismiss: () -> Unit) {
+    val live = s.live ?: return
+    HSheet(onDismiss) { LiveMenu(s.title, if (live.state == LiveState.Off || onRefresh == null) null else ({ onDismiss(); onRefresh(live.id) })) { onDismiss(); onLiveCards() } }
 }
 
 /** 36 dp drawn in a target of 48, with a line around it. */
@@ -224,17 +224,20 @@ private fun Shortcut(s: HomeAction, onClick: () -> Unit) {
     }
 }
 
-/** What the assistant wrote, and that it did. Nothing in it can be tapped but the app's own line on a live one. */
+/** What the line of a live card is worked out from. [reading]: the ones being read because the person asked. [rests]: nothing reads them, their project is archived. */
+data class LiveNow(val now: Long, val connected: Boolean, val reading: Set<String> = emptySet(), val rests: Boolean = false)
+
+/** What the assistant wrote on Home or on a project's page, and that it did. Nothing in it can be tapped but the app's own line on a live one. */
 @Composable
-private fun Card(s: HomeSection.Card, u: HomeUi, onLive: (() -> Unit)?) {
+fun HearthCard(s: HomeSection.Card, at: LiveNow, onLive: (() -> Unit)?) {
     val c = Hearth.colors
     Spacer(Modifier.height(24.dp))
     Group(Modifier.padding(horizontal = GROUP_SIDE).fillMaxWidth().testTag("home-card-" + s.id)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (s.title.isNotEmpty()) Text(s.title, style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.semantics { heading() })
             UiStill(s.ui)
-            val by = @Composable { Text(LayoutLogic.BY_HEARTH, style = HearthType.caption, color = c.textMuted) }
-            if (s.live == null) by() else LiveFoot(if (s.live.id in u.reading) LiveLine(LiveLogic.REFRESHING, false) else LiveLogic.line(s.live, u.now, u.connected), onLive, by)
+            if (s.live == null) Text(LayoutLogic.BY_HEARTH, style = HearthType.caption, color = c.textMuted)
+            else LiveFoot(if (s.live.id in at.reading) LiveLine(LiveLogic.REFRESHING, false) else LiveLogic.line(s.live, at.now, at.connected, at.rests), onLive, LayoutLogic.BY_HEARTH)
         }
     }
 }
@@ -250,14 +253,14 @@ private fun InboxLine(r: InboxRow, onClick: () -> Unit) {
     )
 }
 
-/** In the chat, where the assistant changed Home. [onUndo] null = there is another layout by now. */
+/** In the chat, where the assistant changed Home or its project's page. [onUndo] null = that is another one by now. */
 @Composable
 fun HomeChangedCard(change: LayoutChange, onUndo: (() -> Unit)?) {
     val c = Hearth.colors
     Group(Modifier.fillMaxWidth().testTag("home-changed")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(LayoutLogic.CHANGED, style = HearthType.rowTitle, color = c.text)
+                Text(if (change.project == null) LayoutLogic.CHANGED else LayoutLogic.PAGE_CHANGED, style = HearthType.rowTitle, color = c.text)
                 if (change.note.isNotEmpty()) Text(change.note, style = HearthType.body, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             if (onUndo != null) PillButton("Undo", onUndo, Modifier.padding(start = 12.dp), quiet = true)

@@ -204,7 +204,8 @@ pub struct ChatPane {
     /// See [`know_engine`](Self::know_engine).
     engine: RefCell<String>,
     /// The profile and `rev` of the layout in use, and the Undo of each "Layout changed" here.
-    layout_now: RefCell<Option<(String, i64)>>,
+    layout_now: RefCell<super::layouts::InUse>,
+    on_page_change: super::Callback<String>,
     layout_cards: RefCell<Vec<(glib::WeakRef<gtk::Button>, hearth_core::layout::Change)>>,
     rows: RefCell<Vec<Row>>,
     status_row: gtk::Box,
@@ -517,6 +518,7 @@ impl ChatPane {
             blank: Cell::new(false),
             engine: RefCell::default(),
             layout_now: RefCell::default(),
+            on_page_change: super::Callback::default(),
             layout_cards: RefCell::default(),
             page,
             rows: RefCell::new(Vec::new()),
@@ -859,8 +861,11 @@ impl ChatPane {
         self.focus();
     }
 
-    /// Which layout is in use, for the Undo of the ones that were made in this chat.
-    pub fn set_layout_now(&self, now: Option<(String, i64)>) {
+    /// What is in use, for the Undo of what was changed in this chat.
+    pub fn set_layout_now(&self, now: super::layouts::InUse) {
+        if *self.layout_now.borrow() == now {
+            return;
+        }
         self.layout_cards.borrow_mut().retain(|(undo, change)| undo.upgrade().map(|b| b.set_visible(super::layouts::can_undo(change, &now))).is_some());
         self.layout_now.replace(now);
     }
@@ -868,7 +873,21 @@ impl ChatPane {
     pub(super) fn layout_card(&self, change: &hearth_core::layout::Change) -> gtk::Widget {
         let (card, undo) = super::layouts::change_card(change, &self.layout_now.borrow());
         self.layout_cards.borrow_mut().push((undo.downgrade(), change.clone()));
+        if let Some(project) = &change.project {
+            self.on_page_change.borrow().iter().for_each(|f| f(project.clone()));
+        }
         card
+    }
+
+    /// `f` hears of each project whose page was changed in the chat on screen.
+    pub fn connect_page_change(&self, f: impl Fn(String) + 'static) {
+        self.on_page_change.replace(Some(Box::new(f)));
+    }
+
+    /// The projects whose pages were changed in this chat.
+    pub fn changed_pages(&self) -> Vec<String> {
+        let cards = self.layout_cards.borrow();
+        cards.iter().filter(|(undo, _)| undo.upgrade().is_some()).filter_map(|(_, c)| c.project.clone()).collect()
     }
 
     pub fn focus(&self) {

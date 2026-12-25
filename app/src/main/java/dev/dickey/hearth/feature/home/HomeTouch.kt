@@ -33,12 +33,19 @@ open class Touch<T : Any>(private val owner: (T) -> Any?, private val standing: 
     val counts: Boolean get() = !early
 }
 
+/** What a part is to a finger: new values in a live card leave it the same one. */
+private fun stands(s: HomeSection): Any = if (s is HomeSection.Card && s.live != null) listOf(s.id, s.title, s.live.id) else s
+
 /** What stands where on Home: a time that moves on ("5 min ago") changes nothing of that, and new values in a live card do not either. */
-class HomeTouch : Touch<HomeUi>({ it.state.profile }, { u -> listOf(u.state.profile, u.state.shown?.sections?.map { s -> if (s is HomeSection.Card && s.live != null) listOf(s.id, s.title, s.live.id) else s }, homeProblem(u.state), u.inbox?.map { listOf(it.key, it.title, it.second) }, u.projects?.map { it.id to it.name }, u.chats.map { it.id to it.title }) })
+class HomeTouch : Touch<HomeUi>({ it.state.profile }, { u -> listOf(u.state.profile, u.state.shown?.sections?.map(::stands), homeProblem(u.state), u.inbox?.map { listOf(it.key, it.title, it.second) }, u.projects?.map { it.id to it.name }, u.chats.map { it.id to it.title }) })
 
 /** The side menu's arrangement and whose it is. What comes and goes in its lists is as it always was. */
 data class MenuNow(val profile: String?, val menu: MenuLayout?)
 class MenuTouch : Touch<MenuNow>({ it.profile }, { listOf(it.menu) }, first = false)
+
+/** The cards of a project's page, over its chats and all the rest. Null = not read yet. */
+data class PageNow(val project: String?, val cards: List<HomeSection.Card>?)
+class PageTouch : Touch<PageNow>({ it.project }, { p -> listOf(p.project, p.cards?.map(::stands)) }, first = false)
 
 /** Tells [touch] of every finger on this. [drop] = a tap that came too early does not reach what it hit. */
 internal fun Modifier.touched(touch: Touch<*>, clock: TapClock, drop: Boolean = false): Modifier = pointerInput(touch) {

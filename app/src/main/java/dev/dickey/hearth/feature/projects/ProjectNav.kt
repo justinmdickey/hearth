@@ -14,7 +14,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -24,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
 import dev.dickey.hearth.data.ChatSummary
+import dev.dickey.hearth.feature.live.LookAtPage
+import dev.dickey.hearth.feature.live.liveRoute
+import dev.dickey.hearth.feature.live.rememberNow
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.model.Project
@@ -42,7 +44,6 @@ import dev.dickey.hearth.ui.components.SettingsSection
 import dev.dickey.hearth.ui.theme.Hearth
 import dev.dickey.hearth.ui.theme.HearthType
 import java.time.LocalDate
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What the person does to a project from anywhere: each says what happened in one line at the bottom. */
@@ -97,6 +98,17 @@ fun ProjectOptions(container: AppContainer, project: Project?, onPage: ((Project
     renaming?.let { p -> EditDialog("Rename project", p.name, onSave = { t -> renaming = null; onDismiss(); ProjectDo.rename(container, p, t) }, onDismiss = { renaming = null; onDismiss() }, placeholder = "Project name") }
 }
 
+/** Reads the cards of [project]'s page now, after each connection, and again when [turn] is another; the server says the rest by itself. Without the feature nothing is asked. */
+@Composable
+fun KnowPage(container: AppContainer, project: String?, turn: Any? = null) {
+    val on = container.projects.state.collectAsState().value.features.projectCards
+    LaunchedEffect(project, on, turn) {
+        if (project == null || !on) return@LaunchedEffect
+        launch { container.client.connected.collect { container.pages.load(project) } }
+        container.pages.load(project)
+    }
+}
+
 /** The project page, kept fresh by the list's pushes and its own read. */
 @Composable
 fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openChat: (String) -> Unit, newChat: (Project) -> Unit, go: (String) -> Unit) {
@@ -109,9 +121,14 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     var preview by remember(id) { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf(false) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val now = rememberNow()
     val p = st.byId(id) ?: detail?.project
-    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    val pages by container.pages.state.collectAsState()
+    val lives by container.lives.state.collectAsState()
+    val cards = pages[id]?.cards?.takeIf { st.features.projectCards }
+    // Archived, its cards come to rest; restored, they are read again.
+    KnowPage(container, id, p?.archived)
+    LookAtPage(container, id.takeIf { st.features.widgets && link == LinkState.Connected && p?.archived == false && cards.orEmpty().any { it.live != null } })
     val work = remember(id) { container.projectWork(id) }
     // Read again when the project changed (a push), when the connection came back, and on Try again.
     LaunchedEffect(id, tick, link == LinkState.Connected, p?.updatedAt) {
@@ -140,7 +157,8 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
         ProjectPageUi(p, pageChats, detail?.git, loading, problem, preview, now, LocalDate.now(),
             offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title, stopping = ws.stopping, shipNotice = ws.notice,
             repoProblem = repoProblems[id], repoBusy = repoBusy,
-            autoShip = p?.takeIf { ProjectLogic.showsAutoShip(it, st.features) }?.let { AutoShipUi(ws.autoBusy, ws.autoNotice) }),
+            autoShip = p?.takeIf { ProjectLogic.showsAutoShip(it, st.features) }?.let { AutoShipUi(ws.autoBusy, ws.autoNotice) },
+            cards = cards, reading = lives.reading),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },
@@ -151,6 +169,8 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
             onResume = { files -> container.scope.launch { work.autoShip(true, files.version) } },
             onRetryRepo = { if (!repoBusy) { repoBusy = true; container.scope.launch { container.projects.retryRepo(id); repoBusy = false } } },
             onRetryClone = { p?.let { ProjectDo.retryClone(container, it) } }, onRemove = { p?.let { ProjectDo.remove(container, it, onBack) } },
+            onRefreshCard = p?.profile?.takeIf { st.features.widgets }?.let { profile -> { card -> container.scope.launch { container.lives.refresh(profile, card, id)?.let { container.snacks.tryEmit(Snack(it)) } } } },
+            onLiveCards = { p?.profile?.let { go(liveRoute(it)) } },
         ),
     )
     output?.let { dev.dickey.hearth.feature.chat.CodeFullScreen("", it) { output = null } }

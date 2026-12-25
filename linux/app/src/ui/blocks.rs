@@ -196,7 +196,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Step(step) => plain_label(&hearth_core::steps::step_line(step), "step").upcast(),
                 Block::Subagent(s) => rich::subagent(s, || false),
                 Block::Note(text) => plain_label(text, "note").upcast(),
-                Block::Layout(change) => super::layouts::change_card(change, &None).0,
+                Block::Layout(change) => super::layouts::change_card(change, &Default::default()).0,
                 Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
                 Block::Automation(name) => automation(name),
             },

@@ -7,11 +7,11 @@ use hearth_core::live as words;
 use super::rich::all;
 use super::*;
 
-fn by_name(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+pub fn by_name(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
     find(root, &|w| w.widget_name() == name)
 }
 
-fn press(root: &gtk::Widget, name: &str) {
+pub fn press(root: &gtk::Widget, name: &str) {
     match by_name(root, name).and_downcast::<gtk::Button>() {
         Some(b) => b.emit_clicked(),
         None => fail(&format!("no button {name}")),
@@ -19,7 +19,7 @@ fn press(root: &gtk::Widget, name: &str) {
 }
 
 /// The lines under the live cards, from the top: the words, and whether the dot is there.
-fn lines(root: &gtk::Widget) -> Vec<(gtk::Button, String, bool)> {
+pub fn lines(root: &gtk::Widget) -> Vec<(gtk::Button, String, bool)> {
     let of = |b: gtk::Button| {
         let text = all::<gtk::Label>(b.upcast_ref()).first().map(|l| l.text().to_string()).unwrap_or_default();
         let dot = find(b.upcast_ref(), &|w| w.has_css_class("dot") && w.is_visible()).is_some();
@@ -28,8 +28,13 @@ fn lines(root: &gtk::Widget) -> Vec<(gtk::Button, String, bool)> {
     all::<gtk::Button>(root).into_iter().filter(|b| b.widget_name() == "live-line").map(of).collect()
 }
 
-fn says_now(root: &gtk::Widget) -> Vec<String> {
+pub fn says_now(root: &gtk::Widget) -> Vec<String> {
     lines(root).into_iter().map(|l| l.1).collect()
+}
+
+/// The one line under a card: how fresh it is, and who wrote it.
+pub fn signed(age: &str) -> String {
+    words::Line { words: age.to_owned(), warns: false }.signed().words
 }
 
 /// The number on the first card, as the layout has it.
@@ -49,7 +54,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     let root: gtk::Widget = home.clone().upcast();
     until("Home is there", || home.is_mapped() && idle(&app)).await;
     pause(600).await;
-    let want = ["Updated 5 min ago", "Updated 2 hr ago · The device did not answer", "Updated 2 min ago", "Switched off"];
+    let want = ["Updated 5 min ago", "Updated 2 hr ago · The device did not answer", "Updated 2 min ago", "Switched off"].map(signed);
     if says_now(&root) != want || lines(&root).iter().map(|l| l.2).ne([false, true, false, false]) {
         fail(&format!("the lines under the cards: {:?}", says_now(&root)));
     }
@@ -78,7 +83,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     let menu = find(first.upcast_ref(), &|w| w.is::<gtk::Popover>()).unwrap_or_else(|| fail("no menu"));
     save_widget(&app, &menu, &dir, "live-menu");
     click(first.upcast_ref(), words::REFRESH);
-    until("the new value is there", || says_now(&root)[0] == "Updated just now" && used(&app) != before).await;
+    until("the new value is there", || says_now(&root)[0] == signed("Updated just now") && used(&app) != before).await;
     pause(300).await;
     if lines(&root)[0].0 != first || (bar.value() - at).abs() > 0.5 {
         fail("the card is the same one, and the page stands where it stood");

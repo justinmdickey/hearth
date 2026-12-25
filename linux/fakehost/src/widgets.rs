@@ -1,4 +1,4 @@
-//! Cards on Home that keep themselves up to date (docs/backend/PROTOCOL.md, "Live cards"). A stored
+//! Cards that keep themselves up to date (docs/backend/PROTOCOL.md, "Live cards"). A stored
 //! layout has only a card's id in `live`; what it shows is put in on the way out, as the real server
 //! does. Nothing is really read: a reading makes the next number, or fails again.
 
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::{layouts, refuse, AppState, FakeHost, Inner};
 
+const ARCHIVED: &str = "This project is archived.";
 const MIN: i64 = 60_000;
 
 struct Widget {
@@ -54,7 +55,7 @@ impl Widgets {
             Widget { error: Some("The device did not answer."), tried: now - 15 * MIN, ..of("wgt_shed", 140, 900, json!({"type": "device", "entity": "sensor.shed_warmth"}), json!({"value": "text"}), 19) },
             Widget { on: false, ..of("wgt_mail", 1500, 3600, json!({"type": "hearth", "fact": "inbox"}), json!({"needs_you": "number"}), 3) },
             of("wgt_graph", 2, 900, script(&format!("{disk}\n# kept for the graph")), json!({"used": "number"}), 48),
-            of("wgt_old", 90, 7200, json!({"type": "hearth", "fact": "project_checks", "project": "proj-garden"}), json!({"status": "text", "summary": "text"}), 0),
+            of("wgt_old", 90, 7200, json!({"type": "hearth", "fact": "project_checks", "project": "proj-garden"}), json!({"status": "text", "summary": "text"}), 2),
         ]
     }
 
@@ -67,6 +68,7 @@ impl Widgets {
                 let v = |n: i64| if [3, 4, 6, 12, 13, 14].contains(&n) { Value::Null } else { json!(w.value - (23 - n) / 2) };
                 json!({"type": "chart", "kind": "line", "labels": labels, "series": [{"name": "Used", "values": (0..24).map(v).collect::<Vec<_>>()}], "unit": "%"})
             }
+            "wgt_old" => json!({"type": "stat", "label": "Checks", "value": format!("{} of 18 failed", w.value)}),
             _ => json!({"type": "stat", "label": "Waiting for you", "value": w.value.to_string()}),
         }
     }
@@ -80,13 +82,23 @@ impl Widgets {
     }
 
     /// `doc` as an app gets it.
-    pub(crate) fn shown(&self, mut doc: Value) -> Value {
-        for card in doc.get_mut("home").and_then(Value::as_array_mut).into_iter().flatten() {
+    pub(crate) fn shown(&self, doc: Value) -> Value {
+        self.on_page(doc, false)
+    }
+
+    /// The same of a project's page: `archived`, its live cards are at rest.
+    pub(crate) fn on_page(&self, mut doc: Value, archived: bool) -> Value {
+        let part = if doc.get("cards").is_some() { "cards" } else { "home" };
+        for card in doc.get_mut(part).and_then(Value::as_array_mut).into_iter().flatten() {
             let Some(id) = card["live"].as_str().map(str::to_owned) else { continue };
             (card["ui"], card["live"]) = match self.all.iter().find(|w| w.id == id) {
                 Some(w) => (
                     json!({"type": "stack", "children": [Widgets::block(w), {"type": "text", "text": "Updated at some time"}]}),
-                    json!({"id": id, "state": Widgets::state(w), "at": w.at, "triedAt": w.tried, "error": w.error.filter(|_| w.on), "every": w.every}),
+                    if archived && w.on {
+                        json!({"id": id, "state": "stale", "at": w.at, "triedAt": w.tried, "error": ARCHIVED, "every": w.every})
+                    } else {
+                        json!({"id": id, "state": Widgets::state(w), "at": w.at, "triedAt": w.tried, "error": w.error.filter(|_| w.on), "every": w.every})
+                    },
                 ),
                 None => (json!({"type": "text", "text": "This live card is no longer kept. Ask for it again to get it back."}), json!({"id": id, "state": "removed", "at": null, "triedAt": null, "error": null, "every": null})),
             };
@@ -94,12 +106,22 @@ impl Widgets {
         doc
     }
 
-    fn info(w: &Widget, layout: &Value) -> Value {
-        let card = layout["home"].as_array().into_iter().flatten().find(|c| c["live"] == w.id);
-        let place = card.map_or(Value::Null, |c| json!({"type": "home", "card": c["id"], "title": c["title"]}));
-        let next = if w.on && card.is_some() { json!(w.tried + w.every * 1000) } else { Value::Null };
+    fn info(g: &Inner, w: &Widget, profile: &str) -> Value {
+        let of = |doc: Value, part: &str| doc[part].as_array().and_then(|all| all.iter().find(|c| c["live"] == w.id).cloned());
+        let page = Widgets::page_of(g, w.id);
+        let place = match (&page, of(g.layouts.now(profile), "home")) {
+            (_, Some(c)) => json!({"type": "home", "card": c["id"], "title": c["title"]}),
+            (Some(id), _) => of(g.pages.now(id), "cards").map_or(Value::Null, |c| json!({"type": "project", "project": id, "name": g.projects[id].name, "card": c["id"], "title": c["title"]})),
+            _ => Value::Null,
+        };
+        let next = if w.on && !place.is_null() && !page.is_some_and(|id| g.projects[&id].archived) { json!(w.tried + w.every * 1000) } else { Value::Null };
         json!({"id": w.id, "place": place, "source": w.source, "fields": w.fields, "every": w.every, "span": 24, "approved": true, "on": w.on, "state": Widgets::state(w),
             "at": w.at, "triedAt": w.tried, "error": w.error.filter(|_| w.on), "nextAt": next, "createdAt": w.at - 86_400_000})
+    }
+
+    /// The project on whose page the widget is.
+    fn page_of(g: &Inner, id: &str) -> Option<String> {
+        g.projects.keys().find(|p| g.pages.now(p)["cards"].as_array().is_some_and(|all| all.iter().any(|c| c["live"] == id))).cloned()
     }
 
     fn read(w: &mut Widget) {
@@ -130,10 +152,12 @@ fn with(g: &mut Inner, id: &str, act: impl FnOnce(&mut Widget) -> Option<Respons
     if let Some(r) = act(w) {
         return r;
     }
-    layouts::tell(g, profile);
-    let layout = g.layouts.now(profile);
+    match Widgets::page_of(g, id) {
+        Some(project) => crate::project_cards::tell(g, &project),
+        None => layouts::tell(g, profile),
+    }
     let w = g.widgets.all.iter().find(|w| w.id == id).expect("it was there");
-    Json(json!({"widget": Widgets::info(w, &layout)})).into_response()
+    Json(json!({"widget": Widgets::info(g, w, profile)})).into_response()
 }
 
 pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -144,8 +168,7 @@ pub(crate) async fn list(State((st, _)): State<AppState>, headers: HeaderMap, Pa
     if !g.widgets.on {
         return no(StatusCode::NOT_FOUND, "not_found", "live widgets are not available on this server", "feature");
     }
-    let layout = g.layouts.now(&id);
-    Json(json!({"widgets": g.widgets.all.iter().map(|w| Widgets::info(w, &layout)).collect::<Vec<_>>()})).into_response()
+    Json(json!({"widgets": g.widgets.all.iter().map(|w| Widgets::info(&g, w, &id)).collect::<Vec<_>>()})).into_response()
 }
 
 pub(crate) async fn look(State((st, _)): State<AppState>, headers: HeaderMap, Path(_): Path<String>, Json(b): Json<Value>) -> Response {
@@ -193,7 +216,11 @@ pub(crate) async fn refresh(State((st, _)): State<AppState>, headers: HeaderMap,
         Widgets::read(w);
         None
     };
-    with(&mut st.lock().unwrap(), &wid, act, &id)
+    let mut g = st.lock().unwrap();
+    if Widgets::page_of(&g, &wid).is_some_and(|p| g.projects[&p].archived) {
+        return no(StatusCode::CONFLICT, "conflict", ARCHIVED, "project");
+    }
+    with(&mut g, &wid, act, &id)
 }
 
 pub(crate) async fn remove(State((st, _)): State<AppState>, headers: HeaderMap, Path((id, wid)): Path<(String, String)>) -> Response {
@@ -201,12 +228,16 @@ pub(crate) async fn remove(State((st, _)): State<AppState>, headers: HeaderMap, 
         return r;
     }
     let mut g = st.lock().unwrap();
+    let page = Widgets::page_of(&g, &wid);
     let had = g.widgets.all.len();
     g.widgets.all.retain(|w| w.id != wid);
     if g.widgets.all.len() == had {
         return no(StatusCode::NOT_FOUND, "not_found", "no such widget", "widget");
     }
-    layouts::tell(&g, &id);
+    match page {
+        Some(project) => crate::project_cards::tell(&g, &project),
+        None => layouts::tell(&g, &id),
+    }
     Json(json!({"ok": true})).into_response()
 }
 

@@ -1290,7 +1290,8 @@ asked for that. Present when `features.widgets: 1`; without it nothing below is 
 All calls are under `/api/profiles/:id/widgets`. A no is `{error, message, what}` with `what` = `feature`, `profile` or `widget`.
 
 - `GET` → `{widgets: [{id, place, source, fields, every, span, approved, on, state, at, triedAt, error, nextAt, createdAt}]}`. `place` is
-  `{type: "home", card, title}`, or null for one that is kept only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
+  `{type: "home", card, title}`, `{type: "project", project, name, card, title}` (see "Cards on a project's page"), or null for one that is kept
+  only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
   `{type: "hearth", fact, project?}` with `fact` one of `inbox reminder project_checks project_changes project_release`.
 - `POST /look` `{}` → `{ok, forMs: 120000}`: somebody looks. Reading the layout counts as looking too.
 - `POST /:wid/refresh` `{}` → `{widget}` after the reading, which may take 20 seconds. A reading that failed is a 200 with `stale`. 409 when it is off,
@@ -1311,7 +1312,43 @@ What the app holds itself to:
   its switch, its script on request, and Delete, which asks first.
 - The question about a script shows all of it, and cannot be allowed from a notification.
 - `null` in a chart is a gap. Nothing is drawn across it.
-- Everything here is by the id of the live card and does not know about Home, because other places will show the same record.
+- Its line and "Written by Hearth" are one quiet line, which wraps between the two where it does not fit.
+- Everything here is by the id of the live card and does not know where the card is shown.
+
+## Cards on a project's page
+
+The assistant puts cards on a project's page, as it does on Home: the same cards, live or not. Present when `features.projectCards: 1`; without it
+nothing below is asked and the page looks as it always did. Examples both apps are tested against: `docs/fixtures/project-pages.json`.
+
+```json
+{ "v": 1, "cards": [ { "type": "card", "id": "plan", "title": "Plan", "ui": { "type": "text", "text": "Paint first, then the roof." } } ] }
+```
+
+A page has its own line of revisions (`rev`) and has nothing to do with the Home of its profile. `page` is null, with `rev` 0, for one nobody made.
+
+- `GET /api/projects/:id/page` → `{profile, projectId, page, rev, revs}`. Reading it counts as looking.
+- `POST /api/projects/:id/page/look` `{}` → `{ok, forMs: 120000}`: somebody looks.
+- `POST /api/projects/:id/page/restore` `{rev}` → `{profile, projectId, page, rev, previous}`; 0 is the page without cards. 409 when that one is no longer
+  kept, or the project is archived.
+- `POST /api/projects/:id/page/reset` `{}` → the same, without cards. No app asks for it yet.
+- A 404 has `what` = `project` or `feature`.
+- Event `page.changed` `{profile, projectId, rev, page}`: another page, or new values under the same `rev`. New values come only while somebody looks.
+- The tool's result has `details: {kind: "page", action: "set", profile, projectId, rev, previous, note}`. `action: "card_set"` is new values on a card.
+- Refresh, the switch and Delete of a live card are those of "Live cards", under the profile of the project.
+- Archived: nothing is read. Its live cards are `stale` with the error "This project is archived.", `nextAt` is null, and a refresh is a 409.
+
+What the app holds itself to:
+
+- The cards stand under New chat and over the chats, as many as arrive. The card, its line and its menu are those of Home.
+- No tap counts on what moved because cards came or went.
+- A page is read when it is opened, after a reconnect, and when its project is archived or restored. An event is only for a page that was read.
+- `look` when the page comes on screen with a live card on it and once a minute while it is there, never from the background. After more than two
+  minutes without one the page is read again.
+- "Project page changed" in the chat has its own Undo, there as long as the page is still the one that chat made. It calls `page/restore`, never the layout.
+- An archived project's cards say "Archived" and their age, without a warning, and nothing offers to read them. The desktop app has no page for an
+  archived project; there only the list of live cards says it.
+- A page without cards has one quiet line that tells how to ask for one.
+- "Live cards" names the project of a card first.
 
 ## Change a message
 

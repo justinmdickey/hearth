@@ -15,6 +15,11 @@ use crate::rich_ui::{self, Ui};
 pub const CHANGED: &str = "Layout changed";
 pub const BROKEN: &str = "Your custom home couldn\u{2019}t be shown. This is the standard one.";
 pub const BROKEN_NEW: &str = "The newest home couldn\u{2019}t be shown. This is the one before.";
+pub const PAGE_CHANGED: &str = "Project page changed";
+pub const PAGE_AS_BEFORE: &str = "The page is as it was before";
+pub const PAGE_GONE: &str = "That page is no longer kept";
+/// On a project's page without cards.
+pub const ASK_FOR_CARD: &str = "Ask in a chat here for a card on this page.";
 pub const AS_BEFORE: &str = "The layout is as it was before";
 pub const BY_HEARTH: &str = "Written by Hearth";
 pub const RESET: &str = "Back to the standard layout";
@@ -121,14 +126,45 @@ pub struct Change {
     pub rev: i64,
     pub previous: i64,
     pub note: String,
+    /// The project whose page it is. `None`: the profile's Home and menu.
+    pub project: Option<String>,
 }
 
 /// `details` of the layout tool's result. New figures on a card are not a new layout.
 pub fn change(details: &Value) -> Option<Change> {
-    if details.str_at("kind") != Some("layout") || details.str_at("action") != Some("set") {
+    let project = match details.str_at("kind")? {
+        "layout" => None,
+        "page" => Some(details.str_at("projectId")?.to_owned()),
+        _ => return None,
+    };
+    if details.str_at("action") != Some("set") {
         return None;
     }
-    Some(Change { profile: details.str_at("profile")?.to_owned(), rev: details.i64_at("rev")?, previous: details.i64_at("previous")?, note: line(details, "note", 200).unwrap_or_default() })
+    Some(Change { project, profile: details.str_at("profile")?.to_owned(), rev: details.i64_at("rev")?, previous: details.i64_at("previous")?, note: line(details, "note", 200).unwrap_or_default() })
+}
+
+/// The cards on one project's page. `rev` 0: nobody made one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub rev: i64,
+    pub cards: Vec<Section>,
+}
+
+impl Page {
+    /// An answer about the page, or a `page.changed` event.
+    pub fn from_json(v: &Value) -> Page {
+        Page { rev: v.i64_at("rev").unwrap_or(0), cards: v.get("page").map(cards).unwrap_or_default() }
+    }
+}
+
+/// The cards of a page's document: as many as come, for the server says how many there may be.
+fn cards(doc: &Value) -> Vec<Section> {
+    if doc.i64_at("v") != Some(1) {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    let all = doc.arr_at("cards").iter().filter(|c| c.str_at("type") == Some("card"));
+    all.filter(|c| seen.insert(c.str_at("id").unwrap_or("").to_owned())).filter_map(card).collect()
 }
 
 /// `None`: nothing at all can be made of it.
@@ -515,6 +551,33 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_page_is_its_cards_and_its_change_is_its_own() {
+        let f: Value = serde_json::from_str(include_str!("../../../docs/fixtures/project-pages.json")).unwrap();
+        let page = |k: &str| Page::from_json(&f[k]);
+        let drawn = |p: &Page| -> Vec<Value> { p.cards.iter().map(|s| if let Section::Card { id, title, live, .. } = s { json!([id, title, live.is_some()]) } else { json!(null) }).collect() };
+        assert_eq!((page("page").rev, json!(drawn(&page("page")))), (4, f["drawn"].clone()));
+        assert_eq!(page("event"), page("page"), "the event brings the same");
+        for n in f["none"].as_array().unwrap() {
+            assert_eq!(Page::from_json(n).cards, []);
+        }
+        let ui = json!({"type": "text", "text": "x"});
+        let mut many: Vec<Value> = (0..9).map(|i| json!({"type": "card", "id": format!("c{i}"), "ui": ui})).collect();
+        many.extend([many[0].clone(), json!({"type": "inbox"}), json!(7), json!({"type": "card", "id": "no"})]);
+        assert_eq!(cards(&json!({"v": 1, "cards": many})).len(), 9, "all that come, each once");
+        assert_eq!(cards(&json!({"v": 2, "cards": many})), []);
+
+        let Section::Card { live: Some(live), .. } = &page("archived").cards[0] else { panic!("a live card") };
+        assert_eq!(live.at_rest(f["now"].as_i64().unwrap()), crate::live::Line { words: f["resting"].as_str().unwrap().into(), warns: false });
+        let set = change(&f["set"]).unwrap();
+        assert_eq!((set.project.as_deref(), set.rev, set.previous), (Some("prj_7f3a2c"), 4, 3));
+        assert_eq!(change(&f["card_set"]), None);
+        let mut whose = f["set"].clone();
+        whose.as_object_mut().unwrap().remove("projectId");
+        assert_eq!(change(&whose), None, "nobody knows which page");
+        assert!(crate::projects::Features::from_json(&f["features"]).project_cards);
+    }
+
+    #[test]
     fn a_layout_is_read_without_the_parts_this_app_does_not_know() {
         let l = read(&doc()).unwrap();
         assert_eq!((l.theme.as_deref(), l.accent.as_deref()), (Some("dark"), Some("Teal")));
@@ -708,7 +771,7 @@ mod tests {
     #[test]
     fn only_a_whole_new_layout_is_a_change_to_undo() {
         let d = json!({"kind": "layout", "action": "set", "profile": "personal", "rev": 7, "previous": 6, "note": "Teal"});
-        assert_eq!(change(&d), Some(Change { profile: "personal".into(), rev: 7, previous: 6, note: "Teal".into() }));
+        assert_eq!(change(&d), Some(Change { profile: "personal".into(), rev: 7, previous: 6, note: "Teal".into(), project: None }));
         assert_eq!(change(&json!({"kind": "layout", "action": "card_set", "profile": "personal", "rev": 7, "previous": 7})), None);
         assert_eq!(change(&json!({"kind": "app", "action": "set"})), None);
     }
