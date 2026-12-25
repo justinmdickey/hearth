@@ -1,9 +1,9 @@
 //! Cards that keep themselves up to date: the line about how fresh one is, telling the server that
 //! somebody looks at them, and the list of a profile's. The words are in `hearth_core::live`.
-//! The line knows nothing of Home: any place that shows a live card can use it.
+//! Home and a project's page (`project_cards`) show them the same way.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,8 +25,9 @@ pub const LINE: &str = "live-line";
 /// What the app remembers of its live cards.
 #[derive(Default)]
 pub struct Lives {
-    /// When the server was last told that somebody looks. `None`: not since the connection came.
-    looked: Cell<Option<Instant>>,
+    /// When the server was last told that somebody looks at a project's page (its id) or at Home
+    /// (`None`), since the connection came.
+    looked: RefCell<HashMap<Option<String>, Instant>>,
     /// The ones being read because the person asked.
     reading: RefCell<HashSet<String>>,
     ticks: Cell<bool>,
@@ -60,16 +61,20 @@ fn fresh(at: &gtk::Box, now: &Line) {
 }
 
 impl App {
-    fn online(&self) -> bool {
+    pub(super) fn online(&self) -> bool {
         self.session.borrow().as_ref().is_some_and(|s| s.link.state().borrow().is_online())
     }
 
-    /// The line of a live card as it is now.
-    pub(super) fn live_line(&self, live: &rules::Live, now: i64, online: bool) -> Line {
+    /// The line of a live card as it is now. `rests`: nothing reads it, its project is archived.
+    pub(super) fn live_line(&self, live: &rules::Live, rests: bool, now: i64, online: bool) -> Line {
         if self.lives.reading.borrow().contains(&live.id) {
             return Line { words: rules::REFRESHING.to_owned(), warns: false };
         }
-        live.line(now, online)
+        if rests {
+            live.at_rest(now)
+        } else {
+            live.line(now, online)
+        }
     }
 
     fn menu_row(self: &Rc<Self>, icon: &'static str, name: &'static str, act: impl Fn(&Rc<App>) + 'static) -> attach::Row {
@@ -82,7 +87,11 @@ impl App {
             return;
         }
         let id = id.to_owned();
-        let off = self.layouts.borrow().shown().is_some_and(|l| l.sections.iter().any(|s| matches!(s, Section::Card { live: Some(l), .. } if l.id == id && l.state == State::Off)));
+        let off = |cards: &[Section]| cards.iter().any(|s| matches!(s, Section::Card { live: Some(l), .. } if l.id == id && l.state == State::Off));
+        let off = match self.page_shown() {
+            Some(p) => off(&self.page_cards(&p.id)),
+            None => self.layouts.borrow().shown().is_some_and(|l| off(&l.sections)),
+        };
         let mut rows = Vec::new();
         if !off {
             rows.push(self.menu_row("retry", rules::REFRESH, move |app| app.refresh_live(&id)));
@@ -110,9 +119,10 @@ impl App {
             if let Err(e) = &got {
                 app.say_at_bottom(&rules::refused(e), false);
             }
-            // The event about it comes only while somebody looks at Home.
+            // The event about it comes only while somebody looks at the card.
             if !matches!(got, Err(ApiError::Unreachable)) {
                 app.read_layout();
+                app.page_shown().iter().for_each(|p| app.read_page(&p.id));
                 app.lives_changed();
             }
         });
@@ -121,43 +131,61 @@ impl App {
     /// Wherever live cards are drawn now: their lines again.
     fn draw_lives(self: &Rc<Self>) {
         self.draw_home();
+        self.draw_page();
         self.say_ages();
     }
 
     /// The connection came or went.
     pub(super) fn lives_link(self: &Rc<Self>) {
         if !self.online() {
-            self.lives.looked.set(None);
+            self.lives.looked.borrow_mut().clear();
         }
+        self.pages_link();
         if self.shell.pane.home.root.is_visible() {
             self.draw_home();
         }
         self.say_ages();
     }
 
-    /// Tells the server that somebody looks at Home, once a minute and only while it is on screen.
+    /// Tells the server that somebody looks at Home or a project's page, once a minute and only while
+    /// it is on screen.
     pub(super) fn look(self: &Rc<Self>) {
-        let on_screen = self.shell.pane.home.root.is_mapped() && !self.window.is_suspended();
-        let live = || self.layouts.borrow().shown().is_some_and(|l| l.sections.iter().any(|s| matches!(s, Section::Card { live: Some(_), .. })));
-        if !on_screen || !self.features().widgets || !self.online() || !live() {
+        if self.window.is_suspended() || !self.features().widgets || !self.online() {
             return;
         }
-        let since = self.lives.looked.get().map(|at| at.elapsed());
+        let live = |cards: &[Section]| cards.iter().any(|s| matches!(s, Section::Card { live: Some(_), .. }));
+        let at = match self.page_shown() {
+            Some(p) if live(&self.page_cards(&p.id)) => Some(p.id),
+            None if self.shell.pane.home.root.is_mapped() && self.layouts.borrow().shown().is_some_and(|l| live(&l.sections)) => None,
+            _ => return,
+        };
+        let since = self.lives.looked.borrow().get(&at).map(Instant::elapsed);
         // Asked every half minute, by timers that are never exact.
         if since.is_some_and(|s| s + Duration::from_secs(5) < LOOK_EVERY) {
             return;
         }
         let Some((api, profile, _)) = self.place() else { return };
-        self.lives.looked.set(Some(Instant::now()));
-        let app = self.clone();
+        self.lives.looked.borrow_mut().insert(at.clone(), Instant::now());
+        let (app, of) = (self.clone(), at.clone());
         glib::spawn_future_local(async move {
-            if let Err(ApiError::Unreachable) = rt::net(async move { api.look(&profile).await }).await {
-                app.lives.looked.set(None);
+            let project = of.clone();
+            let told = rt::net(async move {
+                match project {
+                    Some(id) => api.look_at_page(&id).await,
+                    None => api.look(&profile).await,
+                }
+            });
+            if let Err(ApiError::Unreachable) = told.await {
+                app.lives.looked.borrow_mut().remove(&of);
             }
         });
         // While nobody looked the server read on and sent no event.
         if since.is_none_or(|s| s >= LOOK_HOLDS) {
-            self.read_layout();
+            match at {
+                // The first time, opening the page has read it.
+                Some(id) => since.iter().for_each(|_| self.read_page(&id)),
+                None => self.read_layout(),
+            }
         }
     }
 
@@ -177,7 +205,7 @@ impl App {
 
     // ---- the list of a profile's
 
-    /// The list, from a card on Home: Back leads there again.
+    /// The list, from a card: Back leads there again.
     pub(super) fn open_live(self: &Rc<Self>) {
         let Some((_, profile, _)) = self.place() else { return };
         self.open_settings();
@@ -206,7 +234,7 @@ impl App {
         let (now, online) = (shell::clock().0, self.online());
         for w in self.settings.profiles.lives(&profile).unwrap_or_default() {
             if let Some(l) = named(self.settings.profiles.root.upcast_ref(), &format!("age-{}", w.live.id)).and_downcast::<gtk::Box>() {
-                fresh(&l, &self.live_line(&w.live, now, online));
+                fresh(&l, &self.live_line(&w.live, w.rests, now, online));
             }
         }
     }
@@ -248,10 +276,10 @@ impl App {
                 groups.append(&g);
             }
             Some(all) => {
-                let (home, rest): (Vec<Widget>, Vec<Widget>) = all.into_iter().partition(|w| w.placed);
-                if !home.is_empty() {
+                let (used, rest): (Vec<Widget>, Vec<Widget>) = all.into_iter().partition(|w| w.placed);
+                if !used.is_empty() {
                     let g = plain();
-                    home.iter().for_each(|w| g.append(&self.live_row(profile, w)));
+                    used.iter().for_each(|w| g.append(&self.live_row(profile, w)));
                     groups.append(&g);
                 }
                 if !rest.is_empty() {
@@ -278,7 +306,7 @@ impl App {
         let said = label("", &["small"]);
         said.set_hexpand(true);
         age.append(&said);
-        fresh(&age, &self.live_line(&w.live, shell::clock().0, self.online()));
+        fresh(&age, &self.live_line(&w.live, w.rests, shell::clock().0, self.online()));
         words.append(&age);
         let inside = gtk::Box::builder().spacing(8).build();
         inside.append(&words);
@@ -343,7 +371,7 @@ impl App {
             part.append(&exact(script));
         }
         let ends = gtk::Box::builder().spacing(8).build();
-        if w.on {
+        if w.on && !w.rests {
             let now = pill(rules::REFRESH, false);
             now.set_widget_name(&format!("refresh-{id}"));
             let (app, of) = (Rc::downgrade(self), id.clone());

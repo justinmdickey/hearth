@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use hearth_core::api::ApiError;
-use hearth_core::layout::{Change, Part, AS_BEFORE, CHANGED, FAILED, GONE, HIDDEN, OFFLINE, WAS_RESET};
+use hearth_core::layout::{Change, Part, AS_BEFORE, CHANGED, FAILED, GONE, HIDDEN, OFFLINE, PAGE_CHANGED, WAS_RESET};
 use serde_json::Value;
 
 use super::projects::{clear, label};
@@ -29,11 +29,19 @@ pub fn in_use(settings: &Settings) -> Settings {
     s
 }
 
-/// "Layout changed", in the chat it was changed in. `now` is the layout in use, if it is not the
-/// standard one: only that one can be taken back.
-pub fn change_card(change: &Change, now: &Option<(String, i64)>) -> (gtk::Widget, gtk::Button) {
+/// What is in use now: only that can be taken back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InUse {
+    /// The profile and the revision of its layout, if it is not the standard one.
+    pub home: Option<(String, i64)>,
+    /// The revisions of the projects' pages that were read, without the archived projects'.
+    pub pages: Vec<(String, i64)>,
+}
+
+/// "Layout changed" or "Project page changed", in the chat it was changed in.
+pub fn change_card(change: &Change, now: &InUse) -> (gtk::Widget, gtk::Button) {
     let words = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).valign(gtk::Align::Center).build();
-    words.append(&label(CHANGED, &[]));
+    words.append(&label(if change.project.is_some() { PAGE_CHANGED } else { CHANGED }, &[]));
     if !change.note.is_empty() {
         let note = label(&change.note, &["small", "muted"]);
         note.set_lines(3);
@@ -41,8 +49,16 @@ pub fn change_card(change: &Change, now: &Option<(String, i64)>) -> (gtk::Widget
         words.append(&note);
     }
     let undo = gtk::Button::builder().label("Undo").valign(gtk::Align::Center).css_classes(["chip"]).build();
-    undo.set_action_name(Some("win.layout-undo"));
-    undo.set_action_target_value(Some(&(change.rev, change.previous).to_variant()));
+    match &change.project {
+        Some(id) => {
+            undo.set_action_name(Some("win.page-undo"));
+            undo.set_action_target_value(Some(&(id, change.rev, change.previous).to_variant()));
+        }
+        None => {
+            undo.set_action_name(Some("win.layout-undo"));
+            undo.set_action_target_value(Some(&(change.rev, change.previous).to_variant()));
+        }
+    }
     undo.set_visible(can_undo(change, now));
     let line = gtk::Box::builder().spacing(12).css_classes(["setting"]).build();
     line.append(&words);
@@ -52,8 +68,11 @@ pub fn change_card(change: &Change, now: &Option<(String, i64)>) -> (gtk::Widget
     (card.upcast(), undo)
 }
 
-pub fn can_undo(change: &Change, now: &Option<(String, i64)>) -> bool {
-    now.as_ref().is_some_and(|(profile, rev)| *profile == change.profile && *rev == change.rev)
+pub fn can_undo(change: &Change, now: &InUse) -> bool {
+    if let Some(id) = &change.project {
+        return now.pages.iter().any(|(page, rev)| page == id && *rev == change.rev);
+    }
+    now.home.as_ref().is_some_and(|(profile, rev)| *profile == change.profile && *rev == change.rev)
 }
 
 /// A page that opens from Settings: a name, a way back, and a list.
@@ -115,7 +134,8 @@ impl App {
         self.layouts.replace(Default::default());
         self.shell.pane.home.clear();
         self.shell.pane.scroller.set_visible(true);
-        self.shell.pane.set_layout_now(None);
+        self.forget_pages();
+        self.say_in_use();
         self.draw_look();
     }
 
@@ -136,15 +156,19 @@ impl App {
     /// Everything that follows from the layout, drawn again.
     fn layout_moved(self: &Rc<Self>) {
         self.draw_look();
-        let now = {
-            let l = self.layouts.borrow();
-            l.custom().then(|| (l.profile().to_owned(), l.rev()))
-        };
-        self.shell.pane.set_layout_now(now);
         self.show_chats();
         if self.settings_open() {
             self.draw_layout_rows();
         }
+    }
+
+    /// The cards in the chat about a change hear what is in use.
+    pub(super) fn say_in_use(&self) {
+        let home = {
+            let l = self.layouts.borrow();
+            l.custom().then(|| (l.profile().to_owned(), l.rev()))
+        };
+        self.shell.pane.set_layout_now(InUse { home, pages: self.pages_in_use() });
     }
 
     /// The theme and the accent in use, when they changed.

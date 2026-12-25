@@ -37,6 +37,7 @@ mod pages;
 mod pick;
 mod pieces;
 mod profiles;
+mod project_cards;
 mod questions;
 mod queue;
 mod reminders;
@@ -1392,6 +1393,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "profiles" => profiles::walk(app, dir).await,
             "listed" => listed::walk(app, dir).await,
             "live" => live::walk(app, dir).await,
+            "cards" => project_cards::walk(app, dir).await,
             "queue" => queue::walk(app, dir).await,
             "tab" => tab::walk(app, dir).await,
             "mend" => mend::walk(app, dir).await,

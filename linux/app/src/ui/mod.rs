@@ -41,6 +41,7 @@ mod notes;
 mod panel;
 mod picture;
 mod profiles_page;
+mod project_cards;
 mod project_pick;
 mod projects;
 mod questions;
@@ -284,6 +285,7 @@ pub struct App {
     layout_undo: Cell<Option<i64>>,
     home_ticks: Cell<bool>,
     lives: live::Lives,
+    pages: project_cards::Pages,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -382,6 +384,7 @@ pub fn activate(application: &adw::Application) {
         layout_undo: Cell::new(None),
         home_ticks: Cell::new(false),
         lives: Default::default(),
+        pages: Default::default(),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -393,6 +396,7 @@ pub fn activate(application: &adw::Application) {
     links::wire(&app);
     app.wire_layouts();
     app.wire_lives();
+    app.wire_pages();
     app.wire_handoff();
     app.wire_picker();
     app.wire_questions();
@@ -846,6 +850,7 @@ impl App {
                     Ok(Push::Side(frame)) => app.shell.pane.aside.pushed(&app.shell.pane, &frame),
                     Ok(Push::Inbox(frame)) => app.inbox_pushed(&frame),
                     Ok(Push::Layout(frame)) => app.layout_pushed(&frame),
+                    Ok(Push::Page(frame)) => app.page_pushed(&frame),
                     Ok(Push::Projects(frame)) => {
                         let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
                         match pushed {
@@ -1195,6 +1200,7 @@ impl App {
             s.side_shown = shown;
         }
         self.draw_home();
+        self.say_in_use();
         let (view, chat_project, page, all, archived, listed) = drawn;
         let roomy = self.shell.roomy.get();
         self.shell.project_side.set(roomy && chat_project.is_some());

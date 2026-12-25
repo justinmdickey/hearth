@@ -1,0 +1,361 @@
+{
+ "about": "Made-up cards on a project's page (docs/backend/PROTOCOL.md, \"Cards on a project's page\"). Both apps are tested against this file.",
+ "now": 1798053000000,
+ "features": {
+  "layout": 2,
+  "widgets": 1,
+  "projectCards": 1
+ },
+ "page": {
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "rev": 4,
+  "page": {
+   "v": 1,
+   "cards": [
+    {
+     "type": "card",
+     "id": "checks",
+     "title": "Checks",
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Checks",
+        "value": "passed"
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:05 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000001",
+      "state": "ok",
+      "at": 1798052700000,
+      "triedAt": 1798052700000,
+      "error": null,
+      "every": 900
+     }
+    },
+    {
+     "type": "card",
+     "id": "notes",
+     "title": "Notes",
+     "ui": {
+      "type": "text",
+      "text": "Paint first, then the roof."
+     }
+    }
+   ]
+  },
+  "revs": [
+   {
+    "rev": 4,
+    "at": 1798052700000,
+    "note": "Checks",
+    "by": {
+     "chatId": "42",
+     "entryId": "7"
+    },
+    "before": false
+   }
+  ]
+ },
+ "drawn": [
+  [
+   "checks",
+   "Checks",
+   true
+  ],
+  [
+   "notes",
+   "Notes",
+   false
+  ]
+ ],
+ "archived": {
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "rev": 4,
+  "page": {
+   "v": 1,
+   "cards": [
+    {
+     "type": "card",
+     "id": "checks",
+     "title": "Checks",
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Checks",
+        "value": "passed"
+       },
+       {
+        "type": "text",
+        "text": "Not up to date. Last value from 2:05 PM. This project is archived."
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000001",
+      "state": "stale",
+      "at": 1798052700000,
+      "triedAt": 1798052700000,
+      "error": "This project is archived.",
+      "every": 900
+     }
+    },
+    {
+     "type": "card",
+     "id": "notes",
+     "title": "Notes",
+     "ui": {
+      "type": "text",
+      "text": "Paint first, then the roof."
+     }
+    }
+   ]
+  },
+  "revs": []
+ },
+ "resting": "Archived · Updated 5 min ago",
+ "none": [
+  {
+   "profile": "personal",
+   "projectId": "prj_7f3a2c",
+   "page": null,
+   "rev": 0,
+   "revs": []
+  },
+  {
+   "profile": "personal",
+   "projectId": "prj_7f3a2c",
+   "page": {
+    "v": 1,
+    "cards": []
+   },
+   "rev": 1,
+   "revs": [
+    {
+     "rev": 1,
+     "at": 1798052700000,
+     "note": null,
+     "by": {
+      "chatId": "42",
+      "entryId": "7"
+     },
+     "before": false
+    }
+   ]
+  }
+ ],
+ "undo": {
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "page": null,
+  "rev": 0,
+  "previous": 4
+ },
+ "conflict": {
+  "error": "conflict",
+  "message": "This project is archived."
+ },
+ "event": {
+  "type": "page.changed",
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "rev": 4,
+  "page": {
+   "v": 1,
+   "cards": [
+    {
+     "type": "card",
+     "id": "checks",
+     "title": "Checks",
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Checks",
+        "value": "passed"
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:05 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000001",
+      "state": "ok",
+      "at": 1798052700000,
+      "triedAt": 1798052700000,
+      "error": null,
+      "every": 900
+     }
+    },
+    {
+     "type": "card",
+     "id": "notes",
+     "title": "Notes",
+     "ui": {
+      "type": "text",
+      "text": "Paint first, then the roof."
+     }
+    }
+   ]
+  }
+ },
+ "set": {
+  "kind": "page",
+  "action": "set",
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "rev": 4,
+  "previous": 3,
+  "note": "Disk and checks"
+ },
+ "card_set": {
+  "kind": "page",
+  "action": "card_set",
+  "profile": "personal",
+  "projectId": "prj_7f3a2c",
+  "rev": 4,
+  "card": "notes"
+ },
+ "widgets": [
+  {
+   "id": "wgt_0000000000000003",
+   "place": null,
+   "source": {
+    "type": "device",
+    "entity": "sensor.shed_warmth"
+   },
+   "fields": {
+    "value": "text"
+   },
+   "every": 900,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798052700000,
+   "triedAt": 1798052700000,
+   "error": null,
+   "nextAt": 1798053600000,
+   "createdAt": 1798000000000
+  },
+  {
+   "id": "wgt_0000000000000001",
+   "place": {
+    "type": "project",
+    "project": "prj_7f3a2c",
+    "name": "Shed",
+    "card": "checks",
+    "title": "Checks"
+   },
+   "source": {
+    "type": "hearth",
+    "fact": "project_checks",
+    "project": "prj_7f3a2c"
+   },
+   "fields": {
+    "value": "text"
+   },
+   "every": 900,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798052700000,
+   "triedAt": 1798052700000,
+   "error": null,
+   "nextAt": 1798053600000,
+   "createdAt": 1798000000000
+  },
+  {
+   "id": "wgt_0000000000000002",
+   "place": {
+    "type": "home",
+    "card": "disk",
+    "title": "Disk"
+   },
+   "source": {
+    "type": "command",
+    "script": "echo '{\"value\":\"41\"}'"
+   },
+   "fields": {
+    "value": "text"
+   },
+   "every": 300,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "ok",
+   "at": 1798052700000,
+   "triedAt": 1798052700000,
+   "error": null,
+   "nextAt": 1798053000000,
+   "createdAt": 1798000000000
+  },
+  {
+   "id": "wgt_0000000000000004",
+   "place": {
+    "type": "project",
+    "project": "prj_11aa22",
+    "name": "Boat",
+    "card": "wind",
+    "title": "Wind"
+   },
+   "source": {
+    "type": "device",
+    "entity": "sensor.wind"
+   },
+   "fields": {
+    "value": "text"
+   },
+   "every": 900,
+   "span": 24,
+   "approved": true,
+   "on": true,
+   "state": "stale",
+   "at": 1798052700000,
+   "triedAt": 1798052700000,
+   "error": "This project is archived.",
+   "nextAt": null,
+   "createdAt": 1798000000000
+  }
+ ],
+ "rows": [
+  {
+   "title": "Checks",
+   "about": "Shed · Project checks · Every 15 min",
+   "line": "Updated 5 min ago",
+   "rests": false
+  },
+  {
+   "title": "Disk",
+   "about": "A script · Every 5 min",
+   "line": "Updated 5 min ago",
+   "rests": false
+  },
+  {
+   "title": "Wind",
+   "about": "Boat · A device, sensor.wind · Every 15 min",
+   "line": "Archived · Updated 5 min ago",
+   "rests": true
+  },
+  {
+   "title": "A device, sensor.shed_warmth",
+   "about": "Every 15 min",
+   "line": "Updated 5 min ago",
+   "rests": false
+  }
+ ]
+}

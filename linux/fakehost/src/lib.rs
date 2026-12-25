@@ -34,6 +34,7 @@ mod inbox;
 mod layouts;
 mod line;
 mod make;
+mod project_cards;
 mod projects;
 mod questions;
 mod releases;
@@ -109,6 +110,8 @@ struct Inner {
     delay: u64,
     layouts: layouts::Layouts,
     widgets: widgets::Widgets,
+    /// The pages of the projects, by project.
+    pages: layouts::Layouts,
     compacted: Vec<Option<String>>,
     no_commands: bool,
     no_panels: bool,
@@ -462,6 +465,10 @@ impl FakeHost {
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
+            .route("/api/projects/{id}/page", get(project_cards::read))
+            .route("/api/projects/{id}/page/look", post(project_cards::look))
+            .route("/api/projects/{id}/page/restore", post(project_cards::restore))
+            .route("/api/projects/{id}/page/reset", post(project_cards::reset))
             .route("/api/projects/{id}/clone/retry", post(make::retry))
             .route("/api/projects/{id}/agents", get(make::agents).put(make::save_agents))
             .route("/api/projects/{id}/agents-draft", post(make::agents_draft))
@@ -963,7 +970,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature(), g.widgets.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets,"projectCards":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {

@@ -27,11 +27,11 @@ impl Layouts {
         }
     }
 
-    fn rev(&self, profile: &str) -> i64 {
+    pub(crate) fn rev(&self, profile: &str) -> i64 {
         self.now.iter().find(|n| n.0 == profile).map_or(0, |n| n.1)
     }
 
-    fn doc(&self, profile: &str, rev: i64) -> Value {
+    pub(crate) fn doc(&self, profile: &str, rev: i64) -> Value {
         self.kept.iter().find(|k| k.0 == profile && k.1 == rev).map_or(Value::Null, |k| k.2.clone())
     }
 
@@ -40,7 +40,16 @@ impl Layouts {
         self.doc(profile, self.rev(profile))
     }
 
-    fn turn(&mut self, profile: &str, rev: i64) {
+    /// Another one for `key`: its `rev`, and the one before.
+    pub(crate) fn add(&mut self, key: &str, doc: Value) -> (i64, i64) {
+        let was = self.rev(key);
+        self.made += 1;
+        self.kept.push((key.to_owned(), self.made, doc));
+        self.turn(key, self.made);
+        (self.made, was)
+    }
+
+    pub(crate) fn turn(&mut self, profile: &str, rev: i64) {
         self.now.retain(|n| n.0 != profile);
         self.now.push((profile.to_owned(), rev));
     }
@@ -51,11 +60,7 @@ pub(crate) fn tell(g: &Inner, profile: &str) {
 }
 
 fn set(g: &mut Inner, profile: &str, doc: Value) -> (i64, i64) {
-    let was = g.layouts.rev(profile);
-    g.layouts.made += 1;
-    let rev = g.layouts.made;
-    g.layouts.kept.push((profile.to_owned(), rev, doc));
-    g.layouts.turn(profile, rev);
+    let (rev, was) = g.layouts.add(profile, doc);
     tell(g, profile);
     (rev, was)
 }
@@ -142,8 +147,17 @@ pub(crate) fn by_agent(g: &mut Inner, sid: &str, what: &str, ts: i64) -> i64 {
     let entry = g.store(sid, ts, message);
     g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
     g.event(sid, json!({"type": "tool_execution_start", "toolCallId": call, "toolName": "hearth_layout", "args": {}}));
-    let (rev, previous) = set(g, &profile, doc(what));
-    let details = json!({"kind": "layout", "action": "set", "profile": profile, "rev": rev, "previous": previous, "note": "Shortcuts and your plants first"});
+    let project = g.sessions[sid].project.clone().filter(|_| what == "this page");
+    let details = match project {
+        Some(id) => {
+            let (rev, previous) = crate::project_cards::set(g, &id);
+            json!({"kind": "page", "action": "set", "profile": profile, "projectId": id, "rev": rev, "previous": previous, "note": "Checks, the plan and the disk"})
+        }
+        None => {
+            let (rev, previous) = set(g, &profile, doc(what));
+            json!({"kind": "layout", "action": "set", "profile": profile, "rev": rev, "previous": previous, "note": "Shortcuts and your plants first"})
+        }
+    };
     let content = json!([{"type": "text", "text": "Set."}]);
     g.event(sid, json!({"type": "tool_execution_end", "toolCallId": call, "toolName": "hearth_layout", "isError": false, "result": {"content": content, "details": details}}));
     let rts = g.tick();

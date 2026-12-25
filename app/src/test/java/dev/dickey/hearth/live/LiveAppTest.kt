@@ -96,7 +96,7 @@ class LiveAppTest {
     @After fun tearDown() { container.client.disconnect(); container.scope.cancel(); host.stop() }
 
     private fun until(what: String, cond: () -> Boolean) = rule.waitUntil(what, 30_000) { cond() }
-    private fun there(text: String) = rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    private fun there(text: String) = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     private fun home() = rule.onAllNodes(hasTestTag("home")).fetchSemanticsNodes().isNotEmpty()
     private fun set(r: Long, doc: String) { docs[r] = doc; rev = r; host.push(parseObject("""{"v":1,"type":"layout.changed","profile":"personal","rev":$r,"layout":$doc}""")!!) }
     private fun card(value: Int, at: Long) = liveHome("ok").toString().replace("\"value\":41,", "\"value\":$value,").replace("1798052700000", "$at")

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::glib;
 use hearth_core::inbox::Kind;
-use hearth_core::layout::{Action, BY_HEARTH};
+use hearth_core::layout::{Action, Section, BY_HEARTH};
 use hearth_core::live;
 use hearth_core::projects::{Project, Tone};
 use hearth_core::rich_ui::Ui;
@@ -39,6 +39,8 @@ pub struct Line {
 pub enum Piece {
     /// The layout could not be shown.
     Problem(&'static str),
+    /// A line in the place of what is not there.
+    Hint(&'static str),
     Actions(Vec<Action>),
     Card {
         id: String,
@@ -96,8 +98,14 @@ fn still(app: &Rc<App>, ui: &Ui, nth: usize) -> gtk::Widget {
 
 pub struct Home {
     pub root: gtk::ScrolledWindow,
-    page: Columns,
-    pieces: RefCell<Vec<(Piece, gtk::Widget)>>,
+    pieces: Pieces,
+}
+
+/// Pieces in one parent: only what is new is drawn, and what stays the same does not move. Home and
+/// a project's page draw theirs with it.
+pub struct Pieces {
+    at: gtk::Widget,
+    now: RefCell<Vec<(Piece, gtk::Widget)>>,
     moved: Cell<Option<Instant>>,
 }
 
@@ -112,31 +120,49 @@ impl Home {
         let clamp = adw::Clamp::builder().unit(adw::LengthUnit::Px).maximum_size(WIDEST).tightening_threshold(WIDEST).child(&page).build();
         let root = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).visible(false).child(&clamp).build();
         super::rubber::band(&root);
-        Home { root, page, pieces: RefCell::default(), moved: Cell::new(None) }
+        Home { root, pieces: Pieces::new(&page) }
     }
 
     pub fn clear(&self) {
         self.root.set_visible(false);
-        self.pieces.borrow_mut().clear();
-        self.page.clear();
-        self.moved.set(None);
-    }
-
-    /// Whether a press counts: not right after the page changed under it.
-    fn settled(&self) -> bool {
-        self.moved.get().is_none_or(|at| at.elapsed() >= SETTLE)
+        self.pieces.clear();
     }
 
     /// Draws what is not there yet. True when something was drawn.
     fn show(&self, app: &Rc<App>, pieces: Vec<Piece>) -> bool {
-        let was = self.pieces.take();
-        if self.root.is_visible() && was.iter().map(|p| &p.0).eq(pieces.iter()) {
-            self.pieces.replace(was);
+        let seen = self.root.is_visible();
+        let drawn = self.pieces.show(app, pieces, seen);
+        self.root.set_visible(true);
+        drawn || !seen
+    }
+}
+
+impl Pieces {
+    pub fn new(at: &impl IsA<gtk::Widget>) -> Pieces {
+        Pieces { at: at.clone().upcast(), now: RefCell::default(), moved: Cell::new(None) }
+    }
+
+    pub fn clear(&self) {
+        self.now.take().into_iter().for_each(|(_, w)| w.unparent());
+        self.moved.set(None);
+    }
+
+    /// Whether a press counts: not right after the page changed under it.
+    pub fn settled(&self) -> bool {
+        self.moved.get().is_none_or(|at| at.elapsed() >= SETTLE)
+    }
+
+    /// Draws what is not there yet. `seen`: it was on screen, so what moves now moves under the
+    /// pointer. True when something was drawn.
+    pub fn show(&self, app: &Rc<App>, pieces: Vec<Piece>, seen: bool) -> bool {
+        let was = self.now.take();
+        if was.iter().map(|p| &p.0).eq(pieces.iter()) {
+            self.now.replace(was);
             return false;
         }
         // New values in a card that stands where it stood move nothing.
         let stays = was.len() == pieces.len() && was.iter().zip(&pieces).all(|(w, p)| w.0 == *p || w.0.same_card(p));
-        if self.root.is_visible() && !stays {
+        if seen && !stays {
             self.moved.set(Some(Instant::now()));
         }
         let mut old = was.into_iter();
@@ -157,17 +183,16 @@ impl Home {
                 Some((_, b)) => {
                     // The keyboard stays on the row it was on.
                     let row = group::focused(&b);
-                    w.insert_after(&self.page, Some(&b));
+                    w.insert_after(&self.at, Some(&b));
                     b.unparent();
                     row.iter().for_each(|r| group::focus(&w, *r));
                 }
-                None => self.page.append(&w),
+                None => w.insert_before(&self.at, None::<&gtk::Widget>),
             }
             now.push((piece, w));
         }
         old.for_each(|(_, w)| w.unparent());
-        self.pieces.replace(now);
-        self.root.set_visible(true);
+        self.now.replace(now);
         true
     }
 }
@@ -175,7 +200,7 @@ impl Home {
 /// Does `act` on a press, unless the page has just changed.
 fn on_press(app: &Rc<App>, act: impl Fn(&Rc<App>) + 'static) -> impl Fn() + 'static {
     let weak = Rc::downgrade(app);
-    move || weak.upgrade().iter().filter(|a| a.shell.pane.home.settled()).for_each(&act)
+    move || weak.upgrade().iter().filter(|a| a.shell.pane.home.pieces.settled()).for_each(&act)
 }
 
 type Act = Box<dyn Fn()>;
@@ -259,6 +284,7 @@ fn build(app: &Rc<App>, piece: &Piece, nth: usize) -> gtk::Widget {
             all.append(&reset);
             all.upcast()
         }
+        Piece::Hint(words) => label(words, &["muted"]).upcast(),
         Piece::Actions(all) => {
             let flow = adw::WrapBox::builder().child_spacing(8).line_spacing(8).align(0.5).css_classes(["whole"]).build();
             let prompts: Rc<Vec<String>> = Rc::new(all.iter().map(|a| a.prompt.clone()).collect());
@@ -279,8 +305,9 @@ fn build(app: &Rc<App>, piece: &Piece, nth: usize) -> gtk::Widget {
             all.append(&still(app, ui, nth));
             if let Some((id, line)) = live {
                 all.append(&super::live::line(app, id, line));
+            } else {
+                all.append(&label(BY_HEARTH, &["small", "muted"]));
             }
-            all.append(&label(BY_HEARTH, &["small", "muted"]));
             let g = group::plain();
             g.append(&all);
             g.upcast()
@@ -393,8 +420,14 @@ impl App {
         }
     }
 
+    /// A card as it is drawn, on Home or on a project's page.
+    pub(super) fn card_piece(&self, card: &Section, now: i64) -> Option<Piece> {
+        let Section::Card { id, title, ui, live } = card else { return None };
+        let live = live.as_ref().map(|l| (l.id.clone(), self.live_line(l, false, now, self.online()).signed()));
+        Some(Piece::Card { id: id.clone(), title: title.clone(), ui: ui.clone(), live })
+    }
+
     fn home_pieces(&self) -> Vec<Piece> {
-        use hearth_core::layout::Section;
         let layouts = self.layouts.borrow();
         let session = self.session.borrow();
         let Some(s) = session.as_ref() else { return Vec::new() };
@@ -407,11 +440,7 @@ impl App {
         for section in layouts.shown().map(|l| l.sections.as_slice()).unwrap_or_default() {
             match section {
                 Section::Actions(all) => out.push(Piece::Actions(all.clone())),
-                Section::Card { id, title, ui, live } => {
-                    let online = s.link.state().borrow().is_online();
-                    let live = live.as_ref().map(|l| (l.id.clone(), self.live_line(l, now, online)));
-                    out.push(Piece::Card { id: id.clone(), title: title.clone(), ui: ui.clone(), live });
-                }
+                Section::Card { .. } => out.extend(self.card_piece(section, now)),
                 Section::Inbox(n) if s.features.inbox => {
                     let mut rows = s.inbox.rows(&s.not_sent, now, &super::inbox::offset_at);
                     rows.retain(|r| r.kind != Kind::Snoozed);

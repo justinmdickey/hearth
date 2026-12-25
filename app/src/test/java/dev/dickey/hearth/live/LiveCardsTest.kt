@@ -84,8 +84,10 @@ class LiveCardsTest {
         val calls = ArrayList<String>()
         var no: ProjectsException? = null
         var on = true
+        /** Happens once while the list is on its way. */
+        var meanwhile: (suspend () -> Unit)? = null
         private fun call(name: String) { calls += name; no?.let { throw it } }
-        override suspend fun widgets(profile: String): List<LiveWidget> { call("list"); return listOf(LiveWidget(Live("w", if (on) LiveState.Ok else LiveState.Off, 1L, null), "Disk", true, on, "A script", 300, "df")) }
+        override suspend fun widgets(profile: String): List<LiveWidget> { call("list"); meanwhile?.let { meanwhile = null; it() }; return listOf(LiveWidget(Live("w", if (on) LiveState.Ok else LiveState.Off, 1L, null), "Disk", true, on, "A script", 300, "df")) }
         override suspend fun look(profile: String) = call("look $profile")
         override suspend fun refreshWidget(profile: String, id: String) = call("refresh $id")
         override suspend fun switchWidget(profile: String, id: String, on: Boolean) { call("switch $id $on"); this.on = on }
@@ -113,5 +115,10 @@ class LiveCardsTest {
         server.no = ProjectsException("no"); assertEquals("Couldn\u2019t reach the server", lives.delete("personal", "w"))
         assertEquals("the list stays", 1, lives.state.value.lists["personal"]!!.size)
         assertEquals(emptySet<String>() to emptySet<String>(), lives.state.value.reading to lives.state.value.changing)
+    }
+
+    @Test fun `a list on its way while a card is read is asked for again, and never waits for ever`() = runBlocking {
+        server.meanwhile = { assertNull(lives.refresh("personal", "w")) }
+        lives.load("personal"); assertEquals(listOf("list", "refresh w", "list"), server.calls.toList()); assertEquals(1, lives.state.value.lists["personal"]!!.size)
     }
 }

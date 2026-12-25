@@ -11,8 +11,8 @@ pub const REFRESH: &str = "Refresh now";
 pub const REFRESHING: &str = "Updating…";
 pub const NONE: &str = "No live cards yet";
 pub const ASK_FOR_ONE: &str = "Ask Hearth in a chat for a card that stays up to date.";
-/// Over the ones no card on Home uses: the server keeps them a while, for Undo.
-pub const NOT_SHOWN: &str = "Not on Home";
+/// Over the ones no card uses: the server keeps them a while, for Undo.
+pub const NOT_SHOWN: &str = "Not shown";
 pub const SCRIPT: &str = "Script";
 pub const DELETE: &str = "Delete this live card?";
 pub const DELETE_NOTE: &str = "Its values and history are deleted too. You can’t undo this.";
@@ -66,16 +66,28 @@ impl Live {
         Some(Live { id: id.to_owned(), state: State::of(v.str_at("state"))?, at: v.i64_at("at"), error })
     }
 
+    fn age(&self, now: i64) -> String {
+        match self.at.map(|at| crate::projects::span((now - at).max(0))) {
+            None => "Not read yet".to_owned(),
+            Some(s) if s == "just now" => "Updated just now".to_owned(),
+            Some(s) => format!("Updated {s} ago"),
+        }
+    }
+
+    /// The line of one nothing reads, for its project is archived. That is no fault.
+    pub fn at_rest(&self, now: i64) -> Line {
+        if self.state == State::Off {
+            return self.line(now, true);
+        }
+        Line { words: format!("Archived · {}", self.age(now)), warns: false }
+    }
+
     /// `now` is this device's clock: the age is right for a kept copy too.
     pub fn line(&self, now: i64, connected: bool) -> Line {
         if self.state == State::Off {
             return Line { words: "Switched off".to_owned(), warns: false };
         }
-        let age = match self.at.map(|at| crate::projects::span((now - at).max(0))) {
-            None => "Not read yet".to_owned(),
-            Some(s) if s == "just now" => "Updated just now".to_owned(),
-            Some(s) => format!("Updated {s} ago"),
-        };
+        let age = self.age(now);
         if !connected {
             return Line { words: format!("Not connected · {age}"), warns: true };
         }
@@ -87,14 +99,27 @@ impl Live {
     }
 }
 
+impl Line {
+    /// With who wrote the card, as the one quiet line under it. Where it has to wrap, it does so
+    /// between the two.
+    pub fn signed(self) -> Line {
+        let by = crate::layout::BY_HEARTH.replace(' ', "\u{a0}");
+        Line { words: format!("{}\u{a0}· {by}", self.words), ..self }
+    }
+}
+
 /// One thing the server reads again and again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
     pub live: Live,
     /// The card's title. Empty when no card uses it.
     pub title: String,
-    /// A card on Home shows it.
+    /// A card on Home or on a project's page shows it.
     pub placed: bool,
+    /// The name of the project whose page that is.
+    pub project: Option<String>,
+    /// Nothing reads it although it is on: its project is archived.
+    pub rests: bool,
     pub on: bool,
     /// Its source in plain words.
     pub source: String,
@@ -138,6 +163,7 @@ impl Widget {
         let place = v.get("place").filter(|p| p.is_object());
         let from = v.get("source").cloned().unwrap_or_default();
         let on = v.bool_at("on") != Some(false);
+        let ours = place.filter(|p| p.str_at("type") == Some("project"));
         let mut live = v.as_object()?.clone();
         // A state of a later server: what the switch says still holds.
         if State::of(v.str_at("state")).is_none() {
@@ -147,6 +173,8 @@ impl Widget {
             live: Live::from_json(&live.into())?,
             title: place.and_then(|p| p.str_at("title")).map(crate::approval::visible).unwrap_or_default(),
             placed: place.is_some(),
+            project: ours.and_then(|p| p.str_at("name")).map(crate::approval::visible).filter(|n| !n.trim().is_empty()),
+            rests: ours.is_some() && on && v.i64_at("nextAt").is_none(),
             on,
             source: source(&from),
             every: v.i64_at("every").unwrap_or(0),
@@ -162,8 +190,16 @@ impl Widget {
         }
     }
 
+    pub fn line(&self, now: i64, connected: bool) -> Line {
+        if self.rests {
+            self.live.at_rest(now)
+        } else {
+            self.live.line(now, connected)
+        }
+    }
+
     pub fn about(&self) -> String {
-        let mut parts = Vec::new();
+        let mut parts: Vec<String> = self.project.iter().cloned().collect();
         // Without a title the source is its name already.
         if !self.title.is_empty() {
             parts.push(self.source.clone());
@@ -175,7 +211,7 @@ impl Widget {
     }
 }
 
-/// The answer with all of them: first those on Home.
+/// The answer with all of them: first those a card shows.
 pub fn list(v: &Value) -> Vec<Widget> {
     let mut all: Vec<Widget> = v.arr_at("widgets").iter().filter_map(Widget::from_json).collect();
     all.sort_by_key(|w| !w.placed);
@@ -187,6 +223,7 @@ pub fn refused(e: &ApiError) -> String {
     match e {
         ApiError::Unreachable => "Couldn’t reach the server".to_owned(),
         ApiError::Server { status: 429, .. } => "It was read a moment ago".to_owned(),
+        ApiError::Server { status: 409, message, .. } if message.ends_with("is archived.") => message.trim_end_matches('.').to_owned(),
         ApiError::Server { status: 409, .. } => "This live card is switched off".to_owned(),
         ApiError::Server { status: 404, .. } => "This live card is no longer kept".to_owned(),
         _ => e.plain(),
@@ -226,6 +263,18 @@ mod tests {
         for e in f["every"].as_array().unwrap() {
             assert_eq!(every(e[0].as_i64().unwrap()), e[1].as_str().unwrap());
         }
+    }
+
+    #[test]
+    fn a_card_of_a_project_names_it_and_rests_with_it() {
+        let f: Value = serde_json::from_str(include_str!("../../../docs/fixtures/project-pages.json")).unwrap();
+        let now = f["now"].as_i64().unwrap();
+        for (w, r) in list(&f).iter().zip(f["rows"].as_array().unwrap()) {
+            assert_eq!(serde_json::json!({"title": w.name(), "about": w.about(), "line": w.line(now, true).words, "rests": w.rests}), *r);
+        }
+        assert_eq!(list(&f).len(), f["rows"].as_array().unwrap().len());
+        let archived = ApiError::Server { status: 409, message: f["conflict"]["message"].as_str().unwrap().into(), code: "conflict".into() };
+        assert_eq!(refused(&archived), "This project is archived");
     }
 
     #[test]

@@ -93,7 +93,7 @@ class LiveScreensTest {
         up += 1000
         rule.onNodeWithTag("live-line").performClick(); rule.onNodeWithText(LiveLogic.TITLE).assertExists(); rule.onNodeWithText(LiveLogic.REFRESH).assertDoesNotExist()
         rule.onNodeWithText(LiveLogic.TITLE).performClick(); rule.waitForIdle()
-        a = HomeActions(); rule.waitForIdle(); rule.onNodeWithTag("live-line").assertDoesNotExist(); rule.onNodeWithText("Switched off").assertExists()
+        a = HomeActions(); rule.waitForIdle(); rule.onNodeWithTag("live-line").assertDoesNotExist(); rule.onNodeWithText("Switched off", substring = true).assertExists()
     }
 
     @Test fun `new values change in place, and a tap right after them counts`() {

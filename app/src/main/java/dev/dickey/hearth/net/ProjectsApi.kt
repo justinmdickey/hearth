@@ -178,6 +178,13 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun restoreLayout(profile: String, rev: Long): JsonObject = call("POST", "api", "profiles", profile, "layout", "restore", body = buildJsonObject { put("rev", rev) })
     open suspend fun resetLayout(profile: String): JsonObject = call("POST", "api", "profiles", profile, "layout", "reset", body = buildJsonObject { })
 
+    // ---- the cards of a project's page (PROTOCOL.md "Cards on a project's page"). LayoutLogic reads the answers.
+    open suspend fun page(project: String): JsonObject = call("GET", "api", "projects", project, "page")
+    /** Somebody has the page open now. */
+    open suspend fun lookAtPage(project: String) { call("POST", "api", "projects", project, "page", "look", body = buildJsonObject { }) }
+    /** Back to a page the server still keeps; 0 is the one without cards. */
+    open suspend fun restorePage(project: String, rev: Long): JsonObject = call("POST", "api", "projects", project, "page", "restore", body = buildJsonObject { put("rev", rev) })
+
     // ---- live cards
     open suspend fun widgets(profile: String): List<dev.dickey.hearth.feature.live.LiveWidget> = dev.dickey.hearth.feature.live.LiveLogic.list(call("GET", "api", "profiles", profile, "widgets"))
     /** Somebody looks at them now. */

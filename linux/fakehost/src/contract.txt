@@ -27,7 +27,7 @@
 @side = id chatId question status=running|done|failed answer cut error at doneAt becameChat
 @file = id name size type
 @attachment = +@file received status=uploading|ready|sent chatId
-@widget = id place{type card title} source{type script fact project entity} fields* every span approved on state=ok|stale|off at triedAt error nextAt createdAt
+@widget = id place{type card title project name} source{type script fact project entity} fields* every span approved on state=ok|stale|off at triedAt error nextAt createdAt
 @connectorref = id name tool canAlwaysAllow
 @approval = id sessionId tool risk summary detail truncated detailLength connector:@connectorref createdAt expiresAt expiresInMs
 @releasefiles = version changed
@@ -103,6 +103,10 @@ GET /api/projects/{id} -> project:@project chats:@chat git*
 PATCH /api/projects/{id} < name archived model{provider modelId} autoShip releaseFiles -> project:@project
 DELETE /api/projects/{id} -> ok removed
 POST /api/projects/{id}/clone/retry < -> project:@project
+GET /api/projects/{id}/page -> profile projectId page* rev revs{rev at note by{chatId entryId} before}
+POST /api/projects/{id}/page/look < -> ok forMs
+POST /api/projects/{id}/page/restore < rev -> profile projectId page* rev previous
+POST /api/projects/{id}/page/reset < -> profile projectId page* rev previous
 GET /api/projects/{id}/agents -> +@agents
 PUT /api/projects/{id}/agents < text baseVersion -> +@agents
 POST /api/projects/{id}/agents-draft < -> agentsMd drafted=model|template exists version
@@ -184,6 +188,7 @@ WS projects.changed : change=created|updated|archived|restored|state|clone|chang
 WS projects.ship : projectId profile ship:@ship
 WS library.changed : kind=artifact|file id path change=added|renamed|deleted|updated from
 WS layout.changed : profile rev layout*
+WS page.changed : profile projectId rev page*
 
 # The frame `result` answers by id; what is in it follows from what was asked.
 RES sessions.attach : sessionId entries* leafId state{model* thinkingLevel isStreaming isCompacting steeringMode followUpMode sessionFile sessionId sessionName autoCompactionEnabled messageCount pendingMessageCount} pendingUi:@uirequest queue{steering followUp} status=idle|streaming|needs_input|error replacedHistory

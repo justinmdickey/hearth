@@ -990,9 +990,13 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             AnswerAuthor(dev.dickey.hearth.feature.profiles.ModelFormat.chatLabel(m, m.modelId, row) ?: m.modelId, dev.dickey.hearth.ui.components.ModelFamilies.of(m.modelId, row?.name, m.provider))
         }
     }
+    // The page that this chat changed: Undo is there while it is still that one.
+    val pages by container.pages.state.collectAsState()
+    dev.dickey.hearth.feature.projects.KnowPage(container, remember(chat.transcript.items) { chat.transcript.items.firstNotNullOfOrNull { (it as? StepItem)?.layout?.project } })
+    fun undoPage(ch: dev.dickey.hearth.feature.home.LayoutChange) { container.pages.back(ch, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.PAGE_AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } }
     val actions = ChatActions(
-        canUndoHome = { ch -> home.custom && home.profile == ch.profile && home.rev == ch.rev },
-        onUndoHome = { ch -> container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
+        canUndoHome = { ch -> if (ch.project != null) container.pages.inUse(ch, pages) && served.features.projectCards && served.byId(ch.project)?.archived != true else home.custom && home.profile == ch.profile && home.rev == ch.rev },
+        onUndoHome = { ch -> if (ch.project != null) undoPage(ch) else container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
         questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,
         head = if (id.isNotEmpty() && (vm.session != id || (me?.engineSwitches ?: 0) > 0)) ({ handoffNow?.let { h -> HandoffCard(HandoffLogic.ui(h, sent = !h.pending || chat.transcript.items.any { it is UserItem })) } }) else null,
         aboveComposer = if (projectLine == null && blockedLine == null && !chip) null else ({

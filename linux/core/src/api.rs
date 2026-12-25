@@ -604,6 +604,21 @@ impl Api {
         Ok(layout_of(self.post(&format!("/api/profiles/{}/layout/reset", seg(profile)), json!({})).await?))
     }
 
+    /// The cards on a project's page. Asking says that somebody looks, too.
+    pub async fn page(&self, project: &str) -> Result<crate::layout::Page, ApiError> {
+        Ok(crate::layout::Page::from_json(&self.get(&format!("/api/projects/{}/page", seg(project)), &[]).await?))
+    }
+
+    /// Somebody looks at that page now.
+    pub async fn look_at_page(&self, project: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/projects/{}/page/look", seg(project)), json!({})).await.map(|_| ())
+    }
+
+    /// An earlier page again; 0 is the one without cards.
+    pub async fn restore_page(&self, project: &str, rev: i64) -> Result<crate::layout::Page, ApiError> {
+        Ok(crate::layout::Page::from_json(&self.post(&format!("/api/projects/{}/page/restore", seg(project)), json!({"rev": rev})).await?))
+    }
+
     /// What the server reads again and again for the cards of a profile.
     pub async fn widgets(&self, profile: &str) -> Result<Vec<crate::live::Widget>, ApiError> {
         Ok(crate::live::list(&self.get(&format!("/api/profiles/{}/widgets", seg(profile)), &[]).await?))

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,11 +28,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,32 +72,47 @@ fun rememberNow(): Long {
     return now
 }
 
-/** Tells the server that somebody looks at [profile]'s cards, once a minute and only while they are on screen. */
+/** Tells the server that somebody looks at [profile]'s Home, once a minute and only while it is on screen. */
 @Composable
-fun LookAtLives(container: AppContainer, profile: String?) {
+fun LookAtLives(container: AppContainer, profile: String?) = LookWhileSeen(profile, container.lives::look)
+
+/** The same for the page of [project]. */
+@Composable
+fun LookAtPage(container: AppContainer, project: String?) = LookWhileSeen(project, container.lives::lookAtPage)
+
+/** [look] at [at] now and again after as many ms as it says, never from the background. */
+@Composable
+internal fun LookWhileSeen(at: String?, look: suspend (String) -> Long) {
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner, profile) { if (profile != null) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) delay(container.lives.look(profile)) } }
+    val say by androidx.compose.runtime.rememberUpdatedState(look)
+    LaunchedEffect(owner, at) { if (at != null) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { while (true) delay(say(at)) } }
 }
 
 /** One line is as high as the first of several: the dot then stands beside both. */
 private val foot = HearthType.caption.copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
 
-/** How fresh a card is, small and quiet. With [onClick] it and what stands [under] it are one target for a finger. */
+/** How fresh a card is, small and quiet, and who wrote it ([by]) in the same line while there is room. With [onClick] it is one target for a finger. */
 @Composable
-fun LiveFoot(line: LiveLine, onClick: (() -> Unit)?, under: @Composable () -> Unit = {}) {
+fun LiveFoot(line: LiveLine, onClick: (() -> Unit)?, by: String? = null) {
     val c = Hearth.colors
-    val tap = if (onClick != null) Modifier.clip(RoundedCornerShape(8.dp)).rowTap(onClick, onClickLabel = "Refresh or switch off").testTag("live-line") else Modifier
-    Column(tap.fillMaxWidth().heightIn(min = if (onClick != null) 48.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+    val tap = if (onClick != null) Modifier.reaches(48.dp).clip(RoundedCornerShape(8.dp)).rowTap(onClick, onClickLabel = "Refresh or switch off").testTag("live-line") else Modifier
+    Box(tap.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Beside the first line, however many there are.
             if (line.warns) Box(Modifier.height(with(LocalDensity.current) { HearthType.caption.lineHeight.toDp() }), contentAlignment = Alignment.Center) { Dot(c.warning) }
-            Text(line.words, style = foot, color = if (line.warns) c.textSecondary else c.textMuted)
+            Text(if (by == null) line.words else LiveLogic.signed(line.words, by), style = foot, color = if (line.warns) c.textSecondary else c.textMuted)
         }
-        under()
     }
 }
 
-/** What can be done with a live card, from its line. [onRefresh] null = it is off. */
+/** At least [height] for a finger, over what stands around it: it takes only the room of what it shows. */
+private fun Modifier.reaches(height: Dp) = layout { inside, room ->
+    val own = inside.minIntrinsicHeight(room.maxWidth)
+    val all = inside.measure(room.copy(minHeight = maxOf(own, height.roundToPx())))
+    layout(all.width, own) { all.place(0, (own - all.height) / 2) }
+}
+
+/** What can be done with a live card, from its line. [onRefresh] null = it is off, or at rest. */
 @Composable
 fun LiveMenu(title: String, onRefresh: (() -> Unit)?, onList: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
     if (title.isNotEmpty()) Text(title, style = HearthType.title, color = Hearth.colors.text, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).semantics { heading() })
@@ -146,7 +162,7 @@ fun LiveList(st: LivesState, profile: String, now: Long, connected: Boolean, a: 
         for ((label, rows) in listOf(null to all.filter { it.placed }, LiveLogic.NOT_SHOWN to all.filter { !it.placed })) if (rows.isNotEmpty()) SettingsSection(label) {
             rows.forEach { w ->
                 androidx.compose.runtime.key(w.live.id) {
-                    val line = if (w.live.id in st.reading) LiveLine(LiveLogic.REFRESHING, false) else LiveLogic.line(w.live, now, connected)
+                    val line = if (w.live.id in st.reading) LiveLine(LiveLogic.REFRESHING, false) else LiveLogic.line(w.live, now, connected, w.rests)
                     LiveRow(w, line, open == w.live.id, w.live.id !in st.changing, { open = if (open == w.live.id) null else w.live.id }, { a.onSwitch(w, it) }, { a.onRefresh(w) }) { asking = w.live.id }
                 }
             }
@@ -168,7 +184,7 @@ private fun LiveRow(w: LiveWidget, line: LiveLine, open: Boolean, enabled: Boole
             SelectionContainer { Text(w.script, style = HearthType.code, color = c.text, modifier = Modifier.fillMaxWidth().block().padding(12.dp)) }
         }
         FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (w.on) PillButton(LiveLogic.REFRESH, onRefresh, quiet = true)
+            if (w.on && !w.rests) PillButton(LiveLogic.REFRESH, onRefresh, quiet = true)
             PillButton("Delete\u2026", onDelete, quiet = true, color = c.error)
         }
     }

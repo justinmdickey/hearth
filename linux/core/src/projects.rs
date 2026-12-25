@@ -39,6 +39,8 @@ pub struct Features {
     pub own_models: bool,
     /// Cards on Home that keep themselves up to date.
     pub widgets: bool,
+    /// The assistant puts cards on a project's page.
+    pub project_cards: bool,
 }
 
 impl Features {
@@ -61,6 +63,7 @@ impl Features {
             voice_recordings: on("voiceTranscribe"),
             own_models: on("claudeOwnModels"),
             widgets: on("widgets"),
+            project_cards: on("projectCards"),
         }
     }
 }

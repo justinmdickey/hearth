@@ -52,6 +52,8 @@ pub enum Push {
     Status { session: String, status: String },
     /// One chat in the list changed (`chats.changed`); the whole frame.
     ChatsChanged(Value),
+    /// `page.changed`: the cards on a project's page are others, or have new values.
+    Page(Value),
     /// `layout.changed`: the assistant laid out a profile anew, or the person went back.
     Layout(Value),
     /// The session list is stale (`sessions.changed`).
@@ -117,6 +119,7 @@ pub fn parse(text: &str) -> Option<(u64, Incoming)> {
         "library.changed" => Incoming::Push(Push::Library),
         "side.changed" => Incoming::Push(Push::Side(v.clone())),
         "inbox.changed" => Incoming::Push(Push::Inbox(v.clone())),
+        "page.changed" => Incoming::Push(Push::Page(v.clone())),
         "layout.changed" => Incoming::Push(Push::Layout(v.clone())),
         "projects.changed" | "projects.ship" => Incoming::Push(Push::Projects(v.clone())),
         _ => Incoming::Push(Push::Other(v.clone())),

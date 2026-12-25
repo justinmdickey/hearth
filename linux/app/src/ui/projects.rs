@@ -1111,6 +1111,9 @@ pub struct ProjectPage {
     state: gtk::Box,
     /// What is in the way: a download, a repo that was not made.
     news: gtk::Box,
+    /// What the assistant put here.
+    cards: gtk::Box,
+    pub pieces: super::home::Pieces,
     chats: Group,
     new_chat: gtk::Button,
     /// What the chats were drawn from: other news leaves them alone, and the keyboard in them.
@@ -1284,7 +1287,9 @@ impl ProjectPage {
 
         let groups = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).build();
         groups.append(&news);
+        let cards = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).visible(false).build();
         groups.append(&new_chat);
+        groups.append(&cards);
         groups.append(&chats.root);
         let work = WorkPanel::new(false);
         let under = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
@@ -1319,6 +1324,8 @@ impl ProjectPage {
             title,
             state,
             news,
+            pieces: super::home::Pieces::new(&cards),
+            cards,
             chats,
             new_chat,
             chats_drawn: RefCell::new(None),
@@ -1606,6 +1613,7 @@ impl ProjectPage {
             self.news.append(&again);
         }
         self.news.set_visible(self.news.first_child().is_some());
+        app.draw_page_of(p);
         self.draw_chats(app, p, chats, listed);
         self.new_chat.set_sensitive(p.can_new_chat());
         self.auto.show(app, p);
@@ -1621,6 +1629,28 @@ impl ProjectPage {
 }
 
 impl ProjectPage {
+    /// The assistant's cards, over the chats. They come a moment after the page and change by
+    /// themselves: right after that nothing under them takes a press meant for what stood there.
+    pub fn show_cards(&self, app: &Rc<App>, pieces: Vec<super::home::Piece>) {
+        let any = !pieces.is_empty();
+        if !self.pieces.show(app, pieces, self.root.is_mapped()) {
+            return;
+        }
+        self.cards.set_visible(any);
+        if self.pieces.settled() {
+            return;
+        }
+        let below = [self.chats.root.clone().upcast::<gtk::Widget>(), self.under.clone().upcast(), self.settings.root.clone().upcast()];
+        below.iter().for_each(|w| w.set_can_target(false));
+        let weak = Rc::downgrade(app);
+        glib::timeout_add_local_once(super::home::SETTLE, move || {
+            // Moved again meanwhile: the later one sees to it.
+            if weak.upgrade().is_none_or(|app| app.shell.project_page.pieces.settled()) {
+                below.iter().for_each(|w| w.set_can_target(true));
+            }
+        });
+    }
+
     fn draw_chats(&self, app: &Rc<App>, p: &Project, chats: &[ChatSummary], listed: Listed) {
         let heard = app.session.borrow().as_ref().map(|s| s.statuses.clone()).unwrap_or_default();
         let (now, offset) = clock();
