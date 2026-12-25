@@ -87,7 +87,7 @@ class UiPiecesScreensTest {
 
     @Test fun `a budget is one whole bar with each part named once, and money has its sign in front`() {
         show(reply("budget"))
-        has("$740"); has("18% of income"); has("Rent"); has("$1,450 · 42%"); has("Shares are of the total shown, $3,460 (Income)")
+        has("$740"); has("18% of income"); has("Rent"); has("$1,450 · 42%"); has("Total $3,460");
         assertTrue(rule.onAllNodesWithContentDescription("35 of 100").fetchSemanticsNodes().isNotEmpty())
     }
 

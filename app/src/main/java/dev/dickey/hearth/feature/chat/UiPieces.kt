@@ -23,7 +23,7 @@ object UiPieces {
     val tones = listOf("plain", "muted", "accent", "good", "warn", "bad", "info")
     val shapes = listOf("rect", "circle", "line", "path", "label")
     val icons = listOf("check", "cross", "star", "heart", "warn", "info", "up", "down", "right", "left", "sun", "moon", "cloud", "rain", "snow", "bolt", "leaf", "clock", "flag", "home", "plane", "phone", "music", "tool", "cup", "mail", "gear", "ball")
-    private val colorTones = mapOf("green" to "good", "red" to "bad", "yellow" to "warn", "orange" to "warn", "amber" to "warn", "blue" to "info", "cyan" to "info", "teal" to "info", "purple" to "accent", "violet" to "accent", "pink" to "accent", "gray" to "muted", ("gr" + "ey") to "muted", "brown" to "muted", "black" to "plain", "white" to "plain", "success" to "good", "warning" to "warn", "error" to "bad", "danger" to "bad", "neutral" to "plain", "primary" to "accent", "secondary" to "muted")
+    private val colorTones = mapOf("green" to "good", "red" to "bad", "yellow" to "warn", "orange" to "warn", "amber" to "warn", "blue" to "info", "cyan" to "info", "teal" to "info", "purple" to "accent", "violet" to "accent", "pink" to "accent", "gray" to "muted", "grey" to "muted", "brown" to "muted", "black" to "plain", "white" to "plain", "success" to "good", "warning" to "warn", "error" to "bad", "danger" to "bad", "neutral" to "plain", "primary" to "accent", "secondary" to "muted")
     private val partAliases: Map<String, String> = listOf("week", "schedule", "gantt", "calendar", "lane", "tracks", "swimlane", "swimlanes", "agenda").associateWith { "lanes" } +
         mapOf("gauge" to "meter", "progress" to "meter", "metric" to "stat", "range" to "slider", "select" to "pick", "dropdown" to "pick", "picker" to "pick", "segmented" to "pick", "switch" to "toggle", "checkbox" to "toggle", "countdown" to "timer", "canvas" to "draw", "drawing" to "draw", "diagram" to "draw", "svg" to "draw")
     private val iconAliases = mapOf("tick" to "check", "done" to "check", "yes" to "check", "ok" to "check", "x" to "cross", "no" to "cross", "close" to "cross", "warning" to "warn", "alert" to "warn", "caution" to "warn", "arrow_up" to "up", "arrow_down" to "down", "arrow_right" to "right", "arrow_left" to "left", "sunny" to "sun", "night" to "moon", "cloudy" to "cloud", "rainy" to "rain", "umbrella" to "rain", "lightning" to "bolt", "energy" to "bolt", "zap" to "bolt", "plant" to "leaf", "time" to "clock", "timer" to "clock", "pin" to "flag", "location" to "flag", "house" to "home", "flight" to "plane", "travel" to "plane", "call" to "phone", "note" to "music", "wrench" to "tool", "tools" to "tool", "coffee" to "cup", "drink" to "cup", "email" to "mail", "settings" to "gear", "sport" to "ball", "favorite" to "heart", "love" to "heart")
@@ -535,14 +535,37 @@ object UiPieces {
 
     // ---- how a figure is written (the same in every app)
 
+    /** A unit that is really a note ("18% of income", "per person") is written under its figure; a short one ("kg", "%") stays beside it. */
+    fun unitUnder(unit: String?): Boolean = unit != null && unit.trim().let { it.length > 6 || ' ' in it }
+
+    /** A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers. */
+    fun listBare(ordered: Boolean, items: List<JsonElement>): Boolean = !ordered && items.any { it is JsonObject && (listOf("bar", "ring", "dots", "detail").any { k -> k in it && it[k] !is JsonNull }) }
+
+    /**
+     * Which figures share a line in [width] (dp, at text scale [scale]): each line takes figures while their words fit whole, at
+     * most three, so short figures stand side by side and a long one gets a line of its own. Returns the room each figure
+     * needs, line by line. [figures]: for each the length of its label, the length of what is written large, and whether that
+     * is a big figure.
+     */
+    fun statRows(figures: List<Triple<Int, Int, Boolean>>, width: Double, scale: Double): List<List<Double>> {
+        val rows = ArrayList<MutableList<Double>>()
+        for ((label, value, big) in figures) {
+            val need = maxOf(label * 8.5, value * (if (big) 24.0 else 13.5)) * scale + 34
+            val last = rows.lastOrNull()
+            if (last != null && last.size < 3 && last.sum() + last.size * 8 + need <= width) last += need else rows += mutableListOf(need)
+        }
+        return rows
+    }
+
     private val moneySign = setOf("$", "€", "£", "¥", "US$", "CA$", "A$")
     fun money(unit: String?): Boolean = unit != null && unit.trim() in moneySign
 
     /** A money sign goes in front of the number ("$33.98"); % and ° follow without a space; any other unit follows after a space. A value that already carries the unit is left alone. */
+    private val oneDecimal = Regex("-?[\\d,]+\\.\\d")
     fun withUnit(value: String, unit: String?): String {
         val u = unit?.trim().orEmpty()
         if (u.isEmpty() || value.contains(u)) return value
-        if (money(u)) return if (value.startsWith("-")) "-" + u + value.substring(1) else u + value
+        if (money(u)) { val v = if (oneDecimal.matches(value)) value + "0" else value; return if (v.startsWith("-")) "-" + u + v.substring(1) else u + v }   // money has two decimals or none: $74.90
         return if (u.startsWith("%") || u.startsWith("°")) value + u else "$value $u"
     }
 
@@ -618,6 +641,18 @@ object UiPieces {
         var step = 1
         while (track / count * step < widest && step < count) step++
         return step
+    }
+
+    /**
+     * The words under a set of lanes for the labels that did not fit their bars: one line a lane. [rows]: a lane's name and,
+     * for each such bar, its place on the scale and its label. The same word on every bar of a lane is said once
+     * ("Run: jog"); different ones are listed with their place ("Run: warm up (0) · tempo (10)").
+     */
+    fun laneNotes(rows: List<Pair<String, List<Pair<String, String>>>>): List<String> = rows.mapNotNull { (lane, bars) ->
+        if (bars.isEmpty()) return@mapNotNull null
+        val said = if (bars.all { it.second == bars[0].second }) bars[0].second
+        else bars.joinToString(" · ") { (place, label) -> if (place.isEmpty()) label else "$label ($place)" }
+        if (lane.isEmpty()) said else "$lane: $said"
     }
 
     /** A part of a whole in percent, to the nearest whole number. */

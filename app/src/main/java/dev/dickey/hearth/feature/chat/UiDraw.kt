@@ -56,7 +56,7 @@ object UiDraw {
                 "path" -> {
                     val pts = (o["points"] as? JsonArray).orEmpty().map { pt -> val a = pt as? JsonArray ?: return@map null; (UiPieces.value(a.getOrNull(0), vars) ?: return@map null) to (UiPieces.value(a.getOrNull(1), vars) ?: return@map null) }
                     if (pts.size < 2 || pts.any { it == null }) continue
-                    out += Shape("path", tone, fill, points = pts.filterNotNull(), closed = flag(o, "closed"), smooth = flag(o, "smooth"), label = label)
+                    out += Shape("path", tone, fill, points = pts.filterNotNull(), closed = flag(o, "closed") || fill, smooth = flag(o, "smooth"), label = label)
                 }
                 "label" -> out += Shape("label", tone, false, x = n("x") ?: continue, y = n("y") ?: continue, label = label ?: continue)
             }
@@ -88,10 +88,46 @@ object UiDraw {
     }
 
     /** What each shape's words ask for, in screen units ([s] screen units for one drawing unit). */
-    fun wants(shapes: List<Shape>, s: Double): List<Want> = shapes.mapNotNull { sh ->
-        val t = sh.label ?: return@mapNotNull null
+    fun wants(shapes: List<Shape>, s: Double, w: Double = 100.0, h: Double = 60.0): List<Want> {
+        val own = owners(shapes, s, w, h)
+        return shapes.mapIndexedNotNull { i, sh -> want(sh, s, own[i]?.let { shapes[it] }) }
+    }
+
+    private fun box(sh: Shape): DoubleArray = if (sh.kind == "rect") doubleArrayOf(sh.x, sh.y, sh.x + sh.w, sh.y + sh.h) else doubleArrayOf(sh.x - sh.r, sh.y - sh.r, sh.x + sh.r, sh.y + sh.r)
+
+    /**
+     * A free label that names a small shape near it is that shape's label, so it stays by it: for each label (by index) the
+     * index of the shape. Small: too narrow to hold the words. Near: straight under, over or beside it (first), then the
+     * nearest, within 0.4 of the drawing's shorter side. Each shape once, and only one without a label of its own.
+     */
+    fun owners(shapes: List<Shape>, s: Double, w: Double, h: Double): Map<Int, Int> {
+        val own = HashMap<Int, Int>(); val taken = HashSet<Int>()
+        shapes.forEachIndexed { li, l ->
+            val text = l.label ?: return@forEachIndexed
+            if (l.kind != "label") return@forEachIndexed
+            val tw = 0.56 * 11 * text.length
+            var best: Triple<Double, Double, Int>? = null
+            shapes.forEachIndexed { si, sh ->
+                if (sh.kind !in setOf("rect", "circle", "arc") || sh.label != null || si in taken) return@forEachIndexed
+                val b = box(sh)
+                if ((b[2] - b[0]) * s >= tw) return@forEachIndexed
+                val dx = maxOf(b[0] - l.x, 0.0, l.x - b[2]); val dy = maxOf(b[1] - l.y, 0.0, l.y - b[3])
+                if (dx * s > tw / 2 && dy * s > 7) return@forEachIndexed
+                val d = kotlin.math.hypot(dx, dy)
+                if (d > 0.4 * minOf(w, h)) return@forEachIndexed
+                val off = minOf(dx, dy); val now = best
+                if (now == null || off < now.first || (off == now.first && d < now.second)) best = Triple(off, d, si)
+            }
+            best?.let { own[li] = it.third; taken += it.third }
+        }
+        return own
+    }
+
+    private fun want(sh: Shape, s: Double, owner: Shape?): Want? {
+        val t = sh.label ?: return null
+        if (owner != null) { val b = box(owner); return Want((b[0] + b[2]) / 2 * s, (b[1] + b[3]) / 2 * s, t, sh.tone, (b[2] - b[0]) * s - (if (owner.kind == "rect") 4 else 2), b[3] * s) }
         val inside = if (sh.fill) sh.tone else "plain"
-        when (sh.kind) {
+        return when (sh.kind) {
             "rect" -> Want((sh.x + sh.w / 2) * s, (sh.y + sh.h / 2) * s, t, if (sh.share != null) "plain" else inside, sh.w * s - 4, (sh.y + sh.h) * s)
             "circle", "arc" -> Want(sh.x * s, sh.y * s, t, if (sh.share != null) "plain" else inside, sh.r * 2 * s - (if (sh.share != null) 4 else 2), (sh.y + sh.r) * s)
             "line" -> Want((sh.x + sh.x2) / 2 * s, (sh.y + sh.y2) / 2 * s - 8, t, sh.tone)
@@ -135,9 +171,32 @@ object UiDraw {
         return Labels(out, key)
     }
 
-    /** How large a drawing [w] by [h] is drawn in [avail] screen units of width: never taller than 1.6 times the width it has. Scale, then width and height on the screen. */
+    /** Empty bands above and below what is drawn are cut away when they are a tenth of the height or more, down to a margin of 8% of the width: the shapes moved up, and the height left. */
+    fun crop(shapes: List<Shape>, w: Double, h: Double, avail: Double): Pair<List<Shape>, Double> {
+        val m = 0.08 * w
+        val own = owners(shapes, fit(w, h, avail)[0], w, h)
+        val ys = shapes.flatMapIndexed { i, s ->
+            when (if (i in own) "owned" else s.kind) {
+                "owned" -> emptyList()   // it is written at its shape
+                "rect" -> listOf(s.y, s.y + s.h)
+                "circle", "arc" -> listOf(s.y - s.r, s.y + s.r)
+                "line" -> listOf(s.y, s.y2)
+                "path" -> s.points.map { it.second }
+                else -> listOf(s.y - m / 2, s.y + m / 2)
+            }
+        }
+        if (ys.isEmpty()) return shapes to h
+        val up = maxOf(0.0, ys.min() - m)
+        val left = maxOf(1.0, minOf(h - up, ys.max() - up + m))
+        if (h - left < 0.1 * h) return shapes to h   // a sliver is not worth moving anything
+        // A label that belongs to a shape stays with it, whatever is cut away.
+        val at = shapes.mapIndexed { i, s -> own[i]?.let { shapes[it] }?.let { o -> if (o.kind == "rect") (o.x + o.w / 2) to (o.y + o.h / 2) else o.x to o.y } ?: (s.x to s.y) }
+        return shapes.mapIndexed { i, s -> Shape(s.kind, s.tone, s.fill, at[i].first, at[i].second - up, s.w, s.h, s.r, s.from, s.to, s.x2, s.y2 - up, s.points.map { it.first to it.second - up }, s.arrow, s.closed, s.smooth, s.share, s.side, s.label) } to left
+    }
+
+    /** How large a drawing [w] by [h] is drawn in [avail] screen units of width: never taller than 1.25 times the width it has, so it leaves room on a phone. Scale, then width and height on the screen. */
     fun fit(w: Double, h: Double, avail: Double): DoubleArray {
-        val s = minOf(avail / w, avail * 1.6 / h)
+        val s = minOf(avail / w, avail * 1.25 / h)
         return doubleArrayOf(s, w * s, h * s)
     }
 }

@@ -1412,6 +1412,17 @@ pub fn check(t: &str, o: &Obj, x: &Ctx, broken: &mut Vec<String>) -> Rule<Option
 
 // ---- how a figure is written (the same in every app)
 
+/// A unit that is really a note ("18% of income", "per person") is written under its figure; a short one ("kg", "%") stays beside it.
+pub fn unit_under(unit: &str) -> bool {
+    let u = unit.trim();
+    u.chars().count() > 6 || u.contains(' ')
+}
+
+/// A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers.
+pub fn list_bare(ordered: bool, items: &[Value]) -> bool {
+    !ordered && items.iter().filter_map(Value::as_object).any(|o| ["bar", "ring", "dots", "detail"].iter().any(|k| o.get(*k).is_some_and(|v| !v.is_null())))
+}
+
 pub fn money(unit: &str) -> bool {
     ["$", "€", "£", "¥", "US$", "CA$", "A$"].contains(&unit.trim())
 }
@@ -1423,6 +1434,10 @@ pub fn with_unit(value: &str, unit: &str) -> String {
         return value.to_owned();
     }
     if money(u) {
+        // Money has two decimals or none: $74.90.
+        let digits = value.trim_start_matches('-');
+        let one = digits.rsplit_once('.').is_some_and(|(whole, frac)| frac.len() == 1 && frac.chars().all(|c| c.is_ascii_digit()) && !whole.is_empty() && whole.chars().all(|c| c.is_ascii_digit() || c == ','));
+        let value = if one { format!("{value}0") } else { value.to_owned() };
         return match value.strip_prefix('-') {
             Some(rest) => format!("-{u}{rest}"),
             None => format!("{u}{value}"),
@@ -1525,6 +1540,23 @@ pub fn mark_words(m: &Obj, vars: &Vars) -> Option<String> {
         return num(at(m, "dots")).map(|d| format!("{} of {}", number(d), number(num(at(m, "of")).unwrap_or(5.0))));
     }
     text_of(at(m, "icon")).map(str::to_owned)
+}
+
+/// The words under a set of lanes for the labels that did not fit their bars: one line a lane. `rows`: a
+/// lane's name and, for each such bar, its place on the scale and its label. The same word on every bar
+/// of a lane is said once ("Run: jog"); different ones are listed with their place ("Run: warm up (0) · tempo (10)").
+pub fn lane_notes(rows: &[(String, Vec<(String, String)>)]) -> Vec<String> {
+    rows.iter()
+        .filter(|(_, bars)| !bars.is_empty())
+        .map(|(lane, bars)| {
+            let said = if bars.iter().all(|b| b.1 == bars[0].1) { bars[0].1.clone() } else { bars.iter().map(|(place, label)| if place.is_empty() { label.clone() } else { format!("{label} ({place})") }).collect::<Vec<_>>().join(" · ") };
+            if lane.is_empty() {
+                said
+            } else {
+                format!("{lane}: {said}")
+            }
+        })
+        .collect()
 }
 
 /// Every how-many-th label of a scale is written, so that labels `widest` wide do not run into each other on a `track` of `count` cells.
@@ -1689,7 +1721,7 @@ pub fn shapes(p: &Obj, vars: &Vars) -> Vec<Shape> {
                 if points.len() < 2 {
                     return None;
                 }
-                Shape { kind: "path", points, closed: on("closed"), smooth: on("smooth"), ..base }
+                Shape { kind: "path", points, closed: on("closed") || base.fill, smooth: on("smooth"), ..base }
             }
             "label" => Shape { kind: "label", x: n("x")?, y: n("y")?, fill: false, label: Some(base.label.clone()?), ..base },
             _ => return None,
@@ -1726,12 +1758,67 @@ pub fn curve(pts: &[(f64, f64)], closed: bool) -> Vec<[f64; 6]> {
         .collect()
 }
 
+fn shape_box(sh: &Shape) -> [f64; 4] {
+    if sh.kind == "rect" {
+        [sh.x, sh.y, sh.x + sh.w, sh.y + sh.h]
+    } else {
+        [sh.x - sh.r, sh.y - sh.r, sh.x + sh.r, sh.y + sh.r]
+    }
+}
+
+/// A free label that names a small shape near it is that shape's label, so it stays by it: for each
+/// label (by index) the index of the shape. Small: too narrow to hold the words. Near: straight under,
+/// over or beside it (first), then the nearest, within 0.4 of the drawing's shorter side. Each shape
+/// once, and only one without a label of its own.
+pub fn owners(shapes: &[Shape], s: f64, w: f64, h: f64) -> std::collections::HashMap<usize, usize> {
+    let mut own = std::collections::HashMap::new();
+    let mut taken = std::collections::HashSet::new();
+    for (li, l) in shapes.iter().enumerate() {
+        let Some(text) = l.label.as_ref().filter(|_| l.kind == "label") else { continue };
+        let tw = 0.56 * 11.0 * text.chars().count() as f64;
+        let mut best: Option<(f64, f64, usize)> = None;
+        for (si, sh) in shapes.iter().enumerate() {
+            if !["rect", "circle", "arc"].contains(&sh.kind) || sh.label.is_some() || taken.contains(&si) {
+                continue;
+            }
+            let b = shape_box(sh);
+            if (b[2] - b[0]) * s >= tw {
+                continue;
+            }
+            let dx = (b[0] - l.x).max(0.0).max(l.x - b[2]);
+            let dy = (b[1] - l.y).max(0.0).max(l.y - b[3]);
+            if dx * s > tw / 2.0 && dy * s > 7.0 {
+                continue;
+            }
+            let d = dx.hypot(dy);
+            if d > 0.4 * w.min(h) {
+                continue;
+            }
+            let off = dx.min(dy);
+            if best.is_none_or(|now| off < now.0 || (off == now.0 && d < now.1)) {
+                best = Some((off, d, si));
+            }
+        }
+        if let Some((_, _, si)) = best {
+            own.insert(li, si);
+            taken.insert(si);
+        }
+    }
+    own
+}
+
 /// What each shape's words ask for, in screen units (`s` screen units for one drawing unit).
-pub fn wants(shapes: &[Shape], s: f64) -> Vec<Want> {
+pub fn wants(shapes: &[Shape], s: f64, w: f64, h: f64) -> Vec<Want> {
+    let own = owners(shapes, s, w, h);
     shapes
         .iter()
-        .filter_map(|sh| {
+        .enumerate()
+        .filter_map(|(i, sh)| {
             let text = sh.label.clone()?;
+            if let Some(owner) = own.get(&i).map(|k| &shapes[*k]) {
+                let b = shape_box(owner);
+                return Some(Want { x: (b[0] + b[2]) / 2.0 * s, y: (b[1] + b[3]) / 2.0 * s, text, tone: sh.tone.clone(), room: Some((b[2] - b[0]) * s - if owner.kind == "rect" { 4.0 } else { 2.0 }), under: Some(b[3] * s) });
+            }
             let inside = if sh.share.is_some() || !sh.fill { "plain".to_owned() } else { sh.tone.clone() };
             let want = |x: f64, y: f64, tone: String, room: Option<f64>, under: Option<f64>| Want { x, y, text: text.clone(), tone, room, under };
             let count = sh.points.len().max(1) as f64;
@@ -1791,8 +1878,42 @@ pub fn place(wants: &[Want], w: f64, h: f64, scale: f64, width: &dyn Fn(&str, u3
     out
 }
 
-/// How large a drawing `w` by `h` is drawn in `avail` screen units of width: never taller than 1.6 times the width it has. Scale, then width and height on the screen.
+/// Empty bands above and below what is drawn are cut away when they are a tenth of the height or more, down to a margin of 8% of the width: the shapes moved up, and the height left.
+pub fn crop(shapes: Vec<Shape>, w: f64, h: f64, avail: f64) -> (Vec<Shape>, f64) {
+    let m = 0.08 * w;
+    let own = owners(&shapes, fit(w, h, avail)[0], w, h);
+    let ys: Vec<f64> = shapes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| match s.kind {
+            // It is written at its shape.
+            _ if own.contains_key(&i) => vec![],
+            "rect" => vec![s.y, s.y + s.h],
+            "circle" | "arc" => vec![s.y - s.r, s.y + s.r],
+            "line" => vec![s.y, s.y2],
+            "path" => s.points.iter().map(|p| p.1).collect(),
+            _ => vec![s.y - m / 2.0, s.y + m / 2.0],
+        })
+        .collect();
+    if ys.is_empty() {
+        return (shapes, h);
+    }
+    let (top, bottom) = (ys.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+    let up = (top - m).max(0.0);
+    let left = (h - up).min(bottom - up + m).max(1.0);
+    // A sliver is not worth moving anything.
+    if h - left < 0.1 * h {
+        return (shapes, h);
+    }
+    // A label that belongs to a shape stays with it, whatever is cut away.
+    let at: Vec<(f64, f64)> =
+        shapes.iter().enumerate().map(|(i, s)| own.get(&i).map_or((s.x, s.y), |o| if shapes[*o].kind == "rect" { (shapes[*o].x + shapes[*o].w / 2.0, shapes[*o].y + shapes[*o].h / 2.0) } else { (shapes[*o].x, shapes[*o].y) })).collect();
+    let moved = shapes.into_iter().zip(at).map(|(s, (x, y))| Shape { x, y: y - up, y2: s.y2 - up, points: s.points.iter().map(|p| (p.0, p.1 - up)).collect(), ..s }).collect();
+    (moved, left)
+}
+
+/// How large a drawing `w` by `h` is drawn in `avail` screen units of width: never taller than 1.25 times the width it has, so it leaves room on a phone. Scale, then width and height on the screen.
 pub fn fit(w: f64, h: f64, avail: f64) -> [f64; 3] {
-    let s = (avail / w).min(avail * 1.6 / h);
+    let s = (avail / w).min(avail * 1.25 / h);
     [s, w * s, h * s]
 }

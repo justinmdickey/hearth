@@ -249,7 +249,8 @@ internal fun ListPart(n: UiNode) {
     val store = live.state ?: LocalReplyEnv.current.state
     val base = live.key.ifEmpty { LocalMsg.current.key + "#ui" } + ":l:" + n.p.toString().hashCode()
     val check = n.b("check"); val reveal = n.b("reveal")
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val bare = UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty())
+    Column(verticalArrangement = Arrangement.spacedBy(if (bare) 6.dp else 4.dp)) {
         n.arr("items")?.forEachIndexed { i, it ->
             val o = it as? JsonObject
             val t = live.fill(if (o != null) UiPieces.str(o["text"]).orEmpty() else (it as? JsonPrimitive)?.content.orEmpty())
@@ -262,6 +263,7 @@ internal fun ListPart(n: UiNode) {
                 when {
                     check -> Box(Modifier.size(scaled(18)).clip(RoundedCornerShape(5.dp)).background(if (on) c.accent else Color.Transparent).border(1.5.dp, if (on) c.accent else c.textMuted, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) { if (on) IconMark("check", c.onAccent, scaled(14)) }
                     icon -> MarkView(o!!)
+                    bare -> {}
                     else -> T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.width(scaled(20)))
                 }
                 Column(Modifier.weight(1f)) {
@@ -367,7 +369,7 @@ internal fun ShareBar(b: MdBlock.Chart) {
                 KvRow(p.first, UiPieces.withUnit(UiPieces.number(p.second), b.unit) + " · " + UiPieces.share(p.second, sum), HearthType.body, HearthType.body, c.textSecondary, c.text)
             }
         }
-        T("Shares are of the total shown, " + UiPieces.withUnit(UiPieces.number(sum), b.unit) + (b.labels.firstOrNull()?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""), HearthType.caption, c.textMuted)
+        T("Total " + UiPieces.withUnit(UiPieces.number(sum), b.unit), HearthType.caption, c.textMuted)
     }
 }
 
@@ -398,9 +400,10 @@ internal fun LanesPart(n: UiNode) {
                         labels.forEachIndexed { i, l -> if (i % step == 0) Box(Modifier.offset(x = cell * i).width(cell * step.coerceAtMost(count - i)), contentAlignment = if (step == 1) Alignment.Center else Alignment.CenterStart) { T(l, head, c.textMuted, maxLines = 1) } }
                     }
                 }
+                val rest = ArrayList<Pair<String, List<Pair<String, String>>>>()
                 n.arr("rows")?.forEach { r ->
                     val row = r as? JsonObject ?: return@forEach
-                    val out = ArrayList<String>()
+                    val out = ArrayList<Pair<String, String>>()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         T(UiPieces.str(row["label"]).orEmpty(), HearthType.caption, c.textSecondary, Modifier.width(side), maxLines = 2)
                         Box(Modifier.width(track).height(30.dp).clip(RoundedCornerShape(6.dp)).background(c.raised)) {
@@ -411,7 +414,7 @@ internal fun LanesPart(n: UiNode) {
                                 val w = cell * (to - from).toFloat() - 3.dp
                                 val label = UiPieces.str(item["label"])?.let(live::fill)
                                 val fits = label == null || wide(label, barText) + 8.dp <= w
-                                if (label != null && !fits) out += labels.getOrNull(from.toInt()).orEmpty() + " " + label
+                                if (label != null && !fits) out += labels.getOrNull(from.toInt()).orEmpty() to label
                                 val tone = UiPieces.str(item["tone"])?.takeIf { t -> t != "plain" } ?: "accent"
                                 val muted = tone == "muted"
                                 Box(Modifier.offset(x = cell * from.toFloat(), y = 3.dp).width(w.coerceAtLeast(2.dp)).height(24.dp).clip(RoundedCornerShape(5.dp)).background(if (muted) c.track else if (tone == "accent") c.accent else toneColor(tone, c)).semantics { contentDescription = label.orEmpty() }, contentAlignment = Alignment.CenterStart) {
@@ -420,9 +423,10 @@ internal fun LanesPart(n: UiNode) {
                             }
                         }
                     }
-                    // A label too long for its bar is not cut: the bar is bare and the label is written under the row with its place on the scale.
-                    if (out.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Spacer(Modifier.width(side)); T(out.joinToString(" · "), HearthType.caption, c.textSecondary) }
+                    rest += UiPieces.str(row["label"]).orEmpty() to out
                 }
+                // A label too long for its bar is not cut: the bar is bare and the label is written under the lanes, a line a lane.
+                UiPieces.laneNotes(rest).forEach { T(it, HearthType.caption, c.textSecondary) }
             }
         }
     }
@@ -433,17 +437,19 @@ internal fun LanesPart(n: UiNode) {
 @Composable
 internal fun DrawPart(n: UiNode) {
     val c = Hearth.colors; val live = LocalUiLive.current
-    val shapes = remember(n, live.vars) { UiDraw.shapes(n.p, live.vars) }
+    val read = remember(n, live.vars) { UiDraw.shapes(n.p, live.vars) }
     val caption = n.s("caption")?.let(live::fill); val alt = n.s("alt")?.let(live::fill)
     // Nothing left to draw (a value moved a shape out of what can be worked out): its words, never an empty frame.
-    if (shapes.isEmpty()) { Column(Modifier.fillMaxWidth().figure(12)) { T(caption ?: alt ?: "This drawing could not be drawn", HearthType.body, c.textSecondary) }; return }
-    val w = n.n("width") ?: 100.0; val h = n.n("height") ?: 60.0
+    if (read.isEmpty()) { Column(Modifier.fillMaxWidth().figure(12)) { T(caption ?: alt ?: "This drawing could not be drawn", HearthType.body, c.textSecondary) }; return }
+    val w = n.n("width") ?: 100.0
     val tm = rememberTextMeasurer(); val density = LocalDensity.current; val scale = density.fontScale.toDouble()
     val text = HearthType.caption
     Column(Modifier.fillMaxWidth().figure(12), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // A drawing beside controls keeps its frame, so it does not jump as he moves them.
+            val (shapes, h) = if (live.vars.isEmpty()) UiDraw.crop(read, w, n.n("height") ?: 60.0, maxWidth.value.toDouble()) else read to (n.n("height") ?: 60.0)
             val f = UiDraw.fit(w, h, maxWidth.value.toDouble())
-            val labels = UiDraw.place(UiDraw.wants(shapes, f[0]), f[1], f[2], scale) { t, size -> with(density) { tm.measure(t, text.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size.width.toDp().value.toDouble() } }
+            val labels = UiDraw.place(UiDraw.wants(shapes, f[0], w, h), f[1], f[2], scale) { t, size -> with(density) { tm.measure(t, text.copy(fontSize = size.sp), maxLines = 1, softWrap = false).size.width.toDp().value.toDouble() } }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Canvas(Modifier.align(Alignment.CenterHorizontally).width(f[1].dp).height(f[2].dp).semantics { contentDescription = alt ?: caption ?: "Drawing" }) {
                     val k = (f[0].dp.toPx())

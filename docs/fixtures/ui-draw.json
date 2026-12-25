@@ -82,6 +82,7 @@
    },
    "avail": 296,
    "scale": 1,
+   "height": 70,
    "fit": [
     2.96,
     296.0,
@@ -232,6 +233,7 @@
    },
    "avail": 296,
    "scale": 1.3,
+   "height": 70,
    "fit": [
     2.96,
     296.0,
@@ -415,124 +417,139 @@
    },
    "avail": 296,
    "scale": 1,
+   "height": 108.6,
    "fit": [
     1.138,
     296.0,
-    170.769
+    123.637
    ],
    "wants": [
     {
      "x": 101.323,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Jupiter",
      "tone": "accent",
      "room": 74.277,
-     "under": 117.831
+     "under": 99.957
     },
     {
      "x": 181.015,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Saturn",
      "tone": "warn",
      "room": 62.892,
-     "under": 112.138
+     "under": 94.265
     },
     {
      "x": 7.969,
-     "y": 136.615,
+     "y": 61.818,
      "text": "Mercury",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 0.732,
+     "under": 63.185
     },
     {
      "x": 21.631,
-     "y": 125.231,
+     "y": 61.818,
      "text": "Venus",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 4.603,
+     "under": 65.12
     },
     {
      "x": 37.569,
-     "y": 113.846,
+     "y": 61.818,
      "text": "Earth",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 4.831,
+     "under": 65.234
     },
     {
      "x": 52.369,
-     "y": 134.338,
+     "y": 61.818,
      "text": "Mars",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 1.643,
+     "under": 63.64
     },
     {
      "x": 236.8,
-     "y": 142.308,
+     "y": 61.818,
      "text": "Uranus",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 25.323,
+     "under": 75.48
     },
     {
      "x": 273.231,
-     "y": 142.308,
+     "y": 61.818,
      "text": "Neptune",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 24.185,
+     "under": 74.911
     }
    ],
    "placed": [
     {
      "x": 101.323,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Jupiter",
      "tone": "accent",
      "size": 12
     },
     {
      "x": 181.015,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Saturn",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 23.52,
-     "y": 136.615,
+     "x": 21.56,
+     "y": 72.185,
      "text": "Mercury",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
      "x": 21.631,
-     "y": 111.231,
+     "y": 88.12,
      "text": "Venus",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
      "x": 37.569,
-     "y": 85.846,
-     "text": "Earth",
+     "y": 49.403,
+     "text": "1",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
      "x": 52.369,
-     "y": 162.338,
+     "y": 86.64,
      "text": "Mars",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
      "x": 236.8,
-     "y": 142.308,
+     "y": 84.48,
      "text": "Uranus",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
-     "x": 272.48,
-     "y": 156.308,
+     "x": 273.231,
+     "y": 97.911,
      "text": "Neptune",
      "tone": "plain",
-     "size": 12
+     "size": 11
     }
    ],
-   "key": []
+   "key": [
+    "1 Earth"
+   ]
   },
   {
    "name": "planets 1, large type",
@@ -648,125 +665,139 @@
    },
    "avail": 296,
    "scale": 1.3,
+   "height": 108.6,
    "fit": [
     1.138,
     296.0,
-    170.769
+    123.637
    ],
    "wants": [
     {
      "x": 101.323,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Jupiter",
      "tone": "accent",
      "room": 74.277,
-     "under": 117.831
+     "under": 99.957
     },
     {
      "x": 181.015,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Saturn",
      "tone": "warn",
      "room": 62.892,
-     "under": 112.138
+     "under": 94.265
     },
     {
      "x": 7.969,
-     "y": 136.615,
+     "y": 61.818,
      "text": "Mercury",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 0.732,
+     "under": 63.185
     },
     {
      "x": 21.631,
-     "y": 125.231,
+     "y": 61.818,
      "text": "Venus",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 4.603,
+     "under": 65.12
     },
     {
      "x": 37.569,
-     "y": 113.846,
+     "y": 61.818,
      "text": "Earth",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 4.831,
+     "under": 65.234
     },
     {
      "x": 52.369,
-     "y": 134.338,
+     "y": 61.818,
      "text": "Mars",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 1.643,
+     "under": 63.64
     },
     {
      "x": 236.8,
-     "y": 142.308,
+     "y": 61.818,
      "text": "Uranus",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 25.323,
+     "under": 75.48
     },
     {
      "x": 273.231,
-     "y": 142.308,
+     "y": 61.818,
      "text": "Neptune",
-     "tone": "plain"
+     "tone": "plain",
+     "room": 24.185,
+     "under": 74.911
     }
    ],
    "placed": [
     {
      "x": 101.323,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Jupiter",
      "tone": "accent",
      "size": 12
     },
     {
      "x": 181.015,
-     "y": 79.692,
+     "y": 61.818,
      "text": "Saturn",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 30.576,
-     "y": 136.615,
+     "x": 28.028,
+     "y": 74.885,
      "text": "Mercury",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
-     "x": 21.84,
-     "y": 107.031,
+     "x": 21.631,
+     "y": 95.02,
      "text": "Venus",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
      "x": 37.569,
-     "y": 77.446,
-     "text": "Earth",
-     "tone": "plain",
-     "size": 12
-    },
-    {
-     "x": 52.369,
-     "y": 116.138,
+     "y": 46.703,
      "text": "1",
      "tone": "plain",
      "size": 11
     },
     {
-     "x": 236.8,
-     "y": 142.308,
-     "text": "Uranus",
+     "x": 52.369,
+     "y": 48.297,
+     "text": "2",
      "tone": "plain",
-     "size": 12
+     "size": 11
     },
     {
-     "x": 265.424,
-     "y": 160.508,
+     "x": 236.8,
+     "y": 87.18,
+     "text": "Uranus",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 267.972,
+     "y": 104.811,
      "text": "Neptune",
      "tone": "plain",
-     "size": 12
+     "size": 11
     }
    ],
    "key": [
-    "1 Mars"
+    "1 Earth",
+    "2 Mars"
    ]
   },
   {
@@ -860,83 +891,84 @@
    },
    "avail": 296,
    "scale": 1,
+   "height": 70,
    "fit": [
-    6.167,
-    296.0,
-    431.667
+    5.286,
+    253.714,
+    370.0
    ],
    "wants": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Outside",
      "tone": "bad",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Fan",
      "tone": "muted",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "good",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Coil",
      "tone": "warn",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows IN",
      "tone": "bad"
     }
    ],
    "placed": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Outside",
      "tone": "bad",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Fan",
      "tone": "muted",
      "size": 12
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "good",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Coil",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows IN",
      "tone": "bad",
      "size": 12
@@ -1035,83 +1067,84 @@
    },
    "avail": 296,
    "scale": 1.3,
+   "height": 70,
    "fit": [
-    6.167,
-    296.0,
-    431.667
+    5.286,
+    253.714,
+    370.0
    ],
    "wants": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Outside",
      "tone": "bad",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Fan",
      "tone": "muted",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "good",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Coil",
      "tone": "warn",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows IN",
      "tone": "bad"
     }
    ],
    "placed": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Outside",
      "tone": "bad",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Fan",
      "tone": "muted",
      "size": 12
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "good",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Coil",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows IN",
      "tone": "bad",
      "size": 12
@@ -1210,83 +1243,84 @@
    },
    "avail": 296,
    "scale": 1,
+   "height": 70,
    "fit": [
-    6.167,
-    296.0,
-    431.667
+    5.286,
+    253.714,
+    370.0
    ],
    "wants": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Inside",
      "tone": "good",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Coil",
      "tone": "warn",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "muted",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Outside",
      "tone": "bad",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows OUT",
      "tone": "good"
     }
    ],
    "placed": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Inside",
      "tone": "good",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Coil",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "muted",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Outside",
      "tone": "bad",
      "size": 12
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows OUT",
      "tone": "good",
      "size": 12
@@ -1385,83 +1419,84 @@
    },
    "avail": 296,
    "scale": 1.3,
+   "height": 70,
    "fit": [
-    6.167,
-    296.0,
-    431.667
+    5.286,
+    253.714,
+    370.0
    ],
    "wants": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Inside",
      "tone": "good",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Coil",
      "tone": "warn",
-     "room": 107.0,
-     "under": 172.667
+     "room": 91.143,
+     "under": 148.0
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "muted",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Outside",
      "tone": "bad",
-     "room": 107.0,
-     "under": 382.333
+     "room": 91.143,
+     "under": 327.714
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows OUT",
      "tone": "good"
     }
    ],
    "placed": [
     {
-     "x": 80.167,
-     "y": 111.0,
+     "x": 68.714,
+     "y": 95.143,
      "text": "Inside",
      "tone": "good",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 111.0,
+     "x": 185.0,
+     "y": 95.143,
      "text": "Coil",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 80.167,
-     "y": 320.667,
+     "x": 68.714,
+     "y": 274.857,
      "text": "Compressor",
      "tone": "muted",
      "size": 12
     },
     {
-     "x": 215.833,
-     "y": 320.667,
+     "x": 185.0,
+     "y": 274.857,
      "text": "Outside",
      "tone": "bad",
      "size": 12
     },
     {
-     "x": 148.0,
-     "y": 413.167,
+     "x": 126.857,
+     "y": 354.143,
      "text": "heat flows OUT",
      "tone": "good",
      "size": 12
@@ -1560,89 +1595,92 @@
    },
    "avail": 140,
    "scale": 1,
+   "height": 70,
    "fit": [
-    2.917,
-    140.0,
-    204.167
+    2.5,
+    120.0,
+    175.0
    ],
    "wants": [
     {
-     "x": 37.917,
-     "y": 52.5,
+     "x": 32.5,
+     "y": 45.0,
      "text": "Outside",
      "tone": "bad",
-     "room": 48.5,
-     "under": 81.667
+     "room": 41.0,
+     "under": 70.0
     },
     {
-     "x": 102.083,
-     "y": 52.5,
+     "x": 87.5,
+     "y": 45.0,
      "text": "Fan",
      "tone": "muted",
-     "room": 48.5,
-     "under": 81.667
+     "room": 41.0,
+     "under": 70.0
     },
     {
-     "x": 37.917,
-     "y": 151.667,
+     "x": 32.5,
+     "y": 130.0,
      "text": "Compressor",
      "tone": "good",
-     "room": 48.5,
-     "under": 180.833
+     "room": 41.0,
+     "under": 155.0
     },
     {
-     "x": 102.083,
-     "y": 151.667,
+     "x": 87.5,
+     "y": 130.0,
      "text": "Coil",
      "tone": "warn",
-     "room": 48.5,
-     "under": 180.833
+     "room": 41.0,
+     "under": 155.0
     },
     {
-     "x": 70.0,
-     "y": 195.417,
+     "x": 60.0,
+     "y": 167.5,
      "text": "heat flows IN",
      "tone": "bad"
     }
    ],
    "placed": [
     {
-     "x": 37.917,
-     "y": 52.5,
+     "x": 32.5,
+     "y": 79.0,
      "text": "Outside",
      "tone": "bad",
-     "size": 12
+     "size": 11
     },
     {
-     "x": 102.083,
-     "y": 52.5,
+     "x": 87.5,
+     "y": 45.0,
      "text": "Fan",
      "tone": "muted",
      "size": 12
     },
     {
-     "x": 37.917,
-     "y": 189.833,
+     "x": 32.5,
+     "y": 164.0,
      "text": "Compressor",
      "tone": "good",
      "size": 11
     },
     {
-     "x": 102.083,
-     "y": 151.667,
+     "x": 87.5,
+     "y": 130.0,
      "text": "Coil",
      "tone": "warn",
      "size": 12
     },
     {
-     "x": 70.0,
-     "y": 167.417,
-     "text": "heat flows IN",
-     "tone": "bad",
-     "size": 12
+     "x": 60.0,
+     "y": 139.5,
+     "text": "1",
+     "tone": "plain",
+     "size": 11
     }
    ],
-   "key": []
+   "key": [
+    "1 heat flows IN"
+   ]
   },
   {
    "name": "a label too wide for its shape goes under it",
@@ -1670,10 +1708,11 @@
    },
    "avail": 300,
    "scale": 1,
+   "height": 42.0,
    "fit": [
     3.0,
     300.0,
-    180.0
+    126.0
    ],
    "wants": [
     {
@@ -1754,77 +1793,79 @@
    },
    "avail": 296,
    "scale": 1,
+   "height": 20.0,
    "fit": [
     2.96,
     296.0,
-    177.6
+    59.2
    ],
    "wants": [
     {
      "x": 59.2,
-     "y": 88.8,
+     "y": 29.6,
      "text": "Mercury",
      "tone": "plain",
      "room": 9.84,
-     "under": 94.72
+     "under": 35.52
     },
     {
      "x": 76.96,
-     "y": 88.8,
+     "y": 29.6,
      "text": "Venus",
      "tone": "plain",
      "room": 9.84,
-     "under": 94.72
+     "under": 35.52
     },
     {
      "x": 94.72,
-     "y": 88.8,
+     "y": 29.6,
      "text": "Earth",
      "tone": "plain",
      "room": 9.84,
-     "under": 94.72
+     "under": 35.52
     },
     {
      "x": 112.48,
-     "y": 88.8,
+     "y": 29.6,
      "text": "Mars",
      "tone": "plain",
      "room": 9.84,
-     "under": 94.72
+     "under": 35.52
     }
    ],
    "placed": [
     {
      "x": 59.2,
-     "y": 103.72,
+     "y": 44.52,
      "text": "Mercury",
      "tone": "plain",
      "size": 11
     },
     {
      "x": 76.96,
-     "y": 117.72,
-     "text": "Venus",
-     "tone": "plain",
-     "size": 11
-    },
-    {
-     "x": 94.72,
-     "y": 73.88,
+     "y": 14.68,
      "text": "1",
      "tone": "plain",
      "size": 11
     },
     {
+     "x": 94.72,
+     "y": 14.68,
+     "text": "2",
+     "tone": "plain",
+     "size": 11
+    },
+    {
      "x": 112.48,
-     "y": 103.72,
+     "y": 44.52,
      "text": "Mars",
      "tone": "plain",
      "size": 11
     }
    ],
    "key": [
-    "1 Earth"
+    "1 Venus",
+    "2 Earth"
    ]
   },
   {
@@ -1875,45 +1916,46 @@
    },
    "avail": 300,
    "scale": 1,
+   "height": 24.0,
    "fit": [
     3.0,
     300.0,
-    120.0
+    72.0
    ],
    "wants": [
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "first of all",
      "tone": "plain"
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "second here",
      "tone": "plain"
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "third here",
      "tone": "plain"
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "fourth here",
      "tone": "plain"
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "fifth here",
      "tone": "plain"
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "sixth has no room",
      "tone": "bad"
     }
@@ -1921,42 +1963,42 @@
    "placed": [
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "first of all",
      "tone": "plain",
      "size": 12
     },
     {
      "x": 150.0,
-     "y": 74.0,
+     "y": 50.0,
      "text": "second here",
      "tone": "plain",
      "size": 12
     },
     {
      "x": 150.0,
-     "y": 46.0,
+     "y": 22.0,
      "text": "third here",
      "tone": "plain",
      "size": 12
     },
     {
      "x": 150.0,
-     "y": 88.0,
+     "y": 64.0,
      "text": "fourth here",
      "tone": "plain",
      "size": 12
     },
     {
      "x": 150.0,
-     "y": 32.0,
+     "y": 8.0,
      "text": "fifth here",
      "tone": "plain",
      "size": 12
     },
     {
      "x": 150.0,
-     "y": 60.0,
+     "y": 36.0,
      "text": "1",
      "tone": "plain",
      "size": 11
@@ -2017,6 +2059,7 @@
    },
    "avail": 120,
    "scale": 1,
+   "height": 40,
    "fit": [
     3.0,
     120.0,
@@ -2072,7 +2115,80 @@
    ]
   },
   {
-   "name": "a tall drawing is held to 1.6 times its width",
+   "name": "empty space above and below what is drawn is cut away",
+   "part": {
+    "type": "draw",
+    "width": 100,
+    "height": 100,
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 40,
+      "w": 30,
+      "h": 20,
+      "label": "Shed"
+     },
+     {
+      "shape": "line",
+      "x1": 40,
+      "y1": 50,
+      "x2": 90,
+      "y2": 50,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 70,
+      "y": 44,
+      "text": "path"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "height": 36.0,
+   "fit": [
+    2.96,
+    296.0,
+    106.56
+   ],
+   "wants": [
+    {
+     "x": 74.0,
+     "y": 53.28,
+     "text": "Shed",
+     "tone": "plain",
+     "room": 84.8,
+     "under": 82.88
+    },
+    {
+     "x": 207.2,
+     "y": 35.52,
+     "text": "path",
+     "tone": "plain"
+    }
+   ],
+   "placed": [
+    {
+     "x": 74.0,
+     "y": 53.28,
+     "text": "Shed",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 207.2,
+     "y": 35.52,
+     "text": "path",
+     "tone": "plain",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "a tall drawing is held to 1.25 times its width",
    "part": {
     "type": "draw",
     "width": 20,
@@ -2086,30 +2202,38 @@
       "share": 0.5,
       "side": "right",
       "label": "half"
+     },
+     {
+      "shape": "line",
+      "x1": 10,
+      "y1": 2,
+      "x2": 10,
+      "y2": 98
      }
     ]
    },
    "avail": 300,
    "scale": 1,
+   "height": 100,
    "fit": [
-    4.8,
-    96.0,
-    480.0
+    3.75,
+    75.0,
+    375.0
    ],
    "wants": [
     {
-     "x": 48.0,
-     "y": 240.0,
+     "x": 37.5,
+     "y": 187.5,
      "text": "half",
      "tone": "plain",
-     "room": 72.8,
-     "under": 278.4
+     "room": 56.0,
+     "under": 217.5
     }
    ],
    "placed": [
     {
-     "x": 48.0,
-     "y": 240.0,
+     "x": 37.5,
+     "y": 187.5,
      "text": "half",
      "tone": "plain",
      "size": 12

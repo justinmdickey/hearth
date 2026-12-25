@@ -409,13 +409,18 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     let shown = draw::text(&figure, &[if n.b("big") { "big" } else { "stat-value" }, "nums", level]);
     shown.set_wrap_mode(gtk::pango::WrapMode::Word);
     line.append(&shown);
-    if !money && !unit.trim().is_empty() && !value.contains(unit.trim()) {
-        let u = words(&unit, &["dim"]);
+    let unit = Some(unit).filter(|u| !money && !u.trim().is_empty() && !value.contains(u.trim()));
+    if let Some(u) = unit.as_ref().filter(|u| !pieces::unit_under(u)) {
+        let u = words(u, &["dim"]);
         u.set_wrap(false);
         u.set_valign(gtk::Align::Baseline);
         line.append(&u);
     }
     p.append(&line);
+    // A unit that is a note goes under the figure, never beside it.
+    if let Some(u) = unit.as_ref().filter(|u| pieces::unit_under(u)) {
+        p.append(&words(u, &["dim"]));
+    }
     if let Some(d) = n.s("delta") {
         let arrow = match n.s("trend").as_deref() {
             Some("up") => "↑ ",
@@ -431,13 +436,14 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
 
 /// Whether a list is more than bullets and words.
 pub fn list_is_new(n: &Node) -> bool {
-    n.b("check") || n.b("reveal") || n.marks().iter().flatten().any(|m| pieces::MARKS.iter().any(|k| m.contains_key(*k)))
+    n.b("check") || n.b("reveal") || pieces::list_bare(n.b("ordered"), n.arr("items").map(Vec::as_slice).unwrap_or_default()) || n.marks().iter().flatten().any(|m| pieces::MARKS.iter().any(|k| m.contains_key(*k)))
 }
 
 pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
     let out = column(6);
     let vars = live.vars();
     let (check, reveal) = (n.b("check"), n.b("reveal"));
+    let bare = pieces::list_bare(n.b("ordered"), n.arr("items").map(Vec::as_slice).unwrap_or_default());
     let word = |v: &Value| v.as_str().map(str::to_owned).unwrap_or_else(|| if v.is_null() { String::new() } else { v.to_string() });
     for (i, item) in n.arr("items").into_iter().flatten().enumerate() {
         let o = item.as_object();
@@ -473,7 +479,7 @@ pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
         } else if let Some(m) = o.filter(|_| icon_first).and_then(|o| mark(o, &vars)) {
             m.set_valign(gtk::Align::Start);
             line.append(&m);
-        } else {
+        } else if !bare {
             let bullet = words(&if n.b("ordered") { format!("{}.", i + 1) } else { "•".to_owned() }, &["dim", "list-mark"]);
             bullet.set_valign(gtk::Align::Start);
             bullet.set_width_chars(2);
@@ -699,8 +705,7 @@ pub fn share_bar(c: &Chart) -> gtk::Widget {
         l.append(&words);
         out.append(&l);
     }
-    let of = c.labels.first().filter(|l| !l.trim().is_empty()).map(|l| format!(" ({l})")).unwrap_or_default();
-    out.append(&words(&format!("Shares are of the total shown, {}{of}", shown(sum, &c.unit)), &["small", "muted"]));
+    out.append(&words(&format!("Total {}", shown(sum, &c.unit)), &["small", "muted"]));
     out.upcast()
 }
 
@@ -762,6 +767,7 @@ pub fn lanes(live: &Live, n: &Node) -> gtk::Widget {
             }
             let mut out = Vec::new();
             for (r, (name, bars)) in rows.iter().enumerate() {
+                let mut bare = Vec::new();
                 let y = HEAD + r as f32 * (LANE + 4.0);
                 pen.text(name, 0.0, y + LANE / 2.0, 12.0, false, At::Left, Some(side), &pen.c.text2);
                 pen.rect(x0, y, track, LANE, 6.0, &pen.c.raised);
@@ -784,12 +790,13 @@ pub fn lanes(live: &Live, n: &Node) -> gtk::Widget {
                         let ink = if b.tone == "muted" { pen.c.text2 } else { on(&color) };
                         pen.text(label, x0 + cell * b.from as f32 + w / 2.0, y + LANE / 2.0, 11.0, true, At::Middle, None, &ink);
                     } else {
-                        // A label too long for its bar is not cut: it is written under the lanes with its place on the scale.
-                        out.push(format!("{name}, {}: {label}", labels.get(b.from as usize).cloned().unwrap_or_default()));
+                        // A label too long for its bar is not cut: it is written under the lanes, a line a lane.
+                        bare.push((labels.get(b.from as usize).cloned().unwrap_or_default(), label.clone()));
                     }
                 }
+                out.push((name.clone(), bare));
             }
-            let text = out.join(" · ");
+            let text = pieces::lane_notes(&out).join("\n");
             if let Some(rest) = weak.upgrade().filter(|l| l.label() != text) {
                 glib::idle_add_local_once(move || {
                     rest.set_label(&text);
@@ -918,17 +925,26 @@ pub fn drawing(live: &Live, n: &Node) -> gtk::Widget {
         out.append(&words(caption.or(alt).as_deref().unwrap_or("This drawing could not be drawn"), &["dim"]));
         return out.upcast();
     }
-    let (w, h) = (n.n("width").unwrap_or(100.0), n.n("height").unwrap_or(60.0));
+    let w = n.n("width").unwrap_or(100.0);
+    // A drawing beside controls keeps its frame, so it does not jump as he moves them.
+    let (full, still) = (n.n("height").unwrap_or(60.0), vars.is_empty());
+    let cut = move |shapes: &[pieces::Shape], avail: f64| if still { pieces::crop(shapes.to_vec(), w, full, avail) } else { (shapes.to_vec(), full) };
+    let all = shapes.clone();
     let key = words("", &["small", "dim"]);
     key.set_visible(false);
     let weak = key.downgrade();
-    let height = move |_: &Canvas, width: i32| pieces::fit(w, h, f64::from(width).min(DRAW_MOST))[2].ceil() as i32;
+    let height = move |_: &Canvas, width: i32| {
+        let avail = f64::from(width).min(DRAW_MOST);
+        pieces::fit(w, cut(&all, avail).1, avail)[2].ceil() as i32
+    };
     let name = alt.clone().or_else(|| caption.clone()).unwrap_or_else(|| "Drawing".to_owned());
     let canvas = Canvas::new(&name, (160, DRAW_MOST as i32), height, move |pen| {
-        let f = pieces::fit(w, h, f64::from(pen.w).min(DRAW_MOST));
+        let avail = f64::from(pen.w).min(DRAW_MOST);
+        let (shapes, h) = cut(&shapes, avail);
+        let f = pieces::fit(w, h, avail);
         let dx = ((f64::from(pen.w) - f[1]) / 2.0).max(0.0);
         pen.lines(|cr| shapes.iter().for_each(|sh| shape(cr, pen, sh, f[0], dx)));
-        let labels = pieces::place(&pieces::wants(&shapes, f[0]), f[1], f[2], 1.0, &|t, size| f64::from(pen.on.width_of(t, f64::from(size))));
+        let labels = pieces::place(&pieces::wants(&shapes, f[0], w, h), f[1], f[2], 1.0, &|t, size| f64::from(pen.on.width_of(t, f64::from(size))));
         for l in &labels.placed {
             pen.text(&l.text, (l.x + dx) as f32, l.y as f32, f64::from(l.size), false, At::Middle, None, &tone(pen, &l.tone, pen.c.text));
         }

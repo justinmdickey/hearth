@@ -85,7 +85,7 @@ class UiPiecesTest {
     }
 
     @Test fun `money is written with its sign in front`() {
-        assertEquals("$33.98", UiPieces.withUnit("33.98", "$")); assertEquals("-$5", UiPieces.withUnit("-5", "$")); assertEquals("€12", UiPieces.withUnit("12", "€"))
+        assertEquals("$33.98", UiPieces.withUnit("33.98", "$")); assertEquals("$74.90", UiPieces.withUnit("74.9", "$")); assertEquals("-$1,200.50", UiPieces.withUnit("-1,200.5", "$")); assertEquals("7.5 kg", UiPieces.withUnit("7.5", "kg")); assertEquals("-$5", UiPieces.withUnit("-5", "$")); assertEquals("€12", UiPieces.withUnit("12", "€"))
         assertEquals("72%", UiPieces.withUnit("72", "%")); assertEquals("21°C", UiPieces.withUnit("21", "°C")); assertEquals("5 kg", UiPieces.withUnit("5", "kg"))
         assertEquals("$740", UiPieces.withUnit("$740", "$")); assertEquals("5 kg", UiPieces.withUnit("5 kg", "kg")); assertEquals("5", UiPieces.withUnit("5", null))
         assertTrue(chartValue(1450.0, "$").startsWith("$")); assertEquals("\u2013", chartValue(Double.NaN, "$"))
@@ -127,6 +127,16 @@ class UiPiecesTest {
     }
 
     @Test fun `scale labels are thinned out before they run into each other`() {
+        assertEquals(listOf("Run: jog", "Finish: stretch", "Bike: warm up (0) · tempo (10)", "alone"), UiPieces.laneNotes(listOf("Run" to listOf("0" to "jog", "4" to "jog"), "Rest" to emptyList(), "Finish" to listOf("20" to "stretch"), "Bike" to listOf("0" to "warm up", "10" to "tempo"), "" to listOf("" to "alone"))))
+        assertEquals(listOf(false, false, true, true, false), listOf("kg", "km/h", "18% of income", "per day", null).map(UiPieces::unitUnder))
+        fun rows(w: Double, scale: Double, vararg f: Triple<Int, Int, Boolean>) = UiPieces.statRows(f.toList(), w, scale).map { it.size }
+        assertEquals(listOf(3), rows(388.0, 1.0, Triple(3, 5, false), Triple(5, 6, false), Triple(4, 5, false)))
+        assertEquals(listOf(2, 1), rows(388.0, 1.0, Triple(10, 6, false), Triple(6, 1, true), Triple(16, 5, false)))   // the long one gets its own line
+        assertEquals(listOf(1, 2), rows(388.0, 1.0, Triple(10, 13, true), Triple(13, 5, false), Triple(14, 6, false)))
+        assertEquals(listOf(1, 1), rows(388.0, 1.6, Triple(3, 6, false), Triple(9, 6, true)))
+        assertEquals(emptyList<Int>(), rows(388.0, 1.0))
+        fun items(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as kotlinx.serialization.json.JsonArray
+        assertEquals(listOf(false, true, true, false, false), listOf(UiPieces.listBare(false, items("""["a",{"text":"b"}]""")), UiPieces.listBare(false, items("""[{"text":"b","bar":40}]""")), UiPieces.listBare(false, items("""["a",{"text":"b","detail":"more"}]""")), UiPieces.listBare(true, items("""[{"text":"b","detail":"more"}]""")), UiPieces.listBare(false, items("""[{"text":"b","icon":"sun"}]"""))))
         assertEquals(1, UiPieces.laneStep(7, 30.0, 230.0)); assertEquals(3, UiPieces.laneStep(31, 20.0, 230.0)); assertEquals(1, UiPieces.laneStep(0, 20.0, 230.0))
     }
 
@@ -155,9 +165,11 @@ class UiPiecesTest {
         for (c in cases) {
             val name = c.getValue("name").jsonPrimitive.content
             val p = c.getValue("part").jsonObject; val scale = c.getValue("scale").jsonPrimitive.double
-            val f = UiDraw.fit(UiPieces.num(p["width"]) ?: 100.0, UiPieces.num(p["height"]) ?: 60.0, c.getValue("avail").jsonPrimitive.double)
+            val (shapes, high) = UiDraw.crop(UiDraw.shapes(p, emptyMap()), UiPieces.num(p["width"]) ?: 100.0, UiPieces.num(p["height"]) ?: 60.0, c.getValue("avail").jsonPrimitive.double)
+            assertEquals(name, c.getValue("height").jsonPrimitive.double, high, 0.01)
+            val f = UiDraw.fit(UiPieces.num(p["width"]) ?: 100.0, high, c.getValue("avail").jsonPrimitive.double)
             c.getValue("fit").jsonArray.forEachIndexed { i, v -> assertEquals(name, v.jsonPrimitive.double, f[i], 0.01) }
-            val wants = UiDraw.wants(UiDraw.shapes(p, emptyMap()), f[0])
+            val wants = UiDraw.wants(shapes, f[0], UiPieces.num(p["width"]) ?: 100.0, high)
             val wanted = c.getValue("wants").jsonArray.map { it.jsonObject }
             assertEquals(name, wanted.size, wants.size)
             wanted.forEachIndexed { i, w ->

@@ -1258,7 +1258,15 @@ than its room writes its longest column under each row with the heading in front
 ("$33.98"); a stacked bar with a single label is one full-width bar whose parts are each named once with value and share.
 
 An app without `ui2` shows a newer part as its words (the version 1 fallback) and ignores marks; only a `{formula}` in a
-text would be shown as written, so a server should work formulas out before it sends such a block to that app.
+text would be shown as written, so instructions that ask for formulas go live only once the updated apps are installed.
+
+More rules both apps keep: a free label that names a small shape near it is drawn as that shape's label; a drawing is never
+taller than 1.25 times the width it has, and empty bands above and below what is drawn are cut away when they are a
+tenth of its height or more (not beside controls, where it keeps its frame); a filled path is closed; money with one
+decimal is written with two ($74.90); a list whose rows carry a mark or a second line has no bullets; a unit that is
+a note (more than six characters, or with a space) is written under its figure; short figures in a row share a line
+where their words fit; lane labels that do not fit their bars are written under the lanes, one line a lane, and the same
+word on every bar of a lane is said once.
 
 ## Home layout
 

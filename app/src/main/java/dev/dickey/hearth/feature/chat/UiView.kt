@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -119,8 +121,14 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "timer" -> TimerPart(n)
         "draw" -> DrawPart(n)
         "lanes" -> LanesPart(n)
-        // A row of nothing but figures stands side by side, two to a line; any other row wraps as it always did.
-        "stack" -> if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
+        // A row of nothing but figures: short ones share a line, a long one gets its own; any other row wraps as it always did.
+        "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Short figures share a line where their words fit whole; long ones get a line each.
+            val figures = n.kids.map { k -> val v = live.fill(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
+            val rows = UiPieces.statRows(figures, maxWidth.value.toDouble(), LocalDensity.current.fontScale.toDouble())
+            var at = 0
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(need.toFloat())) { UiNodeView(n.kids[first + i], x) } } } } }
+        } else if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
         "grid" -> UiWrap(columns = 2) {
@@ -153,12 +161,15 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "text" -> if (LocalStill.current) StillText(live.fill(n.s("text").orEmpty()).trim(), HearthType.body) else { val words = live.fill(n.s("text").orEmpty()); val blocks = remember(words) { Markdown.parse(words) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
         "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter.
-                val money = UiPieces.money(n.s("unit")); val value = live.fill(n.s("value").orEmpty())
-                T(if (money) UiPieces.withUnit(value, n.s("unit")) else value, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
-                if (!money) n.s("unit")?.takeIf { it.trim() !in value }?.let { T(it, HearthType.body, c.textSecondary) }
+            // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter. The figure is never
+            // broken: a unit that does not fit beside it, or that is a note, goes under it.
+            val money = UiPieces.money(n.s("unit")); val value = live.fill(n.s("value").orEmpty())
+            val unit = if (money) null else n.s("unit")?.takeIf { it.trim() !in value }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                T(if (money) UiPieces.withUnit(value, n.s("unit")) else value, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
+                if (unit != null && !UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary, Modifier.alignByBaseline())
             }
+            if (unit != null && UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary)
             n.s("delta")?.let { d -> T((when (n.s("trend")) { "up" -> "↑ "; "down" -> "↓ "; else -> "" }) + d, HearthType.caption, c.textMuted) }
         }
         "meter" -> {
@@ -203,7 +214,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
         }
         // A list that is ticked, opened or carries marks has its own drawing; any other list is drawn as it always was.
-        "list" -> if (n.b("check") || n.b("reveal") || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        "list" -> if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) live.fill((it["text"] as? JsonPrimitive)?.content.orEmpty()) to (it["detail"] as? JsonPrimitive)?.content?.let(live::fill) else live.fill((it as? JsonPrimitive)?.content.orEmpty()) to null
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
@@ -345,15 +356,15 @@ private fun UiChoices(n: UiNode, id: String) {
 
 
 /**
- * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under 2 x 140 dp);
+ * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under that many times [least] dp);
  * 0: children keep their own width (at least 140 dp) and wrap. Plain measuring, no intrinsics and no subcomposition of its own, so it
  * is safe around tables and charts (1.12.1's FlowRow asked them for intrinsic sizes and they cannot answer: the app crashed).
  */
 @Composable
-private fun UiWrap(columns: Int, content: @Composable () -> Unit) {
+private fun UiWrap(columns: Int, least: Int = 140, content: @Composable () -> Unit) {
     Layout(content, Modifier.fillMaxWidth(), object : MeasurePolicy {
         override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-            val gap = 8.dp.roundToPx(); val minW = 140.dp.roundToPx()
+            val gap = 8.dp.roundToPx(); val minW = least.dp.roundToPx()
             val full = if (constraints.hasBoundedWidth) constraints.maxWidth else minW * 2 + gap
             val cols = if (columns > 0 && full >= columns * minW + (columns - 1) * gap) columns else 1
             val placed = ArrayList<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()

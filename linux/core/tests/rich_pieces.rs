@@ -121,7 +121,20 @@ fn a_shape_whose_numbers_stop_working_out_is_left_out_never_drawn_wrong() {
 
 #[test]
 fn money_is_written_with_its_sign_in_front() {
-    for (value, unit, want) in [("33.98", "$", "$33.98"), ("-5", "$", "-$5"), ("12", "€", "€12"), ("72", "%", "72%"), ("21", "°C", "21°C"), ("5", "kg", "5 kg"), ("$740", "$", "$740"), ("5 kg", "kg", "5 kg"), ("5", "", "5")] {
+    for (value, unit, want) in [
+        ("33.98", "$", "$33.98"),
+        ("74.9", "$", "$74.90"),
+        ("-1,200.5", "$", "-$1,200.50"),
+        ("7.5", "kg", "7.5 kg"),
+        ("-5", "$", "-$5"),
+        ("12", "€", "€12"),
+        ("72", "%", "72%"),
+        ("21", "°C", "21°C"),
+        ("5", "kg", "5 kg"),
+        ("$740", "$", "$740"),
+        ("5 kg", "kg", "5 kg"),
+        ("5", "", "5"),
+    ] {
         assert_eq!(p::with_unit(value, unit), want);
     }
     assert_eq!((p::share(1450.0, 3460.0), p::share(1.0, 0.0)), ("42%".to_owned(), "0%".to_owned()));
@@ -182,6 +195,19 @@ fn a_slider_stops_on_its_step() {
 
 #[test]
 fn scale_labels_are_thinned_out_before_they_run_into_each_other() {
+    assert_eq!(["kg", "km/h", "18% of income", "per day"].map(p::unit_under), [false, false, true, true]);
+    let bare = |ordered: bool, items: Value| p::list_bare(ordered, items.as_array().unwrap());
+    assert!(!bare(false, serde_json::json!(["a", {"text": "b"}])) && bare(false, serde_json::json!([{"text": "b", "bar": 40}])) && bare(false, serde_json::json!(["a", {"text": "b", "detail": "more"}])));
+    assert!(!bare(true, serde_json::json!([{"text": "b", "detail": "more"}])) && !bare(false, serde_json::json!([{"text": "b", "icon": "sun"}])));
+    let t = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let rows = [
+        ("Run".to_owned(), vec![t("0", "jog"), t("4", "jog")]),
+        ("Rest".to_owned(), vec![]),
+        ("Finish".to_owned(), vec![t("20", "stretch")]),
+        ("Bike".to_owned(), vec![t("0", "warm up"), t("10", "tempo")]),
+        (String::new(), vec![t("", "alone")]),
+    ];
+    assert_eq!(p::lane_notes(&rows), ["Run: jog", "Finish: stretch", "Bike: warm up (0) · tempo (10)", "alone"]);
     assert_eq!((p::lane_step(7, 30.0, 230.0), p::lane_step(31, 20.0, 230.0), p::lane_step(0, 20.0, 230.0)), (1, 3, 1));
 }
 
@@ -227,11 +253,13 @@ fn the_labels_of_a_drawing_go_where_the_shared_cases_say() {
         let name = c["name"].as_str().unwrap();
         let part = c["part"].as_object().unwrap();
         let scale = c["scale"].as_f64().unwrap();
-        let f = p::fit(p::num(part.get("width")).unwrap_or(100.0), p::num(part.get("height")).unwrap_or(60.0), c["avail"].as_f64().unwrap());
+        let (shapes, high) = p::crop(p::shapes(part, &Vars::new()), p::num(part.get("width")).unwrap_or(100.0), p::num(part.get("height")).unwrap_or(60.0), c["avail"].as_f64().unwrap());
+        assert!(close(c["height"].as_f64().unwrap(), high), "{name}: height");
+        let f = p::fit(p::num(part.get("width")).unwrap_or(100.0), high, c["avail"].as_f64().unwrap());
         for (i, v) in c["fit"].as_array().unwrap().iter().enumerate() {
             assert!(close(v.as_f64().unwrap(), f[i]), "{name}: fit {i}");
         }
-        let wants = p::wants(&p::shapes(part, &Vars::new()), f[0]);
+        let wants = p::wants(&shapes, f[0], p::num(part.get("width")).unwrap_or(100.0), high);
         let wanted = c["wants"].as_array().unwrap();
         assert_eq!(wanted.len(), wants.len(), "{name}");
         for (w, got) in wanted.iter().zip(&wants) {
