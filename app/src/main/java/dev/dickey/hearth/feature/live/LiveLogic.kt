@@ -53,8 +53,8 @@ object LiveLogic {
 
     /** [now] is this phone's clock: the age is right for a kept copy too. [rests]: its project is archived, and nothing reads it. */
     fun line(l: Live, now: Long, connected: Boolean, rests: Boolean = false): LiveLine {
-        // Switched off by the server, not by the person: it says why.
-        if (l.state == LiveState.Off) return LiveLine(listOfNotNull("Switched off", l.error?.let(::first)).joinToString(" \u00b7 "), false)
+        // Switched off by the server, not by the person: it says why. Where nothing is read anyway, that is no news.
+        if (l.state == LiveState.Off) return LiveLine(listOfNotNull("Switched off", l.error.takeIf { !rests }?.let(::first)).joinToString(" \u00b7 "), false)
         val age = l.at?.let { ProjectLogic.span((now - it).coerceAtLeast(0)) }.let { if (it == null) "Not read yet" else if (it == "just now") "Updated just now" else "Updated $it ago" }
         if (rests) return LiveLine("Archived \u00b7 $age", false)
         if (!connected) return LiveLine("Not connected \u00b7 $age", true)

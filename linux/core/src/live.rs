@@ -93,8 +93,9 @@ impl Live {
 
     /// The line of one nothing reads, for its project is archived. That is no fault.
     pub fn at_rest(&self, now: i64) -> Line {
+        // Why it was switched off is no news where nothing is read anyway.
         if self.state == State::Off {
-            return self.line(now, true);
+            return Line { words: "Switched off".to_owned(), warns: false };
         }
         Line { words: format!("Archived · {}", self.age(now)), warns: false }
     }
