@@ -46,6 +46,9 @@ fn values_of(c: &Chart, row: usize) -> String {
     if let [one] = c.series.as_slice() {
         return show(one.values[row], &c.unit);
     }
+    if hearth_core::rich_pieces::money(&c.unit) {
+        return c.series.iter().map(|s| show(s.values[row], &c.unit)).collect::<Vec<_>>().join(" · ");
+    }
     let tail = if c.unit.is_empty() { String::new() } else { with_unit(0.0, &c.unit).trim_start_matches('0').to_owned() };
     c.series.iter().map(|s| show(s.values[row], "")).collect::<Vec<_>>().join(" · ") + &tail
 }

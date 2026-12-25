@@ -35,6 +35,7 @@ mod own;
 mod page;
 mod pages;
 mod pick;
+mod pieces;
 mod profiles;
 mod questions;
 mod queue;
@@ -1368,6 +1369,7 @@ pub fn start(app: &Rc<App>) -> bool {
             which @ ("first" | "first-again" | "first-no-keyring") => first::walk(app, dir, which.to_owned()).await,
             "sizes" => sizes::walk(app, dir).await,
             "rich" => rich::walk(app, dir).await,
+            "pieces" => pieces::walk(app, dir).await,
             "rich-again" => rich::again(app, dir).await,
             "stream" => stream::walk(app, dir).await,
             "pages" => pages::walk(app, dir).await,

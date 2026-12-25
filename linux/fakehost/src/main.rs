@@ -38,6 +38,10 @@ async fn main() {
     if std::env::var("HEARTH_FAKE_RICH").is_ok_and(|v| !v.is_empty()) {
         host.add_rich_chat();
     }
+    // `HEARTH_FAKE_PIECES=1` adds a chat whose replies set values, draw and count down.
+    if std::env::var("HEARTH_FAKE_PIECES").is_ok_and(|v| !v.is_empty()) {
+        host.add_pieces_chat();
+    }
     // `HEARTH_FAKE_PARTS=1`: a chat that changes engine keeps its earlier part and gets a handoff.
     if std::env::var("HEARTH_FAKE_PARTS").is_ok_and(|v| !v.is_empty()) {
         host.split_chats();

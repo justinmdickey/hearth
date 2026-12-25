@@ -1232,6 +1232,34 @@ The agent links a chat it looked up as `[title](hearth://chat/<chatId>/<messageI
 the chat at that message (in a folded part or an older version too), only in the profile on the screen: for a chat of another profile, or one that
 is gone, it says so. Any other `hearth:` address shows its title as plain words.
 
+## Newer parts of the `ui` block (`ui2`)
+
+An app that can draw version 2 of the `ui` block says so in `hello`: `capabilities.features` contains `"ui2"`. That is how the
+server knows; an app that does not say it reads version 1. The fence, the JSON and every older part are unchanged, and an
+older block draws exactly as before. Version 2 adds:
+
+- **Values and formulas.** `slider` (`name`, `min`, `max`, optional `step`, `value`, `unit`, `label`), `pick` (`name`, 2 to 8
+  `options`, `value`) and `toggle` (`name`, `label`) set a named value. Any shown text may carry `{formula}` over those names
+  (`+ - * / %`, brackets, the functions of the `calc` block such as `round min max abs floor ceil sqrt pow`); a `stat` or `meter` with a `name` gives its own value a
+  name. A formula that cannot be worked out is shown as a dash. A control whose name no formula uses is a broken part.
+- **`draw`**: `width`, `height`, up to 60 `shapes` (`rect`, `circle`, `line`, `path`, `label`; `tone` instead of a colour;
+  `fill`; `share` with `side` fills part of a rect or circle; `label` on a shape), `caption`, `alt`. The app places the
+  labels: never under 11 px, never on each other; one without room is numbered and written out under the drawing. A shape
+  that cannot be read is left out; a drawing with none left is its caption and labels as words.
+- **`lanes`**: `labels` (the shared scale, 2 to 31) and `rows` of `items` with `from`, `to`, `label`, `tone`.
+- **Marks beside words**: an item of `list` or `pairs`, or a table cell written as an object (`text`), may carry one of
+  `bar`, `ring`, `dots` (with `of`) or `icon` (a name from `docs/fixtures/ui-icons.json`), and a `tone`.
+- **`stat`** takes `big`; **`list`** takes `check` (ticked on the device, kept there) and `reveal` (the detail stays
+  covered until asked for); **`timer`** takes `seconds` and a `label` and counts down on the device.
+
+Rules both apps keep, tested against `ui-parity.json` (the same file as the server's), `docs/fixtures/ui-draw.json` and
+`docs/fixtures/ui-icons.json`: a part that breaks a rule falls back to its words, never to an empty frame; a table wider
+than its room writes its longest column under each row with the heading in front; a money unit is written in front
+("$33.98"); a stacked bar with a single label is one full-width bar whose parts are each named once with value and share.
+
+An app without `ui2` shows a newer part as its words (the version 1 fallback) and ignores marks; only a `{formula}` in a
+text would be shown as written, so a server should work formulas out before it sends such a block to that app.
+
 ## Home layout
 
 The assistant can lay out Home, the page of an empty new chat, arrange the side menu, and set the theme and the accent. One document per

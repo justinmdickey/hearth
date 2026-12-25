@@ -17,6 +17,7 @@ use super::group::{self, Group};
 use super::rich::{self as draw, column, edge, pair, pill, plate, row, words, Ctx};
 use super::rich_draw::{Columns, Pen};
 use super::rich_pick::Whole;
+use super::rich_pieces::{self as pieces, Live};
 use super::{rich_act, rich_chart, rich_media};
 
 /// What the pieces of one layout share.
@@ -26,6 +27,8 @@ struct Layout {
     ui: Rc<Ui>,
     index: usize,
     at: String,
+    /// The values the person sets in it, and what follows them.
+    live: Rc<Live>,
 }
 
 impl Layout {
@@ -49,7 +52,7 @@ fn least(n: &Node) -> i32 {
     match n.kind.as_str() {
         "stat" | "meter" | "tags" | "button" | "pairs" => 160,
         "card" | "stack" | "section" => n.kids.iter().map(least).max().unwrap_or(0).max(220),
-        "chart" | "table" | "form" | "weather" => 300,
+        "chart" | "table" | "form" | "weather" | "draw" | "lanes" => 300,
         "board" => 420,
         _ => 220,
     }
@@ -63,7 +66,7 @@ pub fn layout(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> gtk::Widget {
         return draw::failed(&Value::Object(ui.root.props.clone()).to_string());
     }
     store.drawing(&key);
-    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index, at: at.to_owned() };
+    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index, at: at.to_owned(), live: Live::new(&ctx.env, ui, at) };
     let out = column(8);
     if let Some(t) = &ui.title {
         out.append(&words(t, &["plate-title"]));
@@ -99,7 +102,7 @@ pub fn groups(ctx: &Rc<Ctx>, ui: &Ui, at: &str) -> gtk::Widget {
     if ui.root.kind != "stack" || !kids.iter().any(|k| k.kind == "section") {
         return layout(ctx, ui, 0, at);
     }
-    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index: 0, at: at.to_owned() };
+    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index: 0, at: at.to_owned(), live: Live::new(&ctx.env, ui, at) };
     let out = column(16);
     for k in &l.ui.root.kids {
         if k.kind != "section" {
@@ -140,7 +143,34 @@ fn kids(l: &Layout, all: &[Node], into: &gtk::Box) {
     all.iter().for_each(|k| into.append(&node(l, k)));
 }
 
+/// A part; one whose words or numbers follow a value is drawn again when the value changes.
 fn node(l: &Layout, n: &Node) -> gtk::Widget {
+    const FOLLOW: [&str; 10] = ["text", "stat", "meter", "notice", "list", "pairs", "chart", "table", "draw", "lanes"];
+    if !l.live.any() || !FOLLOW.contains(&n.kind.as_str()) || !pieces::follows(n) {
+        return part(l, n);
+    }
+    let holder = column(0);
+    holder.append(&part(l, n));
+    let mut all = Vec::new();
+    l.ui.root.walk(&mut |other| all.push(std::ptr::eq(other, n)));
+    let Some(which) = all.iter().position(|me| *me) else { return holder.upcast() };
+    // The values keep no part alive, and a part keeps its values.
+    let (weak, live, ctx, ui, index, at) = (holder.downgrade(), Rc::downgrade(&l.live), l.ctx.clone(), l.ui.clone(), l.index, l.at.clone());
+    l.live.follow(move || {
+        let (Some(holder), Some(live)) = (weak.upgrade(), live.upgrade()) else { return };
+        let l = Layout { ctx: ctx.clone(), ui: ui.clone(), index, at: at.clone(), live };
+        let mut all = Vec::new();
+        l.ui.root.walk(&mut |other| all.push(other));
+        let Some(n) = all.get(which) else { return };
+        while let Some(c) = holder.first_child() {
+            holder.remove(&c);
+        }
+        holder.append(&part(&l, n));
+    });
+    holder.upcast()
+}
+
+fn part(l: &Layout, n: &Node) -> gtk::Widget {
     let ctx = &l.ctx;
     let env = &ctx.env;
     let s = |k: &str| n.s(k).unwrap_or_default();
@@ -199,13 +229,19 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
         "text" => {
             let col = column(8);
             col.add_css_class("c-blocks");
-            for (i, b) in rich::parse(&s("text")).iter().enumerate() {
+            for (i, b) in rich::parse(&l.live.fill(&s("text"))).iter().enumerate() {
                 col.append(&draw::inner_block(ctx, b, &format!("{}-{i}", place("text"))));
             }
             col.upcast()
         }
-        "stat" => stat(n),
-        "meter" => meter(n),
+        "stat" => pieces::stat(&l.live, n, tone(n.level())),
+        "meter" => meter(l, n),
+        "slider" => pieces::slider(&l.live, n),
+        "pick" => pieces::pick(&l.live, n),
+        "toggle" => pieces::toggle(&l.live, n),
+        "timer" => pieces::timer(&l.live, n, l.nth(n)),
+        "draw" => pieces::drawing(&l.live, n),
+        "lanes" => pieces::lanes(&l.live, n),
         "notice" => {
             let (class, head) = match n.level() {
                 Some(Level::Success) => ("success", "Success"),
@@ -215,7 +251,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
             };
             let out = edge(class);
             out.append(&words(n.s("title").as_deref().unwrap_or(head), &["name"]));
-            out.append(&draw::text(&s("text"), &["dim"]));
+            out.append(&draw::text(&l.live.fill(&s("text")), &["dim"]));
             out.upcast()
         }
         "tags" => {
@@ -224,27 +260,41 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
             n.words("items").iter().for_each(|t| wrap.append(&words(t, &["tag"])));
             wrap.upcast()
         }
-        "pairs" => {
-            let col = column(8);
-            for (label, value, total) in n.pairs() {
-                if total {
-                    let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                    line.add_css_class("cell-line");
-                    col.append(&line);
-                }
-                let class: &[&str] = if total { &["name"] } else { &["dim"] };
-                col.append(&pair(&label, &value, class, if total { &["name", "nums"] } else { &["nums"] }));
-            }
-            col.upcast()
-        }
-        "list" => list(n),
+        "pairs" => pieces::pairs(&l.live, n),
+        "list" if pieces::list_is_new(n) => pieces::list(&l.live, n, l.nth(n)),
+        "list" => list(l, n),
         "sources" => n.sources().map_or_else(nothing, |x| draw::sources(env, &x)),
         "image" => rich_media::picture(env, &s("alt"), read::safe_path(&s("src")).unwrap_or_default()),
-        "chart" => n.chart().map_or_else(nothing, |x| rich_chart::chart(&x)),
-        "table" => n.table().map_or_else(nothing, |g| {
-            let cells = |r: &[String]| r.iter().map(|c| Td::plain(c)).collect::<Vec<_>>();
-            draw::table(ctx, &Table { head: cells(&g.columns), rows: g.rows.iter().map(|r| cells(r)).collect(), right: g.right }, &place("table"))
+        "chart" => n.chart_live(&l.live.vars()).map_or_else(nothing, |x| {
+            let chart = if pieces::is_share(&x) { pieces::share_bar(&x) } else { rich_chart::chart(&x) };
+            let Some(title) = n.s("title") else { return chart };
+            let col = column(8);
+            col.append(&words(&l.live.fill(&title), &["plate-title"]));
+            col.append(&chart);
+            col.upcast()
         }),
+        "table" if n.table_live(&l.live.vars()).is_some() => {
+            // Built for the width it has: a column of long words goes under its rows where the table would not fit.
+            let (l2, which, key) = (l.clone(), l.nth(n), place("table"));
+            pieces::by_width(move |width| {
+                let mut all = Vec::new();
+                l2.ui.root.walk(&mut |other| {
+                    if other.kind == "table" {
+                        all.push(other);
+                    }
+                });
+                let Some(n) = all.get(which) else { return column(0).upcast() };
+                let vars = l2.live.vars();
+                pieces::table(&l2.live, n, width)
+                    .or_else(|| {
+                        let g = n.table_live(&vars)?;
+                        let cells = |r: &[String]| r.iter().map(|c| Td::plain(c)).collect::<Vec<_>>();
+                        Some(draw::table(&l2.ctx, &Table { head: cells(&g.columns), rows: g.rows.iter().map(|r| cells(r)).collect(), right: g.right }, &key))
+                    })
+                    .unwrap_or_else(|| column(0).upcast())
+            })
+        }
+        "table" => nothing(),
         "timeline" => n.timeline().map_or_else(nothing, |x| draw::timeline(&x)),
         "board" => n.board().map_or_else(nothing, |x| draw::board(ctx, &x)),
         "map" => n.map().map_or_else(nothing, |x| rich_media::map(env, &x)),
@@ -319,30 +369,10 @@ fn tabs(l: &Layout, n: &Node, key: String) -> gtk::Widget {
     out.upcast()
 }
 
-fn stat(n: &Node) -> gtk::Widget {
-    let p = plate(0);
-    p.append(&words(&n.s("label").unwrap_or_default(), &["dim"]));
-    let line = row(5);
-    line.append(&draw::text(&n.s("value").unwrap_or_default(), &["stat-value", "nums", tone(n.level())]));
-    if let Some(u) = n.s("unit") {
-        let u = words(&u, &["dim"]);
-        u.set_valign(gtk::Align::Baseline);
-        line.append(&u);
-    }
-    p.append(&line);
-    if let Some(d) = n.s("delta") {
-        let arrow = match n.s("trend").as_deref() {
-            Some("up") => "↑ ",
-            Some("down") => "↓ ",
-            _ => "",
-        };
-        p.append(&words(&format!("{arrow}{d}"), &["small", "muted"]));
-    }
-    p.upcast()
-}
-
-fn meter(n: &Node) -> gtk::Widget {
-    let (lo, hi, v) = (n.n("min").unwrap_or(0.0), n.n("max").unwrap_or(100.0), n.n("value").unwrap_or(0.0));
+fn meter(l: &Layout, n: &Node) -> gtk::Widget {
+    // A value that is worked out is rounded as every other one.
+    let worked = if n.n("value").is_none() { hearth_core::rich_pieces::value(n.props.get("value"), &l.live.vars()) } else { None };
+    let (lo, hi, v) = (n.n("min").unwrap_or(0.0), n.n("max").unwrap_or(100.0), n.n("value").or(worked).unwrap_or(0.0));
     let part = if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
     let level = n.level();
     let color = move |pen: &Pen| match level {
@@ -352,13 +382,15 @@ fn meter(n: &Node) -> gtk::Widget {
         Some(Level::Info) => pen.c.info,
         None => pen.c.accent,
     };
-    let (label, value) = (n.s("label").unwrap_or_default(), read::plain(v) + &n.s("unit").unwrap_or_default());
+    let (unit, figure) = (n.s("unit").unwrap_or_default(), if worked.is_some() { hearth_core::rich_pieces::number(v) } else { read::plain(v) });
+    let (label, value) = (n.s("label").unwrap_or_default(), if hearth_core::rich_pieces::money(&unit) { hearth_core::rich_pieces::with_unit(&figure, &unit) } else { figure + &unit });
     let p = plate(8);
     if n.s("shape").as_deref() == Some("ring") {
         let line = row(14);
         line.append(&Whole::new(&rich_chart::ring(part, &value, color), value.clone()));
         // Without this a box gives words the narrowest shape that is as high as the ring.
         let l = words(&label, &["plate-title"]);
+        l.set_wrap_mode(gtk::pango::WrapMode::Word);
         l.set_hexpand(true);
         line.append(&l);
         p.append(&line);
@@ -369,7 +401,7 @@ fn meter(n: &Node) -> gtk::Widget {
     p.upcast()
 }
 
-fn list(n: &Node) -> gtk::Widget {
+fn list(l: &Layout, n: &Node) -> gtk::Widget {
     let out = column(6);
     let word = |v: &Value| v.as_str().map(str::to_owned).unwrap_or_else(|| if v.is_null() { String::new() } else { v.to_string() });
     for (i, item) in n.props.get("items").and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
@@ -384,9 +416,9 @@ fn list(n: &Node) -> gtk::Widget {
         line.append(&mark);
         let col = column(0);
         col.set_hexpand(true);
-        col.append(&draw::text(&text, &[]));
+        col.append(&draw::text(&l.live.fill(&text), &[]));
         if let Some(d) = detail {
-            col.append(&draw::text(&d, &["dim"]));
+            col.append(&draw::text(&l.live.fill(&d), &["dim"]));
         }
         line.append(&col);
         out.append(&line);
