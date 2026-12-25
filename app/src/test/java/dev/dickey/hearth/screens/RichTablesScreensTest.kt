@@ -70,6 +70,11 @@ class RichTablesScreensTest {
         rule.onNodeWithContentDescription("Line chart. Inside, Outside. 6 AM 18 · 2°", substring = true).assertExists()
     }
 
+    @Test fun `a line far from zero starts under its smallest value`() {
+        shots("chart-level", "```chart line\nunit: kg\nref: 80 goal\n| Week | Weight |\n|---|---|\n| 1 | 82.4 |\n| 2 | 82.0 |\n| 3 | 82.1 |\n| 4 | 81.6 |\n| 5 | 81.3 |\n| 6 | 80.9 |\n```\n\n```chart line\nunit: bpm\n| Month | Resting heart rate |\n|---|---|\n| Sep | 61 |\n| Oct | 60 |\n| Nov | 60 |\n| Dec | 58 |\n```\n\n```chart line\nunit: kg\n| Day | Weight |\n|---|---|\n| Mon | 80.0 |\n| Tue | 80.1 |\n| Wed | 80.0 |\n```")
+        for (t in listOf("79 kg", "57 bpm", "79.5 kg")) rule.onNodeWithText(t).assertExists()
+    }
+
     @Test fun `piles and groups name their series`() = shots("chart-bars",
         "```chart bar stacked\nunit: %\n| Month | Solar power | Wind power | Water power | From the grid |\n|---|---|---|---|---|\n| Oct | 30 | 10 | 10 | 50 |\n| Nov | 22 | 21 | 10 | 47 |\n| Dec | 15 | 28 | 10 | 47 |\n```\n\n```chart bar\nunit: MWh\n| Month | Solar | Wind | Grid |\n|---|---|---|---|\n| Oct | 30 | 20 | 50 |\n| Nov | 22 | 31 | 47 |\n| Dec | 15 | 38 | 47 |\n```")
 }

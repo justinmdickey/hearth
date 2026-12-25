@@ -311,11 +311,16 @@ pub fn number(s: &str) -> Option<f64> {
 
 /// A chart value with its unit: "16 GB", "34%", and a money sign in front: "$1,450".
 pub fn with_unit(v: f64, unit: &str) -> String {
+    text_with_unit(&rich_calc::format(v), unit)
+}
+
+/// The same for a number that is written already.
+pub fn text_with_unit(v: &str, unit: &str) -> String {
     if crate::rich_pieces::money(unit) || crate::rich_pieces::money_parts(unit).is_some() {
-        return crate::rich_pieces::with_unit(&rich_calc::format(v), unit);
+        return crate::rich_pieces::with_unit(v, unit);
     }
     let close = unit.is_empty() || (unit.chars().count() == 1 && !unit.starts_with(char::is_alphabetic));
-    format!("{}{}{unit}", rich_calc::format(v), if close { "" } else { " " })
+    format!("{v}{}{unit}", if close { "" } else { " " })
 }
 
 /// A number without needless zeros.

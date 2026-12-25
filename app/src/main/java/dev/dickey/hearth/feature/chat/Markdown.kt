@@ -38,7 +38,9 @@ enum class CalloutKind(val label: String) { Note("Note"), Tip("Tip"), Important(
 enum class ChartKind { Bar, Line }
 
 /** A chart value with its unit: "16 GB", "34%". */
-fun chartValue(v: Double, unit: String): String = if (!v.isNaN() && (UiPieces.money(unit) || UiPieces.moneyParts(unit) != null)) UiPieces.withUnit(dev.dickey.hearth.reply.CalcExpr.format(v), unit) else dev.dickey.hearth.reply.CalcExpr.format(v) + if (unit.isEmpty() || v.isNaN()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
+fun chartValue(v: Double, unit: String): String = chartText(dev.dickey.hearth.reply.CalcExpr.format(v), if (v.isNaN()) "" else unit)
+/** The same for a number that is written already. */
+fun chartText(v: String, unit: String): String = if (UiPieces.money(unit) || UiPieces.moneyParts(unit) != null) UiPieces.withUnit(v, unit) else v + if (unit.isEmpty()) "" else if (unit == "%" || unit == "°" || unit.length == 1 && !unit[0].isLetter()) unit else " $unit"
 data class ChartSeries(val name: String, val values: List<Double>)
 /** A reference value a chart is measured against, e.g. a memory limit: shown as a dashed line, a caption and part of the scale. */
 data class ChartRef(val value: Double, val label: String = "")

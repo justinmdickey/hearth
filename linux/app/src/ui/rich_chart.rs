@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
+use hearth_core::rich_axis;
 use hearth_core::rich_blocks::{with_unit, Chart, ChartKind};
 use hearth_core::rich_copy::{chart_rows, tabbed};
 
@@ -18,27 +19,6 @@ const TEXT: f64 = 14.0;
 const SMALL: f64 = 12.0;
 /// The height of a chart with columns or lines, without its labels.
 const PLOT: f32 = 190.0;
-
-/// Round numbers from at or under `lo` to at or over `hi`, about `want` steps apart.
-fn ticks(lo: f64, hi: f64, want: f64) -> Vec<f64> {
-    let span = (hi - lo).max(f64::MIN_POSITIVE);
-    let raw = span / want;
-    let ten = 10f64.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * ten).find(|s| *s >= raw * 0.999).unwrap_or(raw);
-    let (first, last) = ((lo / step + 1e-9).floor(), (hi / step - 1e-9).ceil());
-    if !step.is_finite() || step <= 0.0 || last - first > 20.0 {
-        return vec![lo, hi];
-    }
-    // Written with the digits the step has: no tail of 0.1 + 0.2.
-    (0..=(last - first) as i32).map(|i| ((first + f64::from(i)) * step * 1e9).round() / 1e9).collect()
-}
-
-/// The lowest and highest value a chart must show; 0 and the reference included.
-fn range(c: &Chart) -> (f64, f64) {
-    let all = c.series.iter().flat_map(|s| s.values.iter().flatten().copied()).chain(c.reference.iter().map(|r| r.0));
-    let (lo, hi) = all.fold((0f64, 0f64), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    (lo, if hi <= lo { lo + 1.0 } else { hi })
-}
 
 /// The values of one label: "30 · 20 · 50%".
 fn values_of(c: &Chart, row: usize) -> String {
@@ -193,10 +173,8 @@ struct Plot {
 
 impl Plot {
     fn new(on: &Canvas, c: &Chart, width: f32) -> Plot {
-        let (lo, hi) = range(c);
-        let ticks = ticks(lo, hi, 4.0);
-        let tick = hearth_core::rich_pieces::axis_unit(&c.unit).0;
-        let axis = ticks.iter().map(|t| on.width_of(&with_unit(*t, tick), SMALL)).fold(0.0, f32::max).ceil();
+        let ticks = rich_axis::scale(c);
+        let axis = rich_axis::labels(c, &ticks).iter().map(|t| on.width_of(t, SMALL)).fold(0.0, f32::max).ceil();
         let x = axis + 10.0;
         Plot { x, w: (width - x - 6.0).max(20.0), ticks }
     }
@@ -222,10 +200,10 @@ impl Plot {
 fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
     let p = Plot::new(pen.on, c, pen.w);
     let n = c.labels.len();
-    for t in &p.ticks {
+    for (t, label) in p.ticks.iter().zip(rich_axis::labels(c, &p.ticks)) {
         let y = p.y(*t);
         pen.rect(p.x, y - 0.5, p.w, 1.0, 0.0, if *t == 0.0 { &pen.c.track } else { &pen.c.hairline });
-        pen.text(&with_unit(*t, hearth_core::rich_pieces::axis_unit(&c.unit).0), p.x - 10.0, y, SMALL, false, At::Right, None, &pen.c.muted);
+        pen.text(&label, p.x - 10.0, y, SMALL, false, At::Right, None, &pen.c.muted);
     }
     // As many labels as fit without touching, the first always, evenly apart.
     let widest = c.labels.iter().map(|l| pen.on.width_of(l, SMALL)).fold(0.0, f32::max).min(110.0);
@@ -486,30 +464,23 @@ mod tests {
     }
 
     #[test]
-    fn ticks_are_round_and_hold_every_value() {
-        assert_eq!(ticks(0.0, 41.0, 4.0), vec![0.0, 20.0, 40.0, 60.0]);
-        assert_eq!(ticks(-1.0, 21.5, 4.0), vec![-10.0, 0.0, 10.0, 20.0, 30.0]);
-        assert_eq!(ticks(0.0, 0.3, 4.0), vec![0.0, 0.1, 0.2, 0.3]);
-        for (lo, hi) in [(0.0, 1e-9), (-5e8, 3.0), (0.0, 7.0), (-0.2, 0.0), (0.0, 1e15)] {
-            let t = ticks(lo, hi, 4.0);
-            assert!(t[0] <= lo && *t.last().unwrap() >= hi * 0.999_999 && t.len() <= 21 && t.len() > 1, "{lo} {hi} {t:?}");
-        }
-    }
-
-    #[test]
     fn a_chart_is_spoken_with_all_its_values() {
         let c = made(ChartKind::Line, &[("In", &[Some(18.0), None]), ("Out", &[Some(2.5), Some(-1.0)])], "°", Some((20.0, "target".into())));
         assert_eq!(spoken(&c), "Line chart. In, Out. L0 18 · 2.5°. L1 — · -1°. target 20°");
         let c = made(ChartKind::Bar, &[("", &[Some(1200.0)])], "GB", Some((5.0, String::new())));
-        assert_eq!(range(&c), (0.0, 1200.0));
+        assert_eq!(rich_axis::scale(&c), [0.0, 500.0, 1000.0, 1500.0]);
         assert!(spoken(&c).ends_with("Reference 5 GB"), "{}", spoken(&c));
     }
 
     #[test]
     fn empty_and_flat_charts_still_have_a_scale() {
-        assert_eq!(range(&made(ChartKind::Bar, &[("", &[None, None])], "", None)), (0.0, 1.0));
-        assert_eq!(range(&made(ChartKind::Bar, &[("", &[Some(0.0)])], "", None)), (0.0, 1.0));
-        assert_eq!(range(&made(ChartKind::Bar, &[("", &[Some(-4.0)])], "", None)), (-4.0, 0.0));
+        let ends = |v: &[Option<f64>]| {
+            let t = rich_axis::scale(&made(ChartKind::Bar, &[("", v)], "", None));
+            (t[0], t[t.len() - 1])
+        };
+        assert_eq!(ends(&[None, None]), (0.0, 1.0));
+        assert_eq!(ends(&[Some(0.0)]), (0.0, 1.0));
+        assert_eq!(ends(&[Some(-4.0)]), (-4.0, 0.0));
     }
 
     #[test]

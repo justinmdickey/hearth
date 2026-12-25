@@ -1,14 +1,23 @@
 package dev.dickey.hearth.feature
 
 import dev.dickey.hearth.feature.chat.ChartAxis
+import dev.dickey.hearth.feature.chat.ChartKind
+import dev.dickey.hearth.feature.chat.ChartRef
+import dev.dickey.hearth.feature.chat.ChartSeries
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.MdBlock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The scale of a chart; the desktop tests the same numbers in `rich_chart.rs`. */
+/** The scale of a chart; the desktop reads the same cases (`linux/core/tests/rich_axis.rs`). */
 class ChartAxisTest {
     private fun chart(md: String) = Markdown.parse("```chart $md\n```").single() as MdBlock.Chart
 
@@ -16,6 +25,18 @@ class ChartAxisTest {
         assertEquals(listOf(0.0, 20.0, 40.0, 60.0), ChartAxis.ticks(0.0, 41.0))
         assertEquals(listOf(-10.0, 0.0, 10.0, 20.0, 30.0), ChartAxis.ticks(-1.0, 21.5))
         assertEquals(listOf(0.0, 0.1, 0.2, 0.3), ChartAxis.ticks(0.0, 0.3))
+    }
+
+    @Test fun `every shared case has its scale`() {
+        val file = Json.parseToJsonElement(javaClass.getResource("/fixtures/chart-axis.json")!!.readText()).jsonObject
+        for (c in file["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val series = c["series"]!!.jsonArray.map { s -> ChartSeries("", s.jsonArray.map { it.jsonPrimitive.doubleOrNull ?: Double.NaN }) }
+            val chart = MdBlock.Chart(if (c["kind"]!!.jsonPrimitive.content == "bar") ChartKind.Bar else ChartKind.Line, series[0].values.map { "" }, series, c["unit"]!!.jsonPrimitive.content, false, c["ref"]!!.jsonPrimitive.doubleOrNull?.let { ChartRef(it) })
+            assertEquals(name, c["labels"]!!.jsonArray.map { it.jsonPrimitive.content }, ChartAxis.labels(chart))
+            val want = c["ticks"]!!.jsonArray.map { it.jsonPrimitive.double }; val got = ChartAxis.of(chart)
+            assertEquals(name, want.size, got.size); want.zip(got).forEach { (a, b) -> assertEquals(name, a, b, 1e-9) }
+        }
     }
 
     @Test fun `the reference and the unit are on the scale`() {

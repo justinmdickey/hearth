@@ -63,6 +63,7 @@ pub mod questions;
 pub mod recordings;
 pub mod reminders;
 pub mod rich;
+pub mod rich_axis;
 pub mod rich_blocks;
 pub mod rich_calc;
 pub mod rich_copy;
