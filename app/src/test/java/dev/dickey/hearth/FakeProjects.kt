@@ -218,7 +218,7 @@ class FakeProjects(private val token: String = "test-token") {
     }
     fun connector(name: String, state: String = "ready", on: Boolean = state != "off", message: String? = null, tools: List<JsonObject> = emptyList(), canSignIn: Boolean = state == "needs_sign_in", id: String = name.replace(' ', '_')): JsonObject = buildJsonObject {
         put("id", id); put("name", name); put("state", state); put("message", message?.let(::JsonPrimitive) ?: JsonNull); put("on", on); put("toolCount", tools.size)
-        put("readOnlyToolCount", tools.count { it.bool("readOnly") == true }); put("lastSeenAt", 1790000000000); put("canSignIn", canSignIn)
+        put("readOnlyToolCount", tools.count { it.bool("readOnly") == true }); put("lastSeenAt", 1790000000000); put("canSignIn", canSignIn); put("blocked", state == "blocked")
         put("alwaysAllowed", JsonArray(tools.filter { it.bool("alwaysAllowed") == true }.map { it["name"]!! })); put("tools", JsonArray(tools))
     }
     /** The default of each profile; the connectors in [connectorsFollow] ("profile/id") follow it. */
@@ -242,22 +242,27 @@ class FakeProjects(private val token: String = "test-token") {
         val i = all.indexOfFirst { it.str("id") == parts[0] }
         if (i < 0) return err(404, "not_found", "No such connector.")
         val cur = all[i]
+        val me = "$profile/${parts[0]}"
+        fun follows() = "followsDefault" to JsonPrimitive(me in connectorsFollow)
         fun save(next: JsonObject) = next.also { all[i] = it }
         fun with(vararg f: Pair<String, kotlinx.serialization.json.JsonElement>) = JsonObject(cur + f)
         return when {
-            parts.size == 1 && r.method == "GET" -> ok(buildJsonObject { put("connector", cur) })
+            parts.size == 1 && r.method == "GET" -> ok(buildJsonObject { put("connector", JsonObject(cur + follows())) })
             parts.size == 1 && r.method == "PATCH" -> {
-                val on = body?.bool("on") ?: return err(400, "bad_request", "Send on.")
+                val back = body?.bool("followsDefault") == true && (features["connectorDefault"] ?: 0) > 0
+                val on = if (back) connectorsNew[profile] == "on" else body?.bool("on") ?: return err(400, "bad_request", "Send on.")
+                if (back) connectorsFollow += me else connectorsFollow -= me
+                val was = cur.bool("on") == true
                 val next = save(with("on" to JsonPrimitive(on), "state" to JsonPrimitive(if (on) "ready" else "off")))
-                ok(buildJsonObject { put("connector", JsonObject(next - "tools")); put("applies", if (on) "next_message" else "now") })
+                ok(buildJsonObject { put("connector", JsonObject(next - "tools" + follows())); put("applies", if (on && !(back && was)) "next_message" else "now") })
             }
             parts[1] == "sign-in" -> ok(buildJsonObject { signInUrl?.let { put("url", it) }; put("message", "Sign in on claude.ai, then check again.") })
-            parts[1] == "check" -> { val next = save(with("state" to JsonPrimitive("ready"), "canSignIn" to JsonPrimitive(false), "message" to JsonNull)); ok(buildJsonObject { put("connector", JsonObject(next - "tools")); put("message", "${cur.str("name")} is ready, with 9 tools.") }) }
+            parts[1] == "check" -> { val next = save(with("state" to JsonPrimitive("ready"), "canSignIn" to JsonPrimitive(false), "message" to JsonNull)); ok(buildJsonObject { put("connector", JsonObject(next - "tools" + follows())); put("message", "${cur.str("name")} is ready, with 9 tools.") }) }
             parts[1] == "always" && r.method == "PUT" && alwaysRefused != null -> err(409, "conflict", alwaysRefused!!)
             parts[1] == "always" && r.method == "PUT" -> {
                 val tool = body?.str("tool"); val allow = body?.bool("allow") == true
                 val next = save(with("tools" to JsonArray(cur.arr("tools").orEmpty().map { t -> t as JsonObject; if (t.str("name") == tool) JsonObject(t + mapOf("alwaysAllowed" to JsonPrimitive(allow), "asks" to JsonPrimitive(!allow))) else t })))
-                ok(buildJsonObject { put("connector", next) })
+                ok(buildJsonObject { put("connector", JsonObject(next + follows())) })
             }
             else -> err(400, "bad_request", "No such call.")
         }

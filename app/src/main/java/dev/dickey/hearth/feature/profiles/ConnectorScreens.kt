@@ -95,7 +95,7 @@ fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActi
             if (who != null || list?.available == true) SettingsSection(null) {
                 who?.let { ProfileRow(it) { choosing = true } }
                 if (list?.available == true) ToggleRow("Use connectors in $profile", st.used, a.onUse, enabled = st.live)
-                new?.let { ToggleRow("New connectors", it, a.onNew, enabled = st.live, second = "Connectors you haven\u2019t switched yourself follow this", secondLines = 5) }
+                new?.let { ToggleRow("New connectors", it, a.onNew, enabled = st.live, second = ConnectorLogic.NEW_SAYS, secondLines = 5) }
             }
             when {
                 list == null && st.loading -> Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -107,7 +107,7 @@ fun ConnectorsContent(st: ConnectorsState, profile: String, a: ConnectorListActi
                 else -> {
                     Notes(st, list.message)
                     val (waits, rest) = ConnectorLogic.placed(list.connectors, order).partition(ConnectorLogic::waits)
-                    @Composable fun rows(l: List<AccountConnector>) = l.forEach { c -> androidx.compose.runtime.key(ConnectorLogic.key(c)) { ProviderSwitchRow(ConnectorLogic.row(c, st.isOn(c), profile, st.live), { a.onOpen(c) }, lines = 4) { v -> a.onSwitch(c, v) } } }
+                    @Composable fun rows(l: List<AccountConnector>) = l.forEach { c -> androidx.compose.runtime.key(ConnectorLogic.key(c)) { ProviderSwitchRow(ConnectorLogic.row(c, st.isOn(c), profile, st.live), { a.onOpen(c) }, lines = 4, secondLines = 4) { v -> a.onSwitch(c, v) } } }
                     if (rest.isNotEmpty()) SettingsSection(null) { rows(rest) }
                     if (waits.isNotEmpty()) SettingsSection(null) { FoldRow(ConnectorLogic.waiting(waits.size), open) { open = !open }; if (open) rows(waits) }
                     Text("Add and remove connectors on claude.ai.", style = HearthType.caption, color = Hearth.colors.textMuted, modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
@@ -152,7 +152,8 @@ private fun Empty(line: String, fix: ConnectorFix, enabled: Boolean, onFix: (Con
     if (fix == ConnectorFix.Retry) TextAction(fix.label, { onFix(fix) }, enabled = enabled) else PillButton(fix.label, { onFix(fix) }, enabled = enabled, quiet = true)
 }
 
-class ConnectorActions(val onSwitch: (Boolean) -> Unit = {}, val onSignIn: () -> Unit = {}, val onCheck: () -> Unit = {}, /** The tool runs without a question from now on, or asks again. */ val onAlways: (ConnectorTool, Boolean) -> Unit = { _, _ -> })
+class ConnectorActions(val onSwitch: (Boolean) -> Unit = {}, val onSignIn: () -> Unit = {}, val onCheck: () -> Unit = {}, /** The tool runs without a question from now on, or asks again. */ val onAlways: (ConnectorTool, Boolean) -> Unit = { _, _ -> },
+    /** Back to the profile's default. Null = this server can't. */ val onFollow: (() -> Unit)? = null)
 
 /** One connector: its switch, how it is, and what its tools may do. [said] = what the last check came to. */
 @Composable
@@ -165,18 +166,20 @@ fun ConnectorContent(c: AccountConnector, st: ConnectorsState, profile: String, 
         Notes(st)
         if (said != null && st.problem == null) Notice(said, Modifier.padding(horizontal = 12.dp).padding(top = 12.dp), if (c.state == ConnectorState.Ready) Tone.Good else Tone.Quiet)
         SettingsSection(null) {
-            ToggleRow("Use in $profile", on, a.onSwitch, enabled = st.live)
-            if (on) {
-                val (line, tone) = ConnectorLogic.state(c, true)
-                GroupRow(line, second = c.message, secondLines = 8, leading = if (tone != Tone.Quiet) ({ Dot(col.warning) }) else null)
+            ToggleRow("Use in $profile", on, a.onSwitch, enabled = st.live && ConnectorLogic.maySwitch(c, on), second = ConnectorLogic.whose(c))
+            if (on || ConnectorLogic.blocked(c)) {
+                val (line, tone) = ConnectorLogic.state(c, on)
+                GroupRow(line, second = ConnectorLogic.why(c), secondLines = 8, leading = if (tone != Tone.Quiet) ({ Dot(col.warning) }) else null)
                 if (busy) InfoRow("One moment…", "")
-                else if (st.live) {
+                else if (st.live && !ConnectorLogic.blocked(c)) {
                     if (c.canSignIn) ActionRow("Sign in on claude.ai", a.onSignIn)
-                    if (c.state != ConnectorState.Ready && c.state != ConnectorState.Blocked) ActionRow("Check again", a.onCheck)
+                    if (c.state != ConnectorState.Ready) ActionRow("Check again", a.onCheck)
                 }
             }
+            if (a.onFollow != null && c.followsDefault == false && st.live && c.id !in st.moving) ActionRow(ConnectorLogic.FOLLOW, a.onFollow, second = st.newOn?.let(ConnectorLogic::defaultIs))
         }
-        val tools = c.tools
+        // Nothing its tools may do counts while it is blocked.
+        val tools = if (ConnectorLogic.blocked(c)) emptyList() else c.tools
         if (tools == null) { if (st.loading) Text("Loading…", style = HearthType.body, color = col.textSecondary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)) }
         else {
             val g = ConnectorLogic.groups(tools)
@@ -207,6 +210,9 @@ fun connectorsRoute(profile: String, connector: String? = null) = "profile/" + U
 
 private fun AppContainer.switchConnector(profile: String, c: AccountConnector, on: Boolean) {
     scope.launch { if (connectors.set(profile, c.id, on) == true) snacks.tryEmit(Snack(ConnectorLogic.NEXT_MESSAGE)) }
+}
+private fun AppContainer.followDefault(profile: String, id: String) {
+    scope.launch { if (connectors.follow(profile, id) == true) snacks.tryEmit(Snack(ConnectorLogic.NEXT_MESSAGE)) }
 }
 
 @Composable
@@ -255,6 +261,7 @@ private fun ConnectorsOf(container: AppContainer, id: String, onProfile: (String
 fun ConnectorScreen(container: AppContainer, profileId: String, id: String, onBack: () -> Unit, open: ((String) -> Boolean)? = null) {
     val all by container.connectors.state.collectAsState()
     val profiles by container.profiles.state.collectAsState()
+    val server by container.projects.state.collectAsState()
     val st = all[profileId] ?: ConnectorsState(loading = true)
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -287,6 +294,7 @@ fun ConnectorScreen(container: AppContainer, profileId: String, id: String, onBa
                 },
                 onCheck = ::check,
                 onAlways = { t, v -> container.scope.launch { container.connectors.always(profileId, id, t.name, v) } },
+                onFollow = if (server.features.connectorDefault) ({ said = null; container.followDefault(profileId, id) }) else null,
             ))
             st.loading -> Text("Loading…", style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(16.dp))
             else -> Notice(st.problem ?: "This connector is no longer on the list.", Modifier.padding(16.dp), actions = listOf("Try again" to { scope.launch { container.connectors.open(profileId, id) }; Unit }))

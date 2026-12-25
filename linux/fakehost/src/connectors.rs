@@ -83,7 +83,7 @@ impl Connectors {
         let state = self.state(c);
         let allowed = |t: &str| always.contains(&(profile.to_owned(), c.id.to_owned(), t.to_owned()));
         let mut v = json!({"id": c.id, "name": c.name, "state": if on { state } else { "off" }, "message": c.message.filter(|_| on && state == c.state), "on": on,
-            "followsDefault": !own.by_hand.contains_key(c.id), "toolCount": c.tools.len(), "canSignIn": state == "needs_sign_in"});
+            "followsDefault": !own.by_hand.contains_key(c.id), "toolCount": c.tools.len(), "canSignIn": state == "needs_sign_in", "blocked": state == "blocked"});
         if tools {
             v["tools"] = c
                 .tools
@@ -161,12 +161,20 @@ pub(crate) async fn set(State((st, _)): State<AppState>, headers: HeaderMap, Pat
     if let Some(r) = g.connectors.change("PATCH", id.clone(), &body) {
         return r;
     }
-    let (c, on) = match (find(&id), body["on"].as_bool()) {
-        (Ok(c), Some(on)) => (c, on),
-        (Err(r), _) => return *r,
-        _ => return no(StatusCode::BAD_REQUEST, "bad_request", "on is needed"),
+    let c = match find(&id) {
+        Ok(c) => c,
+        Err(r) => return *r,
     };
-    g.connectors.own.entry(profile.clone()).or_default().by_hand.insert(id, on);
+    let own = g.connectors.own.entry(profile.clone()).or_default();
+    let on = match (body["on"].as_bool(), body["followsDefault"].as_bool()) {
+        (Some(on), None) => {
+            own.by_hand.insert(id, on);
+            on
+        }
+        // From the next message only when that switched it on.
+        (None, Some(true)) => own.by_hand.remove(&id).is_some_and(|was| !was) && own.new_on,
+        _ => return no(StatusCode::BAD_REQUEST, "bad_request", "on is needed, or followsDefault"),
+    };
     Json(json!({"connector": g.connectors.one(&profile, c, &g.always, true), "applies": if on { "next_message" } else { "now" }})).into_response()
 }
 

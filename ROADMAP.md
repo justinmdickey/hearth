@@ -4,19 +4,18 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 
 ## Now
 
-- **Rich replies.** Anything you have to look through and digest comes as a visual layout, simple when simple is enough. First better instructions for the models, then a few new building blocks. [#38](https://github.com/justinmdickey/hearth/issues/38)
+- **Rich replies.** Drawings, controls that change the figures, weeks on a scale and small marks are in 1.39.0. Now: the instructions that make the models use them, and fewer wrong numbers. [#38](https://github.com/justinmdickey/hearth/issues/38)
+- **Live cards inside a chat**, right whenever the chat is opened again. They work on Home and on a project's page. [#47](https://github.com/justinmdickey/hearth/issues/47)
 
 ## Next
 
-- **Live cards in more places.** They work on a profile's Home; next in a chat and on a project's page. [#47](https://github.com/justinmdickey/hearth/issues/47)
 - **Desktop: first real release**, which updates itself. [#40](https://github.com/justinmdickey/hearth/issues/40)
-- **Project dashboard.** Live widgets on a project's page. [#41](https://github.com/justinmdickey/hearth/issues/41)
 
 ## Later
 
 - **Small apps inside Hearth**, made and changed by asking. [#42](https://github.com/justinmdickey/hearth/issues/42)
 - **Five more reply blocks:** sparkline, quote, poll, countdown, overlap. Decided together with the rich replies work. [#27](https://github.com/justinmdickey/hearth/issues/27)
-- **Connectors:** back to the default for one of them. [#44](https://github.com/justinmdickey/hearth/issues/44)
+- **Connectors:** signing in, and a blocked one, tried with a real account. [#44](https://github.com/justinmdickey/hearth/issues/44)
 
 ## Ideas, not decided
 

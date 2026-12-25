@@ -66,7 +66,7 @@ class ProjectsCache(private val dir: File) {
                 put("features", buildJsonObject {
                     put("projects", if (features.projects) 1 else 0); put("perChatModel", if (features.perChatModel) 1 else 0); put("profileAccess", if (features.profileAccess) 1 else 0)
                     put("ship", if (features.ship) 1 else 0); put("handoff", if (features.handoff) 1 else 0); put("projectsReady", features.projectsReady)
-                    put("voiceModels", if (features.voiceModels) 1 else 0); put("voiceTranscribe", if (features.voiceTranscribe) 1 else 0); put("projectToChats", if (features.projectToChats) 1 else 0); put("shipChat", if (features.shipChat) 1 else 0); put("connectors", if (features.connectors) 1 else 0); put("attachments", if (features.attachments) 1 else 0); put("claudeOwnModels", if (features.claudeOwnModels) 1 else 0); features.projectsReason?.let { put("projectsReason", it) }
+                    put("voiceModels", if (features.voiceModels) 1 else 0); put("voiceTranscribe", if (features.voiceTranscribe) 1 else 0); put("projectToChats", if (features.projectToChats) 1 else 0); put("shipChat", if (features.shipChat) 1 else 0); put("connectors", if (features.connectors) 1 else 0); put("connectorDefault", if (features.connectorDefault) 1 else 0); put("attachments", if (features.attachments) 1 else 0); put("claudeOwnModels", if (features.claudeOwnModels) 1 else 0); features.projectsReason?.let { put("projectsReason", it) }
                 })
                 put("projects", JsonArray(projects.map { it.raw }))
             }.toString())

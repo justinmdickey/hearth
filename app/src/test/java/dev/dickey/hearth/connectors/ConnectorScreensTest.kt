@@ -103,7 +103,7 @@ class ConnectorScreensTest {
         show { ConnectorsContent(st(), "Work", ConnectorListActions(onOpen = { opened = it.name }, onSwitch = { c, v -> switched = c.name to v })) }
         rule.onNodeWithContentDescription("Use Example Files in Work").assertHeightIsAtLeast(48.dp).performClick(); assertEquals("Example Files" to false, switched)
         rule.onNodeWithText("1 needs a sign-in").performScrollTo().performClick()
-        rule.onNodeWithContentDescription("Example Calendar. Sign in. Opens details.").performScrollTo().performClick(); assertEquals("Example Calendar", opened)
+        rule.onNodeWithContentDescription("Example Calendar. Needs a sign-in. Opens details.").performScrollTo().performClick(); assertEquals("Example Calendar", opened)
         shoot("list")
         rule.onNodeWithContentDescription("Use Sample Wiki in Work").performScrollTo(); shoot("list-end")
     }
@@ -174,13 +174,49 @@ class ConnectorScreensTest {
         rule.onNodeWithText("Can delete or overwrite. Always asks.").assertExists().assertHasNoClickAction(); rule.onNodeWithText("Read message").assertHasNoClickAction()
     }
 
+    // ---- the default, and what cannot work
+
+    private fun mine(name: String, state: ConnectorState = ConnectorState.Ready, set: Boolean = false, on: Boolean = state != ConnectorState.Off, blocked: Boolean = state == ConnectorState.Blocked) = c(name, state, on).copy(followsDefault = !set, blocked = blocked)
+    private val mixed = listOf(mine("Example Mail", set = true), mine("Example Tickets"), mine("Example Board", ConnectorState.Blocked), mine("Example Chat", ConnectorState.NotAnswering), mine("Example Notes", ConnectorState.Off, set = true), mine("Example Files", ConnectorState.Off, set = true, blocked = true), mine("Example Calendar", ConnectorState.NeedsSignIn))
+    private fun list(on: Boolean = true) = st(mixed).let { it.copy(list = it.list!!.copy(newOn = on)) }
+
+    @Test fun `the list says which were set here, and one that is blocked can't be switched on`() {
+        val moved = mutableListOf<String>()
+        show { ConnectorsContent(list(), "Work", ConnectorListActions(onSwitch = { c, v -> moved += "${c.name} $v" }), who = who()) }
+        rule.onNodeWithText("The default for those not set here").assertExists(); rule.onNodeWithText("Ready \u00b7 Set here").assertExists(); rule.onNodeWithText("Off \u00b7 Set here").assertExists(); rule.onNodeWithText("Ready").assertExists()
+        rule.onNodeWithContentDescription("Use Example Files in Work").performScrollTo().assertIsNotEnabled().performClick(); rule.onNodeWithContentDescription("Use Example Board in Work").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("Example Board false"), moved)
+        rule.onNodeWithText("1 needs a sign-in").performScrollTo().performClick(); rule.onNodeWithText("The default for those not set here").performScrollTo(); shoot("default-list")
+    }
+    @Test fun `the list with what was set here, in large type`() { show(font = 2f) { ConnectorsContent(list(), "Work", ConnectorListActions(), who = who()) }; rule.onNodeWithText("Blocked by your organization \u00b7 Set here").performScrollTo(); shoot("default-list-large") }
+
+    @Test fun `one that was set here has one way back, and none when it follows, offline or on an older server`() {
+        var back = 0; var one by mutableStateOf(mixed[0].copy(tools = tools)); var ui by mutableStateOf(list(on = false)); var can by mutableStateOf(true)
+        show { ConnectorContent(one, ui, "Work", null, ConnectorActions(onFollow = if (can) ({ back++; Unit }) else null)) }
+        rule.onNodeWithText("Set here").assertExists(); rule.onNodeWithText("The default is off").assertExists(); shoot("default-set-here")
+        rule.onNodeWithText("Follow the default").assertHeightIsAtLeast(48.dp).performClick(); assertEquals("no question first", 1, back)
+        ui = ui.copy(moving = mapOf(one.id to false)); rule.waitForIdle(); gone("Follow the default")
+        ui = list(on = false); can = false; rule.waitForIdle(); gone("Follow the default"); rule.onNodeWithText("Set here").assertExists()
+        can = true; ui = ui.copy(live = false, offline = true); rule.waitForIdle(); gone("Follow the default")
+        ui = list(on = true); one = one.copy(followsDefault = true); rule.waitForIdle(); gone("Follow the default"); gone("Set here"); rule.onNodeWithText("Follows the default").assertExists(); shoot("default-follows")
+    }
+    @Test fun `the way back in large type`() { show(font = 2f) { ConnectorContent(mixed[0], list(on = false), "Work", null, ConnectorActions(onFollow = {})) }; rule.onNodeWithText("Follow the default").performScrollTo(); shoot("default-set-here-large") }
+
+    @Test fun `one that is blocked - who can change it, and nothing to press that would not help`() {
+        var one by mutableStateOf(mixed[2].copy(tools = tools, message = "The organization does not allow Example Board here. Only its admin can change that on claude.ai."))
+        show { ConnectorContent(one, list(), "Work", null, ConnectorActions(onFollow = {})) }
+        fun nothing() { for (t in listOf("Sign in on claude.ai", "Check again", "PERMISSIONS", "RUNS BY ITSELF")) gone(t) }
+        rule.onNodeWithText("Blocked by your organization").assertExists(); rule.onNodeWithText("Only its admin can change that, on claude.ai.").assertExists(); rule.onNodeWithText("Use in Work").assertIsEnabled(); nothing(); shoot("blocked-on")
+        one = mixed[5]; rule.waitForIdle(); rule.onNodeWithText("Blocked by your organization").assertExists(); rule.onNodeWithText("Use in Work").assertIsNotEnabled(); nothing(); shoot("blocked-off")
+    }
+
     @Test fun `one connector, in large type`() { val mail = c("Example Mail", tools = tools); show(font = 2f) { ConnectorContent(mail, st(listOf(mail)), "Work", null, ConnectorActions()) }; rule.onNodeWithText("Create draft").performScrollTo(); shoot("one-large") }
 
     @Test fun `sign in, then what the check came to`() {
         var signed = 0; var checked = 0
         var cal by mutableStateOf(c("Example Calendar", ConnectorState.NeedsSignIn, message = "Sign in to Example Calendar on claude.ai.", tools = emptyList())); var said by mutableStateOf<String?>(null); var busy by mutableStateOf(emptySet<String>()); var live by mutableStateOf(true)
         show { ConnectorContent(cal, st(listOf(cal), live).copy(busy = busy), "Work", said, ConnectorActions(onSignIn = { signed++ }, onCheck = { checked++ })) }
-        rule.onNodeWithText("Sign in on claude.ai").performClick(); rule.onNodeWithText("Check again").performClick(); assertEquals(1 to 1, signed to checked); shoot("one-sign-in")
+        rule.onNodeWithText("Sign in on claude.ai").performClick(); rule.onNodeWithText("Check again").performClick(); assertEquals(1 to 1, signed to checked); gone("Sign in to Example Calendar on claude.ai."); shoot("one-sign-in")
         busy = setOf(cal.id); rule.waitForIdle(); gone("Sign in on claude.ai"); shoot("one-busy")
         busy = emptySet(); live = false; rule.waitForIdle(); gone("Sign in on claude.ai"); gone("Check again"); shoot("one-offline")
         live = true; cal = cal.copy(state = ConnectorState.Ready, canSignIn = false, message = null, tools = tools); said = "Example Calendar is ready, with 6 tools."

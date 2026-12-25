@@ -85,9 +85,31 @@ class ConnectorsStoreTest {
         store.load("work"); assertEquals(false, st.newOn)
         assertTrue(store.setNew("work", true)); assertEquals("""{"newConnectors":"on"}""", fake.bodies.last().toString())
         assertEquals(true, st.newOn); assertNull(st.newMoving); assertTrue(st.isOn(row("Example Notes"))); assertEquals("no second question", 1, fake.requests.count { it == "GET $path" })
-        store.set("work", "Example_Mail", false); fake.connectorsFollow -= "work/Example_Mail"
+        store.set("work", "Example_Mail", false)
         assertFalse(store.setNew("work", false)); assertFalse(st.isOn(row("Example Mail"))); assertFalse(st.isOn(row("Example Notes"))); assertTrue(st.isOn(row("Example Calendar")))
         assertEquals("kept on the phone too", false, fresh().also { down = true; it.load("work") }.state.value.getValue("work").newOn)
+    }
+    @Test fun `one set here goes back to the default - sent once, and it changes with the default again`() = runBlocking {
+        fake.features["connectorDefault"] = 1; store.load("work"); assertEquals(false, row("Example Mail").followsDefault)
+        fake.delays["PATCH $path/Example_Mail"] = 300
+        val a = async(Dispatchers.IO) { store.follow("work", "Example_Mail") }
+        eventually { "Example_Mail" in st.moving }; assertFalse("the default is off", st.isOn(row("Example Mail"))); assertNull("one at a time", store.follow("work", "Example_Mail"))
+        assertEquals("off counts at once", false, a.await()); assertEquals(listOf("""{"followsDefault":true}"""), fake.bodies.map { it.toString() })
+        assertEquals(true, row("Example Mail").followsDefault); assertFalse(st.isOn(row("Example Mail"))); assertEquals(false, row("Example Calendar").followsDefault)
+        store.setNew("work", true); assertTrue(st.isOn(row("Example Mail")))
+        store.set("work", "Example_Mail", false); assertEquals(false, row("Example Mail").followsDefault)
+        assertEquals("switched on by it: from the next message", true, store.follow("work", "Example_Mail"))
+        assertEquals("kept on the phone too", true, fresh().also { down = true; it.load("work") }.state.value.getValue("work").one("Example_Mail")!!.followsDefault)
+    }
+    @Test fun `a blocked one that goes back to on is not said to work from the next message`() = runBlocking {
+        fake.features["connectorDefault"] = 1; fake.connectorsNew["work"] = "on"
+        fake.connectors["work"]!!.add(fake.connector("Example Board", "blocked", on = false)); store.load("work")
+        assertEquals(false, store.follow("work", "Example_Board")); assertTrue(st.isOn(row("Example Board")))
+    }
+    @Test fun `a refused way back leaves it as it was and says why, and offline nothing is sent`() = runBlocking {
+        store.load("work"); fake.failNext("PATCH $path/Example_Mail", 403, "forbidden", "Only a person can do that.")
+        assertNull(store.follow("work", "Example_Mail")); assertTrue(st.isOn(row("Example Mail"))); assertEquals(false, row("Example Mail").followsDefault); assertEquals("Only a person can do that.", st.problem)
+        down = true; store = fresh(); store.load("work"); val sent = fake.requests.size; assertNull(store.follow("work", "Example_Mail")); assertEquals(sent, fake.requests.size)
     }
     @Test fun `the main switch - off empties the page at once, on brings every choice back`() = runBlocking {
         fake.access["work"] = fake.accessOf("work", emptyList())
@@ -167,5 +189,6 @@ class ConnectorsStoreTest {
         fake.connectors["work"] = mutableListOf(fake.connector("Example+Notes", id = "Example_Notes"), fake.connector("Example Notes", id = "Example_Notes"))
         store.load("work"); store.set("work", "Example_Notes", false)
         assertEquals(listOf("Example+Notes", "Example Notes"), st.list!!.connectors.map { it.name }); assertTrue(st.list!!.connectors.none { it.on })
+        fake.features["connectorDefault"] = 1; store.follow("work", "Example_Notes"); assertTrue("the way back too", st.list!!.connectors.all { it.followsDefault == true })
     }
 }

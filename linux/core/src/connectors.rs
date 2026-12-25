@@ -20,7 +20,11 @@ pub const NEXT_MESSAGE: &str = "On from the next message";
 pub const ASK: &str = "Ask";
 pub const ALWAYS: &str = "Always allow";
 pub const ALWAYS_ASKS: &str = "Can delete or overwrite. Always asks.";
-pub const NEW_SAYS: &str = "Connectors you haven’t switched yourself follow this";
+pub const NEW_SAYS: &str = "The default for those not set here";
+pub const SET_HERE: &str = "Set here";
+pub const FOLLOWS: &str = "Follows the default";
+pub const FOLLOW: &str = "Follow the default";
+pub const ADMIN: &str = "Only its admin can change that, on claude.ai.";
 pub const FOOT: &str = "Add and remove connectors on claude.ai.";
 /// What the server calls the models of Claude Code: only their chats have connectors.
 pub const CLAUDE: &str = "claude-code";
@@ -102,8 +106,12 @@ pub struct Connector {
     name: String,
     pub state: State,
     pub on: bool,
-    pub message: Option<String>,
+    message: Option<String>,
     pub can_sign_in: bool,
+    /// False: the person switched it in this profile. `None`: the server did not say.
+    pub follows_default: Option<bool>,
+    /// The organization doesn't allow it, also said while it is off here.
+    blocked: bool,
     pub tools: Option<Vec<Tool>>,
 }
 
@@ -121,12 +129,14 @@ impl Connector {
             on: v.bool_at("on") == Some(true),
             message: sentence(v, "message"),
             can_sign_in: v.bool_at("canSignIn") == Some(true),
+            follows_default: v.bool_at("followsDefault"),
+            blocked: v.bool_at("blocked") == Some(true),
             tools: v.val_at("tools").and_then(Value::as_array).map(|t| t.iter().filter_map(Tool::from_json).collect()),
         })
     }
 
     fn to_json(&self) -> Value {
-        let mut v = json!({"id": self.id, "name": self.name, "state": self.state.word(), "on": self.on, "message": self.message, "canSignIn": self.can_sign_in});
+        let mut v = json!({"id": self.id, "name": self.name, "state": self.state.word(), "on": self.on, "message": self.message, "canSignIn": self.can_sign_in, "followsDefault": self.follows_default, "blocked": self.blocked});
         if let Some(tools) = &self.tools {
             v["tools"] = tools.iter().map(Tool::to_json).collect();
         }
@@ -146,26 +156,55 @@ impl Connector {
     /// Its state in a word or two, and whether it needs the person. `on`: where its switch is.
     pub fn line(&self, on: bool) -> (&'static str, bool) {
         match self.state {
+            _ if self.is_blocked() => ("Blocked by your organization", false),
             _ if !on => ("Off", false),
             State::Ready => ("Ready", false),
-            State::NeedsSignIn => ("Sign in", true),
+            State::NeedsSignIn => ("Needs a sign-in", true),
             State::Connecting => ("Connecting", false),
             State::NotAnswering => ("Not answering", true),
-            State::Blocked => ("Blocked by your organization", false),
             // Just switched on: how it is comes with the server's answer.
-            State::Off => ("Checking", false),
+            State::Off | State::Blocked => ("Checking", false),
             State::Unknown => ("Not known", false),
         }
+    }
+
+    /// The line of its row: its state, and whether its switch was set here.
+    pub fn row(&self, on: bool) -> (String, bool) {
+        let (word, needs) = self.line(on);
+        (if self.follows_default == Some(false) { format!("{word} · {SET_HERE}") } else { word.to_owned() }, needs)
+    }
+
+    /// The organization doesn't allow it; the server says so while it is off too.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked || self.state == State::Blocked
+    }
+
+    /// One that is blocked can be switched off, never on: that would not help.
+    pub fn may_switch(&self, on: bool) -> bool {
+        on || !self.is_blocked()
+    }
+
+    /// What stands under the state on its page. A button that says the same makes it unneeded.
+    pub fn why(&self) -> Option<&str> {
+        if self.is_blocked() {
+            return Some(ADMIN);
+        }
+        self.message.as_deref().filter(|_| self.state != State::NeedsSignIn || !self.can_sign_in)
+    }
+
+    /// Where its switch comes from.
+    pub fn whose(&self) -> Option<&'static str> {
+        self.follows_default.map(|f| if f { FOLLOWS } else { SET_HERE })
     }
 
     /// Waits for a sign-in, also while it is off: the server hides the state then, but still
     /// says that one can be started.
     pub fn waits(&self) -> bool {
-        self.state == State::NeedsSignIn || !self.on && self.can_sign_in
+        !self.is_blocked() && (self.state == State::NeedsSignIn || !self.on && self.can_sign_in)
     }
 
     pub fn can_check(&self) -> bool {
-        !matches!(self.state, State::Ready | State::Blocked)
+        !self.is_blocked() && self.state != State::Ready
     }
 
     /// The tools that ask or can be allowed, and those that run by themselves, each in the
@@ -183,6 +222,10 @@ impl Connector {
         let mut c = w.chars();
         c.next().map_or(String::new(), |first| first.to_uppercase().chain(c).collect())
     }
+}
+
+pub fn default_is(on: bool) -> String {
+    format!("The default is {}", if on { "on" } else { "off" })
 }
 
 pub fn waiting(n: usize) -> String {
@@ -500,14 +543,22 @@ impl Page {
         true
     }
 
+    /// Gives one back to the profile's default; the answer goes to [`Page::switched`].
+    pub fn follow(&mut self, id: &str) -> bool {
+        let to = self.new_on().unwrap_or_else(|| self.one(id).is_some_and(|c| c.on));
+        self.switch(id, to)
+    }
+
     /// True when it is on from the next message.
     pub fn switched(&mut self, id: &str, got: Result<(Connector, bool), ApiError>) -> bool {
-        let on = self.moving.remove(id) == Some(true);
+        self.moving.remove(id);
         match got {
             Ok((c, next)) => {
+                // A blocked one does not work from the next message either.
+                let next = c.on && next && !c.is_blocked();
                 self.touch(id);
                 self.apply(c);
-                on && next
+                next
             }
             Err(e) => {
                 self.failed("Couldn’t change the switch", &e);
@@ -578,7 +629,7 @@ impl Page {
                 *r = Connector { tools: None, ..c.clone() };
             } else {
                 // Two that share an id share the switch.
-                r.on = c.on;
+                (r.on, r.follows_default) = (c.on, c.follows_default);
                 if !c.on {
                     r.state = State::Off;
                 } else if r.state == State::Off {
@@ -613,8 +664,17 @@ impl Api {
 
     /// With whether it counts from the next message, not in a run that is going on.
     pub async fn set_connector(&self, profile: &str, id: &str, on: bool) -> Result<(Connector, bool), ApiError> {
+        self.change_connector(profile, id, json!({ "on": on })).await
+    }
+
+    /// Takes the person's choice away: the profile's default counts again, now and later.
+    pub async fn follow_default(&self, profile: &str, id: &str) -> Result<(Connector, bool), ApiError> {
+        self.change_connector(profile, id, json!({ "followsDefault": true })).await
+    }
+
+    async fn change_connector(&self, profile: &str, id: &str, body: Value) -> Result<(Connector, bool), ApiError> {
         let path = self.connectors_path(profile, &format!("/{}", seg(id)));
-        let v = self.send(self.http.patch(path).json(&json!({ "on": on }))).await?;
+        let v = self.send(self.http.patch(path).json(&body)).await?;
         Ok((whole(&v)?, v.str_at("applies") == Some("next_message")))
     }
 
@@ -654,7 +714,7 @@ mod tests {
     use super::*;
 
     fn c(name: &str, state: State, on: bool) -> Connector {
-        Connector { id: name.replace(' ', "_"), name: name.to_owned(), state, on, message: None, can_sign_in: false, tools: None }
+        Connector { id: name.replace(' ', "_"), name: name.to_owned(), state, on, message: None, can_sign_in: false, tools: None, follows_default: None, blocked: false }
     }
 
     fn tool(name: &str, read_only: bool, destructive: bool, asks: bool, always: bool) -> Tool {
@@ -694,9 +754,9 @@ mod tests {
     #[test]
     fn every_state_in_a_word_or_two() {
         let say = |s, on| c("X", s, on).line(on);
-        assert_eq!([State::Ready, State::NeedsSignIn, State::Connecting].map(|s| say(s, true)), [("Ready", false), ("Sign in", true), ("Connecting", false)]);
+        assert_eq!([State::Ready, State::NeedsSignIn, State::Connecting].map(|s| say(s, true)), [("Ready", false), ("Needs a sign-in", true), ("Connecting", false)]);
         assert_eq!([State::NotAnswering, State::Blocked, State::Unknown].map(|s| say(s, true)), [("Not answering", true), ("Blocked by your organization", false), ("Not known", false)]);
-        assert_eq!(say(State::NeedsSignIn, false), ("Off", false));
+        assert_eq!((say(State::NeedsSignIn, false), say(State::Blocked, false).0), (("Off", false), "Blocked by your organization"));
         assert_eq!(c("X", State::Off, false).line(true), ("Checking", false));
     }
 
@@ -716,6 +776,60 @@ mod tests {
         assert!(!c("Notes", State::Off, false).waits());
         assert!(!Connector { can_sign_in: true, ..c("Chat", State::NotAnswering, true) }.waits());
         assert_eq!([1, 16].map(waiting), ["1 needs a sign-in", "16 need a sign-in"]);
+    }
+
+    /// The server's own answers, the same file as the phone's.
+    fn shared() -> Value {
+        serde_json::from_str(include_str!("../../../docs/fixtures/connector-default.json")).unwrap()
+    }
+
+    #[test]
+    fn the_servers_answers_say_which_follow_the_default_and_one_goes_back() {
+        let v = shared();
+        let can = |v: &Value| crate::projects::Features::from_json(v).connector_default;
+        assert_eq!((can(&v["features"]), can(&json!({"connectors": 1}))), (true, false));
+        let l = List::from_json(&v["list"]);
+        let rows: Vec<String> = l.connectors.iter().map(|c| format!("{}: {}", c.title(), c.row(c.on).0)).collect();
+        let as_said = ["Example Mail: Ready · Set here", "Example Calendar: Needs a sign-in", "Example Board: Blocked by your organization", "Example Notes: Off · Set here", "Example Files: Blocked by your organization · Set here"];
+        assert_eq!(rows, as_said);
+        assert_eq!([0, 1].map(|i| l.connectors[i].whose()), [Some(SET_HERE), Some(FOLLOWS)]);
+        assert_eq!(c("X", State::Ready, true).whose(), None, "not said, not claimed");
+        assert_eq!(l.to_json()["connectors"].as_array().unwrap().iter().filter_map(Connector::from_json).collect::<Vec<_>>(), l.connectors);
+
+        let answer = |i: usize| {
+            let a = &v["steps"][i]["answer"];
+            (whole(a).unwrap(), a["applies"] == "next_message")
+        };
+        let id = "Example_Notes";
+        let mut p = live(&l.connectors);
+        p.list.as_mut().unwrap().new_on = Some(true);
+        assert!(p.follow(id) && !p.follow(id) && p.is_on(row(&p, id)), "it goes to where the default is, one at a time");
+        assert!(p.switched(id, Ok(answer(0))), "on from the next message");
+        assert_eq!((row(&p, id).on, row(&p, id).follows_default), (true, Some(true)));
+        let asked = p.set_new(false).unwrap();
+        p.new_set(asked, Ok(List::from_json(&v["steps"][1]["answer"])));
+        assert_eq!((row(&p, id).on, row(&p, "Example_Mail").on), (false, true), "it changes with the default again, one set here does not");
+        assert!(p.follow("Example_Mail") && !p.switched("Example_Mail", Err(refused())));
+        assert_eq!((row(&p, "Example_Mail").follows_default, p.problem.as_deref()), (Some(false), Some("Claude is busy.")));
+        assert!(p.follow("Example_Mail") && !p.switched("Example_Mail", Ok(answer(2))), "off counts at once");
+        assert!(!row(&p, "Example_Mail").on);
+        let blocked = Connector { on: true, ..row(&p, "Example_Files").clone() };
+        assert!(p.follow("Example_Files") && !p.switched("Example_Files", Ok((blocked, true))), "a blocked one does not work then either");
+    }
+
+    #[test]
+    fn one_that_is_blocked_is_never_switched_on_and_says_who_can_change_it() {
+        let l = List::from_json(&shared()["list"]);
+        let one = |n: &str| l.connectors.iter().find(|c| c.id == n).unwrap().clone();
+        let (board, files) = (one("Example_Board"), one("Example_Files"));
+        assert!(board.on && board.may_switch(true) && !board.may_switch(false) && !files.may_switch(files.on));
+        for b in [board, files] {
+            assert_eq!(b.why(), Some(ADMIN));
+            assert!(!b.can_check() && !Connector { can_sign_in: true, ..b }.waits());
+        }
+        let cal = one("Example_Calendar");
+        assert_eq!(cal.why(), None, "the button says it");
+        assert_eq!(Connector { can_sign_in: false, ..cal }.why(), Some("Sign in to Example Calendar on claude.ai."));
     }
 
     #[test]

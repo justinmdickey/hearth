@@ -62,6 +62,28 @@ pub async fn walk(app: Rc<App>, dir: String) {
     pause(300).await;
     shot(&app, &dir, "connectors-waits").await;
 
+    // ---- back to the default, and one that is blocked: nothing there that would not help ----
+    controls.open(&app, Part::Connector("Example_Notes".into()));
+    until("it was set here", || has_text(&page, "Set here") && has_text(&page, "The default is on") && has_text(&page, "Add note")).await;
+    pause(300).await;
+    shot(&app, &dir, "connector-set-here").await;
+    button(&page, hearth_core::connectors::FOLLOW).emit_clicked();
+    let follows = |id: &str| mine.state().one(id).and_then(|c| c.follows_default);
+    until("it follows the default", || follows("Example_Notes") == Some(true) && on("Example_Notes") && has_text(&page, "Follows the default") && !has_text(&page, "Set here")).await;
+    pause(300).await;
+    shot(&app, &dir, "connector-follows").await;
+    controls.open(&app, Part::Connector("Example_Board".into()));
+    until("the one that is blocked", || has_text(&page, "Blocked by your organization") && has_text(&page, hearth_core::connectors::ADMIN)).await;
+    if ["sign in", "check"].iter().any(|n| all::<gtk::Button>(&page).iter().any(|b| b.widget_name() == *n)) {
+        fail("a blocked one offers what cannot work");
+    }
+    pause(300).await;
+    shot(&app, &dir, "connector-blocked").await;
+    switch("one").set_active(false);
+    until("it is off, and can't be switched on", || !on("Example_Board") && has_text(&page, "Blocked by your organization") && !switch("one").is_sensitive()).await;
+    button(&page, hearth_core::connectors::FOLLOW).emit_clicked();
+    until("it is as it was", || follows("Example_Board") == Some(true) && on("Example_Board")).await;
+
     // ---- a sign-in: the browser opens once, only from the front, and back here it is checked ----
     controls.open(&app, Part::Connector("Example_Calendar".into()));
     until("the one that needs a sign-in", || has_text(&page, "Sign in on claude.ai") && has_text(&page, "Create event")).await;

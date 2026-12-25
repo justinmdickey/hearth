@@ -30,6 +30,8 @@ pub struct Features {
     pub reminders: bool,
     /// The connectors of the Claude account can be seen and switched per profile.
     pub connectors: bool,
+    /// One connector can go back to the profile's default.
+    pub connector_default: bool,
     /// The assistant can lay out Home and the side menu.
     pub layout: bool,
     /// Dictation can name its speech model; and a finished recording can be written down.
@@ -58,6 +60,7 @@ impl Features {
             questions: on("questions"),
             reminders: on("reminders"),
             connectors: on("connectors"),
+            connector_default: on("connectorDefault"),
             layout: on("layout"),
             voice_models: on("voiceModels"),
             voice_recordings: on("voiceTranscribe"),

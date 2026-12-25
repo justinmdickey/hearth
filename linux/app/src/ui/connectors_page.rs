@@ -24,8 +24,8 @@ use super::{App, View};
 use crate::rt;
 
 /// What the page was drawn from: the part, whose, the order of the rows, whether those that wait
-/// for a sign-in are open, and what a check came to.
-type Drawn = (Part, Vec<(String, String)>, Page, Vec<String>, bool, Option<String>);
+/// for a sign-in are open, what a check came to, and whether one can go back to the default.
+type Drawn = (Part, Vec<(String, String)>, Page, Vec<String>, bool, Option<String>, bool);
 
 pub struct ConnectorsPage {
     root: gtk::ScrolledWindow,
@@ -335,6 +335,25 @@ impl ConnectorsPage {
         );
     }
 
+    fn follow(self: &Rc<Self>, app: &Rc<App>, id: &str) {
+        self.said.take();
+        let (profile, id) = (self.at.borrow().clone(), id.to_owned());
+        if !self.page(&profile, |p| p.follow(&id)) {
+            return;
+        }
+        let of = id.clone();
+        self.ask(
+            app,
+            &profile,
+            move |api, profile| async move { api.follow_default(&profile, &id).await },
+            move |_, app, p, got| {
+                if p.switched(&of, got) {
+                    app.controls_say(rules::NEXT_MESSAGE);
+                }
+            },
+        );
+    }
+
     fn set_new(self: &Rc<Self>, app: &Rc<App>, on: bool) {
         let profile = self.at.borrow().clone();
         let Some(asked) = self.page(&profile, |p| p.set_new(on)) else { return };
@@ -469,7 +488,7 @@ impl ConnectorsPage {
             Part::Connector(id) => page.one(id).map_or("Connector".to_owned(), Connector::title),
             _ => "Connectors".to_owned(),
         };
-        let of = (part.clone(), profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), page, self.order.borrow().clone(), self.waits_open.get(), self.said.borrow().clone());
+        let of = (part.clone(), profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect(), page, self.order.borrow().clone(), self.waits_open.get(), self.said.borrow().clone(), app.features().connector_default);
         if self.drawn.borrow().as_ref() == Some(&of) {
             return title;
         }
@@ -652,16 +671,16 @@ impl ConnectorsPage {
         let list = group::rows();
         for c in l {
             let (on, name) = (p.is_on(c), c.title());
-            let (state, needs) = c.line(on);
+            let (state, needs) = c.row(on);
             let words = column(2);
             words.set_hexpand(true);
             words.set_valign(gtk::Align::Center);
             words.append(&label(&name, &[]));
-            words.append(&label(state, &["small", if needs { "warning-text" } else { "dim" }]));
+            words.append(&label(&state, &["small", if needs { "warning-text" } else { "dim" }]));
             let b = gtk::Box::builder().spacing(12).build();
             b.append(&words);
             let id = c.id.clone();
-            let live = p.live && !p.is_moving(&c.id);
+            let live = p.live && !p.is_moving(&c.id) && c.may_switch(on);
             b.append(&self.switch_of(app, &c.key(), &format!("Use {name} in {profile}"), on, live, move |me, app, on| me.switch(app, &id, on)));
             let row = group::row(&b);
             row.set_widget_name(&c.key());
@@ -715,18 +734,18 @@ impl ConnectorsPage {
         g.append(&inside);
         let words = format!("Use in {profile}");
         let of = id.to_owned();
-        let s = self.switch_of(app, "one", &words, on, p.live && !p.is_moving(id), move |me, app, on| me.switch(app, &of, on));
-        inside.append(&line(&words, None, Some(s.upcast_ref())));
-        if on {
-            let (state, needs) = c.line(true);
+        let s = self.switch_of(app, "one", &words, on, p.live && !p.is_moving(id) && c.may_switch(on), move |me, app, on| me.switch(app, &of, on));
+        inside.append(&line(&words, c.whose().map(|w| (w, "dim")), Some(s.upcast_ref())));
+        if on || c.is_blocked() {
+            let (state, needs) = c.line(on);
             let part = group::part();
             part.append(&label(state, &[if needs { "warning-text" } else { "dim" }]));
-            if let Some(m) = &c.message {
+            if let Some(m) = c.why() {
                 part.append(&label(m, &["small", "dim"]));
             }
             if busy {
                 part.append(&label("One moment…", &["dim"]));
-            } else if p.live && (c.can_sign_in || c.can_check()) {
+            } else if p.live && !c.is_blocked() && (c.can_sign_in || c.can_check()) {
                 let buttons = super::new_project::buttons();
                 if c.can_sign_in {
                     let (b, of) = (pill("Sign in on claude.ai", true), id.to_owned());
@@ -749,7 +768,18 @@ impl ConnectorsPage {
             }
             inside.append(&part);
         }
+        if app.features().connector_default && c.follows_default == Some(false) && p.live && !p.is_moving(id) {
+            let (b, of) = (pill(rules::FOLLOW, false), id.to_owned());
+            b.set_widget_name("follow");
+            let act = self.act(app, move |me, app| me.follow(app, &of));
+            b.connect_clicked(move |_| act());
+            inside.append(&line(&p.new_on().map(rules::default_is).unwrap_or_default(), None, Some(b.upcast_ref())));
+        }
         self.groups.append(&g);
+        // Nothing its tools may do counts while it is blocked.
+        if c.is_blocked() {
+            return;
+        }
         if c.tools.is_none() {
             if p.loading() {
                 self.groups.append(&label("Loading…", &["dim"]));

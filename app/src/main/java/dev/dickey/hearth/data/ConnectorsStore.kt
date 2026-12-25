@@ -2,6 +2,7 @@ package dev.dickey.hearth.data
 
 import dev.dickey.hearth.feature.profiles.ConnectorLogic
 import dev.dickey.hearth.model.AccountConnector
+import dev.dickey.hearth.model.ConnectorChange
 import dev.dickey.hearth.model.ConnectorList
 import dev.dickey.hearth.model.ConnectorParse
 import dev.dickey.hearth.model.ConnectorState
@@ -137,15 +138,23 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
     }
 
     /** Move one switch. True = it counts from the next message, false = at once, null = nothing changed ([ConnectorsState.problem] says why). */
-    suspend fun set(profile: String, id: String, on: Boolean): Boolean? {
+    suspend fun set(profile: String, id: String, on: Boolean): Boolean? = move(profile, id, on) { api.setConnector(profile, id, on) }
+
+    /** Give one connector back to the profile's default. The answer is as for [set]. */
+    suspend fun follow(profile: String, id: String): Boolean? {
+        val st = of(profile)
+        return move(profile, id, st.newOn ?: (st.one(id)?.on == true)) { api.followDefault(profile, id) }
+    }
+
+    private suspend fun move(profile: String, id: String, on: Boolean, send: suspend () -> ConnectorChange): Boolean? {
         val st = of(profile)
         if (!st.live || id in st.moving) return null
         edit(profile) { it.copy(moving = it.moving + (id to on), problem = null) }
         return try {
-            val r = api.setConnector(profile, id, on)
+            val r = send()
             touch(profile, id)
             apply(profile, r.connector)
-            on && r.nextMessage
+            r.connector.on && r.nextMessage && !r.connector.blocked   // a blocked one does not work from the next message either
         } catch (e: Exception) { failed(profile, "Couldn\u2019t change the switch", e); null }
         finally { edit(profile) { it.copy(moving = it.moving - id) } }
     }
@@ -195,7 +204,7 @@ class ConnectorsStore(private val api: ProjectsApi, private val cache: Connector
                     r.id != c.id -> r
                     r.name == c.name -> c.copy(tools = null)
                     // Two that share an id share the switch.
-                    else -> r.copy(on = c.on, state = if (!c.on) ConnectorState.Off else if (r.state == ConnectorState.Off) c.state else r.state)
+                    else -> r.copy(on = c.on, followsDefault = c.followsDefault, state = if (!c.on) ConnectorState.Off else if (r.state == ConnectorState.Off) c.state else r.state)
                 }
             }
             st.copy(list = st.list?.copy(connectors = rows), details = st.details + (c.id to c.copy(tools = c.tools ?: st.details[c.id]?.tools)))
