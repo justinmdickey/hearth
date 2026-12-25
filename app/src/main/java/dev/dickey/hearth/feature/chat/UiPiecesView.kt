@@ -306,7 +306,7 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
     val wide = tableWidths(t, marks, LocalDensity.current.fontScale)
     fun RowScope.cell(k: Int, i: Int): Modifier = if (k == 0) Modifier.weight(1f) else Modifier.width(wide[i].dp)
     // As in every table of the app: headings in capitals, a column of numbers set to the right.
-    val right = t.header.indices.map { i -> i > 0 && (t.right.getOrNull(i) == true || t.rows.all { r -> words(r.getOrNull(i)).let { it.isEmpty() || Markdown.number(it) != null } }) && marks?.none { it.getOrNull(i)?.hasMark() == true } != false }
+    val right = t.header.indices.map { i -> i > 0 && t.right.getOrNull(i) == true && marks?.none { it.getOrNull(i)?.hasMark() == true } != false }
     val end = androidx.compose.ui.text.style.TextAlign.End
     Column(Modifier.fillMaxWidth()) {
         // A grid of one column has no heading row: its other columns stand under each row behind their headings.

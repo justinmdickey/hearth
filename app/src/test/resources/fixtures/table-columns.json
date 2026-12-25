@@ -1,0 +1,17 @@
+{
+ "about": "Which columns of a table stand right: only a column whose every cell is a plain number (a money sign or a percent sign may stand with it). The phone and the desktop app both read this file. Invented data only.",
+ "cases": [
+  { "name": "one unit keeps the whole column left", "right": [false, false],
+    "table": { "type": "table", "columns": ["", "Fern 2"], "rows": [["Sleeps", "2"], ["Pitch time", "6 min"], ["Price", "$180"]] } },
+  { "name": "only numbers", "right": [false, true, true, true],
+    "table": { "type": "table", "columns": ["Tent", "Price", "Share", "Sold"], "rows": [["Fern 2", "$180", "34%", 1145], ["Oak 4", "$1,310", "-2.5%", ".5"]] } },
+  { "name": "an empty cell is not a number", "right": [false, false],
+    "table": { "type": "table", "columns": ["Day", "Miles"], "rows": [["Mon", "5"], ["Tue", ""]] } },
+  { "name": "a cell with a tone counts by its words", "right": [false, true, false],
+    "table": { "type": "table", "columns": ["Tent", "Price", "Weight"], "rows": [["Fern 2", { "text": "$180", "tone": "good" }, { "text": "1.9 kg", "tone": "good" }], ["Oak 4", "$310", "4"]] } },
+  { "name": "numbers in the first column", "right": [true, false],
+    "table": { "type": "table", "columns": ["Year", "Trip"], "rows": [["2024", "Coast"], ["2025", "Hills"]] } },
+  { "name": "no rows", "right": [false, false],
+    "table": { "type": "table", "columns": ["Tent", "Price"], "rows": [] } }
+ ]
+}

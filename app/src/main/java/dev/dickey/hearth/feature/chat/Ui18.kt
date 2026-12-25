@@ -231,12 +231,13 @@ object Ui18 {
     }
 
     /** A cell may be an object (its words under `text`, with a mark beside them: [cellsOf]); words that follow a value are filled from [vars]. */
+    /** The table. A column of only numbers stands right, heading and all; any other column stands left as one, as on the desktop. */
     fun tableOf(n: UiNode, vars: Map<String, Double> = emptyMap()): MdBlock.Table? {
         val cols = n.arr("columns")?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null
         val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> UiPieces.moneyFront(UiPieces.fill(if (c is JsonObject) (c["text"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty() else (c as? JsonPrimitive)?.content ?: return null, vars)) } ?: return null } ?: return null
         if (cols.isEmpty() || cols.size > 8 || rows.size > 60 || rows.any { it.size != cols.size }) return null
         fun cell(t: String) = listOf(Span(t))
-        return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.any { Markdown.number(it[c]) != null } && rows.all { it[c].isEmpty() || Markdown.number(it[c]) != null } })
+        return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.isNotEmpty() && rows.all { Markdown.number(it[c]) != null } })
     }
 
     /** The marks of a table's cells, row by row (null: a cell of words only). Null when no cell carries one. */

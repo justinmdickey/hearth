@@ -215,6 +215,11 @@ fun TableView(b: MdBlock.Table, index: Int) {
     fun len(col: Int) = max(b.header[col].sumOf { it.text.length }, rows.maxOfOrNull { r -> r.getOrNull(col)?.sumOf { it.text.length } ?: 0 } ?: 0).coerceIn(4, 28)
     val weights = (0 until cols).map { len(it) }
     val scroll = false
+    // A column stands left or right as one, its heading too: right when it says so or holds only numbers.
+    val aligns = remember(b) { (0 until cols).map { i ->
+        val right = b.right.getOrNull(i) == true || (i > 0 && b.rows.isNotEmpty() && b.rows.all { r -> Markdown.number(r.getOrNull(i)?.joinToString("") { it.text }.orEmpty()) != null })
+        if (right) TextAlign.End else TextAlign.Start
+    } }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
     val stacked = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp)
@@ -251,7 +256,7 @@ fun TableView(b: MdBlock.Table, index: Int) {
                     val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
                     Text(
                         h.joinToString("") { it.text }.uppercase() + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
-                        textAlign = if (i > 0 && (b.right.getOrNull(i) == true || rows.all { r -> Markdown.number(r.getOrNull(i)?.joinToString("") { it.text }.orEmpty()) != null || r.getOrNull(i).isNullOrEmpty() })) TextAlign.End else TextAlign.Start,
+                        textAlign = aligns[i],
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = cellMod(i).tapUnless(still, "Sort by ${h.joinToString("") { it.text }}") {
                             setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" })
@@ -264,10 +269,9 @@ fun TableView(b: MdBlock.Table, index: Int) {
                 Row(Modifier.fillMaxWidth()) {
                     (0 until cols).forEach { i ->
                         val spans = r.getOrNull(i).orEmpty()
-                        val numeric = i > 0 && Markdown.number(spans.joinToString("") { it.text }) != null
                         // On a card of Home nothing is a quiet dash.
-                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = if (b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
-                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = if (numeric || b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start, modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = aligns[i], modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = aligns[i], modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
                     }
                 }
             }

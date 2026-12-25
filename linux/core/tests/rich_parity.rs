@@ -84,6 +84,18 @@ fn every_shared_case_is_read_as_the_server_reads_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Which columns stand right, heading and all: the phone reads the same file.
+#[test]
+fn a_column_stands_left_or_right_as_one() {
+    let file: Value = serde_json::from_str(include_str!("../../../app/src/test/resources/fixtures/table-columns.json")).expect("the cases are JSON");
+    for c in file["cases"].as_array().expect("cases") {
+        let body = serde_json::json!({ "type": "stack", "children": [c["table"]] }).to_string();
+        let ui = rich_ui::reading("", &body).ui.expect("a block");
+        let right = ui.root.kids[0].table().expect("a table").right;
+        assert_eq!(serde_json::json!(right), c["right"], "{}", c["name"]);
+    }
+}
+
 #[test]
 fn quotes_left_out_around_keys_and_formulas() {
     for l in shared()["loose"].as_array().unwrap() {

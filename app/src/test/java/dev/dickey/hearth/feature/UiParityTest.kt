@@ -53,6 +53,15 @@ class UiParityTest {
         assertTrue(cases.size > 45)
     }
 
+    /** Which columns stand right, heading and all: the desktop app reads the same file. */
+    @Test fun `a column stands left or right as one`() {
+        val file = HJson.parseToJsonElement(javaClass.classLoader!!.getResource("fixtures/table-columns.json")!!.readText()).jsonObject
+        for (c in file.getValue("cases").jsonArray.map { it.jsonObject }) {
+            val n = UiNode("table", c.getValue("table").jsonObject)
+            assertEquals(c.text("name"), c.words("right").map { it.toBoolean() }, Ui18.tableOf(n)!!.right)
+        }
+    }
+
     @Test fun `every shared case is read as the server reads it`() {
         val wrong = ArrayList<String>()
         for (c in cases) {

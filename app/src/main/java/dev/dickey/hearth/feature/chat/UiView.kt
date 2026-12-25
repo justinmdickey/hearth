@@ -251,11 +251,13 @@ private fun StillText(text: String, style: androidx.compose.ui.text.TextStyle, c
     androidx.compose.material3.Text(shown, style = style, color = color)
 }
 
-/** On a card of Home a chart or a table has its name over it. */
+/** A chart has its name over it; on a card of Home a table has too, and there the name is quieter. */
 @Composable
 private fun Titled(n: UiNode, content: @Composable () -> Unit) {
-    if (!LocalStill.current) { content(); return }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { n.s("title")?.takeIf { it.isNotBlank() }?.let { T(it, HearthType.body, Hearth.colors.textSecondary) }; content() }
+    val still = LocalStill.current; val c = Hearth.colors
+    val title = n.s("title")?.let(LocalUiLive.current::fill)?.takeIf { it.isNotBlank() && (still || n.type == "chart") }
+    if (title == null) { content(); return }
+    Column(verticalArrangement = Arrangement.spacedBy(if (still) 6.dp else 8.dp)) { if (still) T(title, HearthType.body, c.textSecondary) else T(title, HearthType.title, c.text); content() }
 }
 
 /**

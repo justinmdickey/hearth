@@ -68,6 +68,7 @@ class UiPiecesScreensTest {
         }
         rule.waitForIdle()
     }
+    private fun change(md: String) { text = md; rule.waitForIdle() }
     /** Every text on the screen, for the message of a failed check. */
     private fun seen(): String = rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().joinToString(" | ") { root ->
         val out = ArrayList<String>()
@@ -128,6 +129,35 @@ class UiPiecesScreensTest {
         has("Fern 2"); has("1.9 kg"); has("Pitch time"); has("15 min"); has("Coast"); has("$120 · $90 · $110")
         // The tone is the color of a cell, never a word in it, and nothing fell apart into its words.
         hasNot("good"); hasNot("warn"); hasNot("bad"); hasNot("Part of this layout could not be drawn")
+    }
+
+    /** Whether every text [t] on the screen stands at the right of its column. */
+    private fun right(t: String): Boolean {
+        val all = rule.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().map { n ->
+            val out = ArrayList<androidx.compose.ui.text.TextLayoutResult>()
+            n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+            out.first().layoutInput.style.textAlign == androidx.compose.ui.text.style.TextAlign.End
+        }
+        assertEquals("\"$t\" stands one way: " + seen(), 1, all.toSet().size)
+        return all.first()
+    }
+
+    @Test fun `a column stands left or right as one, its heading too`() {
+        show(reply("fits"))
+        for (t in listOf("PRICE", "$240")) assertTrue("$t is right", right(t))
+        change(block("""{"type":"compare","columns":["Fern 2","Oak 4"],"rows":[{"label":"Sleeps","Fern 2":"2","Oak 4":"4"},{"label":"Pitch time","Fern 2":"6 min","Oak 4":"15 min"},{"label":"Price","Fern 2":"$180","Oak 4":"$310"}]}"""))
+        for (t in listOf("FERN 2", "2", "6 min", "$180", "OAK 4", "4", "15 min", "$310")) assertTrue("$t is left", !right(t))
+        change("| Item | Cost | Size |\n|---|---|---|\n| Rope | $12 | 3 |\n| Tarp | $40 | 2 m |")
+        for (t in listOf("COST", "$12", "$40")) assertTrue("$t is right", right(t))
+        for (t in listOf("SIZE", "3", "2 m")) assertTrue("$t is left", !right(t))
+    }
+
+    @Test fun `a chart has its name over it`() {
+        show(reply("fits"))
+        val name = rule.onAllNodesWithText("Cost of three trips", useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(seen(), 1, name.size)
+        val under = rule.onAllNodesWithText("Coast", useUnmergedTree = true).fetchSemanticsNodes().first()
+        assertTrue(name.first().boundsInRoot.bottom <= under.boundsInRoot.top)
     }
 
     @Test fun `a table that fits is drawn as it always was`() {
