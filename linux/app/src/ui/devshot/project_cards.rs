@@ -5,6 +5,7 @@ use hearth_core::layout::{ASK_FOR_CARD, BY_HEARTH, PAGE_AS_BEFORE, PAGE_CHANGED}
 use hearth_core::live as words;
 
 use super::live::{by_name, lines, press, says_now, signed};
+use super::rich::all;
 use super::*;
 
 const GARDEN: &str = "proj-garden";
@@ -13,6 +14,11 @@ const GARDEN: &str = "proj-garden";
 fn top(root: &gtk::Widget, words: &str) -> f32 {
     let w = find(root, &|w| w.is_mapped() && w.downcast_ref::<gtk::Label>().is_some_and(|l| l.text() == words)).unwrap_or_else(|| fail(&format!("not on the page: {words}")));
     w.compute_bounds(root).map_or(0.0, |b| b.y())
+}
+
+/// Whether an Undo is to be seen. A change that is not the newest hides its own.
+fn undo(root: &gtk::Widget) -> bool {
+    all::<gtk::Button>(root).iter().any(|b| b.is_mapped() && says(b, "Undo"))
 }
 
 pub async fn walk(app: Rc<App>, dir: String) {
@@ -29,7 +35,7 @@ pub async fn walk(app: Rc<App>, dir: String) {
     until("the chat is there", || idle(&app)).await;
     say(&app, "lay out this page");
     let chat: gtk::Widget = app.shell.pane.page().clone().upcast();
-    until("the chat says it, with Undo", || idle(&app) && has_text(&chat, PAGE_CHANGED) && pressable(&chat, "Undo")).await;
+    until("the chat says it, with Undo", || idle(&app) && has_text(&chat, PAGE_CHANGED) && undo(&chat)).await;
     if app.layouts.borrow().shown().is_some() {
         fail("a project's page is not Home");
     }
@@ -87,9 +93,9 @@ pub async fn walk(app: Rc<App>, dir: String) {
 
     // ---- Undo ----
     app.open_chat("chat-beds", true);
-    until("Undo is there again", || idle(&app) && has_text(&chat, PAGE_CHANGED) && pressable(&chat, "Undo")).await;
+    until("Undo is there again", || idle(&app) && has_text(&chat, PAGE_CHANGED) && undo(&chat)).await;
     click(&chat, "Undo");
-    until("the page is as it was", || has_text(app.window.upcast_ref(), PAGE_AS_BEFORE) && !pressable(&chat, "Undo")).await;
+    until("the page is as it was", || has_text(app.window.upcast_ref(), PAGE_AS_BEFORE) && !undo(&chat)).await;
     app.open_project(GARDEN);
     until("without cards", || has_text(&page, ASK_FOR_CARD) && lines(&page).is_empty()).await;
     println!("walk done");
