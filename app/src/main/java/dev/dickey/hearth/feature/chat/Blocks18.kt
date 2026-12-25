@@ -150,7 +150,7 @@ object Blocks18 {
 
     fun plain(d: Double): String = java.math.BigDecimal(d.toString()).stripTrailingZeros().toPlainString().let { if (it == "-0") "0" else it }
 
-    private fun jstr(s: String): String {
+    internal fun jstr(s: String): String {
         val sb = StringBuilder("\"")
         for (ch in s) when {
             ch == '"' -> sb.append("\\\""); ch == '\\' -> sb.append("\\\\"); ch == '\n' -> sb.append("\\n"); ch == '\r' -> sb.append("\\r"); ch == '\t' -> sb.append("\\t")

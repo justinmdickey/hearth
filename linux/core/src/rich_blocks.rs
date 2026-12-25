@@ -582,7 +582,7 @@ pub fn can_submit(b: &Form, v: &[String]) -> bool {
     })
 }
 
-fn quoted(s: &str) -> String {
+pub(crate) fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -651,6 +651,11 @@ pub fn split_form_answer(text: &str) -> Option<(String, String)> {
     let (shown, v) = split_answer(text, "form")?;
     let id = v.str_at("id")?.to_owned();
     Some((shown, id))
+}
+
+/// The values of a message that carries an answer, as they were sent.
+pub(crate) fn form_values(text: &str) -> Option<serde_json::Map<String, Value>> {
+    split_answer(text, "form")?.1.obj_at("values").cloned()
 }
 
 /// The values such a message carried, in the form's own way of writing them.

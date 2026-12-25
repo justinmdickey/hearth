@@ -73,6 +73,7 @@ pub mod rich_net;
 pub mod rich_page;
 pub mod rich_pieces;
 pub mod rich_store;
+pub mod rich_sheet;
 pub mod rich_sub;
 pub mod rich_table;
 pub mod rich_tex;

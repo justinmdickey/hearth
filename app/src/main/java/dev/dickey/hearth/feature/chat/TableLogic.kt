@@ -88,6 +88,17 @@ object TableLogic {
     fun rights(rows: List<List<String>>, n: Int, marked: List<Boolean> = emptyList()): List<Boolean> =
         (0 until n).map { c -> marked.getOrNull(c) == true || c > 0 && numbers(rows.map { it.getOrNull(c).orEmpty() }) != null }
 
+    // ---- finding a row ----
+
+    /** From this many rows on a table has a field to filter it with. */
+    const val FILTER_FROM = 12
+
+    /** The rows that have every word of [typed] somewhere in them, whatever its case; all of them when nothing is typed. */
+    fun matching(rows: List<List<String>>, typed: String): List<Int> {
+        val words = typed.lowercase().split(' ', '\t').filter { it.isNotEmpty() }
+        return rows.indices.filter { r -> words.all { w -> rows[r].any { w in it.lowercase() } } }
+    }
+
     // ---- bars ----
 
     /** The column with bars, and how long each row's is, from 0 to 1; null: that row has none. */

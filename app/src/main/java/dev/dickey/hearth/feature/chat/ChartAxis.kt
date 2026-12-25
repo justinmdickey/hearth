@@ -63,6 +63,12 @@ object ChartAxis {
     /** Which of the points of one line get a dot: all when there are few; of many only one between two gaps, which has no line to it. */
     fun dot(values: List<Double>, i: Int): Boolean = values.size <= 16 || values.getOrElse(i - 1) { Double.NaN }.isNaN() && values.getOrElse(i + 1) { Double.NaN }.isNaN()
 
+    /**
+     * The series that are hidden after a tap on number [i] of [n] in the legend. The last one that is shown cannot be hidden: a tap on it
+     * brings them all back, so there is always something to see and always a way back.
+     */
+    fun hide(hidden: Set<Int>, i: Int, n: Int): Set<Int> = (if (i in hidden) hidden - i else hidden + i).let { if (it.size >= n) emptySet() else it }
+
     /** The values of one label: "30 · 20 · 50%". */
     fun values(b: MdBlock.Chart, r: Int): String {
         if (b.series.size == 1) return chartValue(b.series[0].values[r], b.unit)

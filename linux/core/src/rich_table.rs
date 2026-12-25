@@ -137,7 +137,7 @@ fn unit(name: &str) -> Option<&'static str> {
 
 /// "12.5 kg" is 12.5 of "kg", "$1,310" is 1310 of "$", "$12/mo" is 12 of "$/mo", "4" is 4 of "".
 /// `None`: not an amount.
-fn amount(cell: &str) -> Option<(f64, String)> {
+pub(crate) fn amount(cell: &str) -> Option<(f64, String)> {
     let t = cell.trim();
     let sign = ["$", "€", "£"].into_iter().find(|s| t.starts_with(s)).unwrap_or("");
     if let Some(v) = number(t) {
@@ -195,6 +195,19 @@ fn of<'a>(rows: &'a [Vec<&'a str>], c: usize) -> Vec<&'a str> {
 /// but the first, which names the rows.
 pub fn rights(rows: &[Vec<&str>], n: usize, marked: &[bool]) -> Vec<bool> {
     (0..n).map(|c| marked.get(c).copied().unwrap_or(false) || c > 0 && numbers(&of(rows, c)).is_some()).collect()
+}
+
+// ---- finding a row ----
+
+/// From this many rows on a table has a field to filter it with.
+pub const FILTER_FROM: usize = 12;
+
+/// The rows that have every word of `typed` somewhere in them, whatever its case; all of them when
+/// nothing is typed.
+pub fn matching(rows: &[Vec<&str>], typed: &str) -> Vec<usize> {
+    let words: Vec<String> = typed.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let has = |r: &Vec<&str>| words.iter().all(|w| r.iter().any(|c| c.to_lowercase().contains(w)));
+    rows.iter().enumerate().filter(|(_, r)| has(r)).map(|(i, _)| i).collect()
 }
 
 // ---- bars ----

@@ -1,0 +1,791 @@
+{
+ "about": "What goes to the assistant when something in a layout is answered, read alike by the phone (UiSheet.kt) and the desktop (rich_sheet.rs). Invented data only.",
+ "sheets": [
+  {
+   "name": "an order",
+   "node": {
+    "type": "list",
+    "title": "Priorities",
+    "arrange": true,
+    "items": [
+     "Kitchen",
+     "Garden",
+     "Attic"
+    ]
+   },
+   "do": [
+    [
+     "move",
+     2,
+     0
+    ]
+   ],
+   "answer": "Order of Priorities:\n1. Attic\n2. Kitchen\n3. Garden\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Priorities\",\"values\":{\"items\":[\"Attic\",\"Kitchen\",\"Garden\"],\"was\":[3,1,2]}}\n```"
+  },
+  {
+   "name": "an order left as it was",
+   "node": {
+    "type": "list",
+    "arrange": true,
+    "items": [
+     "Kitchen",
+     "Garden"
+    ]
+   },
+   "do": [
+    [
+     "move",
+     0,
+     1
+    ],
+    [
+     "move",
+     1,
+     0
+    ]
+   ],
+   "changed": false,
+   "answer": "Order:\n1. Kitchen\n2. Garden\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"\",\"values\":{\"items\":[\"Kitchen\",\"Garden\"],\"was\":[1,2]}}\n```"
+  },
+  {
+   "name": "a list changed",
+   "node": {
+    "type": "list",
+    "title": "Packing",
+    "arrange": false,
+    "edit": true,
+    "items": [
+     "Socks",
+     {
+      "text": "Rain jacket",
+      "detail": "The light one"
+     },
+     "Charger"
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     0,
+     "  Wool \n socks "
+    ],
+    [
+     "drop",
+     1
+    ],
+    [
+     "add",
+     "Passport \"new\""
+    ]
+   ],
+   "answer": "Changes to Packing:\n- Socks → Wool socks\n- Removed: Rain jacket\n- Added: Passport \"new\"\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Packing\",\"values\":{\"items\":[\"Wool socks\",\"Charger\",\"Passport \\\"new\\\"\"],\"was\":[1,3,0]}}\n```"
+  },
+  {
+   "name": "a list changed and put in order",
+   "node": {
+    "type": "list",
+    "title": "Packing",
+    "arrange": true,
+    "edit": true,
+    "items": [
+     "Socks",
+     {
+      "text": "Rain jacket",
+      "detail": "The light one"
+     },
+     "Charger"
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     0,
+     "Wool socks"
+    ],
+    [
+     "add",
+     "Passport"
+    ],
+    [
+     "move",
+     3,
+     0
+    ],
+    [
+     "move",
+     1,
+     2
+    ]
+   ],
+   "answer": "Changes to Packing:\n- Socks → Wool socks\n- Added: Passport\n\nOrder:\n1. Passport\n2. Rain jacket\n3. Wool socks\n4. Charger\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Packing\",\"values\":{\"items\":[\"Passport\",\"Rain jacket\",\"Wool socks\",\"Charger\"],\"was\":[0,2,1,3]}}\n```"
+  },
+  {
+   "name": "nothing typed changes nothing",
+   "node": {
+    "type": "list",
+    "title": "Packing",
+    "arrange": true,
+    "edit": true,
+    "items": [
+     "Socks",
+     {
+      "text": "Rain jacket",
+      "detail": "The light one"
+     },
+     "Charger"
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     0,
+     "   "
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "set",
+     9,
+     0,
+     "x"
+    ],
+    [
+     "move",
+     0,
+     9
+    ]
+   ],
+   "changed": false
+  },
+  {
+   "name": "the last line stays",
+   "node": {
+    "type": "list",
+    "edit": true,
+    "items": [
+     "One"
+    ]
+   },
+   "do": [
+    [
+     "drop",
+     0
+    ]
+   ],
+   "changed": false
+  },
+  {
+   "name": "a budget is added up again",
+   "node": {
+    "type": "table",
+    "title": "Budget",
+    "edit": [
+     "Cost"
+    ],
+    "columns": [
+     "Item",
+     "Cost",
+     "Note"
+    ],
+    "rows": [
+     [
+      "Rent",
+      "$900",
+      "fixed"
+     ],
+     [
+      "Food",
+      "$310.50",
+      ""
+     ],
+     [
+      "Total",
+      "$1,210.50",
+      ""
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "950"
+    ],
+    [
+     "set",
+     1,
+     1,
+     "$300"
+    ]
+   ],
+   "total": [
+    "Total",
+    "$1,250",
+    ""
+   ],
+   "answer": "Changes to Budget:\n- Rent, Cost: $900 → $950\n- Food, Cost: $310.50 → $300\n- Total, Cost: $1,250\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Budget\",\"values\":{\"changes\":[{\"row\":\"Rent\",\"n\":1,\"column\":\"Cost\",\"c\":2,\"from\":\"$900\",\"to\":\"$950\"},{\"row\":\"Food\",\"n\":2,\"column\":\"Cost\",\"c\":2,\"from\":\"$310.50\",\"to\":\"$300\"}]}}\n```"
+  },
+  {
+   "name": "a total that cannot be added up is a dash",
+   "node": {
+    "type": "table",
+    "title": "Budget",
+    "edit": [
+     "Cost"
+    ],
+    "columns": [
+     "Item",
+     "Cost",
+     "Note"
+    ],
+    "rows": [
+     [
+      "Rent",
+      "$900",
+      "fixed"
+     ],
+     [
+      "Food",
+      "$310.50",
+      ""
+     ],
+     [
+      "Total",
+      "$1,210.50",
+      ""
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "to be decided"
+    ]
+   ],
+   "total": [
+    "Total",
+    "–",
+    ""
+   ],
+   "answer": "Changes to Budget:\n- Rent, Cost: $900 → to be decided\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Budget\",\"values\":{\"changes\":[{\"row\":\"Rent\",\"n\":1,\"column\":\"Cost\",\"c\":2,\"from\":\"$900\",\"to\":\"to be decided\"}]}}\n```"
+  },
+  {
+   "name": "a total that was no sum is a dash",
+   "node": {
+    "type": "table",
+    "edit": true,
+    "columns": [
+     "Item",
+     "Cost"
+    ],
+    "rows": [
+     [
+      "A",
+      "5"
+     ],
+     [
+      "B",
+      "6"
+     ],
+     [
+      "Total",
+      "20"
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "7"
+    ]
+   ],
+   "total": [
+    "Total",
+    "–"
+   ]
+  },
+  {
+   "name": "the total stays while its column does",
+   "node": {
+    "type": "table",
+    "edit": true,
+    "columns": [
+     "Item",
+     "Cost",
+     "Who"
+    ],
+    "rows": [
+     [
+      "A",
+      "5",
+      "Ada"
+     ],
+     [
+      "B",
+      "6",
+      ""
+     ],
+     [
+      "Total",
+      "11",
+      ""
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     1,
+     2,
+     "Ben"
+    ]
+   ],
+   "total": [
+    "Total",
+    "11",
+    ""
+   ],
+   "answer": "Changes:\n- B, Who: (blank) → Ben\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"\",\"values\":{\"changes\":[{\"row\":\"B\",\"n\":2,\"column\":\"Who\",\"c\":3,\"from\":\"\",\"to\":\"Ben\"}]}}\n```"
+  },
+  {
+   "name": "pairs",
+   "node": {
+    "type": "pairs",
+    "title": "Trip",
+    "edit": true,
+    "items": [
+     {
+      "label": "Nights",
+      "value": "3 nights"
+     },
+     {
+      "label": "Car",
+      "value": "40 €"
+     }
+    ],
+    "total": {
+     "label": "Total",
+     "value": "500 €"
+    }
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "4"
+    ]
+   ],
+   "total": [
+    "Total",
+    "–"
+   ],
+   "answer": "Changes to Trip:\n- Nights: 3 nights → 4 nights\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Trip\",\"values\":{\"changes\":[{\"row\":\"Nights\",\"n\":1,\"column\":\"\",\"c\":2,\"from\":\"3 nights\",\"to\":\"4 nights\"}]}}\n```"
+  },
+  {
+   "name": "a list that is only read",
+   "node": {
+    "type": "list",
+    "items": [
+     "A"
+    ]
+   },
+   "sheet": false
+  },
+  {
+   "name": "pairs that are worked out are only read",
+   "node": {
+    "type": "pairs",
+    "edit": true,
+    "items": [
+     {
+      "label": "A",
+      "value": "{1 + 2}"
+     }
+    ]
+   },
+   "sheet": false
+  },
+  {
+   "name": "a column with bars is only read",
+   "node": {
+    "type": "table",
+    "edit": true,
+    "columns": [
+     "A",
+     "B"
+    ],
+    "rows": [
+     [
+      "x",
+      {
+       "text": "4",
+       "bar": 40
+      }
+     ]
+    ]
+   },
+   "sheet": false
+  },
+  {
+   "name": "a column nobody has",
+   "node": {
+    "type": "table",
+    "edit": [
+     "Price"
+    ],
+    "columns": [
+     "A",
+     "B"
+    ],
+    "rows": [
+     [
+      "x",
+      "4"
+     ]
+    ]
+   },
+   "sheet": false
+  }
+ ],
+ "like": [
+  [
+   "$900 a month",
+   "950",
+   "$950 a month"
+  ],
+  [
+   "12 kg",
+   "-3.5",
+   "-3.5 kg"
+  ],
+  [
+   "900",
+   "1,000",
+   "1,000"
+  ],
+  [
+   "$900",
+   "about 950",
+   "about 950"
+  ],
+  [
+   "10–20 kg",
+   "15",
+   "15"
+  ],
+  [
+   "",
+   "5",
+   "5"
+  ],
+  [
+   "Friday",
+   "5",
+   "5"
+  ],
+  [
+   "-$20",
+   "30",
+   "30"
+  ]
+ ],
+ "filter": {
+  "rows": [
+   [
+    "Oslo",
+    "Norway",
+    "Rain"
+   ],
+   [
+    "Bergen",
+    "Norway",
+    "Sun"
+   ],
+   [
+    "Turin",
+    "Italy",
+    "Sun"
+   ]
+  ],
+  "cases": [
+   [
+    "",
+    [
+     0,
+     1,
+     2
+    ]
+   ],
+   [
+    "norway",
+    [
+     0,
+     1
+    ]
+   ],
+   [
+    "  SUN nor ",
+    [
+     1
+    ]
+   ],
+   [
+    "fog",
+    []
+   ]
+  ]
+ },
+ "picks": [
+  {
+   "name": "two questions",
+   "layout": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "choices",
+      "id": "day",
+      "prompt": "Which day?",
+      "options": [
+       "Friday",
+       "Saturday"
+      ]
+     },
+     {
+      "type": "card",
+      "children": [
+       {
+        "type": "choices",
+        "multi": true,
+        "prompt": "Extras:",
+        "options": [
+         "Boat",
+         "Lunch",
+         "Guide"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "picked": {
+    "day": [
+     1
+    ],
+    "c1": [
+     2,
+     0
+    ]
+   },
+   "title": "Weekend",
+   "answer": "Weekend:\n- Which day? Saturday\n- Extras: Boat, Guide\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/choices\",\"title\":\"Weekend\",\"values\":{\"day\":\"Saturday\",\"c1\":[\"Boat\",\"Guide\"]}}\n```"
+  },
+  {
+   "name": "one left out",
+   "layout": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "choices",
+      "options": [
+       "A",
+       "B"
+      ]
+     },
+     {
+      "type": "choices",
+      "prompt": "Size",
+      "options": [
+       "S",
+       "L"
+      ]
+     }
+    ]
+   },
+   "picked": {
+    "c1": [
+     0
+    ]
+   },
+   "title": "",
+   "answer": "Answers:\n- Size: S\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/choices\",\"title\":\"\",\"values\":{\"c1\":\"S\"}}\n```"
+  }
+ ],
+ "buttons": [
+  {
+   "name": "nothing to set",
+   "layout": {
+    "type": "button",
+    "label": "Go"
+   },
+   "send": "Go {ahead}",
+   "set": {},
+   "answer": "Go {ahead}"
+  },
+  {
+   "name": "nothing was set and no value is said",
+   "layout": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "people",
+      "label": "People",
+      "unit": "people",
+      "min": 1,
+      "max": 8,
+      "value": 2
+     },
+     {
+      "type": "pick",
+      "name": "size",
+      "options": [
+       "Small",
+       "Large"
+      ]
+     },
+     {
+      "type": "toggle",
+      "name": "wifi",
+      "label": "Wifi",
+      "value": true
+     },
+     {
+      "type": "pick",
+      "name": "budget",
+      "label": "Budget",
+      "unit": "$",
+      "options": [
+       900,
+       1500
+      ],
+      "value": 1500
+     },
+     {
+      "type": "stat",
+      "label": "x",
+      "value": "{people + size + wifi + budget}"
+     }
+    ]
+   },
+   "send": "Tell me more",
+   "set": {},
+   "answer": "Tell me more"
+  },
+  {
+   "name": "values in the words",
+   "layout": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "people",
+      "label": "People",
+      "unit": "people",
+      "min": 1,
+      "max": 8,
+      "value": 2
+     },
+     {
+      "type": "pick",
+      "name": "size",
+      "options": [
+       "Small",
+       "Large"
+      ]
+     },
+     {
+      "type": "toggle",
+      "name": "wifi",
+      "label": "Wifi",
+      "value": true
+     },
+     {
+      "type": "pick",
+      "name": "budget",
+      "label": "Budget",
+      "unit": "$",
+      "options": [
+       900,
+       1500
+      ],
+      "value": 1500
+     },
+     {
+      "type": "stat",
+      "label": "x",
+      "value": "{people + size + wifi + budget}"
+     }
+    ]
+   },
+   "send": "Book {people} seats, {size}, {people * 12} in all, wifi: {wifi}",
+   "set": {
+    "people": 3,
+    "size": 1
+   },
+   "answer": "Book 3 seats, Large, 36 in all, wifi: yes\n- Budget: $1,500\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/set\",\"title\":\"Book\",\"values\":{\"people\":3,\"size\":\"Large\",\"wifi\":true,\"budget\":\"$1,500\"}}\n```"
+  },
+  {
+   "name": "what was set goes along",
+   "layout": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "people",
+      "label": "People",
+      "unit": "people",
+      "min": 1,
+      "max": 8,
+      "value": 2
+     },
+     {
+      "type": "pick",
+      "name": "size",
+      "options": [
+       "Small",
+       "Large"
+      ]
+     },
+     {
+      "type": "toggle",
+      "name": "wifi",
+      "label": "Wifi",
+      "value": true
+     },
+     {
+      "type": "pick",
+      "name": "budget",
+      "label": "Budget",
+      "unit": "$",
+      "options": [
+       900,
+       1500
+      ],
+      "value": 1500
+     },
+     {
+      "type": "stat",
+      "label": "x",
+      "value": "{people + size + wifi + budget}"
+     }
+    ]
+   },
+   "send": "Tell me more",
+   "set": {
+    "wifi": 0
+   },
+   "answer": "Tell me more\n- People: 2 people\n- size: Small\n- Wifi: no\n- Budget: $1,500\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/set\",\"title\":\"Book\",\"values\":{\"people\":2,\"size\":\"Small\",\"wifi\":false,\"budget\":\"$1,500\"}}\n```"
+  }
+ ]
+}
