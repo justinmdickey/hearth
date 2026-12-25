@@ -64,7 +64,7 @@ pub(crate) fn reply(text: &str) -> Option<&'static str> {
         return Some("Noted.");
     }
     let name = text.trim().strip_prefix("Show ")?;
-    REPLIES.iter().chain(TABS).find(|r| r.0 == name).map(|r| r.1)
+    REPLIES.iter().chain(TABS).chain(&ACTS).find(|r| r.0 == name).map(|r| r.1)
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -98,6 +98,17 @@ impl FakeHost {
         for (name, text) in PIECES {
             g.add_entry("chat-pieces", "user", &format!("Show {name}"), None);
             g.add_entry("chat-pieces", "assistant", &from_now(text), Some("stop"));
+        }
+    }
+
+    /// Adds the chat `chat-acts`: replies that are answered in place. Also the phone's samples.
+    pub fn add_acts_chat(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-acts".to_owned(), Sess { title: "Things to answer".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-acts".to_owned());
+        for (name, text) in ACTS {
+            g.add_entry("chat-acts", "user", &format!("Show {name}"), None);
+            g.add_entry("chat-acts", "assistant", text, Some("stop"));
         }
     }
 
@@ -330,6 +341,20 @@ fn from_now(text: &str) -> String {
         t.replace(written, if written.len() == 10 { &at[..10] } else { &at })
     })
 }
+
+/// The replies of `chat-acts`, by name.
+pub const ACTS: [(&str, &str); 10] = [
+    ("order", include_str!("../../../app/src/test/resources/fixtures/ui-act/order.md")),
+    ("packing", include_str!("../../../app/src/test/resources/fixtures/ui-act/packing.md")),
+    ("budget", include_str!("../../../app/src/test/resources/fixtures/ui-act/budget.md")),
+    ("details", include_str!("../../../app/src/test/resources/fixtures/ui-act/details.md")),
+    ("questions", include_str!("../../../app/src/test/resources/fixtures/ui-act/questions.md")),
+    ("chart", include_str!("../../../app/src/test/resources/fixtures/ui-act/chart.md")),
+    ("bars", include_str!("../../../app/src/test/resources/fixtures/ui-act/bars.md")),
+    ("cities", include_str!("../../../app/src/test/resources/fixtures/ui-act/cities.md")),
+    ("ticks", include_str!("../../../app/src/test/resources/fixtures/ui-act/ticks.md")),
+    ("tune", include_str!("../../../app/src/test/resources/fixtures/ui-act/tune.md")),
+];
 
 /// The replies of `chat-pieces`, by name.
 pub const PIECES: [(&str, &str); 12] = [

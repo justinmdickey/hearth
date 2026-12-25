@@ -3,18 +3,21 @@
 //! `hearth_core::rich_pieces`, the same rules as on the phone; this file only draws.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use hearth_core::rich_blocks::{Chart, ChartKind};
 use hearth_core::rich_pieces::{self as pieces, Obj, Vars};
+use hearth_core::rich_sheet::{self as sheet, Setter, Stand};
 use hearth_core::rich_time as time;
 use hearth_core::rich_ui::{Node, Ui};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::rich::{self as draw, column, pair, pill, plate, row, words, Env};
+use super::rich::{self as draw, column, pair, pill, plate, row, words, Ctx, Env};
 use super::rich_draw::{faded, set_color, At, Canvas, Pen};
+use super::rich_rows::{self, Part, Rows};
 
 /// The values of one layout: what the person set, what follows from it, and who redraws.
 pub struct Live {
@@ -24,16 +27,142 @@ pub struct Live {
     after: RefCell<Vec<Box<dyn Fn()>>>,
     pub env: Rc<Env>,
     at: String,
+    /// The answer it stands in, and which of its layouts this is.
+    ctx: Weak<Ctx>,
+    index: usize,
+    pub setters: Vec<Setter>,
+    /// What each option of a pick is worth.
+    worth: HashMap<String, Vec<f64>>,
+    /// What the person did here before the app was started, and what is not written down yet.
+    kept: RefCell<Map<String, Value>>,
+    read: Cell<bool>,
+    saving: Cell<bool>,
+    /// Where the setters stood when they were sent, from this computer or another device.
+    sent: RefCell<HashMap<String, String>>,
 }
 
 impl Live {
-    /// What was set here before is set again.
-    pub fn new(env: &Rc<Env>, ui: &Ui, at: &str) -> Rc<Live> {
-        let root = Value::Object(ui.root.props.clone());
-        let first = pieces::vars(&root, &Vars::new());
-        let set: Vars = first.keys().filter_map(|k| Some((k.clone(), env.recall(&format!("{at}/v:{k}"))?.parse().ok()?))).collect();
-        let vars = if set.is_empty() { first } else { pieces::vars(&root, &set) };
-        Rc::new(Live { root, set: RefCell::new(set), vars: RefCell::new(vars), after: RefCell::default(), env: env.clone(), at: at.to_owned() })
+    /// What was set here before is set again, also after a restart.
+    pub fn new(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> Rc<Live> {
+        let setters = sheet::setters(&ui.root);
+        let mut worth = HashMap::new();
+        let mut acts = !setters.is_empty() || sheet::together(&ui.root);
+        ui.root.walk(&mut |n| {
+            acts |= n.kind == "timer" || n.kind == "list" && (n.b("check") || n.b("reveal"));
+            if let (Some(name), Some(all), "pick") = (n.s("name"), n.arr("options"), n.kind.as_str()) {
+                worth.insert(name, all.iter().enumerate().map(|(i, o)| pieces::option(Some(o), i)).collect());
+            }
+        });
+        let live = Rc::new(Live {
+            root: Value::Object(ui.root.props.clone()),
+            set: RefCell::default(),
+            vars: RefCell::default(),
+            after: RefCell::default(),
+            env: ctx.env.clone(),
+            at: at.to_owned(),
+            ctx: Rc::downgrade(ctx),
+            index,
+            setters,
+            worth,
+            kept: RefCell::default(),
+            read: Cell::default(),
+            saving: Cell::default(),
+            sent: RefCell::default(),
+        });
+        live.vars.replace(pieces::vars(&live.root, &Vars::new()));
+        live.stand();
+        // One that is only looked at hears nothing, and there nothing is set.
+        if acts && ctx.pane().is_some() {
+            let me = Rc::downgrade(&live);
+            ctx.watch(move |ctx| me.upgrade().map(|me| me.hear(ctx)).is_some());
+        }
+        live
+    }
+
+    /// The name of the layout, the same on every device; only a stored message has one that lasts.
+    fn id(&self) -> Option<String> {
+        self.ctx.upgrade().filter(|c| c.stored()).map(|c| c.id(self.index))
+    }
+
+    /// The answer was stored, or something was said after it.
+    fn hear(self: &Rc<Self>, ctx: &Ctx) {
+        let mut new = false;
+        if ctx.stored() && !self.read.replace(true) {
+            let was = ctx.env.store.borrow().get(&format!("ui:{}", ctx.id(self.index)));
+            if let Some(Value::Object(mut was)) = was {
+                // What was done while it was still being written counts more.
+                let done = !self.kept.borrow().is_empty();
+                was.append(&mut self.kept.borrow_mut());
+                self.kept.replace(was);
+                new = true;
+                if done {
+                    self.save_soon();
+                }
+            } else if !self.kept.borrow().is_empty() {
+                self.save_soon();
+            }
+        }
+        if !self.setters.is_empty() {
+            let stand = sheet::find(&ctx.later(), &format!("{}/set", ctx.id(self.index))).map(|v| sheet::read_set(&self.setters, &v)).unwrap_or_default();
+            let mut sent = HashMap::new();
+            for (name, at) in stand {
+                let v = self.worth.get(&name).and_then(|w| w.get(at as usize)).copied().unwrap_or(at);
+                sent.insert(format!("v:{name}"), v.to_string());
+                sent.insert(format!("i:{name}"), at.to_string());
+            }
+            if *self.sent.borrow() != sent {
+                self.sent.replace(sent);
+                new = true;
+            }
+        }
+        if new {
+            self.stand();
+            self.tell();
+        }
+    }
+
+    /// Reads what is set, and works out what follows from it.
+    fn stand(&self) {
+        let names: Vec<String> = self.vars.borrow().keys().cloned().collect();
+        let set: Vars = names.into_iter().filter_map(|k| Some((k.clone(), self.recall(&format!("v:{k}"))?.parse().ok()?))).collect();
+        self.vars.replace(pieces::vars(&self.root, &set));
+        self.set.replace(set);
+    }
+
+    fn tell(&self) {
+        self.after.borrow().iter().for_each(|f| f());
+    }
+
+    /// Written down a moment later: a slider that is drawn along says something many times a second.
+    fn save_soon(self: &Rc<Self>) {
+        if self.saving.replace(true) {
+            return;
+        }
+        let me = self.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            me.saving.set(false);
+            if let Some(id) = me.id() {
+                me.env.store.borrow().set(&format!("ui:{id}"), &Value::Object(me.kept.borrow().clone()));
+            }
+        });
+    }
+
+    /// Keeps what the person did to a part; empty is as it was at first.
+    pub fn put(self: &Rc<Self>, part: &str, value: &str) {
+        self.env.remember(&self.key(part), value);
+        self.kept.borrow_mut().insert(part.to_owned(), value.into());
+        self.save_soon();
+    }
+
+    /// Where the setters stand: a slider or a switch by its value, a pick by the place of its option.
+    pub fn standing(&self) -> Stand {
+        let at = |s: &Setter| self.recall(&format!("{}:{}", if s.kind == "pick" { "i" } else { "v" }, s.name)).and_then(|v| v.parse().ok()).unwrap_or(s.first);
+        self.setters.iter().map(|s| (s.name.clone(), at(s))).collect()
+    }
+
+    /// The place of the option a pick stands at.
+    fn picked(&self, name: &str) -> usize {
+        self.standing().get(name).map_or(0, |at| *at as usize)
     }
 
     /// Whether the layout has a value at all.
@@ -59,15 +188,16 @@ impl Live {
         pieces::figure(text, &self.vars.borrow())
     }
 
-    pub fn set(&self, name: &str, v: f64) {
+    pub fn set(self: &Rc<Self>, name: &str, v: f64) {
+        // Two options of a pick can be worth the same: what is written on a button may still change.
         if self.set.borrow().get(name) == Some(&v) {
-            return;
+            return self.tell();
         }
         self.set.borrow_mut().insert(name.to_owned(), v);
-        self.env.remember(&format!("{}/v:{name}", self.at), v.to_string());
+        self.put(&format!("v:{name}"), &v.to_string());
         let now = pieces::vars(&self.root, &self.set.borrow());
         self.vars.replace(now);
-        self.after.borrow().iter().for_each(|f| f());
+        self.tell();
     }
 
     /// `f` runs after every change of a value.
@@ -79,8 +209,10 @@ impl Live {
         format!("{}/{what}", self.at)
     }
 
-    fn recall(&self, what: &str) -> Option<String> {
-        self.env.recall(&self.key(what)).filter(|v| !v.is_empty())
+    /// What the person did to a part: in this run, before it, or as it was sent.
+    pub fn recall(&self, what: &str) -> Option<String> {
+        let kept = || self.kept.borrow().get(what).and_then(Value::as_str).map(str::to_owned);
+        self.env.recall(&self.key(what)).or_else(kept).or_else(|| self.sent.borrow().get(what).cloned()).filter(|v| !v.is_empty())
     }
 }
 
@@ -297,13 +429,24 @@ pub fn slider(live: &Rc<Live>, n: &Node) -> gtk::Widget {
     scale.set_draw_value(false);
     scale.set_value(live.get(&name));
     scale.update_property(&[gtk::accessible::Property::Label(&n.s("label").unwrap_or_else(|| name.clone()))]);
+    let (l, weak, n2) = (Rc::downgrade(live), scale.downgrade(), name.clone());
+    live.follow(move || {
+        if let (Some(live), Some(scale)) = (l.upgrade(), weak.upgrade()) {
+            let v = live.get(&n2);
+            if pieces::snap(scale.value(), lo, hi, step) != v {
+                scale.set_value(v);
+            }
+        }
+    });
     let live = live.clone();
     scale.connect_value_changed(move |sc| {
         let v = pieces::snap(sc.value(), lo, hi, step);
         if let Some(l) = &value {
             l.set_label(&shown(v, &unit));
         }
-        live.set(&name, v);
+        if live.get(&name) != v {
+            live.set(&name, v);
+        }
     });
     out.append(&scale);
     out.upcast()
@@ -313,8 +456,6 @@ pub fn pick(live: &Rc<Live>, n: &Node) -> gtk::Widget {
     let name = n.s("name").unwrap_or_default();
     let unit = n.s("unit").unwrap_or_default();
     let options: Vec<Value> = n.arr("options").cloned().unwrap_or_default();
-    let first = n.props.get("value").and_then(|v| options.iter().position(|o| o == v)).unwrap_or(0);
-    let at = live.recall(&format!("i:{name}")).and_then(|i| i.parse().ok()).filter(|i| *i < options.len()).unwrap_or(first);
     let out = column(6);
     if let Some(l) = n.s("label") {
         out.append(&words(&l, &["dim"]));
@@ -341,12 +482,14 @@ pub fn pick(live: &Rc<Live>, n: &Node) -> gtk::Widget {
             b.update_state(&[gtk::accessible::State::Selected(Some(i == at))]);
         }
     };
-    show(at);
+    show(live.picked(&name));
     let show = Rc::new(show);
+    let (l, s, n2) = (Rc::downgrade(live), show.clone(), name.clone());
+    live.follow(move || l.upgrade().iter().for_each(|live| s(live.picked(&n2))));
     for (i, b) in buttons.iter().enumerate() {
         let (live, name, show, v) = (live.clone(), name.clone(), show.clone(), pieces::option(options.get(i), i));
         b.connect_clicked(move |_| {
-            live.env.remember(&live.key(&format!("i:{name}")), i.to_string());
+            live.put(&format!("i:{name}"), &i.to_string());
             show(i);
             live.set(&name, v);
         });
@@ -365,8 +508,19 @@ pub fn toggle(live: &Rc<Live>, n: &Node) -> gtk::Widget {
     line.append(&l);
     let sw = gtk::Switch::builder().active(live.get(&name) != 0.0).valign(gtk::Align::Center).build();
     sw.update_property(&[gtk::accessible::Property::Label(&label)]);
+    let (l, weak, n2) = (Rc::downgrade(live), sw.downgrade(), name.clone());
+    live.follow(move || {
+        if let (Some(live), Some(sw)) = (l.upgrade(), weak.upgrade()) {
+            sw.set_active(live.get(&n2) != 0.0);
+        }
+    });
     let live = live.clone();
-    sw.connect_active_notify(move |sw| live.set(&name, if sw.is_active() { 1.0 } else { 0.0 }));
+    sw.connect_active_notify(move |sw| {
+        let v = if sw.is_active() { 1.0 } else { 0.0 };
+        if live.get(&name) != v {
+            live.set(&name, v);
+        }
+    });
     line.append(&sw);
     out.append(&line);
     out.upcast()
@@ -436,14 +590,14 @@ pub fn timer(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
     {
         let (live, key, tick) = (live.clone(), key.clone(), tick.clone());
         start.connect_clicked(move |_| {
-            live.env.remember(&live.key(&key), pieces::timer_tap(live.recall(&key).as_deref(), total, now()));
+            live.put(&key, &pieces::timer_tap(live.recall(&key).as_deref(), total, now()));
             tick();
         });
     }
     {
         let (live, show) = (live.clone(), show.clone());
         reset.connect_clicked(move |_| {
-            live.env.remember(&live.key(&key), "");
+            live.put(&key, "");
             show();
         });
     }
@@ -626,7 +780,7 @@ pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
             }
             let (live, key, main) = (live.clone(), key.clone(), main.downgrade());
             b.connect_toggled(move |b| {
-                live.env.remember(&live.key(&key), if b.is_active() { "1" } else { "" });
+                live.put(&key, if b.is_active() { "1" } else { "" });
                 if let Some(main) = main.upgrade() {
                     if b.is_active() {
                         main.add_css_class("dim");
@@ -657,7 +811,7 @@ pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
                 open.set_visible(!is_on);
                 let (live, key, d) = (live.clone(), key.clone(), d.downgrade());
                 open.connect_clicked(move |b| {
-                    live.env.remember(&live.key(&key), "1");
+                    live.put(&key, "1");
                     b.set_visible(false);
                     if let Some(d) = d.upgrade() {
                         d.set_visible(true);
@@ -743,7 +897,7 @@ pub fn by_width(build: impl Fn(i32) -> gtk::Widget + 'static) -> gtk::Widget {
 
 /// The table of a layout when it has marks in its cells or a column of long words: the long
 /// column is written under each row with its heading in front. `None`: draw it as tables always were.
-pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
+pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Option<gtk::Widget> {
     let vars = live.vars();
     let g = n.table_live(&vars)?;
     let marks = n.cells();
@@ -766,17 +920,15 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
     let grid = gtk::Grid::new();
     let right = |c: usize| c > 0 && g.right.get(c).copied().unwrap_or(false) && !marked[c];
     // A grid of one column has no heading row: its other columns stand under each row behind their headings.
+    let mut heads = Vec::new();
     for (k, c) in shown.iter().enumerate().filter(|_| shown.len() > 1) {
-        let l = words(&g.columns[*c], &["th-cell"]);
-        l.set_wrap(false);
-        l.set_xalign(if right(*c) { 1.0 } else { 0.0 });
-        grid.attach(&l, k as i32, 0, 1, 1);
+        let h = rich_rows::head(&g.columns[*c], *c, right(*c));
+        grid.attach(&h.button, k as i32, 0, 1, 1);
+        heads.push(h);
     }
+    let mut rows = Vec::new();
     for (r, cells) in g.rows.iter().enumerate() {
-        let top = r as i32 * 3;
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        line.add_css_class("cell-line");
-        grid.attach(&line, 0, top + 1, shown.len() as i32, 1);
+        let mut parts = Vec::new();
         for (k, c) in shown.iter().enumerate() {
             let text = cells.get(*c).cloned().unwrap_or_default();
             let m = mark_at(r, *c).and_then(|m| mark(m, &vars));
@@ -806,21 +958,24 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
             if let Some(m) = m {
                 cell.append(&m);
             }
-            grid.attach(&cell, k as i32, top + 2, 1, 1);
+            parts.push(Part { w: cell.upcast(), col: k as i32, sub: 0, wide: 1 });
         }
         let below: Vec<String> = under.iter().filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) })).collect();
         if !below.is_empty() {
             let col = column(2);
             col.add_css_class("cell-under");
             below.iter().for_each(|t| col.append(&draw::text(t, &["dim"])));
-            grid.attach(&col, 0, top + 3, shown.len() as i32, 1);
+            parts.push(Part { w: col.upcast(), col: 0, sub: 1, wide: shown.len() as i32 });
         }
+        rows.push(parts);
     }
+    let cols = shown.len() as i32;
+    let over = rich_rows::arrange(ctx, Rows { grid: grid.clone(), heads, rows, each: 3, cols, said: g.rows }, key);
     let frame = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
     frame.add_css_class("grid-table");
     // Should it be wider than it was built for after all, it moves sideways and the page stays as wide as it is.
     frame.append(&super::rich_draw::Sideways::new(&grid));
-    Some(frame.upcast())
+    Some(draw::under(over, frame.upcast()))
 }
 
 // ---------- one whole and its parts ----------

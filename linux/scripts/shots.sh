@@ -5,7 +5,7 @@
 # Without a name it does all of them, one after the other. No window appears anywhere: they draw
 # into a headless Weston. Fails if a check fails, or if a walk ends without having got to its end.
 set -euo pipefail
-WALKS="dark-wide dark-narrow dark-xwide light-wide light-narrow light-xwide sizes-wide sizes-narrow first rich-dark rich-light pieces chats pages long-chat"
+WALKS="dark-wide dark-narrow dark-xwide light-wide light-narrow light-xwide sizes-wide sizes-narrow first rich-dark rich-light pieces acts chats pages long-chat"
 if [ "${1:-}" = --list ]; then
   tr ' ' '\n' <<<"$WALKS"
   exit
@@ -119,6 +119,18 @@ run() {
         printf '{"size":%s}' "$3" >"$OUT/.state/pieces-$1/config/hearth/config.json"
         host 5 HEARTH_FAKE_PIECES=1
         app "pieces-$1" "$([ "$1" = light ] && echo light || echo dark)" "$2" 240 env HEARTH_WALK=pieces || true
+      done
+      ;;
+    # Replies that are answered in place, and a second start that finds what was done.
+    acts)
+      for what in "dark 420x760 110" "light 420x760 110" "large 420x760 130" "wide 1024x720 110"; do
+        set -- $what
+        mkdir -p "$OUT/.state/acts-$1/config/hearth"
+        printf '{"size":%s}' "$3" >"$OUT/.state/acts-$1/config/hearth/config.json"
+        host 5 HEARTH_FAKE_ACTS=1
+        theme=$([ "$1" = light ] && echo light || echo dark)
+        app "acts-$1" "$theme" "$2" 240 env HEARTH_WALK=acts || continue
+        app "acts-$1" "$theme" "$2" 120 env HEARTH_WALK=acts-again || true
       done
       ;;
     # Files on a message, a message changed and tried again, the connectors of a profile, dictation, read aloud,

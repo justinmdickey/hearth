@@ -10,22 +10,27 @@ use gtk::glib;
 use serde_json::{json, Value};
 
 use hearth_core::rich_blocks::{self as read, Calc, ChoiceState, Choices, Field, FieldKind, Form, Steps, Values};
+use hearth_core::rich_sheet::{self as sheet, Picks};
+use hearth_core::rich_ui::Ui;
 
 use super::rich::{action, clock, column, pair, pill, plate, row, words, Ctx};
+use super::rich_pieces::Live;
 use super::scale;
 
 type Paint = Box<dyn Fn()>;
 
-/// Pressing `button` sends `text`, while the message can be answered.
-pub fn sends(ctx: &Rc<Ctx>, button: &gtk::Button, text: &str) {
-    let (weak, text) = (Rc::downgrade(ctx), text.to_owned());
+/// Pressing `button` sends `text`, while the message can be answered. One with values in it waits
+/// until the message is stored (`plain` is false): its answer names the layout.
+pub fn sends(ctx: &Rc<Ctx>, button: &gtk::Button, plain: bool, text: impl Fn(&Ctx) -> String + 'static) {
+    let weak = Rc::downgrade(ctx);
+    let ready = move |c: &Ctx| c.open() && (plain || c.stored());
     button.connect_clicked(move |_| {
-        if let Some(ctx) = weak.upgrade().filter(|c| c.open()) {
-            ctx.send(&text);
+        if let Some(ctx) = weak.upgrade().filter(|c| ready(c)) {
+            ctx.send(&text(&ctx));
         }
     });
     let b = button.downgrade();
-    ctx.watch(move |ctx| b.upgrade().map(|b| b.set_sensitive(ctx.open())).is_some());
+    ctx.watch(move |ctx| b.upgrade().map(|b| b.set_sensitive(ready(ctx))).is_some());
 }
 
 /// The rows of a question. `paint` shows which are picked and whether they can be pressed.
@@ -160,6 +165,138 @@ pub fn layout_choices(ctx: &Rc<Ctx>, c: &Choices, multi: bool, index: usize, nam
     })));
     ctx.watch(move |ctx| show(ctx));
     out.upcast()
+}
+
+/// The questions of a layout with more than one: a press only picks, and one button sends every
+/// answer.
+pub struct Together {
+    ui: Rc<Ui>,
+    live: Rc<Live>,
+    index: usize,
+    /// The answers as they were sent; `None` while they are not.
+    sent: RefCell<Option<Picks>>,
+    paints: RefCell<Vec<Paint>>,
+}
+
+impl Together {
+    pub fn new(ctx: &Rc<Ctx>, ui: &Rc<Ui>, live: &Rc<Live>, index: usize) -> Rc<Together> {
+        let me = Rc::new(Together { ui: ui.clone(), live: live.clone(), index, sent: RefCell::default(), paints: RefCell::default() });
+        let weak = Rc::downgrade(&me);
+        ctx.watch(move |ctx| {
+            let Some(me) = weak.upgrade() else { return false };
+            me.sent.replace(me.find(&ctx.id(index), &ctx.later()));
+            me.paint();
+            true
+        });
+        me
+    }
+
+    fn questions(&self) -> Vec<(String, usize)> {
+        let mut all = Vec::new();
+        self.ui.root.walk(&mut |n| {
+            if n.kind == "choices" {
+                all.push((sheet::question_name(all.len(), n), n.words("options").len()));
+            }
+        });
+        all
+    }
+
+    fn find(&self, id: &str, later: &[String]) -> Option<Picks> {
+        if let Some(values) = sheet::find(later, &format!("{id}/choices")) {
+            return Some(sheet::read_picks(&self.ui.root, &values));
+        }
+        // An app from before this one answered a single question with a press.
+        later.iter().find_map(|t| {
+            let (_, of, at) = read::split_choice_answer(t)?;
+            let name = self.questions().into_iter().map(|q| q.0).find(|name| of == format!("{id}/{name}"))?;
+            Some(Picks::from([(name, at)]))
+        })
+    }
+
+    fn picked(&self, name: &str) -> Vec<usize> {
+        if let Some(sent) = self.sent.borrow().as_ref() {
+            return sent.get(name).cloned().unwrap_or_default();
+        }
+        self.live.recall(&format!("p:{name}")).map(|v| v.split(',').filter_map(|i| i.parse().ok()).collect()).unwrap_or_default()
+    }
+
+    fn paint(&self) {
+        self.paints.borrow().iter().for_each(|p| p());
+    }
+
+    fn ready(&self, ctx: &Ctx) -> bool {
+        self.sent.borrow().is_none() && !ctx.live() && !ctx.pressed() && ctx.stored()
+    }
+
+    /// One of the questions.
+    pub fn question(self: &Rc<Self>, ctx: &Rc<Ctx>, c: &Choices, multi: bool, name: &str) -> gtk::Widget {
+        let out = column(8);
+        if let Some(q) = &c.question {
+            let q = words(q, &["answer"]);
+            // It stands nearer to its own answers than to those above it.
+            q.set_margin_top(8);
+            out.append(&q);
+        }
+        let (weak, me, key) = (Rc::downgrade(ctx), Rc::downgrade(self), name.to_owned());
+        let rows = Options::new(&out, &c.options, move |i| {
+            let (Some(ctx), Some(me)) = (weak.upgrade(), me.upgrade()) else { return };
+            if !me.ready(&ctx) {
+                return;
+            }
+            let mut at = me.picked(&key);
+            match at.iter().position(|x| *x == i) {
+                Some(p) => drop(at.remove(p)),
+                None if multi => at.push(i),
+                None => at = vec![i],
+            }
+            at.sort_unstable();
+            me.live.put(&format!("p:{key}"), &at.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
+            me.paint();
+        });
+        let (weak, me, key) = (Rc::downgrade(ctx), Rc::downgrade(self), name.to_owned());
+        let show = move || {
+            if let (Some(ctx), Some(me)) = (weak.upgrade(), me.upgrade()) {
+                let over = me.sent.borrow().is_some();
+                rows.paint(&me.picked(&key), over, me.ready(&ctx));
+            }
+        };
+        show();
+        self.paints.borrow_mut().push(Box::new(show));
+        out.upcast()
+    }
+
+    /// The line under the questions: how many are answered, and the button.
+    pub fn send(self: &Rc<Self>, ctx: &Rc<Ctx>) -> gtk::Widget {
+        let line = row(12);
+        line.add_css_class("sheet-foot");
+        let count = words("", &["small", "dim", "nums"]);
+        count.set_hexpand(true);
+        let b = pill("Send", true);
+        b.set_valign(gtk::Align::Center);
+        line.append(&count);
+        line.append(&b);
+        let (weak, me) = (Rc::downgrade(ctx), self.clone());
+        b.connect_clicked(move |_| {
+            let Some(ctx) = weak.upgrade().filter(|c| me.ready(c)) else { return };
+            let all: Picks = me.questions().into_iter().map(|(name, _)| (name.clone(), me.picked(&name))).collect();
+            if all.values().any(|p| !p.is_empty()) {
+                ctx.send(&sheet::picks(&me.ui.root, &format!("{}/choices", ctx.id(me.index)), &me.ui.root.s("title").unwrap_or_default(), &all));
+            }
+        });
+        let (weak, me, b, count) = (Rc::downgrade(ctx), Rc::downgrade(self), b.downgrade(), count.downgrade());
+        let show = move || {
+            let (Some(ctx), Some(me), Some(b), Some(count)) = (weak.upgrade(), me.upgrade(), b.upgrade(), count.upgrade()) else { return };
+            let all = me.questions();
+            let given = all.iter().filter(|q| !me.picked(&q.0).is_empty()).count();
+            let sent = me.sent.borrow().is_some();
+            count.set_label(&if sent { "Sent".to_owned() } else { format!("{given} of {} answered", all.len()) });
+            b.set_visible(!sent);
+            b.set_sensitive(given > 0 && me.ready(&ctx));
+        };
+        show();
+        self.paints.borrow_mut().push(Box::new(show));
+        line.upcast()
+    }
 }
 
 // ---- forms ----

@@ -24,6 +24,7 @@ use hearth_core::rich_ui;
 use super::chat_pane::ChatPane;
 use super::rich_draw::{Canvas, Columns, Lane, Sideways};
 use super::rich_pick::Whole;
+use super::rich_rows::{self, Rows};
 use super::{blocks, icons, rich_act, rich_chart, rich_layout, rich_media, rich_page};
 use crate::rt;
 
@@ -513,7 +514,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
         Block::Mermaid(source) => rich_page::diagram(env, source),
         Block::Picture { alt, path } => rich_media::picture(env, alt, path),
         Block::File { name, path } => rich_media::file(env, name, path),
-        Block::Chart(c) => rich_chart::chart(c),
+        Block::Chart(c) => rich_chart::chart(env, c, at),
         Block::Card(rows) => {
             let p = plate(8);
             rows.iter().for_each(|(k, v)| p.append(&pair(k, v, &["dim"], &["name"])));
@@ -571,29 +572,6 @@ pub fn failed(source: &str) -> gtk::Widget {
     p.upcast()
 }
 
-/// Rows in the order of one column: by number when all of them are, else by letter.
-fn sorted(t: &Table, by: usize, up: bool) -> Vec<usize> {
-    let cell = |r: usize| t.rows[r].get(by).map(|c| c.text.trim()).unwrap_or_default();
-    let mut order: Vec<usize> = (0..t.rows.len()).collect();
-    let numbers = rich_table::numbers(&order.iter().map(|r| cell(*r)).collect::<Vec<_>>());
-    order.sort_by(|a, b| {
-        let by = match &numbers {
-            Some(n) => match (n[*a], n[*b]) {
-                (Some(a), Some(b)) => a.total_cmp(&b),
-                // What is not there stands last both ways.
-                (a, b) => return a.is_none().cmp(&b.is_none()),
-            },
-            None => cell(*a).to_lowercase().cmp(&cell(*b).to_lowercase()),
-        };
-        if up {
-            by
-        } else {
-            by.reverse()
-        }
-    });
-    order
-}
-
 /// A cell with a quiet bar in the free room before its number, `widest` being the widest one of
 /// the column: all begin at the same place. It takes no room of its own, says nothing the number
 /// does not, and is left out where it would be too short to compare.
@@ -627,7 +605,6 @@ fn barred(cell: &gtk::Label, widest: &str, part: f64) -> gtk::Widget {
 pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str, lengths: bool) -> gtk::Widget {
     let grid = gtk::Grid::new();
     let cols = t.head.len();
-    let key = format!("{at}#sort");
     let len = |c: usize| t.rows.iter().filter_map(|r| r.get(c)).chain([&t.head[c]]).map(|x| x.text.chars().count()).max().unwrap_or(0) as i32;
     // A column without a heading holds what a row had too much: most of its cells are empty and say nothing.
     let named: Vec<bool> = t.head.iter().map(|h| !h.text.trim().is_empty()).collect();
@@ -676,72 +653,26 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str, lengths: bool) -> gtk::Widget {
                 .collect()
         })
         .collect();
-    let heads: Vec<(gtk::Button, gtk::Label)> = t
-        .head
-        .iter()
-        .enumerate()
-        .map(|(c, h)| {
-            let l = words(&h.text, &[]);
-            l.set_xalign(if t.right[c] { 1.0 } else { 0.0 });
-            l.set_width_chars((h.text.chars().count() as i32 + 2).clamp(1, 18));
-            let b = gtk::Button::builder().child(&l).tooltip_text(if named[c] { format!("Sort by {}", h.text) } else { format!("Sort by column {}", c + 1) }).build();
-            b.add_css_class("sort");
-            grid.attach(&b, c as i32, 0, 1, 1);
-            (b, l)
-        })
-        .collect();
-    for r in 0..t.rows.len() {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        line.add_css_class("cell-line");
-        grid.attach(&line, 0, r as i32 * 2 + 1, cols as i32, 1);
-    }
-    let t = Rc::new(t.clone());
-    let place = {
-        let (grid, names, t) = (grid.clone(), heads.iter().map(|h| (h.0.downgrade(), h.1.clone())).collect::<Vec<_>>(), t.clone());
-        move |by: Option<(usize, bool)>| {
-            let order = by.map_or_else(|| (0..t.rows.len()).collect(), |(c, up)| sorted(&t, c, up));
-            for (n, r) in order.iter().enumerate() {
-                for (c, l) in cells[*r].iter().enumerate() {
-                    if l.parent().is_some() {
-                        grid.remove(l);
-                    }
-                    grid.attach(l, c as i32, n as i32 * 2 + 2, 1, 1);
-                }
-            }
-            for (c, (b, l)) in names.iter().enumerate() {
-                let mark = by.filter(|x| x.0 == c).map(|x| if x.1 { " ↑" } else { " ↓" });
-                l.set_label(&(t.head[c].text.clone() + mark.unwrap_or("")));
-                if let Some(b) = b.upgrade() {
-                    if mark.is_some() {
-                        b.add_css_class("on");
-                    } else {
-                        b.remove_css_class("on");
-                    }
-                }
-            }
-        }
-    };
-    let saved = ctx.env.recall(&key).and_then(|v| v.split_once(':').and_then(|(c, up)| Some((c.parse().ok()?, up == "up")))).filter(|(c, _)| *c < cols);
-    let now = Rc::new(Cell::new(saved));
-    place(saved);
-    let place = Rc::new(place);
-    for (c, (b, _)) in heads.iter().enumerate() {
-        let (now, place, env, key) = (now.clone(), place.clone(), ctx.env.clone(), key.clone());
-        b.connect_clicked(move |_| {
-            now.set(match now.get() {
-                Some((x, true)) if x == c => Some((c, false)),
-                Some((x, false)) if x == c => None,
-                _ => Some((c, true)),
-            });
-            env.remember(&key, now.get().map(|(c, up)| format!("{c}:{}", if up { "up" } else { "down" })).unwrap_or_default());
-            place(now.get());
-        });
-    }
+    let heads: Vec<rich_rows::Head> = t.head.iter().enumerate().map(|(c, h)| rich_rows::head(&h.text, c, t.right[c])).collect();
+    heads.iter().for_each(|h| grid.attach(&h.button, h.col as i32, 0, 1, 1));
+    let part = |(c, w): (usize, gtk::Widget)| rich_rows::Part { w, col: c as i32, sub: 0, wide: 1 };
+    let rows = cells.into_iter().map(|r| r.into_iter().enumerate().map(part).collect()).collect();
+    let texts = t.rows.iter().map(|r| r.iter().map(|c| c.text.clone()).collect()).collect();
+    let over = rich_rows::arrange(ctx, Rows { grid: grid.clone(), heads, rows, each: 2, cols: cols as i32, said: texts }, at);
     let scroll = Sideways::new(&grid);
     let frame = gtk::Box::builder().orientation(gtk::Orientation::Vertical).overflow(gtk::Overflow::Hidden).build();
     frame.add_css_class("grid-table");
     frame.append(&scroll);
-    frame.upcast()
+    under(over, frame.upcast())
+}
+
+/// A table under the field that filters it, where it has one.
+pub fn under(field: Option<gtk::Widget>, table: gtk::Widget) -> gtk::Widget {
+    let Some(field) = field else { return table };
+    let out = column(8);
+    out.append(&field);
+    out.append(&table);
+    out.upcast()
 }
 
 fn checklist(ctx: &Rc<Ctx>, index: usize, items: &[(String, bool)], at: &str) -> gtk::Widget {
@@ -1171,7 +1102,8 @@ pub fn board(ctx: &Rc<Ctx>, b: &Board) -> gtk::Widget {
                 ship.set_margin_top(6);
                 ship.set_tooltip_text(Some(send));
                 ship.update_property(&[gtk::accessible::Property::Label(&format!("Ship it: {}", r.title))]);
-                rich_act::sends(ctx, &ship, send);
+                let send = send.clone();
+                rich_act::sends(ctx, &ship, true, move |_| send.clone());
                 col.append(&ship);
             }
             lane.append(&col);
@@ -1249,7 +1181,6 @@ pub fn subagent(s: &Subagent, retry: impl Fn() -> bool + 'static) -> gtk::Widget
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_core::rich::Cell as Td;
 
     #[test]
     fn a_link_says_where_it_goes_and_opens_only_the_web_and_mail() {
@@ -1265,15 +1196,6 @@ mod tests {
             assert!(!link_allowed(bad), "{bad}");
         }
         assert_eq!((site("https://www.example.com/a?b"), site("http://user@example.com#x")), ("example.com", "example.com"));
-    }
-
-    #[test]
-    fn a_table_sorts_numbers_as_numbers() {
-        let col = |v: &[&str]| Table { head: vec![Td::plain("h")], rows: v.iter().map(|c| vec![Td::plain(c)]).collect(), right: vec![false] };
-        assert_eq!(sorted(&col(&["$10", "9", "1,000"]), 0, true), vec![1, 0, 2]);
-        assert_eq!(sorted(&col(&["b", "A", "10"]), 0, true), vec![2, 1, 0]);
-        assert_eq!(sorted(&col(&["b", "A", "10"]), 0, false), vec![0, 1, 2]);
-        assert_eq!(sorted(&col(&["x"]), 3, true), vec![0], "a short row does no harm");
     }
 
     #[test]

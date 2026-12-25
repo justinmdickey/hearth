@@ -44,6 +44,45 @@ button.sort.on { color: {{accent_text}}; }
 .cell-under { padding: 0 12px 9px 12px; }
 .timer { font-size: 30px; font-weight: 600; }
 
+/* a list or a table to put in order or to change */
+.sheet { background: {{raised}}; border: 1px solid {{track}}; border-radius: 14px; }
+.sheet-title { padding: 14px 16px 8px 16px; }
+.sheet-line + .sheet-line, .sheet-undo, .sheet-add, .sheet > .sheet-foot { border-top: 1px solid {{track}}; }
+.sheet-line.held { background: {{track}}; }
+.sheet-top:hover { background: alpha({{track}}, .6); }
+.sheet-line .list-mark { padding: 12px 0; margin-left: 16px; }
+.sheet-line .list-mark, button.sheet-head label { line-height: 1.35; }
+button.sheet-head, button.sheet-head:hover { background: transparent; box-shadow: none; border-radius: 0; padding: 12px 8px; min-height: 0; font-weight: 400; color: {{text}}; }
+button.sheet-head .line-icon { -gtk-icon-size: 16px; }
+.sheet-top > .field { margin: 0 8px; }
+.sheet-grip { min-width: 44px; color: {{text2}}; }
+.sheet-grip > * { margin: 0 12px; }
+.sheet-grip:hover { color: {{text}}; }
+.sheet-tools { padding: 2px 16px 12px 16px; }
+.sheet .name { font-weight: 600; }
+.sheet-undo { padding: 6px 8px 6px 16px; }
+.sheet-add { padding: 8px 8px 8px 16px; }
+.sheet-foot { min-height: 34px; padding: 10px 0; }
+.sheet > .sheet-foot { padding: 10px 16px; }
+.sheet .field { background: {{bg}}; border-color: {{track}}; min-height: 34px; padding: 0 10px; }
+.sheet .field:focus-within { border-color: {{accent}}; }
+.sheet .field.changed { color: {{accent_text}}; }
+.sheet-said { padding: 0 11px; min-height: 36px; }
+.sheet-in { padding: 0 11px; }
+.sheet-over { padding: 0 11px; }
+.sheet-head-cell { margin: 2px 0 8px 0; }
+.sheet-cell { margin: 6px 0; }
+.sheet-stack { padding: 12px 16px; }
+.sheet-stack + .sheet-stack { border-top: 1px solid {{track}}; }
+.sheet button.pill.outline { background: {{track}}; border-color: transparent; }
+.sheet button.pill.outline:hover { background: mix({{track}}, {{text}}, .1); }
+.filter { min-height: 36px; padding: 0 12px; }
+
+button.series { background: transparent; box-shadow: none; border-radius: 8px; min-height: 26px; padding: 2px 0; font-size: 13px; font-weight: 400; color: {{text2}}; }
+button.series:hover { background: transparent; color: {{text}}; }
+button.series.gone { opacity: .45; }
+button.series.gone label { text-decoration: line-through; }
+
 .tick { min-width: 20px; min-height: 20px; padding: 0; border-radius: 999px; border: 2px solid {{track}}; background: transparent; box-shadow: none; -gtk-icon-size: 13px; color: transparent; }
 .tick:hover { border-color: {{accent}}; }
 .tick.on { background: {{accent}}; border-color: {{accent}}; color: {{on_accent}}; }

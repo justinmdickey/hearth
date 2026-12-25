@@ -5,6 +5,7 @@
 //!
 //! Exit code 0 means every check held; 1 means one did not (the line says which).
 
+mod acts;
 mod again;
 mod aloud;
 mod attach;
@@ -1373,6 +1374,8 @@ pub fn start(app: &Rc<App>) -> bool {
             which @ ("first" | "first-again" | "first-no-keyring") => first::walk(app, dir, which.to_owned()).await,
             "sizes" => sizes::walk(app, dir).await,
             "rich" => rich::walk(app, dir).await,
+            "acts" => acts::walk(app, dir).await,
+            "acts-again" => acts::again(app, dir).await,
             "pieces" => pieces::walk(app, dir).await,
             "rich-again" => rich::again(app, dir).await,
             "stream" => stream::walk(app, dir).await,

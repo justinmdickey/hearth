@@ -1,7 +1,7 @@
 //! Charts and the ring of a meter. The value under the pointer, or the one picked with the arrow
 //! keys, is written beside it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -11,7 +11,7 @@ use hearth_core::rich_axis;
 use hearth_core::rich_blocks::{with_unit, Chart, ChartKind};
 use hearth_core::rich_copy::{chart_rows, tabbed};
 
-use super::rich::{column, words};
+use super::rich::{column, words, Env};
 use super::rich_draw::{faded, set_color, At, Canvas, Pen};
 use super::rich_pick::Whole;
 
@@ -81,6 +81,23 @@ fn taken(width: f32, label: f32, value: f32, above: bool) -> f32 {
     width.min(if above { BAR } else { label + 12.0 + BAR + 12.0 + value })
 }
 
+/// A chart as it is shown: without the series that are hidden, on a scale of its own. How it is
+/// drawn is told by all of it, so nothing turns over when a series goes.
+struct Seen {
+    all: Chart,
+    now: Chart,
+    /// The place of each shown series among all: its color.
+    hue: Vec<usize>,
+}
+
+impl Seen {
+    fn new(all: &Chart, hidden: &[usize]) -> Seen {
+        let hue: Vec<usize> = (0..all.series.len()).filter(|i| !hidden.contains(i)).collect();
+        let now = Chart { series: hue.iter().map(|i| all.series[*i].clone()).collect(), ..all.clone() };
+        Seen { all: all.clone(), now, hue }
+    }
+}
+
 fn sideways(c: &Chart) -> bool {
     c.kind == ChartKind::Bar && (c.stacked || c.series.len() == 1)
 }
@@ -92,7 +109,8 @@ fn grouped(c: &Chart) -> bool {
 
 /// Whether the bars lie down at this width: always for one series or a pile; for groups when a
 /// label would not fit under its group uncut (`rich_pieces::bars_upright`).
-fn lies(on: &Canvas, c: &Chart, width: f32) -> bool {
+fn lies(on: &Canvas, seen: &Seen, width: f32) -> bool {
+    let c = &seen.all;
     if !grouped(c) {
         return sideways(c);
     }
@@ -101,8 +119,8 @@ fn lies(on: &Canvas, c: &Chart, width: f32) -> bool {
 }
 
 /// The height of one row of lying bars: a group has one thin bar a series.
-fn row_height(c: &Chart, above: bool) -> f32 {
-    (if above { ROW_ABOVE } else { ROW }) + if grouped(c) { (c.series.len() - 1) as f32 * 11.0 } else { 0.0 }
+fn row_height(seen: &Seen, above: bool) -> f32 {
+    (if above { ROW_ABOVE } else { ROW }) + if grouped(&seen.all) { (seen.now.series.len() - 1) as f32 * 11.0 } else { 0.0 }
 }
 
 fn dashed(pen: &Pen, from: (f32, f32), to: (f32, f32)) {
@@ -116,9 +134,10 @@ fn dashed(pen: &Pen, from: (f32, f32), to: (f32, f32)) {
     });
 }
 
-fn draw_sideways(pen: &Pen, c: &Chart, pick: Option<usize>) {
+fn draw_sideways(pen: &Pen, seen: &Seen, pick: Option<usize>) {
+    let c = &seen.now;
     let p = plan(pen.on, c, pen.w);
-    let group = grouped(c);
+    let group = grouped(&seen.all);
     let total = |r: usize| {
         let all = c.series.iter().filter_map(|s| s.values[r]).map(f64::abs);
         if group {
@@ -130,7 +149,7 @@ fn draw_sideways(pen: &Pen, c: &Chart, pick: Option<usize>) {
     let top = (0..c.labels.len()).map(total).chain(c.reference.iter().map(|r| r.0.abs())).fold(0.0, f64::max);
     let top = if top > 0.0 { top } else { 1.0 };
     let (x0, x1) = if p.above { (0.0, p.wide) } else { (p.label + 12.0, p.wide - p.value - 12.0) };
-    let (room, row) = ((x1 - x0).max(10.0), row_height(c, p.above));
+    let (room, row) = ((x1 - x0).max(10.0), row_height(seen, p.above));
     let more = row - if p.above { ROW_ABOVE } else { ROW };
     for (r, label) in c.labels.iter().enumerate() {
         let dim = pick.is_some_and(|n| n != r);
@@ -145,14 +164,14 @@ fn draw_sideways(pen: &Pen, c: &Chart, pick: Option<usize>) {
             if group {
                 // One thin bar a series, one under the other, each from the same start.
                 let w = ((v.abs() / top) as f32 * room).clamp(room * 0.02, room);
-                let color = if v < 0.0 { pen.c.error } else { pen.c.series(i) };
+                let color = if v < 0.0 { pen.c.error } else { pen.c.series(seen.hue[i]) };
                 pen.rect(x0, bar_y - more / 2.0 - 4.0 + i as f32 * 11.0, w, 8.0, 4.0, &faded(color, if dim { 0.4 } else { 1.0 }));
                 continue;
             }
             // A value is never invisible; a part of a pile leaves a thin gap to the next.
             let least = if c.series.len() == 1 { room * 0.02 } else { 1.0 };
             let w = ((v.abs() / top) as f32 * room).clamp(least, room);
-            let color = if v < 0.0 { pen.c.error } else { pen.c.series(i) };
+            let color = if v < 0.0 { pen.c.error } else { pen.c.series(seen.hue[i]) };
             let gap = if c.series.len() > 1 && w > 4.0 { 2.0 } else { 0.0 };
             pen.rect(x, bar_y - 5.0, w - gap, 10.0, if c.series.len() == 1 { 5.0 } else { 3.0 }, &faded(color, if dim { 0.4 } else { 1.0 }));
             x += w;
@@ -197,7 +216,8 @@ impl Plot {
     }
 }
 
-fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
+fn draw_upright(pen: &Pen, seen: &Seen, pick: Option<usize>) {
+    let c = &seen.now;
     let p = Plot::new(pen.on, c, pen.w);
     let n = c.labels.len();
     for (t, label) in p.ticks.iter().zip(rich_axis::labels(c, &p.ticks)) {
@@ -229,7 +249,7 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
             for (r, v) in s.values.iter().enumerate().filter_map(|(r, v)| Some((r, (*v)?))) {
                 let x = p.at(c, r) - (bar * k + gap * (k - 1.0)) / 2.0 + i as f32 * (bar + gap);
                 let (top, h) = (p.y(v.max(0.0)), (p.y(v) - p.y(0.0)).abs().max(1.0));
-                let color = if v < 0.0 { pen.c.error } else { pen.c.series(i) };
+                let color = if v < 0.0 { pen.c.error } else { pen.c.series(seen.hue[i]) };
                 pen.rect(x, top, bar, h, 3.0, &faded(color, if pick.is_some_and(|k| k != r) { 0.35 } else { 1.0 }));
             }
         }
@@ -242,7 +262,7 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
             cr.set_line_join(gtk::cairo::LineJoin::Round);
             cr.set_line_cap(gtk::cairo::LineCap::Round);
             for (i, s) in c.series.iter().enumerate() {
-                set_color(cr, &pen.c.series(i));
+                set_color(cr, &pen.c.series(seen.hue[i]));
                 let mut down = false;
                 for (r, v) in s.values.iter().enumerate() {
                     // A missing value is a gap in the line, not a zero.
@@ -273,12 +293,13 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
         dashed(pen, (p.x, p.y(*v)), (p.x + p.w, p.y(*v)));
     }
     if let Some(k) = pick {
-        tag(pen, c, k, p.at(c, k));
+        tag(pen, seen, k, p.at(c, k));
     }
 }
 
 /// The picked values in a small box beside their place, never over the edge.
-fn tag(pen: &Pen, c: &Chart, k: usize, x: f32) {
+fn tag(pen: &Pen, seen: &Seen, k: usize, x: f32) {
+    let c = &seen.now;
     let show = |v: Option<f64>| v.map(|v| with_unit(v, &c.unit)).unwrap_or_else(|| "—".to_owned());
     let lines: Vec<(String, String)> = c.series.iter().map(|s| (if c.series.len() > 1 { s.name.clone() } else { String::new() }, show(s.values[k]))).collect();
     let width = |t: &str| pen.on.width_of(t, SMALL);
@@ -296,7 +317,7 @@ fn tag(pen: &Pen, c: &Chart, k: usize, x: f32) {
     for (i, (name, value)) in lines.iter().enumerate() {
         let ly = y + 33.0 + i as f32 * 18.0;
         if dots > 0.0 {
-            pen.rect(left + 10.0, ly - 4.0, 8.0, 8.0, 4.0, &pen.c.series(i));
+            pen.rect(left + 10.0, ly - 4.0, 8.0, 8.0, 4.0, &pen.c.series(seen.hue[i]));
             pen.text(name, left + 24.0, ly, SMALL, false, At::Left, Some(names + 2.0), &pen.c.text2);
         }
         pen.text(value, left + w - 10.0, ly, SMALL, false, At::Right, None, &pen.c.text);
@@ -313,45 +334,55 @@ fn step(pick: Option<usize>, n: usize, forward: bool) -> Option<usize> {
     }
 }
 
-pub fn chart(c: &Chart) -> gtk::Widget {
+/// `key` names it for what is remembered while the app runs.
+pub fn chart(env: &Rc<Env>, c: &Chart, key: &str) -> gtk::Widget {
+    let key = format!("{key}#hide");
+    let hidden: Vec<usize> = env.recall(&key).unwrap_or_default().split(',').filter_map(|i| i.parse().ok()).filter(|i| *i < c.series.len()).collect();
+    let seen = Rc::new(RefCell::new(Seen::new(c, &hidden)));
+    let hidden = Rc::new(RefCell::new(hidden));
     let c = Rc::new(c.clone());
     let pick: Rc<Cell<Option<usize>>> = Rc::default();
-    let (c1, c2, p2) = (c.clone(), c.clone(), pick.clone());
+    let (c1, c2, p2) = (seen.clone(), seen.clone(), pick.clone());
     let height = move |on: &Canvas, w: i32| {
-        if lies(on, &c1, w as f32) {
-            (c1.labels.len() as f32 * row_height(&c1, plan(on, &c1, w as f32).above)) as i32
+        let seen = c1.borrow();
+        if lies(on, &seen, w as f32) {
+            (seen.now.labels.len() as f32 * row_height(&seen, plan(on, &seen.now, w as f32).above)) as i32
         } else {
             PLOT as i32 + 36
         }
     };
-    let canvas = Canvas::new(&spoken(&c), (200, 640), height, move |pen| {
-        if lies(pen.on, &c2, pen.w) {
-            draw_sideways(pen, &c2, p2.get());
+    let canvas = Canvas::new(&spoken(&seen.borrow().now), (200, 640), height, move |pen| {
+        let seen = c2.borrow();
+        if lies(pen.on, &seen, pen.w) {
+            draw_sideways(pen, &seen, p2.get());
         } else {
-            draw_upright(pen, &c2, p2.get());
+            draw_upright(pen, &seen, p2.get());
         }
     });
     canvas.set_focusable(true);
     let set = {
-        let (weak, c, pick) = (canvas.downgrade(), c.clone(), pick.clone());
+        let (weak, seen, pick) = (canvas.downgrade(), seen.clone(), pick.clone());
         move |now: Option<usize>| {
             let Some(canvas) = weak.upgrade().filter(|_| pick.get() != now) else { return };
             pick.set(now);
-            let said = now.map(|k| format!("{} {}", c.labels[k], values_of(&c, k))).unwrap_or_else(|| spoken(&c));
+            let c = &seen.borrow().now;
+            let said = now.map(|k| format!("{} {}", c.labels[k], values_of(c, k))).unwrap_or_else(|| spoken(c));
             canvas.update_property(&[gtk::accessible::Property::Label(&said)]);
             canvas.queue_draw();
         }
     };
     let motion = gtk::EventControllerMotion::new();
-    let (weak, c3, s) = (canvas.downgrade(), c.clone(), set.clone());
+    let (weak, c3, s) = (canvas.downgrade(), seen.clone(), set.clone());
     motion.connect_motion(move |_, x, y| {
         let Some(on) = weak.upgrade() else { return };
         let w = on.width() as f32;
-        s(Some(if lies(&on, &c3, w) {
-            let row = row_height(&c3, plan(&on, &c3, w).above);
-            ((y as f32 / row).max(0.0) as usize).min(c3.labels.len() - 1)
+        let seen = c3.borrow();
+        let c = &seen.now;
+        s(Some(if lies(&on, &seen, w) {
+            let row = row_height(&seen, plan(&on, c, w).above);
+            ((y as f32 / row).max(0.0) as usize).min(c.labels.len() - 1)
         } else {
-            Plot::new(&on, &c3, w).nearest(&c3, x as f32)
+            Plot::new(&on, c, w).nearest(c, x as f32)
         }));
     });
     let s = set.clone();
@@ -376,14 +407,53 @@ pub fn chart(c: &Chart) -> gtk::Widget {
 
     let out = column(8);
     if c.series.len() > 1 {
-        let legend = adw::WrapBox::builder().child_spacing(14).line_spacing(4).build();
+        let legend = adw::WrapBox::builder().child_spacing(16).line_spacing(0).accessible_role(gtk::AccessibleRole::Group).build();
+        legend.add_css_class("legend");
+        let mut all = Vec::new();
         for (i, s) in c.series.iter().enumerate() {
             let one = gtk::Box::builder().spacing(6).build();
             let dot = Canvas::new("", (8, 8), |_, _| 8, move |pen| pen.rect(0.0, 0.0, 8.0, 8.0, 4.0, &pen.c.series(i)));
             dot.set_valign(gtk::Align::Center);
             one.append(&dot);
-            one.append(&words(&s.name, &["small", "dim"]));
-            legend.append(&one);
+            let name = gtk::Label::builder().label(s.name.as_str()).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(30).build();
+            one.append(&name);
+            let b = gtk::Button::builder().child(&one).build();
+            b.add_css_class("series");
+            b.update_property(&[gtk::accessible::Property::Label(&s.name)]);
+            legend.append(&b);
+            all.push(b);
+        }
+        let show = {
+            let (buttons, names) = (all.iter().map(|b| b.downgrade()).collect::<Vec<_>>(), c.series.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
+            move |hidden: &[usize]| {
+                for (i, b) in buttons.iter().enumerate() {
+                    let (Some(b), on) = (b.upgrade(), !hidden.contains(&i)) else { continue };
+                    if on {
+                        b.remove_css_class("gone");
+                    } else {
+                        b.add_css_class("gone");
+                    }
+                    b.set_tooltip_text(Some(&format!("{} {}", if on { "Hide" } else { "Show" }, names[i])));
+                    b.update_state(&[gtk::accessible::State::Pressed(if on { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
+                }
+            }
+        };
+        show(&hidden.borrow());
+        let show = Rc::new(show);
+        for (i, b) in all.iter().enumerate() {
+            let (env, key, c, seen, hidden, show, canvas) = (env.clone(), key.clone(), c.clone(), seen.clone(), hidden.clone(), show.clone(), canvas.downgrade());
+            b.connect_clicked(move |_| {
+                let next = rich_axis::hide(&hidden.borrow(), i, c.series.len());
+                env.remember(&key, next.iter().map(usize::to_string).collect::<Vec<_>>().join(","));
+                seen.replace(Seen::new(&c, &next));
+                show(&next);
+                hidden.replace(next);
+                if let Some(canvas) = canvas.upgrade() {
+                    canvas.update_property(&[gtk::accessible::Property::Label(&spoken(&seen.borrow().now))]);
+                    canvas.queue_resize();
+                    canvas.queue_draw();
+                }
+            });
         }
         out.append(&legend);
     }

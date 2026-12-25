@@ -357,6 +357,7 @@ mod tests {
             ("layout.rs", &["accent", "app", "blocked", "cards", "children", "doc", "home", "menu", "rows", "theme", "v"]),
             ("rich.rs", &["bar", "line"]),
             ("rich_blocks.rs", &["choice"]),
+            ("rich_sheet.rs", &["was"]),
             ("rich_store.rs", &["bad", "drawing"]),
             ("rich_ui.rs", &["children", "tabs", "values"]),
             ("steps.rs", &["edits"]),

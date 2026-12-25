@@ -680,7 +680,7 @@ fn labels(w: &gtk::Widget) -> Vec<gtk::Label> {
 }
 
 /// Opens folds, tabs and steps in `w` until `there`. What did not help is closed again.
-fn open_to(w: &gtk::Widget, deep: u32, there: &dyn Fn() -> bool) -> bool {
+pub(super) fn open_to(w: &gtk::Widget, deep: u32, there: &dyn Fn() -> bool) -> bool {
     if deep == 0 {
         return false;
     }
@@ -701,6 +701,18 @@ fn open_to(w: &gtk::Widget, deep: u32, there: &dyn Fn() -> bool) -> bool {
             return true;
         }
         was.emit_clicked();
+    }
+    // Rows that a filter took away are back without its words.
+    for field in all_of(w, &|e| e.is::<gtk::Entry>() && e.has_css_class("filter")).into_iter().filter_map(|e| e.downcast::<gtk::Entry>().ok()) {
+        let typed = field.text();
+        if typed.is_empty() {
+            continue;
+        }
+        field.set_text("");
+        if there() {
+            return true;
+        }
+        field.set_text(&typed);
     }
     steps_to(w, there)
 }

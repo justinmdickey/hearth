@@ -9,16 +9,18 @@ use gtk::glib;
 
 use hearth_core::rich::{self, Cell as Td, Table};
 use hearth_core::rich_blocks as read;
+use hearth_core::rich_sheet::{self as sheet, Sheet};
 use hearth_core::rich_store;
 use hearth_core::rich_ui::{Level, Node, Ui};
 use serde_json::Value;
 
 use super::group::{self, Group};
 use super::rich::{self as draw, column, edge, pair, pill, plate, row, words, Ctx};
+use super::rich_act::Together;
 use super::rich_draw::{Columns, Pen};
 use super::rich_pick::Whole;
 use super::rich_pieces::{self as pieces, Live};
-use super::{rich_act, rich_chart, rich_media};
+use super::{rich_act, rich_chart, rich_media, rich_sheet};
 
 /// What the pieces of one layout share.
 #[derive(Clone)]
@@ -29,9 +31,17 @@ struct Layout {
     at: String,
     /// The values the person sets in it, and what follows them.
     live: Rc<Live>,
+    /// With more than one question they are answered together.
+    together: Option<Rc<Together>>,
 }
 
 impl Layout {
+    fn new(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> Layout {
+        let (ui, live) = (Rc::new(ui.clone()), Live::new(ctx, ui, index, at));
+        let together = (sheet::together(&ui.root) && ctx.pane().is_some()).then(|| Together::new(ctx, &ui, &live, index));
+        Layout { ctx: ctx.clone(), ui, index, at: at.to_owned(), live, together }
+    }
+
     /// Which one `n` is among the nodes of its kind.
     fn nth(&self, n: &Node) -> usize {
         let (mut at, mut found) = (0, 0);
@@ -66,12 +76,13 @@ pub fn layout(ctx: &Rc<Ctx>, ui: &Ui, index: usize, at: &str) -> gtk::Widget {
         return draw::failed(&Value::Object(ui.root.props.clone()).to_string());
     }
     store.drawing(&key);
-    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index, at: at.to_owned(), live: Live::new(&ctx.env, ui, at) };
+    let l = Layout::new(ctx, ui, index, at);
     let out = column(8);
     if let Some(t) = &ui.title {
         out.append(&words(t, &["plate-title"]));
     }
     out.append(&node(&l, &l.ui.root));
+    l.together.iter().for_each(|t| out.append(&t.send(ctx)));
     ui.missing.iter().for_each(|why| out.append(&words(why, &["small", "muted"])));
     // It has been drawn once it had a frame on the screen; one never shown did no harm either.
     let done = Rc::new(Cell::new(false));
@@ -102,7 +113,7 @@ pub fn groups(ctx: &Rc<Ctx>, ui: &Ui, at: &str) -> gtk::Widget {
     if ui.root.kind != "stack" || !kids.iter().any(|k| k.kind == "section") {
         return layout(ctx, ui, 0, at);
     }
-    let l = Layout { ctx: ctx.clone(), ui: Rc::new(ui.clone()), index: 0, at: at.to_owned(), live: Live::new(&ctx.env, ui, at) };
+    let l = Layout::new(ctx, ui, 0, at);
     let out = column(16);
     for k in &l.ui.root.kids {
         if k.kind != "section" {
@@ -155,10 +166,10 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
     l.ui.root.walk(&mut |other| all.push(std::ptr::eq(other, n)));
     let Some(which) = all.iter().position(|me| *me) else { return holder.upcast() };
     // The values keep no part alive, and a part keeps its values.
-    let (weak, live, ctx, ui, index, at) = (holder.downgrade(), Rc::downgrade(&l.live), l.ctx.clone(), l.ui.clone(), l.index, l.at.clone());
+    let (weak, live, ctx, ui, index, at, together) = (holder.downgrade(), Rc::downgrade(&l.live), l.ctx.clone(), l.ui.clone(), l.index, l.at.clone(), l.together.clone());
     l.live.follow(move || {
         let (Some(holder), Some(live)) = (weak.upgrade(), live.upgrade()) else { return };
-        let l = Layout { ctx: ctx.clone(), ui: ui.clone(), index, at: at.clone(), live };
+        let l = Layout { ctx: ctx.clone(), ui: ui.clone(), index, at: at.clone(), live, together: together.clone() };
         let mut all = Vec::new();
         l.ui.root.walk(&mut |other| all.push(other));
         let Some(n) = all.get(which) else { return };
@@ -177,6 +188,12 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
     let place = |what: &str| format!("{}/{what}{}", l.at, l.nth(n));
     // What cannot be read was left out by the parser; this is only a last resort.
     let nothing = || gtk::Box::new(gtk::Orientation::Vertical, 0).upcast::<gtk::Widget>();
+    // What the reply asks to have put in order or changed, where there is somebody to do it.
+    if ["list", "pairs", "table"].contains(&n.kind.as_str()) && ctx.pane().is_some() {
+        if let Some(sheet) = Sheet::of(n, &l.live.vars(), None) {
+            return rich_sheet::view(ctx, &l.live, n, sheet, l.index, &sheet::part_name(n, l.nth(n)));
+        }
+    }
     match n.kind.as_str() {
         // Cards and numbers fill their row; signs and buttons are as wide as they are.
         "stack" if n.b("row") && !n.kids.iter().all(|k| ["tags", "button", "text"].contains(&k.kind.as_str())) => {
@@ -266,7 +283,7 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
         "sources" => n.sources().map_or_else(nothing, |x| draw::sources(env, &x)),
         "image" => rich_media::picture(env, &s("alt"), read::safe_path(&s("src")).unwrap_or_default()),
         "chart" => n.chart_live(&l.live.vars()).map_or_else(nothing, |x| {
-            let chart = if pieces::is_share(&x) { pieces::share_bar(&x) } else { rich_chart::chart(&x) };
+            let chart = if pieces::is_share(&x) { pieces::share_bar(&x) } else { rich_chart::chart(env, &x, &place("chart")) };
             let Some(title) = n.s("title") else { return chart };
             let col = column(8);
             col.append(&words(&l.live.fill(&title), &["plate-title"]));
@@ -285,7 +302,7 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
                 });
                 let Some(n) = all.get(which) else { return column(0).upcast() };
                 let vars = l2.live.vars();
-                pieces::table(&l2.live, n, width)
+                pieces::table(&l2.ctx, &l2.live, n, width, &key)
                     .or_else(|| {
                         let g = n.table_live(&vars)?;
                         let cells = |r: &[String]| r.iter().map(|c| Td::plain(c)).collect::<Vec<_>>();
@@ -304,6 +321,9 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
         "form" => n.form().map_or_else(nothing, |x| rich_act::form(ctx, &x, l.index, l.nth(n))),
         "choices" => n.choices().map_or_else(nothing, |x| {
             let name = n.s("id").unwrap_or_else(|| format!("c{}", l.nth(n)));
+            if let Some(t) = &l.together {
+                return t.question(ctx, &x, n.b("multi"), &sheet::question_name(l.nth(n), n));
+            }
             rich_act::layout_choices(ctx, &x, n.b("multi"), l.index, &name)
         }),
         "button" => {
@@ -311,13 +331,26 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
             if n.s("send").is_none() && n.s("submit").is_some() {
                 return nothing();
             }
+            // The values that were set in this layout go with it, and its words may name them.
             let label = s("label");
             let b = pill(&label, true);
             let send = n.s("send").unwrap_or_else(|| label.clone());
-            if send != label {
-                b.set_tooltip_text(Some(&send));
-            }
-            rich_act::sends(ctx, &b, &send);
+            let show = {
+                let (b, live, label, send) = (b.downgrade(), Rc::downgrade(&l.live), label.clone(), send.clone());
+                move || {
+                    let (Some(b), Some(live)) = (b.upgrade(), live.upgrade()) else { return };
+                    let (stand, vars) = (live.standing(), live.vars());
+                    b.set_label(&sheet::filled(&label, &live.setters, &stand, &vars));
+                    b.set_tooltip_text(Some(sheet::filled(&send, &live.setters, &stand, &vars)).filter(|_| send != label).as_deref());
+                }
+            };
+            show();
+            l.live.follow(show);
+            let (live, index, plain) = (l.live.clone(), l.index, l.live.setters.is_empty());
+            rich_act::sends(ctx, &b, plain, move |ctx| {
+                let (stand, vars) = (live.standing(), live.vars());
+                sheet::pressed(&send, &format!("{}/set", ctx.id(index)), &sheet::filled(&label, &live.setters, &stand, &vars), &live.setters, &stand, &vars)
+            });
             b.upcast()
         }
         _ => nothing(),

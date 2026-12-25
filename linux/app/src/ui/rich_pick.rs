@@ -125,6 +125,8 @@ fn is_control(w: &gtk::Widget) -> bool {
         || w.is::<gtk::Native>()
         // A page has a mouse and a selection of its own.
         || w.is::<super::rich_page::Sharp>()
+        // A line is moved by it.
+        || w.has_css_class("sheet-grip")
 }
 
 fn parts_in(w: &gtk::Widget, mark: &mut Option<(String, usize)>, out: &mut Vec<Part>) {

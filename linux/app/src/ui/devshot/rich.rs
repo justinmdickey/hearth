@@ -170,7 +170,7 @@ pub fn button(root: &gtk::Widget, words: &str) -> gtk::Button {
 }
 
 /// What cards remember, on disk: against the pretend server it is otherwise kept in memory only.
-fn kept(dir: &str, app: &App) -> hearth_core::rich_store::RichStore {
+pub fn kept(dir: &str, app: &App) -> hearth_core::rich_store::RichStore {
     let server = app.dev.as_ref().map(|d| d.0.clone()).unwrap_or_default();
     hearth_core::rich_store::RichStore::open(Some(std::path::Path::new(dir).join("kept")), &server)
 }

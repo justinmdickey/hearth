@@ -59,6 +59,8 @@ mod rich_media;
 mod rich_page;
 mod rich_pick;
 mod rich_pieces;
+mod rich_rows;
+mod rich_sheet;
 mod rich_soft;
 mod rich_zoom;
 mod rubber;
