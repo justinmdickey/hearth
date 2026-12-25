@@ -160,8 +160,14 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
     if !l.live.any() || !FOLLOW.contains(&n.kind.as_str()) || !pieces::follows(n) {
         return part(l, n);
     }
+    // The part fills its holder, so that a figure which follows a value is as high as the ones beside it.
     let holder = column(0);
-    holder.append(&part(l, n));
+    holder.set_vexpand(false);
+    let fill = |w: gtk::Widget| {
+        w.set_vexpand(true);
+        w
+    };
+    holder.append(&fill(part(l, n)));
     let mut all = Vec::new();
     l.ui.root.walk(&mut |other| all.push(std::ptr::eq(other, n)));
     let Some(which) = all.iter().position(|me| *me) else { return holder.upcast() };
@@ -176,7 +182,7 @@ fn node(l: &Layout, n: &Node) -> gtk::Widget {
         while let Some(c) = holder.first_child() {
             holder.remove(&c);
         }
-        holder.append(&part(&l, n));
+        holder.append(&fill(part(&l, n)));
     });
     holder.upcast()
 }
@@ -261,14 +267,17 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
         "lanes" => pieces::lanes(&l.live, n),
         "notice" => {
             let (class, head) = match n.level() {
-                Some(Level::Success) => ("success", "Success"),
-                Some(Level::Warning) => ("warning", "Warning"),
-                Some(Level::Error) => ("error", "Error"),
-                _ => ("info", "Info"),
+                Some(Level::Success) => ("success", Some("Success")),
+                Some(Level::Warning) => ("warning", Some("Warning")),
+                Some(Level::Error) => ("error", Some("Error")),
+                // A plain note is no state: without a title it is only its words.
+                _ => ("info", None),
             };
             let out = edge(class);
-            out.append(&words(n.s("title").as_deref().unwrap_or(head), &["name"]));
-            out.append(&draw::text(&l.live.fill(&s("text")), &["dim"]));
+            let title = n.s("title");
+            let head = title.as_deref().or(head);
+            head.iter().for_each(|h| out.append(&words(h, &["name"])));
+            out.append(&draw::text(&l.live.fill(&s("text")), if head.is_some() { &["dim"] } else { &[] }));
             out.upcast()
         }
         "tags" => {

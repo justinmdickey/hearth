@@ -465,19 +465,21 @@ fun CompareView(b: CompareBlock) {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(vertical = 8.dp)) {
         b.title?.let { T(it, HearthType.title, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        // A long word in front of the rows ("Recommended") gets the room it needs before it is broken.
+        val side = (b.rows.maxOfOrNull { r -> r.first.split(' ', '-', '/').maxOf { it.length } } ?: 0).let { (it * 0.07f * androidx.compose.ui.platform.LocalDensity.current.fontScale).coerceIn(0.7f, 1.05f) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-            Spacer(Modifier.weight(0.7f))
+            Spacer(Modifier.weight(side))
             listOf(b.left, b.right).forEachIndexed { i, n ->
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.Start) {
                     T(n, HearthType.label, if (b.pick == i) c.accentText else c.text)
-                    T(if (b.pick == i) "Pick" else " ", HearthType.caption, c.accentText)
+                    if (b.pick == i) T("Pick", HearthType.caption, c.accentText)
                 }
             }
         }
         b.rows.forEach { (label, l, r) ->
             androidx.compose.material3.HorizontalDivider(color = c.hairline)
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                T(label, HearthType.caption, c.textMuted, Modifier.weight(0.7f).padding(horizontal = 8.dp, vertical = 10.dp))
+                T(label, HearthType.caption, c.textMuted, Modifier.weight(side).padding(horizontal = 8.dp, vertical = 10.dp))
                 listOf(l, r).forEachIndexed { i, v -> T(v, HearthType.body, if (b.pick == i) c.accentText else c.text, Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 10.dp)) }
             }
         }
@@ -493,22 +495,28 @@ fun StepsView(b: StepsBlock) {
     var at by remember(id) { mutableIntStateOf(env.blocks.get("steps:$id")?.toIntOrNull() ?: 0) }   // b.steps.size = done
     fun go(n: Int) { at = n; env.blocks.put("steps:$id", n.toString()) }
     val n = b.steps.size; val done = at >= n
-    b.steps.forEachIndexed { i, (t, more) -> if (i != at) FindOpens({ listOfNotNull(t, more) }) { at = i } }
-    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        b.title?.let { T(it, HearthType.caption, c.textSecondary) }
-        if (done) {
-            b.steps.forEachIndexed { i, (t, _) -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T("✓", HearthType.rowTitle, c.accentText); T("${i + 1}. $t", HearthType.rowTitle, c.textSecondary) } }
-            PillButton("Restart", { go(0) })
-        } else {
-            T("Step ${at + 1} of $n", HearthType.caption, c.textMuted)
-            T(b.steps[at].first, HearthType.title)
-            Box(Modifier.heightIn(min = 44.dp)) { b.steps[at].second?.let { T(it, HearthType.body, c.textSecondary) } }
-            Box(Modifier.fillMaxWidth().height(3.dp).background(c.track)) { Box(Modifier.fillMaxWidth((at + 1f) / n).height(3.dp).background(c.accent)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("Back", { go(at - 1) }, enabled = at > 0)
-                PillButton(if (at == n - 1) "Done" else "Next", { go(at + 1) })
+    // Every step is there to read at once; the one the person is at stands out and has the buttons under it.
+    Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            T(b.title.orEmpty(), HearthType.title, modifier = Modifier.weight(1f))
+            T(if (done) "Done" else "Step ${at + 1} of $n", HearthType.caption, c.textMuted, Modifier.padding(top = 3.dp))
+        }
+        b.steps.forEachIndexed { i, (t, more) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(scaled(24)).clip(CircleShape).background(if (i == at) c.accent else c.raised), contentAlignment = Alignment.Center) {
+                    if (i < at) IconMark("check", c.accentText, scaled(14)) else T("${i + 1}", HearthType.caption, if (i == at) c.onAccent else c.textSecondary)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T(t, HearthType.rowTitle.copy(fontWeight = if (i == at) androidx.compose.ui.text.font.FontWeight.SemiBold else null), if (i < at) c.textSecondary else c.text)
+                    more?.let { T(it, HearthType.body, if (i < at) c.textMuted else c.textSecondary) }
+                    if (i == at) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton(if (at == n - 1) "Done" else "Next", { go(at + 1) })
+                        if (at > 0) PillButton("Back", { go(at - 1) }, quiet = true)
+                    }
+                }
             }
         }
+        if (done) PillButton("Restart", { go(0) }, quiet = true)
     }
 }
 

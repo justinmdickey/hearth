@@ -126,6 +126,28 @@ class UiPiecesTest {
         val short = List(8) { 5 }
         assertEquals(emptyList<Int>(), UiPieces.tableUnder(short, short, 328.0, 8.0)); assertFalse(UiPieces.tableFits(short, short, emptyList(), 328.0, 8.0))
         assertEquals(emptyList<Int>(), UiPieces.tableUnder(listOf(10, 60), listOf(4, 4), 100.0, 8.0))   // two columns stay a grid
+        // Three things compared in words, with room for a few on each line: they stay side by side.
+        assertTrue(UiPieces.tableRoomy(4, 700.0, 8.0)); assertFalse(UiPieces.tableRoomy(4, 600.0, 8.0))
+        assertEquals(emptyList<Int>(), UiPieces.tableUnder(listOf(12, 40, 30, 35), listOf(0, 5, 5, 8), 700.0, 8.0))
+        assertEquals("one long note is not a comparison", listOf(3), UiPieces.tableUnder(listOf(12, 8, 8, 90), listOf(0, 5, 5, 8), 330.0, 8.0))
+    }
+
+    @Test fun `two things compared in short words stay side by side on a phone`() {
+        val cells = listOf(listOf("Price", "Upkeep"), listOf("$600 and a battery", "none"), listOf("$300", "oil, plug and filter"))
+        val side = UiPieces.tableSide(cells, 380.0, 8.0)!!
+        assertEquals(380.0, side.sum(), 0.01); assertEquals(side[1], side[2], 0.01); assertTrue(side[0] < side[1])
+        assertEquals("a word would be broken", null, UiPieces.tableSide(listOf(listOf("Responsibilities"), listOf("a"), listOf("b")), 380.0, 8.0))
+        assertEquals("sentences", null, UiPieces.tableSide(listOf(listOf("Price"), listOf("a ".repeat(23)), listOf("b")), 380.0, 8.0))
+        assertEquals("four columns", null, UiPieces.tableSide(cells + listOf(listOf("x", "y")), 380.0, 8.0))
+        assertEquals("large type", null, UiPieces.tableSide(cells, 200.0, 8.0 * 1.6))
+    }
+
+    @Test fun `every row keeps the place of the icon when one row has one, and figures are not left alone`() {
+        fun items(s: String) = Json.parseToJsonElement(s).jsonArray
+        assertTrue(UiPieces.listIcons(items("""[{"text":"a","icon":"star"},{"text":"b"}]""")))
+        assertFalse(UiPieces.listIcons(items("""["a",{"text":"b","icon":null}]""")))
+        assertFalse("a bar goes to the far end", UiPieces.listIcons(items("""[{"text":"a","icon":"star","bar":40}]""")))
+        assertEquals(listOf(2, 2), UiPieces.statRows(List(4) { Triple(5, 5, false) }, 388.0, 1.0).map { it.size })
     }
 
     @Test fun `a timer counts from when it was started and keeps its place when paused`() {

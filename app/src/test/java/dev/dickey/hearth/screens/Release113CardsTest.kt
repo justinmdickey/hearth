@@ -73,6 +73,11 @@ class Release113CardsTest {
         assertEquals(KvLayout.Mode.Inline, p.mode)
     }
 
+    @Test fun `a short value stays at the right edge and a long label wraps beside it`() {
+        assertEquals(KvLayout.Plan(KvLayout.Mode.Inline, 208, 80), KvLayout.plan(300, 12, 70, 260, 80, 40))
+        assertEquals("a label whose longest word has no room there", KvLayout.Mode.Stacked, KvLayout.plan(300, 12, 220, 260, 80, 40).mode)
+    }
+
     @Test fun `a long value keeps the label whole and wraps beside it`() {
         val p = KvLayout.plan(300, 12, 70, 70, 500, 60)
         assertEquals(KvLayout.Mode.Beside, p.mode)

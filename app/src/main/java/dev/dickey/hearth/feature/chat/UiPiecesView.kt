@@ -123,7 +123,7 @@ internal fun toneColor(t: String?, c: HearthColors, plain: Color = c.text): Colo
 
 /** A size that grows with the person's text size. */
 @Composable
-private fun scaled(v: Int): Dp = with(LocalDensity.current) { v.sp.toDp() }
+internal fun scaled(v: Int): Dp = with(LocalDensity.current) { v.sp.toDp() }
 
 // ---------- marks ----------
 
@@ -311,8 +311,11 @@ internal fun ListPart(n: UiNode) {
     val c = Hearth.colors; val live = LocalUiLive.current; val still = LocalStill.current
     val base = "l:" + n.p.toString().hashCode()
     val check = n.b("check"); val reveal = n.b("reveal")
-    val bare = UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty())
-    Column(verticalArrangement = Arrangement.spacedBy(if (bare) 6.dp else 4.dp)) {
+    val items = n.arr("items").orEmpty()
+    val bare = UiPieces.listBare(n.b("ordered"), items)
+    // Rows with a second line stand further apart than the two lines of a row; rows that are pressed have their own height.
+    val apart = if (check || reveal) 0.dp else if (items.any { it is JsonObject && "detail" in it }) 10.dp else if (bare) 6.dp else 4.dp
+    Column(verticalArrangement = Arrangement.spacedBy(apart)) {
         n.arr("items")?.forEachIndexed { i, it ->
             val o = it as? JsonObject
             val t = live.fill(if (o != null) UiPieces.str(o["text"]).orEmpty() else (it as? JsonPrimitive)?.content.orEmpty())
@@ -320,11 +323,13 @@ internal fun ListPart(n: UiNode) {
             val on = live.get("$base:$i") == "1"
             val icon = o != null && "icon" in o && "bar" !in o && "ring" !in o && "dots" !in o && "spark" !in o
             val tap = (check || (reveal && d != null)) && !still
-            val row = if (tap) Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = if (check) Role.Checkbox else Role.Button) { v -> live.put("$base:$i", if (v) "1" else null) } else Modifier.fillMaxWidth()
+            val row = if (tap) Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(on, role = if (check) Role.Checkbox else Role.Button) { v -> live.put("$base:$i", if (v) "1" else null) } else Modifier.fillMaxWidth()
             Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = if (tap) Alignment.CenterVertically else Alignment.Top) {
                 when {
                     check -> Box(Modifier.size(scaled(18)).clip(RoundedCornerShape(5.dp)).background(if (on) c.accent else Color.Transparent).border(1.5.dp, if (on) c.accent else c.textMuted, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) { if (on) IconMark("check", c.onAccent, scaled(14)) }
-                    icon -> MarkView(o!!)
+                    icon -> Box(Modifier.height(scaled(24)), contentAlignment = Alignment.Center) { MarkView(o!!) }
+                    // One row with an icon in front, and every row keeps that place: the words stand under each other.
+                    UiPieces.listIcons(items) && !n.b("ordered") -> T("•", HearthType.rowTitle, c.textSecondary, Modifier.width(scaled(18)), align = androidx.compose.ui.text.style.TextAlign.Center)
                     bare -> {}
                     else -> T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.width(scaled(20)))
                 }
@@ -358,7 +363,7 @@ private fun tableWidths(t: MdBlock.Table, marks: List<List<JsonObject?>>?, scale
 }
 
 @Composable
-internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: List<Int>, index: Int) {
+internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: List<Int>, index: Int, side: List<Double>? = null) {
     val c = Hearth.colors; val still = LocalStill.current
     fun words(spans: List<Span>?) = spans.orEmpty().joinToString("") { it.text }
     val cols = t.header.indices.filter { it !in under }
@@ -367,7 +372,7 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
     // The first column takes what the others leave and may wrap; every other column is as wide as its longest
     // words (and its mark), so a number is never broken and a heading never cut short.
     val wide = tableWidths(t, marks, LocalDensity.current.fontScale, order.col)
-    fun RowScope.cell(k: Int, i: Int): Modifier = if (k == 0) Modifier.weight(1f) else Modifier.width(wide[i].dp)
+    fun RowScope.cell(k: Int, i: Int): Modifier = if (side != null) Modifier.weight(side[i].toFloat()) else if (k == 0) Modifier.weight(1f) else Modifier.width(wide[i].dp)
     // As in every table of the app: headings in capitals, a column of numbers set to the right.
     val right = t.header.indices.map { i -> i > 0 && t.right.getOrNull(i) == true && marks?.none { it.getOrNull(i)?.hasMark() == true } != false }
     val end = androidx.compose.ui.text.style.TextAlign.End
@@ -375,7 +380,7 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
         TableFilter(order, said.size)
         // A grid of one column has no heading row: its other columns stand under each row behind their headings.
         if (cols.size > 1) Row(Modifier.fillMaxWidth()) {
-            cols.forEachIndexed { k, i -> T(words(t.header[i]).uppercase() + order.mark(i), HearthType.captionHeading, if (order.col == i) c.accentText else c.textMuted, cell(k, i).then(if (still) Modifier else Modifier.clickable(onClickLabel = "Sort by " + words(t.header[i]).ifBlank { "column ${i + 1}" }) { order.sort(i) }).padding(horizontal = 8.dp, vertical = 12.dp), maxLines = 1, align = if (right[i]) end else null) }
+            cols.forEachIndexed { k, i -> T(words(t.header[i]).uppercase() + order.mark(i), HearthType.captionHeading, if (order.col == i) c.accentText else c.textMuted, cell(k, i).then(if (still) Modifier else Modifier.clickable(onClickLabel = "Sort by " + words(t.header[i]).ifBlank { "column ${i + 1}" }) { order.sort(i) }).padding(horizontal = 8.dp, vertical = 12.dp), maxLines = if (side != null) 2 else 1, align = if (right[i]) end else null) }
         }
         order.rows.forEach { r ->
             val row = t.rows[r]
@@ -391,7 +396,17 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
                         }
                     }
                 }
-                under.forEach { i -> val text = words(row.getOrNull(i)); if (text.isNotEmpty()) T(words(t.header[i]).let { h -> if (h.isBlank()) text else "$h: $text" }, HearthType.body, c.textSecondary, Modifier.padding(horizontal = 8.dp)) }
+                under.forEach { i ->
+                    val text = words(row.getOrNull(i)); val h = words(t.header[i]); val m = marks?.getOrNull(r)?.getOrNull(i)?.takeIf { it.hasMark() }
+                    if (text.isEmpty() && m == null) return@forEach
+                    // With nothing left in the grid the names stand under each other, and so do the values behind them; a mark goes with its words.
+                    if (cols.size == 1 && h.isNotBlank()) Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        T(h, HearthType.caption, c.textMuted, Modifier.weight(0.4f))
+                        Row(Modifier.weight(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp)) { if (text.isNotEmpty()) T(text, HearthType.body, c.text, Modifier.weight(1f, fill = false)); m?.let { MarkView(it) } }
+                    } else Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        T(if (h.isBlank()) text else "$h: $text".trimEnd(' ', ':'), HearthType.body, c.textSecondary, Modifier.weight(1f, fill = false)); m?.let { MarkView(it) }
+                    }
+                }
             }
         }
     }
@@ -410,7 +425,9 @@ internal fun UiTablePart(n: UiNode, index: Int) {
         val lens = t.header.indices.map { i -> t.rows.maxOfOrNull { r -> words(r.getOrNull(i)).length } ?: 0 }
         val first = UiPieces.tableUnder(lens, heads, maxWidth.value.toDouble(), 8 * scale)
         val fits = UiPieces.tableFits(lens, heads, first, maxWidth.value.toDouble(), 8 * scale)
-        if (marks == null && (first.isEmpty() || !fits)) TableView(t, index)
+        val side = if (first.isEmpty() && fits) null else UiPieces.tableSide(t.header.indices.map { i -> t.rows.map { r -> words(r.getOrNull(i)) } }, maxWidth.value.toDouble(), 8 * scale)
+        if (marks == null && (first.isEmpty() || !fits || side != null)) TableView(t, index)
+        else if (side != null) UiTable(t, marks, emptyList(), index, side)
         else {
             val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i)?.hasMark() == true } == true }
             val room = UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale)

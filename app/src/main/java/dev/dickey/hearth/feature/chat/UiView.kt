@@ -131,9 +131,13 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) { val place = remember { OnScreen() }; BoxWithConstraints(Modifier.fillMaxWidth().then(place.modifier)) {
             // Short figures share a line where their words fit whole; long ones get a line each.
             val figures = n.kids.map { k -> val v = k.s("until")?.let { countdownWords(it, place).text.padEnd(11) } ?: live.figure(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
-            val rows = UiPieces.statRows(figures, maxWidth.value.toDouble(), LocalDensity.current.fontScale.toDouble())
+            val room = maxWidth.value.toDouble()
+            val rows = UiPieces.statRows(figures, room, LocalDensity.current.fontScale.toDouble())
             var at = 0
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(need.toFloat())) { UiNodeView(n.kids[first + i], x) } } } } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size
+                // Tiles of one line are as wide as each other where that is enough for all of them, and always as high.
+                val even = row.max() <= (room - 8 * (row.size - 1)) / row.size
+                Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(if (even) 1f else need.toFloat()).fillMaxHeight(), propagateMinConstraints = true) { UiNodeView(n.kids[first + i], x) } } } } }
         } } else if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
@@ -205,14 +209,14 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             val tone = n.tone(c)
             // Treatment D (issue #5): tinted block with a 3px state-coloured left edge; head in `text`
             // at weight 500, body in `textSecondary`. Without a title the level word is the head, so
-            // every state still carries a word and never colour alone.
+            // every state still carries a word and never colour alone; a plain note is no state and has no head.
             val tint = when (level) { "success" -> c.successTint; "warning" -> c.warningTint; "error" -> c.errorTint; else -> c.infoTint }
-            val head = n.s("title") ?: when (level) { "success" -> "Success"; "warning" -> "Warning"; "error" -> "Error"; else -> "Info" }
+            val head = n.s("title") ?: when (level) { "success" -> "Success"; "warning" -> "Warning"; "error" -> "Error"; else -> null }
             Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).clip(RoundedCornerShape(10.dp)).background(tint)) {
                 Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    T(head, HearthType.label, c.text)
-                    T(live.fill(n.s("text").orEmpty()), HearthType.body, c.textSecondary)
+                    head?.let { T(it, HearthType.label, c.text) }
+                    T(live.fill(n.s("text").orEmpty()), HearthType.body, if (head == null) c.text else c.textSecondary)
                 }
             }
         }

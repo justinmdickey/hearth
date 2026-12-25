@@ -204,6 +204,9 @@ private fun Modifier.tapUnless(still: Boolean, label: String, onTap: () -> Unit)
 // ---------- table ----------
 
 /** [lengths]: a column of comparable amounts gets quiet bars beside its numbers ([TableLogic.bars]). A `ui` block says itself where it wants bars. */
+/** A table written as records has headings to sort by when it has more rows than this. */
+private const val SORT_FROM = 6
+
 @Composable
 fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     val c = Hearth.colors
@@ -228,10 +231,14 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     TableFilter(shown, b.rows.size)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
-    val stacked = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp)
+    val char = 8.0 * androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val tight = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp) && !UiPieces.tableRoomy(cols, maxWidth.value.toDouble(), char)
+    val side = if (tight) UiPieces.tableSide((0 until cols).map { i -> said.map { it.getOrElse(i) { "" } } }, maxWidth.value.toDouble(), char) else null
+    val stacked = tight && side == null
     if (stacked) Column(Modifier.fillMaxWidth()) {
+        // The names stand in every row here, so over the rows they are only for sorting: a handful of rows needs none.
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (rows.size > SORT_FROM) androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             b.header.forEachIndexed { i, h ->
                 if (!named[i]) return@forEachIndexed
                 val mark = shown.mark(i)
@@ -257,14 +264,14 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     Box(Modifier.fillMaxWidth()) {
         Column(if (scroll) Modifier.width((weights.sum() * 9 + cols * 16).dp) else Modifier.fillMaxWidth()) {
             // A column's share counts its padding too, so that a short first column ("Mon") keeps room for its word.
-            fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(weights[i] * 8f + 16f)
+            fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(side?.get(i)?.toFloat() ?: (weights[i] * 8f + 16f))
             Row(Modifier.fillMaxWidth()) {
                 b.header.forEachIndexed { i, h ->
                     val mark = shown.mark(i)
                     Text(
                         h.joinToString("") { it.text }.uppercase() + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
                         textAlign = aligns[i],
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        maxLines = if (side != null) 2 else 1, overflow = TextOverflow.Ellipsis,
                         modifier = cellMod(i).tapUnless(still, sortBy(i)) { shown.sort(i) }.heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }

@@ -1306,6 +1306,14 @@ sign or a short unit, and the words of a unit are said once above the plot; bars
 when every label fits under its group uncut, otherwise they lie down, one row a label, with the label written in full;
 in a plain table a column's share of the width counts its padding, so a short first column keeps room for its word.
 
+A `steps` block shows all of its steps: the one the person is at is marked and has Next and Back under it, the ones
+behind it are ticked. A `notice` of level `info` without a title is only its words; the other levels keep their word as
+the head. When one row of a `list` has an icon, every row keeps that place, with a dot where it has none. Columns of
+words that are compared (more than one column with cells over 18 characters) stay side by side while each has room for
+about 20 characters; on a phone, a table of three columns with cells of at most 44 characters does so whenever no word
+would be broken. Figures in one row are equally high, and a fourth one is not left alone under three. In `pairs` a short
+value stays at the right edge and a long label wraps beside it.
+
 ### Answered in place
 
 A reply can ask for more than a tap on an option. What the person does stays on the device until they press the button;

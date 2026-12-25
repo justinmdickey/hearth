@@ -19,11 +19,13 @@ object KvLayout {
 
     /**
      * [labelMin] is the label's longest word, [labelMax] its full width on one line, [valueMax] the value on one line.
-     * Rule: both fit on one line, value right-aligned (Inline). Else the label keeps at least its longest word and at most
+     * Rule: both fit on one line, value right-aligned (Inline); a short value (at most half of the row) stays there and a long
+     * label wraps beside it, so that the figures of a list stand under each other. Else the label keeps at least its longest word and at most
      * 40% of the row, the value wraps beside it (Beside); if the value would get less than 35% of the row, the row stacks.
      */
     fun plan(width: Int, gap: Int, labelMin: Int, labelMax: Int, valueMax: Int, valueMin: Int): Plan {
         if (labelMax + gap + valueMax <= width) return Plan(Mode.Inline, labelMax, valueMax)
+        if (valueMax <= width / 2 && width - gap - valueMax >= labelMin) return Plan(Mode.Inline, width - gap - valueMax, valueMax)
         val labelW = labelMax.coerceAtMost((width * 0.4f).toInt()).coerceAtLeast(labelMin).coerceAtMost(width)
         val valueW = width - gap - labelW
         val need = maxOf(valueMin, (width * 0.35f).toInt())
@@ -31,7 +33,7 @@ object KvLayout {
     }
 }
 
-/** A label with a value. Never breaks a label mid-word: the value wraps (left-aligned), or the row stacks. Right-aligned only when it fits on one line. */
+/** A label with a value. Never breaks a label mid-word: the value wraps (left-aligned), or the row stacks. Right-aligned when it fits on one line. */
 @Composable
 fun KvRow(label: String, value: String, labelStyle: TextStyle, valueStyle: TextStyle, labelColor: Color, valueColor: Color = Color.Unspecified, modifier: Modifier = Modifier) {
     val v = if (valueColor == Color.Unspecified) dev.dickey.hearth.ui.theme.Hearth.colors.text else valueColor

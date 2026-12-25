@@ -754,10 +754,13 @@ pub fn list_is_new(n: &Node) -> bool {
 }
 
 pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
-    let out = column(6);
+    let items = n.arr("items").map(Vec::as_slice).unwrap_or_default();
+    // Rows with a second line stand further apart than the two lines of a row.
+    let out = column(if items.iter().any(|i| i.get("detail").is_some_and(|d| !d.is_null())) { 10 } else { 6 });
     let vars = live.vars();
     let (check, reveal) = (n.b("check"), n.b("reveal"));
-    let bare = pieces::list_bare(n.b("ordered"), n.arr("items").map(Vec::as_slice).unwrap_or_default());
+    let bare = pieces::list_bare(n.b("ordered"), items);
+    let icons = !n.b("ordered") && pieces::list_icons(items);
     let word = |v: &Value| v.as_str().map(str::to_owned).unwrap_or_else(|| if v.is_null() { String::new() } else { v.to_string() });
     for (i, item) in n.arr("items").into_iter().flatten().enumerate() {
         let o = item.as_object();
@@ -793,10 +796,16 @@ pub fn list(live: &Rc<Live>, n: &Node, nth: usize) -> gtk::Widget {
         } else if let Some(m) = o.filter(|_| icon_first).and_then(|o| mark(o, &vars)) {
             m.set_valign(gtk::Align::Start);
             line.append(&m);
-        } else if !bare {
+        } else if !bare || icons {
             let bullet = words(&if n.b("ordered") { format!("{}.", i + 1) } else { "•".to_owned() }, &["dim", "list-mark"]);
             bullet.set_valign(gtk::Align::Start);
             bullet.set_width_chars(2);
+            // One row with an icon in front, and every row keeps that place: the words stand under each other.
+            if icons {
+                bullet.set_width_chars(-1);
+                bullet.set_xalign(0.5);
+                bullet.set_size_request(22, -1);
+            }
             line.append(&bullet);
         }
         if let Some(d) = detail {
@@ -912,7 +921,8 @@ pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Opt
         return None;
     }
     let mark_at = |r: usize, c: usize| marks.as_ref().and_then(|m| m.get(r)).and_then(|m| m.get(c)).and_then(Option::as_ref);
-    let wide: Vec<f64> = (0..cols).map(|c| g.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0, |t| len(t).min(28)) as f64 * 8.0 + pieces::mark_room(mark_at(r, c))).fold(heads[c] as f64 * 8.0, f64::max) + 24.0).collect();
+    let most = if pieces::table_roomy(cols, width, 8.0) { 18 } else { 28 };
+    let wide: Vec<f64> = (0..cols).map(|c| g.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0, |t| len(t).min(most)) as f64 * 8.0 + pieces::mark_room(mark_at(r, c))).fold(heads[c] as f64 * 8.0, f64::max) + 24.0).collect();
     let marked: Vec<bool> = (0..cols).map(|c| (0..g.rows.len()).any(|r| mark_at(r, c).is_some_and(has_mark))).collect();
     let named: Vec<bool> = g.columns.iter().map(|h| !h.trim().is_empty()).collect();
     let under = pieces::table_alone(&pieces::table_room(&first, &wide, &marked, width, 96.0), &named, &marked);
@@ -926,6 +936,7 @@ pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Opt
         grid.attach(&h.button, k as i32, 0, 1, 1);
         heads.push(h);
     }
+    let names = g.rows.iter().filter_map(|r| r.first()).flat_map(|t| t.split(' ')).map(len).max().unwrap_or(1).clamp(1, 14);
     let mut rows = Vec::new();
     for (r, cells) in g.rows.iter().enumerate() {
         let mut parts = Vec::new();
@@ -938,7 +949,9 @@ pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Opt
             if !text.is_empty() || m.is_none() {
                 let l = draw::text(if text.is_empty() { "–" } else { &text }, if text.is_empty() { &["muted"] } else { &[] });
                 // The first column takes what the others leave and wraps; a short one is never broken.
-                if k > 0 {
+                if k == 0 {
+                    l.set_width_chars(names as i32);
+                } else {
                     l.set_width_chars(len(&text).clamp(1, 18) as i32);
                     l.set_max_width_chars(28);
                     l.set_wrap(len(&text) > 18);
@@ -960,11 +973,25 @@ pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Opt
             }
             parts.push(Part { w: cell.upcast(), col: k as i32, sub: 0, wide: 1 });
         }
-        let below: Vec<String> = under.iter().filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) })).collect();
+        let below: Vec<(String, Option<gtk::Widget>)> = under
+            .iter()
+            .filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| (if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) }, mark_at(r, *c).and_then(|m| mark(m, &vars)))))
+            .collect();
         if !below.is_empty() {
             let col = column(2);
             col.add_css_class("cell-under");
-            below.iter().for_each(|t| col.append(&draw::text(t, &["dim"])));
+            for (t, m) in below {
+                let words = draw::text(&t, &["dim"]);
+                let Some(m) = m else {
+                    col.append(&words);
+                    continue;
+                };
+                // The mark goes with its words.
+                let line = row(8);
+                line.append(&words);
+                line.append(&m);
+                col.append(&line);
+            }
             parts.push(Part { w: col.upcast(), col: 0, sub: 1, wide: shown.len() as i32 });
         }
         rows.push(parts);

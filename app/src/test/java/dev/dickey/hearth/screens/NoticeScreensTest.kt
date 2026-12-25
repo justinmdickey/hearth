@@ -63,9 +63,9 @@ class NoticeScreensTest {
         rule.onRoot().captureRoboImage("../docs/screenshots/1.18.0/notice-light.png", RoborazziOptions())
     }
 
-    @Test fun `a notice without a title carries its level word`() {
+    @Test fun `a plain notice without a title is only its words, and one that warns keeps its word`() {
         rule.setContent { HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) { host()() } }
-        rule.onNodeWithText("Info").assertExists()                       // the title-less info notice shows its level as the head
+        rule.onNodeWithText("Info").assertDoesNotExist()                 // "Info" over a tip says nothing
         rule.onNodeWithText("A new version is ready to install.").assertExists()
         rule.onNodeWithText("Certificate expires soon").assertExists()
         rule.onNodeWithText("Warning").assertExists()                    // the markdown callout keeps its kind word

@@ -2156,6 +2156,11 @@ pub fn unit_under(unit: &str) -> bool {
     u.chars().count() > 6 || u.contains(' ')
 }
 
+/// Whether any row has an icon in front of its words: then every row keeps that place, with a dot where it has none.
+pub fn list_icons(items: &[Value]) -> bool {
+    items.iter().filter_map(Value::as_object).any(|o| o.get("icon").is_some_and(|i| !i.is_null()) && !["bar", "ring", "dots", "spark"].iter().any(|k| o.contains_key(*k)))
+}
+
 /// A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers.
 pub fn list_bare(ordered: bool, items: &[Value]) -> bool {
     !ordered && items.iter().filter_map(Value::as_object).any(|o| ["bar", "ring", "dots", "spark", "detail"].iter().any(|k| o.get(*k).is_some_and(|v| !v.is_null())))
@@ -2253,6 +2258,11 @@ fn column(lens: &[usize], heads: &[usize], i: usize, one: f64) -> f64 {
     (lens[i].max(heads.get(i).copied().unwrap_or(0)).clamp(4, 28) + 2) as f64 * one
 }
 
+/// Whether every column of a table has room for a few words on a line (18 characters and its edges).
+pub fn table_roomy(cols: usize, width: f64, one: f64) -> bool {
+    cols > 0 && width / cols as f64 >= 20.0 * one
+}
+
 /// A table is never cut off and never scrolls sideways. When its columns do not fit `width`, the
 /// column with the longest words leaves the grid and is written under each row with its heading
 /// in front; then the next, until what is left fits. The first column always stays, and a column
@@ -2260,6 +2270,10 @@ fn column(lens: &[usize], heads: &[usize], i: usize, one: f64) -> f64 {
 /// characters, `heads` the length of each heading, `one` the width of a character.
 pub fn table_under(lens: &[usize], heads: &[usize], width: f64, one: f64) -> Vec<usize> {
     let mut under: Vec<usize> = Vec::new();
+    // Several columns of words that all have room to wrap stay side by side: they are there to be compared.
+    if lens.iter().skip(1).filter(|l| **l > 18).count() > 1 && table_roomy(lens.len(), width, one) {
+        return under;
+    }
     loop {
         let need: f64 = (0..lens.len()).filter(|i| !under.contains(i)).map(|i| column(lens, heads, i, one)).sum();
         let rest: Vec<usize> = (1..lens.len()).filter(|i| !under.contains(i)).collect();

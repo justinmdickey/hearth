@@ -935,11 +935,14 @@ object UiPieces {
     /** A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers. */
     fun listBare(ordered: Boolean, items: List<JsonElement>): Boolean = !ordered && items.any { it is JsonObject && (listOf("bar", "ring", "dots", "spark", "detail").any { k -> k in it && it[k] !is JsonNull }) }
 
+    /** Whether any row has an icon in front of its words: then every row keeps that place, with a dot where it has none. */
+    fun listIcons(items: List<JsonElement>): Boolean = items.any { it is JsonObject && it["icon"].let { i -> i != null && i !is JsonNull } && listOf("bar", "ring", "dots", "spark").none { k -> k in it } }
+
     /**
      * Which figures share a line in [width] (dp, at text scale [scale]): each line takes figures while their words fit whole, at
      * most three, so short figures stand side by side and a long one gets a line of its own. Returns the room each figure
      * needs, line by line. [figures]: for each the length of its label, the length of what is written large, and whether that
-     * is a big figure.
+     * is a big figure. One figure is not left alone under a line of three: they stand two and two.
      */
     fun statRows(figures: List<Triple<Int, Int, Boolean>>, width: Double, scale: Double): List<List<Double>> {
         val rows = ArrayList<MutableList<Double>>()
@@ -948,6 +951,8 @@ object UiPieces {
             val last = rows.lastOrNull()
             if (last != null && last.size < 3 && last.sum() + last.size * 8 + need <= width) last += need else rows += mutableListOf(need)
         }
+        val (over, last) = rows.getOrNull(rows.size - 2) to rows.lastOrNull()
+        if (over?.size == 3 && last?.size == 1 && over.last() + last[0] + 8 <= width) last.add(0, over.removeAt(2))
         return rows
     }
 
@@ -1012,6 +1017,9 @@ object UiPieces {
         return if (s >= 3600) "${s / 3600}:" + ((s / 60) % 60).toString().padStart(2, '0') + tail else "${s / 60}" + tail
     }
 
+    /** Whether every column of a table has room for a few words on a line (18 characters and its edges). */
+    fun tableRoomy(cols: Int, width: Double, char: Double): Boolean = cols > 0 && width / cols >= 20 * char
+
     /**
      * A table is never cut off and never scrolls sideways. When its columns do not fit [width], the column with the
      * longest words leaves the grid and is written under each row with its heading in front; then the next, until what
@@ -1020,6 +1028,8 @@ object UiPieces {
      */
     fun tableUnder(lens: List<Int>, heads: List<Int>, width: Double, char: Double): List<Int> {
         val under = ArrayList<Int>()
+        // Several columns of words that all have room to wrap stay side by side: they are there to be compared.
+        if (lens.drop(1).count { it > 18 } > 1 && tableRoomy(lens.size, width, char)) return under
         fun need() = lens.indices.filter { it !in under }.sumOf { (maxOf(lens[it], heads[it]).coerceIn(4, 28) * char) + 2 * char }
         while (need() > width) {
             val rest = lens.indices.filter { it > 0 && it !in under }
@@ -1030,6 +1040,20 @@ object UiPieces {
             under += worst
         }
         return under.sorted()
+    }
+
+    /**
+     * Two things side by side stay so on a narrow screen: a table of three columns whose cells are short enough to wrap in
+     * their column. The width of each column in dp, or null when it is no such table or a word would be broken.
+     * [cells]: the words of each column, without the heading; [char] the width of one character.
+     */
+    fun tableSide(cells: List<List<String>>, width: Double, char: Double): List<Double>? {
+        if (cells.size != 3 || cells.any { c -> c.any { it.length > 44 } }) return null
+        fun word(c: List<String>) = c.maxOfOrNull { t -> t.split(' ', '/', '-', '–').maxOf { it.length } } ?: 0
+        // One word alone is wider than the same letters in a sentence are on average.
+        val first = (word(cells[0]) * char * 1.15 + 16).coerceAtLeast(width * 0.22)
+        val each = (width - first) / 2
+        return if (first > width * 0.36 || cells.drop(1).any { word(it) * char * 1.15 + 16 > each }) null else listOf(first, each, each)
     }
 
     /**

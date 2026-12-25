@@ -587,12 +587,10 @@ fn time(value: &str, changed: impl Fn(String) + 'static) -> gtk::Widget {
 
 // ---- steps ----
 
-/// Steps one at a time; where the person is stays after a restart.
+/// All steps to read at once; the one the person is at stands out and has the buttons under it.
+/// Where they are stays after a restart.
 pub fn steps(ctx: &Rc<Ctx>, s: &Steps, index: usize) -> gtk::Widget {
     let p = plate(12);
-    if let Some(t) = &s.title {
-        p.append(&words(t, &["plate-title"]));
-    }
     let holder = column(12);
     p.append(&holder);
     let (s, weak, me) = (Rc::new(s.clone()), holder.downgrade(), Rc::downgrade(ctx));
@@ -622,40 +620,51 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
         });
     };
     let n = s.steps.len();
-    if at >= n {
-        for (title, _) in &s.steps {
-            let line = row(10);
-            line.append(&words("✓", &["accent-text", "sign"]));
-            line.append(&words(title, &["dim"]));
-            holder.append(&line);
+    let head = row(12);
+    let title = words(s.title.as_deref().unwrap_or_default(), &["plate-title"]);
+    title.set_hexpand(true);
+    head.append(&title);
+    let place = words(&if at >= n { "Done".to_owned() } else { format!("Step {} of {n}", at + 1) }, &["small", "muted"]);
+    place.set_wrap(false);
+    head.append(&place);
+    holder.append(&head);
+    let mut focus = None;
+    for (i, (title, detail)) in s.steps.iter().enumerate() {
+        let line = row(12);
+        let sign = if i < at { words("✓", &["accent-text", "list-mark"]) } else { words(&format!("{}.", i + 1), &[if i == at { "accent-text" } else { "dim" }, "list-mark"]) };
+        sign.set_valign(gtk::Align::Start);
+        sign.set_width_chars(if n > 9 { 3 } else { 2 });
+        line.append(&sign);
+        let col = column(2);
+        col.set_hexpand(true);
+        col.append(&super::rich::text(title, if i == at { &["name"] } else if i < at { &["dim"] } else { &[] }));
+        if let Some(d) = detail {
+            col.append(&super::rich::text(d, &[if i < at { "muted" } else { "dim" }]));
         }
+        if i == at {
+            let buttons = row(8);
+            buttons.set_margin_top(8);
+            let next = pill(if at + 1 == n { "Done" } else { "Next" }, true);
+            go(&next, at + 1);
+            buttons.append(&next);
+            if at > 0 {
+                let back = pill("Back", false);
+                go(&back, at - 1);
+                buttons.append(&back);
+            }
+            col.append(&buttons);
+            focus = Some(next);
+        }
+        line.append(&col);
+        holder.append(&line);
+    }
+    focus.unwrap_or_else(|| {
         let again = pill("Restart", false);
+        again.set_halign(gtk::Align::Start);
         go(&again, 0);
         holder.append(&again);
-        return again;
-    }
-    let bar = gtk::ProgressBar::builder().fraction((at + 1) as f64 / n as f64).build();
-    bar.update_property(&[gtk::accessible::Property::Label("Progress")]);
-    holder.append(&words(&format!("Step {} of {n}", at + 1), &["small", "muted"]));
-    holder.append(&bar);
-    let (title, detail) = &s.steps[at];
-    let col = column(4);
-    col.append(&super::rich::text(title, &["name"]));
-    if let Some(d) = detail {
-        col.append(&super::rich::text(d, &["dim"]));
-    }
-    holder.append(&col);
-    let line = row(8);
-    if at > 0 {
-        let back = pill("Back", false);
-        go(&back, at - 1);
-        line.append(&back);
-    }
-    let next = pill(if at + 1 == n { "Done" } else { "Next" }, true);
-    go(&next, at + 1);
-    line.append(&next);
-    holder.append(&line);
-    next
+        again
+    })
 }
 
 // ---- calculator ----

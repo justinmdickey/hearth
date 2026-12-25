@@ -174,6 +174,18 @@ fn a_table_that_is_too_wide_puts_its_longest_column_under_each_row() {
     assert!(p::table_under(&short, &short, 328.0, 8.0).is_empty());
     assert!(!p::table_fits(&short, &short, &[], 328.0, 8.0));
     assert!(p::table_under(&[10, 60], &[4, 4], 100.0, 8.0).is_empty());
+    // Three things compared in words, with room for a few on each line: they stay side by side.
+    assert!(p::table_roomy(4, 700.0, 8.0) && !p::table_roomy(4, 600.0, 8.0));
+    assert!(p::table_under(&[12, 40, 30, 35], &[0, 5, 5, 8], 700.0, 8.0).is_empty());
+    assert_eq!(p::table_under(&[12, 8, 8, 90], &[0, 5, 5, 8], 330.0, 8.0), [3], "one long note is not a comparison");
+}
+
+#[test]
+fn every_row_keeps_the_place_of_the_icon_when_one_row_has_one() {
+    let icons = |v: serde_json::Value| p::list_icons(v.as_array().unwrap());
+    assert!(icons(serde_json::json!([{"text": "a", "icon": "star"}, {"text": "b"}])));
+    assert!(!icons(serde_json::json!(["a", {"text": "b", "icon": null}])));
+    assert!(!icons(serde_json::json!([{"text": "a", "icon": "star", "bar": 40}])));
 }
 
 #[test]
