@@ -144,6 +144,8 @@ struct Inner {
     drop_marker: Option<(String, u64)>,
     dropped: std::collections::HashSet<String>,
     silent_prompts: bool,
+    /// So many of the next prompts get no answer at all.
+    lose_prompts: u32,
     /// Prompts are taken and run, but their answer never arrives.
     mute_answers: bool,
     old_queue: bool,
@@ -627,6 +629,11 @@ impl FakeHost {
     /// When on, prompts get no answer at all.
     pub fn set_silent_prompts(&self, on: bool) {
         self.inner.lock().unwrap().silent_prompts = on;
+    }
+
+    /// The next `n` prompts get no answer at all, and those after them do.
+    pub fn lose_next_prompts(&self, n: u32) {
+        self.inner.lock().unwrap().lose_prompts = n;
     }
 
     /// Whether some connection is attached to this session now.
@@ -1409,6 +1416,10 @@ fn on_frame(st: &Shared, wake: &Arc<Notify>, conn_id: u64, tx: &mpsc::UnboundedS
             match ctype.as_str() {
                 "prompt" => {
                     if g.silent_prompts {
+                        return;
+                    }
+                    if g.lose_prompts > 0 {
+                        g.lose_prompts -= 1;
                         return;
                     }
                     if g.refuse_prompts > 0 {

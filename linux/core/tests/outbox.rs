@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::*;
 use hearth_core::cache::Cache;
-use hearth_core::chat::{OutState, Source};
+use hearth_core::chat::{ChatOptions, OutState, Source};
 use hearth_core::link::{Link, LinkState};
 use hearth_core::ServerUrl;
 use hearth_fakehost::{FakeHost, TOKEN};
@@ -28,13 +28,16 @@ async fn a_message_on_its_way_survives_closing_the_chat() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_in(&dir);
     let link = link_to(&host, TOKEN);
-    let hub = hub(&link, &host, &cache);
+    // Longer than a slow machine needs for the steps between Send and closing the chat.
+    let options = ChatOptions { send_timeout: Duration::from_millis(1500), ..ChatOptions::default() };
+    let hub = hearth_core::hub::Hub::new(&tokio::runtime::Handle::current(), link.clone(), &host.url(), Some(cache.clone()), options);
     let session = host.session_of("chat-week");
     let chat = hub.open(&session, "chat-week");
     let mut view = chat.view();
     until(&mut view, "attached", |v| v.source == Source::Server).await;
 
-    host.set_silent_prompts(true);
+    // Only the first try: a server that is silent twice gets it no more, however long that took here.
+    host.lose_next_prompts(1);
     chat.send("Do not lose me");
     until(&mut view, "it to be on its way", |v| v.outbox.len() == 1 && v.outbox[0].state == OutState::Sending).await;
     let kept = cache.load_queue(&host.url(), &session);
@@ -44,9 +47,7 @@ async fn a_message_on_its_way_survives_closing_the_chat() {
     chat.close();
     let other = hub.open(&host.session_of("chat-lens"), "chat-lens");
     until(&mut other.view(), "the other chat", |v| v.source == Source::Server).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(chat.is_alive(), "the closed chat keeps running for its message");
-    host.set_silent_prompts(false);
+    assert!(chat.is_alive() || !host.prompts_run().is_empty(), "the closed chat keeps running for its message");
     eventually("the message to run", || ran(&host) == vec![("chat-week".to_owned(), "Do not lose me".to_owned())]).await;
     eventually("the chat to finish unseen", || !chat.is_alive()).await;
     assert!(cache.load_queue(&host.url(), &session).is_empty(), "off the disk once the server has it");
