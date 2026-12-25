@@ -124,7 +124,7 @@ object UiTrim {
     }
 
     /** A number as every app writes it: whole numbers plainly, others with up to six places. */
-    private fun numberWords(d: Double): String {
+    internal fun numberWords(d: Double): String {
         if (d.isNaN() || d.isInfinite()) return ""
         if (d == floor(d) && abs(d) < 1e15) return d.toLong().toString()
         val s = String.format(Locale.ROOT, "%.6f", d).trimEnd('0').trimEnd('.')
@@ -145,7 +145,8 @@ object UiTrim {
             return
         }
         if (v !is JsonObject) return
-        val own = fallbackWords.map { scalarWords(v[it]) }.filter { it.isNotEmpty() }
+        // A figure that counts down is the moment it counts to.
+        val own = fallbackWords.map { k -> scalarWords(v[k]).ifEmpty { if (k == "value") UiTime.words(str(v["until"])).orEmpty() else "" } }.filter { it.isNotEmpty() }
         if (own.isNotEmpty()) out += own.joinToString(" · ")
         for (k in fallbackLists) { val x = v[k]; if (x is JsonArray || x is JsonObject) gather(x, out, depth + 1) }
     }

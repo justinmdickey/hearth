@@ -127,6 +127,11 @@ class ChatLogicTest {
         assertEquals(800 to 600, ImageLogic.target(800, 600))
     }
 
+    @Test fun `who said a quote stands on a line of its own`() {
+        val b = Markdown.parse("> The path is steep,\n> the view is good.\n>\n> — A guest\n")
+        assertEquals("The path is steep, the view is good.\n— A guest", (b.single() as MdBlock.Quote).spans.joinToString("") { it.text })
+    }
+
     @Test fun `markdown blocks`() {
         val b = Markdown.parse("# Title\n\nSome **bold** and `code` and [a link](http://x.y).\n\n- one\n- two\n\n1. first\n\n```kotlin\nval x = 1\n```\n\n> quoted")
         assertTrue(b[0] is MdBlock.Heading)

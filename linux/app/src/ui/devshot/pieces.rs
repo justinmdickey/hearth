@@ -1,15 +1,18 @@
 //! The newer parts of a layout (`HEARTH_WALK=pieces`): a picture of each reply of the pretend
 //! server's "Plans and figures" chat, and that what the person sets moves what follows it.
 
-use super::rich::{all, button, card};
+use super::rich::{all, button, card, show};
 use super::sizes::out_of_reach;
 use super::*;
 
-const NAMES: [&str; 10] = ["workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits"];
+const NAMES: [&str; 12] = ["workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits", "moments", "asked"];
 
 pub async fn walk(app: Rc<App>, dir: String) {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
     let _ = std::fs::create_dir_all(&dir);
+    // Seconds are counted only where things may move.
+    let settings = gtk::Settings::default().unwrap();
+    settings.set_gtk_enable_animations(true);
     app.connect.fill(&server, &token);
     app.connect_with(server, token).await;
     until("the list arrives", || app.session.borrow().as_ref().is_some_and(|s| s.chats.iter().any(|c| c.id == "chat-pieces"))).await;
@@ -51,6 +54,31 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail("the tone of a row does not color its last cell");
     }
     println!("check ok: extra cells, named sides and piles are read");
+
+    // ---- a figure that counts down, in sight and not ----
+    let moments = of("moments");
+    if !has_text(&moments, " days") || !has_text(&moments, "2 h 1") || !has_text(&moments, "Ended 5 min ago") {
+        fail("the moments are not counted down to");
+    }
+    let page = moments.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>().unwrap_or_else(|| fail("the replies are on no page"));
+    let ticking = all::<gtk::Label>(&moments).into_iter().find(|l| l.text().len() == 4 && l.text().contains(':')).unwrap_or_else(|| fail("no clock"));
+    let clock = || ticking.text().to_string();
+    let bar = page.vadjustment();
+    show(&app, ticking.upcast_ref());
+    pause(300).await;
+    let first = clock();
+    until("it counts by itself", || clock() != first).await;
+    bar.set_value(0.0);
+    pause(1500).await;
+    let hidden = clock();
+    pause(2200).await;
+    if clock() != hidden {
+        fail("a figure out of sight still counts");
+    }
+    show(&app, ticking.upcast_ref());
+    until("it is right again when it is back", || clock() != hidden).await;
+    settings.set_gtk_enable_animations(false);
+    println!("check ok: a figure counts down while it is in sight, and only then");
 
     // ---- a rate picked: the three figures follow ----
     let tip = of("tip");

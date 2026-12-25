@@ -131,8 +131,9 @@ const SHAPE_ALIASES: Names = &[
 ];
 const SIDES: Names = &[("east", "right"), ("west", "left"), ("north", "top"), ("south", "bottom"), ("up", "top"), ("down", "bottom"), ("above", "top"), ("below", "bottom")];
 const MARK_KEYS: &[&str] = &["bar", "ring", "dots", "icon", "tone", "progress", "percent", "rating", "stars", "color", "colour", "level"];
+const SPARK_KEYS: &[&str] = &["spark", "sparkline"];
 /// What makes a cell or an item more than words.
-pub const MARKS: &[&str] = &["bar", "ring", "dots", "icon"];
+pub const MARKS: &[&str] = &["bar", "ring", "dots", "spark", "icon"];
 
 /// The icons by name, as strokes on a 24 by 24 grid (`docs/fixtures/ui-icons.json` is the same table).
 pub const ICON_PATHS: Names = &[
@@ -1018,7 +1019,99 @@ fn cell_of(c: &Obj) -> Obj {
     if let Some(n) = num(at(&out, "text")) {
         out.insert("text".to_owned(), plain(n).into());
     }
-    out
+    with_spark(out, Some("text"))
+}
+
+const SPARK: usize = 60;
+
+/// The course of a value as a small line: 2 to 60 numbers, oldest first, null where one is missing. `None`: that is no line.
+fn spark_of(v: &Value) -> Option<Vec<Value>> {
+    let written = |s: &str| {
+        let s = s.trim();
+        let plain = s.strip_prefix('-').unwrap_or(s).split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) && s.matches('.').count() < 2;
+        s.parse::<f64>().ok().filter(|_| plain).map_or(Value::Null, |v| if v.fract() == 0.0 && v.abs() < 1e15 { Value::from(v as i64) } else { Value::from(v) })
+    };
+    let all: Vec<Value> = match v {
+        Value::Array(a) => a.iter().map(|x| if num(Some(x)).is_some() { x.clone() } else { x.as_str().map_or(Value::Null, written) }).collect(),
+        Value::String(s) => s.split(|c: char| c.is_whitespace() || "|,;".contains(c)).filter(|w| !w.is_empty()).map(written).collect(),
+        _ => return None,
+    };
+    if all.iter().filter(|x| !x.is_null()).count() < 2 {
+        return None;
+    }
+    if all.len() <= SPARK {
+        return Some(all);
+    }
+    // More than a small line can show are thinned out evenly; the first and the newest stay.
+    Some((0..SPARK).map(|i| all[i * (all.len() - 1) / (SPARK - 1)].clone()).collect())
+}
+
+/// A number of a small line in words.
+fn spark_number(v: f64) -> String {
+    if v.abs() < 1.0 {
+        crate::rich_ui::trim::number_words(v)
+    } else {
+        number(v)
+    }
+}
+
+/// A stat, pair, item or cell with its `spark` read: one that is no line is left out, and its newest number stands in `to` when no words do.
+fn with_spark(mut o: Obj, to: Option<&str>) -> Obj {
+    let short = o.remove("sparkline");
+    let Some(written) = o.remove("spark").filter(|v| !v.is_null()).or(short) else { return o };
+    let Some(line) = spark_of(&written) else { return o };
+    if let (Some(to), Some(last)) = (to.filter(|k| at(&o, k).is_none_or(Value::is_null)), line.iter().rev().find_map(|v| num(Some(v)))) {
+        o.insert(to.to_owned(), spark_number(last).into());
+    }
+    o.insert("spark".to_owned(), line.into());
+    o
+}
+
+/// The numbers of a small line, `None` where one is missing.
+pub fn spark(o: &Obj) -> Option<Vec<Option<f64>>> {
+    Some(at(o, "spark")?.as_array()?.iter().map(|v| num(Some(v))).collect())
+}
+
+/// The points of a small line in a box of 1 by 1, in runs without a gap: a level course lies in the middle.
+pub fn spark_runs(values: &[Option<f64>]) -> Vec<Vec<(f64, f64)>> {
+    let (lo, hi) = values.iter().flatten().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let last = values.len().saturating_sub(1).max(1) as f64;
+    let points: Vec<Option<(f64, f64)>> = values.iter().enumerate().map(|(i, v)| v.map(|v| (i as f64 / last, if hi > lo { 1.0 - (v - lo) / (hi - lo) } else { 0.5 }))).collect();
+    points.split(Option::is_none).filter(|run| !run.is_empty()).map(|run| run.iter().copied().flatten().collect()).collect()
+}
+
+/// A small line in words: where it began and ended, and its ends in between. "50 to 60, lowest 48, highest 63".
+pub fn spark_words(values: &[Option<f64>]) -> Option<String> {
+    let seen: Vec<f64> = values.iter().copied().flatten().collect();
+    let (first, last) = (seen.first()?, seen.last()?);
+    let (lo, hi) = seen.iter().fold((*first, *first), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    Some(format!("{} to {}, lowest {}, highest {}", spark_number(*first), spark_number(*last), spark_number(lo), spark_number(hi)))
+}
+
+/// A stat that counts down: `until` is the moment, and `value` the same moment in words, for wherever nothing can count.
+fn with_until(mut o: Obj) -> Obj {
+    let Some(until) = o.remove("until") else { return o };
+    let Some((until, words)) = until.as_str().and_then(|u| Some((u.trim().to_owned(), crate::rich_time::words(u)?))) else { return o };
+    o.remove("unit");
+    o.insert("until".to_owned(), until.into());
+    o.insert("value".to_owned(), words.into());
+    o
+}
+
+/// A timer that names a moment instead of a length is a stat that counts down to it.
+fn counts_down(raw: &Obj) -> Option<Obj> {
+    if ["seconds", "minutes", "duration", "time", "length"].iter().any(|k| raw.contains_key(*k)) {
+        return None;
+    }
+    let mut o = raw.clone();
+    o.insert("type".to_owned(), "stat".into());
+    pick_key(&mut o, "until", &["to", "target", "date", "at", "deadline", "ends", "end"]);
+    pick_key(&mut o, "label", &["title", "name", "text"]);
+    crate::rich_time::read(text_of(at(&o, "until"))?)?;
+    if !o.contains_key("label") {
+        o.insert("label".to_owned(), "Time left".into());
+    }
+    Some(with_until(o))
 }
 
 fn map_list(o: &mut Obj, k: &str, f: impl Fn(&Value) -> Value) {
@@ -1573,12 +1666,23 @@ pub fn norm_part(raw: &Obj) -> Obj {
     }
     if t == "list" || t == "pairs" {
         let Some(items) = at(raw, "items").and_then(Value::as_array) else { return raw.clone() };
-        if !items.iter().any(|x| x.as_object().is_some_and(|o| MARK_KEYS.iter().any(|k| o.contains_key(*k)))) {
+        if !items.iter().any(|x| x.as_object().is_some_and(|o| MARK_KEYS.iter().chain(SPARK_KEYS).any(|k| o.contains_key(*k)))) {
             return raw.clone();
         }
         let mut o = raw.clone();
-        map_list(&mut o, "items", |x| x.as_object().and_then(norm_mark).map_or_else(|| x.clone(), Value::Object));
+        map_list(&mut o, "items", |x| match x.as_object() {
+            Some(i) => with_spark(norm_mark(i).unwrap_or_else(|| i.clone()), (t == "pairs").then_some("value")).into(),
+            None => x.clone(),
+        });
         return o;
+    }
+    if t == "stat" {
+        return with_until(with_spark(typed(), Some("value")));
+    }
+    if t == "timer" {
+        if let Some(o) = counts_down(raw) {
+            return o;
+        }
     }
     if t == "table" {
         let Some(rows) = at(raw, "rows").and_then(Value::as_array) else { return raw.clone() };
@@ -2054,7 +2158,7 @@ pub fn unit_under(unit: &str) -> bool {
 
 /// A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers.
 pub fn list_bare(ordered: bool, items: &[Value]) -> bool {
-    !ordered && items.iter().filter_map(Value::as_object).any(|o| ["bar", "ring", "dots", "detail"].iter().any(|k| o.get(*k).is_some_and(|v| !v.is_null())))
+    !ordered && items.iter().filter_map(Value::as_object).any(|o| ["bar", "ring", "dots", "spark", "detail"].iter().any(|k| o.get(*k).is_some_and(|v| !v.is_null())))
 }
 
 pub fn money(unit: &str) -> bool {
@@ -2261,7 +2365,9 @@ pub fn mark_room(m: Option<&Obj>) -> f64 {
     match m {
         Some(m) if m.contains_key("bar") => 72.0,
         Some(m) if m.contains_key("dots") => 8.0 + 11.0 * num(at(m, "of")).unwrap_or(5.0).clamp(1.0, 10.0).trunc(),
-        Some(m) if m.contains_key("ring") || m.contains_key("icon") => 28.0,
+        Some(m) if m.contains_key("ring") => 28.0,
+        Some(m) if m.contains_key("spark") => 72.0,
+        Some(m) if m.contains_key("icon") => 28.0,
         _ => 0.0,
     }
 }
@@ -2273,6 +2379,9 @@ pub fn mark_words(m: &Obj, vars: &Vars) -> Option<String> {
     }
     if m.contains_key("dots") {
         return num(at(m, "dots")).map(|d| format!("{} of {}", number(d), number(num(at(m, "of")).unwrap_or(5.0))));
+    }
+    if let Some(line) = spark(m) {
+        return spark_words(&line);
     }
     text_of(at(m, "icon")).map(str::to_owned)
 }

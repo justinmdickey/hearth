@@ -95,7 +95,7 @@ impl FakeHost {
         g.order.push("chat-pieces".to_owned());
         for (name, text) in PIECES {
             g.add_entry("chat-pieces", "user", &format!("Show {name}"), None);
-            g.add_entry("chat-pieces", "assistant", text, Some("stop"));
+            g.add_entry("chat-pieces", "assistant", &from_now(text), Some("stop"));
         }
     }
 
@@ -320,8 +320,17 @@ fn garden(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
+/// The reply about moments, which is written for noon on June 1, 2026: moved so that this is now.
+fn from_now(text: &str) -> String {
+    let now = crate::connectors::now();
+    [("2026-06-13", 12 * 86_400), ("2026-06-01T14:14:30Z", 8070), ("2026-06-01T12:09:42Z", 582), ("2026-06-01T11:55:00Z", -300)].iter().fold(text.to_owned(), |t, (written, after)| {
+        let at = crate::inbox::iso(now + after * 1000);
+        t.replace(written, if written.len() == 10 { &at[..10] } else { &at })
+    })
+}
+
 /// The replies of `chat-pieces`, by name.
-pub const PIECES: [(&str, &str); 10] = [
+pub const PIECES: [(&str, &str); 12] = [
     ("workout", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/workout.md")),
     ("budget", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/budget.md")),
     ("garden", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/garden.md")),
@@ -332,4 +341,6 @@ pub const PIECES: [(&str, &str); 10] = [
     ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
     ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
     ("fits", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/fits.md")),
+    ("moments", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/moments.md")),
+    ("asked", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/asked.md")),
 ];

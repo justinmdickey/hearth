@@ -242,7 +242,7 @@ object Ui18 {
 
     /** The marks of a table's cells, row by row (null: a cell of words only). Null when no cell carries one. */
     fun cellsOf(n: UiNode): List<List<JsonObject?>>? {
-        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> (c as? JsonObject)?.takeIf { o -> listOf("bar", "ring", "dots", "icon", "tone").any { it in o } } } ?: return null } ?: return null
+        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> (c as? JsonObject)?.takeIf { o -> listOf("bar", "ring", "dots", "spark", "icon", "tone").any { it in o } } } ?: return null } ?: return null
         return rows.takeIf { rs -> rs.any { r -> r.any { it != null } } }
     }
 

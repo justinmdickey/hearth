@@ -4,7 +4,7 @@
 //! that comes out differently fails the second. Invented data only.
 
 use hearth_core::rich_ui::{self, trim, Node};
-use hearth_core::{rich_json, rich_pieces};
+use hearth_core::{rich_json, rich_pieces, rich_time};
 use serde_json::Value;
 
 const SHARED: &str = include_str!("../../../app/src/test/resources/fixtures/ui-parity.json");
@@ -109,6 +109,28 @@ fn the_words_of_a_part_that_cannot_be_drawn() {
     for f in shared()["fallbacks"].as_array().unwrap() {
         assert_eq!(trim::fallback_text(&f["value"]), f["text"].as_str().unwrap(), "{}", f["value"]);
     }
+}
+
+#[test]
+fn a_moment_in_words_and_the_words_that_count_down_to_it() {
+    let shared = shared();
+    for c in shared["times"].as_array().unwrap() {
+        assert_eq!(rich_time::words(c["until"].as_str().unwrap()).as_deref(), c["words"].as_str(), "{c}");
+    }
+    for c in shared["countdown"].as_array().unwrap() {
+        let (text, next) = rich_time::countdown(c["left"].as_i64().unwrap(), c["still"] == true, c["day"] == true);
+        assert_eq!((text.as_str(), next), (c["text"].as_str().unwrap(), c["next"].as_i64().unwrap()), "{c}");
+    }
+}
+
+#[test]
+fn a_moment_in_milliseconds() {
+    let at = |s: &str| rich_time::read(s).unwrap().millis();
+    assert_eq!(at("2025-12-31T23:59:00-05:00"), Some(1_767_243_540_000));
+    assert_eq!(at("2024-02-29T12:00:00.250Z"), Some(1_709_208_000_000));
+    assert_eq!(at("1970-01-01 00:00z"), Some(0));
+    assert_eq!(at("2026-01-01"), None);
+    assert_eq!(rich_time::read("2026-01-01T10:00:00.Z"), None);
 }
 
 #[test]

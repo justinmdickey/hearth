@@ -19,6 +19,8 @@ const REPLIES: &[(&str, &str)] = &[
     ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
     ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
     ("fits", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/fits.md")),
+    ("moments", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/moments.md")),
+    ("asked", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/asked.md")),
 ];
 
 /// The body of the `ui` block of a reply.
@@ -51,6 +53,15 @@ fn every_example_reply_is_read_whole() {
         let u = reply(name);
         assert!(!u.partial, "{name} lost a part: {:?}", u.missing);
     }
+}
+
+#[test]
+fn a_small_line_and_its_words() {
+    let v = |a: &[f64]| a.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<_>>();
+    assert_eq!(p::spark_words(&v(&[50.0, f64::NAN, 48.0, 63.0, 0.25])).as_deref(), Some("50 to 0.25, lowest 0.25, highest 63"));
+    assert_eq!(p::spark_runs(&v(&[1.0, 3.0, f64::NAN, 2.0, f64::NAN])), [vec![(0.0, 1.0), (0.25, 0.0)], vec![(0.75, 0.5)]]);
+    assert_eq!(p::spark_runs(&v(&[4.0, 4.0])), [vec![(0.0, 0.5), (1.0, 0.5)]]);
+    assert_eq!(p::mark_room(Some(&obj(r#"{"spark":[1,2]}"#))), 72.0);
 }
 
 #[test]

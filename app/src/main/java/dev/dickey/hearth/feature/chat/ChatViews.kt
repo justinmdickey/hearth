@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -221,7 +223,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
             words(b.spans, HearthType.rowTitle, c.text)
         }
         is MdBlock.Quote -> Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
-            Box(Modifier.softMark(soft).padding(end = 12.dp).size(width = 2.dp, height = 24.dp).background(c.track))
+            Box(Modifier.softMark(soft).padding(end = 12.dp).width(2.dp).heightIn(min = 24.dp).fillMaxHeight().background(c.track))
             words(b.spans, HearthType.rowTitle, c.textSecondary)
         }
         is MdBlock.Code -> CodeBlockView(b, soft)

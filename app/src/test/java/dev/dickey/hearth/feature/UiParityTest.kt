@@ -4,6 +4,7 @@ import dev.dickey.hearth.feature.chat.LenientJson
 import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.feature.chat.UiNode
 import dev.dickey.hearth.feature.chat.UiPieces
+import dev.dickey.hearth.feature.chat.UiTime
 import dev.dickey.hearth.feature.chat.UiTrim
 import dev.dickey.hearth.net.HJson
 import kotlinx.serialization.json.JsonArray
@@ -92,6 +93,20 @@ class UiParityTest {
 
     @Test fun `the words of a part that cannot be drawn`() {
         for (f in shared.getValue("fallbacks").jsonArray.map { it.jsonObject }) assertEquals(f.getValue("value").toString(), f.text("text"), UiTrim.fallbackText(f.getValue("value")))
+    }
+
+    @Test fun `a moment in words, and the words that count down to it`() {
+        for (c in shared.getValue("times").jsonArray.map { it.jsonObject }) assertEquals(c.text("until"), c.text("words"), UiTime.words(c.text("until")))
+        for (c in shared.getValue("countdown").jsonArray.map { it.jsonObject }) {
+            fun flag(k: String) = c.text(k).toBoolean()
+            assertEquals(c.toString(), UiTime.Said(c.text("text")!!, c.text("next")!!.toLong()), UiTime.countdown(c.text("left")!!.toLong(), flag("still"), flag("day")))
+        }
+    }
+
+    @Test fun `a moment without an offset is the time of this phone`() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        assertEquals(1767243540000L, UiTime.millis("2025-12-31T23:59:00-05:00", zone)); assertEquals(1767243540000L, UiTime.millis("2025-12-31 23:59", zone))
+        assertEquals(1767225600000L, UiTime.millis("2026-01-01T00:00Z", zone)); assertEquals(1767243600000L, UiTime.millis("2026-01-01", zone))
     }
 
     @Test fun `a cut never splits a pair and leaves what fits alone`() {

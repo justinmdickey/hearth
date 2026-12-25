@@ -7053,6 +7053,636 @@
      ]
     }
    ]
+  },
+  {
+   "name": "pieces: a figure that counts down",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"New Year\",\"until\":\"2026-12-31T23:59:00-05:00\"},{\"type\":\"stat\",\"label\":\"Here\",\"until\":\" 2027-01-05 09:05 \",\"big\":true},{\"type\":\"stat\",\"label\":\"A day\",\"until\":\"2028-02-29\",\"unit\":\"days\"},{\"type\":\"metric\",\"label\":\"London\",\"until\":\"2026-06-01T00:30:15.250Z\",\"value\":12,\"level\":\"info\"},{\"type\":\"stat\",\"label\":\"No such day\",\"until\":\"2026-02-30\",\"value\":\"soon\"},{\"type\":\"stat\",\"label\":\"East\",\"until\":\"2026-06-01T12:00+0530\",\"value\":\"June\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stat,stat,stat,stat,stat,stat,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "New Year",
+      "until": "2026-12-31T23:59:00-05:00"
+     },
+     {
+      "type": "stat",
+      "label": "Here",
+      "until": " 2027-01-05 09:05 ",
+      "big": true
+     },
+     {
+      "type": "stat",
+      "label": "A day",
+      "until": "2028-02-29",
+      "unit": "days"
+     },
+     {
+      "type": "metric",
+      "label": "London",
+      "until": "2026-06-01T00:30:15.250Z",
+      "value": 12,
+      "level": "info"
+     },
+     {
+      "type": "stat",
+      "label": "No such day",
+      "until": "2026-02-30",
+      "value": "soon"
+     },
+     {
+      "type": "stat",
+      "label": "East",
+      "until": "2026-06-01T12:00+0530",
+      "value": "June"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stat",
+     "label": "New Year",
+     "until": "2026-12-31T23:59:00-05:00",
+     "value": "Dec 31, 2026, 11:59 PM"
+    },
+    {
+     "type": "stat",
+     "label": "Here",
+     "big": true,
+     "until": "2027-01-05 09:05",
+     "value": "Jan 5, 2027, 9:05 AM"
+    },
+    {
+     "type": "stat",
+     "label": "A day",
+     "until": "2028-02-29",
+     "value": "Feb 29, 2028"
+    },
+    {
+     "type": "stat",
+     "label": "London",
+     "value": "Jun 1, 2026, 12:30 AM UTC",
+     "level": "info",
+     "until": "2026-06-01T00:30:15.250Z"
+    },
+    {
+     "type": "stat",
+     "label": "No such day",
+     "value": "soon"
+    },
+    {
+     "type": "stat",
+     "label": "East",
+     "value": "Jun 1, 2026, 12:00 PM",
+     "until": "2026-06-01T12:00+0530"
+    }
+   ]
+  },
+  {
+   "name": "pieces: a countdown or timer to a moment is that figure, one with a length stays a timer",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"countdown\",\"title\":\"Launch\",\"to\":\"2027-03-01T10:00:00+01:00\"},{\"type\":\"timer\",\"until\":\"2027-03-01T10:00\"},{\"type\":\"countdown\",\"label\":\"Eggs\",\"seconds\":420,\"until\":\"2027-03-01T10:00\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stat,stat,timer,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "countdown",
+      "title": "Launch",
+      "to": "2027-03-01T10:00:00+01:00"
+     },
+     {
+      "type": "timer",
+      "until": "2027-03-01T10:00"
+     },
+     {
+      "type": "countdown",
+      "label": "Eggs",
+      "seconds": 420,
+      "until": "2027-03-01T10:00"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stat",
+     "label": "Launch",
+     "until": "2027-03-01T10:00:00+01:00",
+     "value": "Mar 1, 2027, 10:00 AM"
+    },
+    {
+     "type": "stat",
+     "label": "Time left",
+     "until": "2027-03-01T10:00",
+     "value": "Mar 1, 2027, 10:00 AM"
+    },
+    {
+     "type": "timer",
+     "label": "Eggs",
+     "seconds": 420,
+     "until": "2027-03-01T10:00"
+    }
+   ]
+  },
+  {
+   "name": "pieces: a figure that counts down to no moment is words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Launch\",\"until\":\"soon\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Launch),text(After)]",
+   "trims": [],
+   "broken": [
+    "stat:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Launch",
+      "until": "soon"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stat",
+     "label": "Launch"
+    }
+   ]
+  },
+  {
+   "name": "pieces: a small line beside a figure",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Weight\",\"value\":81.5,\"unit\":\"kg\",\"spark\":[84,83.5,null,82,81.5]},{\"type\":\"stat\",\"label\":\"Newest\",\"spark\":[10,1250.5]},{\"type\":\"stat\",\"label\":\"No line\",\"value\":3,\"spark\":[3]},{\"type\":\"table\",\"columns\":[\"Name\",\"Price\",\"Week\"],\"rows\":[[\"A\",12,{\"spark\":[9,11,12]}],[\"B\",7,{\"text\":\"+2%\",\"spark\":\"7|6|7\",\"tone\":\"good\"}],[\"C\",7,{\"text\":\"none\",\"spark\":\"up\"}],[\"D\",1,{\"sparkline\":[\"0.0021\",0.0012,null]}]]},{\"type\":\"pairs\",\"items\":[{\"label\":\"Steps\",\"spark\":[4000,6000,8100]},{\"label\":\"Sleep\",\"value\":\"7 h\",\"spark\":[6,7,7],\"tone\":\"info\"},{\"label\":\"Plain\",\"value\":\"1\"}]},{\"type\":\"list\",\"items\":[\"One\",{\"text\":\"Two\",\"spark\":[1,2,1]}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stat,stat,stat,table,pairs,list,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Weight",
+      "value": 81.5,
+      "unit": "kg",
+      "spark": [
+       84,
+       83.5,
+       null,
+       82,
+       81.5
+      ]
+     },
+     {
+      "type": "stat",
+      "label": "Newest",
+      "spark": [
+       10,
+       1250.5
+      ]
+     },
+     {
+      "type": "stat",
+      "label": "No line",
+      "value": 3,
+      "spark": [
+       3
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       "Name",
+       "Price",
+       "Week"
+      ],
+      "rows": [
+       [
+        "A",
+        12,
+        {
+         "spark": [
+          9,
+          11,
+          12
+         ]
+        }
+       ],
+       [
+        "B",
+        7,
+        {
+         "text": "+2%",
+         "spark": "7|6|7",
+         "tone": "good"
+        }
+       ],
+       [
+        "C",
+        7,
+        {
+         "text": "none",
+         "spark": "up"
+        }
+       ],
+       [
+        "D",
+        1,
+        {
+         "sparkline": [
+          "0.0021",
+          0.0012,
+          null
+         ]
+        }
+       ]
+      ]
+     },
+     {
+      "type": "pairs",
+      "items": [
+       {
+        "label": "Steps",
+        "spark": [
+         4000,
+         6000,
+         8100
+        ]
+       },
+       {
+        "label": "Sleep",
+        "value": "7 h",
+        "spark": [
+         6,
+         7,
+         7
+        ],
+        "tone": "info"
+       },
+       {
+        "label": "Plain",
+        "value": "1"
+       }
+      ]
+     },
+     {
+      "type": "list",
+      "items": [
+       "One",
+       {
+        "text": "Two",
+        "spark": [
+         1,
+         2,
+         1
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stat",
+     "label": "Weight",
+     "value": 81.5,
+     "unit": "kg",
+     "spark": [
+      84,
+      83.5,
+      null,
+      82,
+      81.5
+     ]
+    },
+    {
+     "type": "stat",
+     "label": "Newest",
+     "spark": [
+      10,
+      1250.5
+     ],
+     "value": "1,250.5"
+    },
+    {
+     "type": "stat",
+     "label": "No line",
+     "value": 3
+    },
+    {
+     "type": "table",
+     "columns": [
+      "Name",
+      "Price",
+      "Week"
+     ],
+     "rows": [
+      [
+       "A",
+       12,
+       {
+        "spark": [
+         9,
+         11,
+         12
+        ],
+        "text": "12"
+       }
+      ],
+      [
+       "B",
+       7,
+       {
+        "text": "+2%",
+        "spark": [
+         7,
+         6,
+         7
+        ],
+        "tone": "good"
+       }
+      ],
+      [
+       "C",
+       7,
+       {
+        "text": "none"
+       }
+      ],
+      [
+       "D",
+       1,
+       {
+        "spark": [
+         0.0021,
+         0.0012,
+         null
+        ],
+        "text": "0.0012"
+       }
+      ]
+     ]
+    },
+    {
+     "type": "pairs",
+     "items": [
+      {
+       "label": "Steps",
+       "spark": [
+        4000,
+        6000,
+        8100
+       ],
+       "value": "8,100"
+      },
+      {
+       "label": "Sleep",
+       "value": "7 h",
+       "spark": [
+        6,
+        7,
+        7
+       ],
+       "tone": "info"
+      },
+      {
+       "label": "Plain",
+       "value": "1"
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "items": [
+      "One",
+      {
+       "text": "Two",
+       "spark": [
+        1,
+        2,
+        1
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pieces: a small line of more than sixty is thinned out",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Many\",\"value\":1,\"spark\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stat,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Many",
+      "value": 1,
+      "spark": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9,
+       10,
+       11,
+       12,
+       13,
+       14,
+       15,
+       16,
+       17,
+       18,
+       19,
+       20,
+       21,
+       22,
+       23,
+       24,
+       25,
+       26,
+       27,
+       28,
+       29,
+       30,
+       31,
+       32,
+       33,
+       34,
+       35,
+       36,
+       37,
+       38,
+       39,
+       40,
+       41,
+       42,
+       43,
+       44,
+       45,
+       46,
+       47,
+       48,
+       49,
+       50,
+       51,
+       52,
+       53,
+       54,
+       55,
+       56,
+       57,
+       58,
+       59,
+       60,
+       61,
+       62,
+       63,
+       64,
+       65,
+       66,
+       67,
+       68,
+       69,
+       70,
+       71,
+       72,
+       73,
+       74,
+       75,
+       76,
+       77,
+       78,
+       79,
+       80,
+       81,
+       82,
+       83,
+       84,
+       85,
+       86,
+       87,
+       88,
+       89,
+       90,
+       91,
+       92,
+       93,
+       94,
+       95,
+       96,
+       97,
+       98,
+       99
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stat",
+     "label": "Many",
+     "value": 1,
+     "spark": [
+      0,
+      1,
+      3,
+      5,
+      6,
+      8,
+      10,
+      11,
+      13,
+      15,
+      16,
+      18,
+      20,
+      21,
+      23,
+      25,
+      26,
+      28,
+      30,
+      31,
+      33,
+      35,
+      36,
+      38,
+      40,
+      41,
+      43,
+      45,
+      46,
+      48,
+      50,
+      52,
+      53,
+      55,
+      57,
+      58,
+      60,
+      62,
+      63,
+      65,
+      67,
+      68,
+      70,
+      72,
+      73,
+      75,
+      77,
+      78,
+      80,
+      82,
+      83,
+      85,
+      87,
+      88,
+      90,
+      92,
+      93,
+      95,
+      97,
+      99
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pieces: tags, a small line and a moment",
+   "body": "<stack><stat label=\"Rate\" value=\"4\" spark=\"1|2|4\"/><stat label=\"Exam\" until=\"2027-05-04T09:00\"/></stack>",
+   "outline": "stack[stat,stat]",
+   "trims": [],
+   "broken": []
   }
  ],
  "fallbacks": [
@@ -7211,6 +7841,31 @@
     ]
    },
    "text": "Outer\n\nInner"
+  },
+  {
+   "value": {
+    "type": "stat",
+    "label": "Launch",
+    "until": "2027-03-01T10:00:00Z"
+   },
+   "text": "Launch · Mar 1, 2027, 10:00 AM UTC"
+  },
+  {
+   "value": {
+    "type": "stat",
+    "label": "Launch",
+    "value": "in March",
+    "until": "2027-03-01"
+   },
+   "text": "Launch · in March"
+  },
+  {
+   "value": {
+    "type": "stat",
+    "label": "Launch",
+    "until": "soon"
+   },
+   "text": "Launch"
   }
  ],
  "loose": [
@@ -7274,6 +7929,584 @@
   {
    "body": "{\"a\":[{\"b\":{x\"y}}]}",
    "tree": null
+  }
+ ],
+ "times": [
+  {
+   "until": "2026-12-31T23:59:00-05:00",
+   "words": "Dec 31, 2026, 11:59 PM"
+  },
+  {
+   "until": "2026-12-31t00:05z",
+   "words": "Dec 31, 2026, 12:05 AM UTC"
+  },
+  {
+   "until": "2026-07-04 12:00",
+   "words": "Jul 4, 2026, 12:00 PM"
+  },
+  {
+   "until": "2026-07-04",
+   "words": "Jul 4, 2026"
+  },
+  {
+   "until": "2024-02-29",
+   "words": "Feb 29, 2024"
+  },
+  {
+   "until": "2025-02-29",
+   "words": null
+  },
+  {
+   "until": "2026-13-01",
+   "words": null
+  },
+  {
+   "until": "2026-07-04T24:00",
+   "words": null
+  },
+  {
+   "until": "2026-07-04T10:60",
+   "words": null
+  },
+  {
+   "until": "2026-07-04T10:00+19:00",
+   "words": null
+  },
+  {
+   "until": "July 4",
+   "words": null
+  },
+  {
+   "until": "",
+   "words": null
+  },
+  {
+   "until": "20260704",
+   "words": null
+  },
+  {
+   "until": "0000-01-01",
+   "words": null
+  }
+ ],
+ "countdown": [
+  {
+   "left": 34560000005,
+   "still": false,
+   "day": false,
+   "text": "400 days",
+   "next": 1005
+  },
+  {
+   "left": 34560000005,
+   "still": true,
+   "day": false,
+   "text": "400 days",
+   "next": 1005
+  },
+  {
+   "left": 604800000,
+   "still": false,
+   "day": false,
+   "text": "7 days",
+   "next": 1000
+  },
+  {
+   "left": 604800000,
+   "still": true,
+   "day": false,
+   "text": "7 days",
+   "next": 1000
+  },
+  {
+   "left": 604799999,
+   "still": false,
+   "day": false,
+   "text": "7 days",
+   "next": 999
+  },
+  {
+   "left": 604799999,
+   "still": true,
+   "day": false,
+   "text": "7 days",
+   "next": 999
+  },
+  {
+   "left": 604799000,
+   "still": false,
+   "day": false,
+   "text": "6 days 23 h",
+   "next": 3600000
+  },
+  {
+   "left": 604799000,
+   "still": true,
+   "day": false,
+   "text": "6 days 23 h",
+   "next": 3600000
+  },
+  {
+   "left": 273600005,
+   "still": false,
+   "day": false,
+   "text": "3 days 4 h",
+   "next": 1005
+  },
+  {
+   "left": 273600005,
+   "still": true,
+   "day": false,
+   "text": "3 days 4 h",
+   "next": 1005
+  },
+  {
+   "left": 259200000,
+   "still": false,
+   "day": false,
+   "text": "3 days",
+   "next": 1000
+  },
+  {
+   "left": 259200000,
+   "still": true,
+   "day": false,
+   "text": "3 days",
+   "next": 1000
+  },
+  {
+   "left": 176340000,
+   "still": false,
+   "day": false,
+   "text": "2 days",
+   "next": 3541000
+  },
+  {
+   "left": 176340000,
+   "still": true,
+   "day": false,
+   "text": "2 days",
+   "next": 3541000
+  },
+  {
+   "left": 90000000,
+   "still": false,
+   "day": false,
+   "text": "1 day 1 h",
+   "next": 1000
+  },
+  {
+   "left": 90000000,
+   "still": true,
+   "day": false,
+   "text": "1 day 1 h",
+   "next": 1000
+  },
+  {
+   "left": 86400000,
+   "still": false,
+   "day": false,
+   "text": "1 day",
+   "next": 1000
+  },
+  {
+   "left": 86400000,
+   "still": true,
+   "day": false,
+   "text": "1 day",
+   "next": 1000
+  },
+  {
+   "left": 86399000,
+   "still": false,
+   "day": false,
+   "text": "23 h 59 min",
+   "next": 60000
+  },
+  {
+   "left": 86399000,
+   "still": true,
+   "day": false,
+   "text": "23 h 59 min",
+   "next": 60000
+  },
+  {
+   "left": 8040000,
+   "still": false,
+   "day": false,
+   "text": "2 h 14 min",
+   "next": 1000
+  },
+  {
+   "left": 8040000,
+   "still": true,
+   "day": false,
+   "text": "2 h 14 min",
+   "next": 1000
+  },
+  {
+   "left": 7230000,
+   "still": false,
+   "day": false,
+   "text": "2 h",
+   "next": 31000
+  },
+  {
+   "left": 7230000,
+   "still": true,
+   "day": false,
+   "text": "2 h",
+   "next": 31000
+  },
+  {
+   "left": 3600000,
+   "still": false,
+   "day": false,
+   "text": "1 h",
+   "next": 1000
+  },
+  {
+   "left": 3600000,
+   "still": true,
+   "day": false,
+   "text": "1 h",
+   "next": 1000
+  },
+  {
+   "left": 3599000,
+   "still": false,
+   "day": false,
+   "text": "59:59",
+   "next": 1000
+  },
+  {
+   "left": 3599000,
+   "still": true,
+   "day": false,
+   "text": "59 min",
+   "next": 60000
+  },
+  {
+   "left": 1200000,
+   "still": false,
+   "day": false,
+   "text": "20:00",
+   "next": 1000
+  },
+  {
+   "left": 1200000,
+   "still": true,
+   "day": false,
+   "text": "20 min",
+   "next": 1000
+  },
+  {
+   "left": 61000,
+   "still": false,
+   "day": false,
+   "text": "1:01",
+   "next": 1000
+  },
+  {
+   "left": 61000,
+   "still": true,
+   "day": false,
+   "text": "1 min",
+   "next": 2000
+  },
+  {
+   "left": 60000,
+   "still": false,
+   "day": false,
+   "text": "1:00",
+   "next": 1000
+  },
+  {
+   "left": 60000,
+   "still": true,
+   "day": false,
+   "text": "1 min",
+   "next": 1000
+  },
+  {
+   "left": 59000,
+   "still": false,
+   "day": false,
+   "text": "0:59",
+   "next": 1000
+  },
+  {
+   "left": 59000,
+   "still": true,
+   "day": false,
+   "text": "Under 1 min",
+   "next": 59000
+  },
+  {
+   "left": 41700,
+   "still": false,
+   "day": false,
+   "text": "0:42",
+   "next": 700
+  },
+  {
+   "left": 41700,
+   "still": true,
+   "day": false,
+   "text": "Under 1 min",
+   "next": 41700
+  },
+  {
+   "left": 300,
+   "still": false,
+   "day": false,
+   "text": "0:01",
+   "next": 300
+  },
+  {
+   "left": 300,
+   "still": true,
+   "day": false,
+   "text": "Under 1 min",
+   "next": 300
+  },
+  {
+   "left": 1,
+   "still": false,
+   "day": false,
+   "text": "0:01",
+   "next": 1
+  },
+  {
+   "left": 1,
+   "still": true,
+   "day": false,
+   "text": "Under 1 min",
+   "next": 1
+  },
+  {
+   "left": 0,
+   "still": false,
+   "day": false,
+   "text": "Just ended",
+   "next": 60000
+  },
+  {
+   "left": 0,
+   "still": true,
+   "day": false,
+   "text": "Just ended",
+   "next": 60000
+  },
+  {
+   "left": -1,
+   "still": false,
+   "day": false,
+   "text": "Just ended",
+   "next": 59999
+  },
+  {
+   "left": -1,
+   "still": true,
+   "day": false,
+   "text": "Just ended",
+   "next": 59999
+  },
+  {
+   "left": -59000,
+   "still": false,
+   "day": false,
+   "text": "Just ended",
+   "next": 1000
+  },
+  {
+   "left": -59000,
+   "still": true,
+   "day": false,
+   "text": "Just ended",
+   "next": 1000
+  },
+  {
+   "left": -60000,
+   "still": false,
+   "day": false,
+   "text": "Ended 1 min ago",
+   "next": 60000
+  },
+  {
+   "left": -60000,
+   "still": true,
+   "day": false,
+   "text": "Ended 1 min ago",
+   "next": 60000
+  },
+  {
+   "left": -300007,
+   "still": false,
+   "day": false,
+   "text": "Ended 5 min ago",
+   "next": 59993
+  },
+  {
+   "left": -300007,
+   "still": true,
+   "day": false,
+   "text": "Ended 5 min ago",
+   "next": 59993
+  },
+  {
+   "left": -3600000,
+   "still": false,
+   "day": false,
+   "text": "Ended 1 h ago",
+   "next": 3600000
+  },
+  {
+   "left": -3600000,
+   "still": true,
+   "day": false,
+   "text": "Ended 1 h ago",
+   "next": 3600000
+  },
+  {
+   "left": -11100000,
+   "still": false,
+   "day": false,
+   "text": "Ended 3 h ago",
+   "next": 3300000
+  },
+  {
+   "left": -11100000,
+   "still": true,
+   "day": false,
+   "text": "Ended 3 h ago",
+   "next": 3300000
+  },
+  {
+   "left": -86400000,
+   "still": false,
+   "day": false,
+   "text": "Ended 1 day ago",
+   "next": 86400000
+  },
+  {
+   "left": -86400000,
+   "still": true,
+   "day": false,
+   "text": "Ended 1 day ago",
+   "next": 86400000
+  },
+  {
+   "left": -172800000,
+   "still": false,
+   "day": false,
+   "text": "Ended 2 days ago",
+   "next": 86400000
+  },
+  {
+   "left": -172800000,
+   "still": true,
+   "day": false,
+   "text": "Ended 2 days ago",
+   "next": 86400000
+  },
+  {
+   "left": -3456000001,
+   "still": false,
+   "day": false,
+   "text": "Ended 40 days ago",
+   "next": 86399999
+  },
+  {
+   "left": -3456000001,
+   "still": true,
+   "day": false,
+   "text": "Ended 40 days ago",
+   "next": 86399999
+  },
+  {
+   "left": 34560000000,
+   "still": false,
+   "day": true,
+   "text": "400 days",
+   "next": 86400000
+  },
+  {
+   "left": 259200000,
+   "still": false,
+   "day": true,
+   "text": "3 days",
+   "next": 86400000
+  },
+  {
+   "left": 259199999,
+   "still": false,
+   "day": true,
+   "text": "3 days",
+   "next": 86399999
+  },
+  {
+   "left": 223200000,
+   "still": false,
+   "day": true,
+   "text": "3 days",
+   "next": 50400000
+  },
+  {
+   "left": 86400000,
+   "still": false,
+   "day": true,
+   "text": "1 day",
+   "next": 86400000
+  },
+  {
+   "left": 3600000,
+   "still": false,
+   "day": true,
+   "text": "1 day",
+   "next": 3600000
+  },
+  {
+   "left": 1,
+   "still": false,
+   "day": true,
+   "text": "1 day",
+   "next": 1
+  },
+  {
+   "left": 0,
+   "still": false,
+   "day": true,
+   "text": "Today",
+   "next": 86400000
+  },
+  {
+   "left": -3600000,
+   "still": false,
+   "day": true,
+   "text": "Today",
+   "next": 82800000
+  },
+  {
+   "left": -86399999,
+   "still": false,
+   "day": true,
+   "text": "Today",
+   "next": 1
+  },
+  {
+   "left": -86400000,
+   "still": false,
+   "day": true,
+   "text": "Ended 1 day ago",
+   "next": 86400000
+  },
+  {
+   "left": -262800000,
+   "still": false,
+   "day": true,
+   "text": "Ended 3 days ago",
+   "next": 82800000
   }
  ]
 }

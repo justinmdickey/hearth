@@ -74,6 +74,7 @@ pub mod rich_pieces;
 pub mod rich_store;
 pub mod rich_sub;
 pub mod rich_tex;
+pub mod rich_time;
 pub mod rich_ui;
 pub mod secrets;
 pub mod server_url;
