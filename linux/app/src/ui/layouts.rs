@@ -135,6 +135,7 @@ impl App {
         self.shell.pane.home.clear();
         self.shell.pane.scroller.set_visible(true);
         self.forget_pages();
+        self.forget_chat_cards();
         self.say_in_use();
         self.draw_look();
     }

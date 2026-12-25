@@ -50,7 +50,8 @@ async fn main() {
     if std::env::var("HEARTH_FAKE_OWN").is_ok_and(|v| !v.is_empty()) {
         host.own_models();
     }
-    // `HEARTH_FAKE_LIVE=1`: it has live cards; "lay out live cards" puts them on Home, "lay out this page" on the page of the chat's project.
+    // `HEARTH_FAKE_LIVE=1`: it has live cards; "lay out live cards" puts them on Home, "lay out this page" on the page of the chat's project,
+    // "show a live card", "show a live graph" and "make a live card" in the chat.
     if std::env::var("HEARTH_FAKE_LIVE").is_ok_and(|v| !v.is_empty()) {
         host.live_cards();
     }

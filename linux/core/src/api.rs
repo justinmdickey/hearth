@@ -619,6 +619,22 @@ impl Api {
         Ok(crate::layout::Page::from_json(&self.post(&format!("/api/projects/{}/page/restore", seg(project)), json!({"rev": rev})).await?))
     }
 
+    /// The live cards of a chat as they are now, which says that somebody looks too.
+    pub async fn chat_cards(&self, chat: &str) -> Result<crate::chat_cards::Cards, ApiError> {
+        Ok(crate::chat_cards::Cards::from_json(&self.get(&format!("/api/chats/{}/cards", seg(chat)), &[]).await?))
+    }
+
+    /// Somebody looks at that chat now.
+    pub async fn look_at_chat(&self, chat: &str) -> Result<(), ApiError> {
+        self.post(&format!("/api/chats/{}/cards/look", seg(chat)), json!({})).await.map(|_| ())
+    }
+
+    /// A copy of a live card on Home, or on the page of the chat's project.
+    pub async fn keep_card(&self, chat: &str, id: &str, page: bool) -> Result<crate::chat_cards::Kept, ApiError> {
+        let place = if page { "page" } else { "home" };
+        Ok(crate::chat_cards::Kept::from_json(&self.post(&format!("/api/chats/{}/cards/{}/keep", seg(chat), seg(id)), json!({"place": place})).await?))
+    }
+
     /// What the server reads again and again for the cards of a profile.
     pub async fn widgets(&self, profile: &str) -> Result<Vec<crate::live::Widget>, ApiError> {
         Ok(crate::live::list(&self.get(&format!("/api/profiles/{}/widgets", seg(profile)), &[]).await?))

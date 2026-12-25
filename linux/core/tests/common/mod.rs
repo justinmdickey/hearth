@@ -115,6 +115,7 @@ pub fn lines(v: &ChatView) -> Vec<String> {
             Block::Layout(c) => format!("L:{}", c.note),
             Block::Compacted { before, .. } => format!("C:{before}"),
             Block::Automation(name) => format!("R:{name}"),
+            Block::LiveCard(made) => format!("L:{}", made.id),
         })
         .collect()
 }

@@ -251,7 +251,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
         is StepsBlock -> StepsView(b)
         is GaugeBlock -> GaugeView(b)
         is SourcesBlock -> SourcesView(b)
-        is UiBlock -> UiView(b)
+        is UiBlock -> dev.dickey.hearth.feature.live.ChatCardSlot(b)
         is UiFailed -> UiFailedView(b)
     }
 }
@@ -264,6 +264,9 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
     val clip = LocalClipboardManager.current
     // An older version can be read and copied, no more.
     val readOnly = LocalReplyEnv.current.readOnly
+    val cards = dev.dickey.hearth.feature.live.LocalChatCards.current
+    // What is copied is what stands there: a live card with its values of now.
+    fun copy() = clip.setText(AnnotatedString(if (cards == null || readOnly) item.text else dev.dickey.hearth.feature.live.ChatCardsLogic.shown(item.text, cards.cards)))
     Column(Modifier.fillMaxWidth()) {
         if (item.automation != null && (item.text.isNotEmpty() || item.streaming)) AutomationLabel(item.automation)
         if (item.text.isNotEmpty() || item.streaming) Box {
@@ -271,7 +274,7 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
                 androidx.compose.runtime.CompositionLocalProvider(dev.dickey.hearth.reply.LocalMsg provides dev.dickey.hearth.reply.MsgCtx(item.key, item.entryId, item.streaming)) { MarkdownText(item.text, item.streaming) }
             }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
-                DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { clip.setText(AnnotatedString(item.text)); menu = false })
+                DropdownMenuItem(text = { Text("Copy", style = HearthType.rowTitle, color = c.text) }, onClick = { copy(); menu = false })
                 if (!item.server && !readOnly) DropdownMenuItem(text = { Text("Retry", style = HearthType.rowTitle, color = if (last && canRetry) c.text else c.textMuted) }, enabled = last && canRetry, onClick = { menu = false; onRetry() })
                 if (!readOnly) DropdownMenuItem(text = { Text("Read aloud", style = HearthType.rowTitle, color = c.text) }, onClick = { menu = false; onSpeak() })
             }
@@ -283,7 +286,7 @@ fun AssistantBlock(item: AssistantItem, onRetry: () -> Unit, last: Boolean = fal
         if (last && !item.streaming && lastRun != null && !item.server) Text(ChatLogic.lastRunLine(lastRun), style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(top = 4.dp))
         // Under the last reply only: Copy, Retry, Read aloud. What the server said itself has no model to try again with.
         if (last && !item.streaming && item.text.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-            IconTap(HIcons.Copy, "Copy", c.textSecondary, { clip.setText(AnnotatedString(item.text)) })
+            IconTap(HIcons.Copy, "Copy", c.textSecondary, ::copy)
             if (!item.server && !readOnly) IconTap(HIcons.Retry, "Retry", if (canRetry) c.textSecondary else c.textMuted, { if (canRetry) onRetry() })
             IconTap(HIcons.Speak, "Read aloud", if (speaking) c.accentText else c.textSecondary, onSpeak)
         }

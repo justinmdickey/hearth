@@ -238,7 +238,8 @@ fn actions(s: &Value) -> Vec<Action> {
     all.filter_map(|a| Some(Action { label: line(a, "label", 24)?, prompt: line(a, "prompt", 500)? })).collect()
 }
 
-fn card(s: &Value) -> Option<Section> {
+/// A card of a layout, of a project's page or of a chat.
+pub(crate) fn card(s: &Value) -> Option<Section> {
     let id = s.str_at("id").filter(|i| !i.is_empty())?;
     let whole = s.get("ui")?;
     let drawn = |o: &Value, depth: usize| {

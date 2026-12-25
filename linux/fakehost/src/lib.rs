@@ -25,6 +25,7 @@ mod again;
 pub mod aloud;
 mod attach;
 mod brain;
+mod chat_cards;
 mod commands;
 mod connectors;
 pub mod contract;
@@ -112,6 +113,9 @@ struct Inner {
     widgets: widgets::Widgets,
     /// The pages of the projects, by project.
     pages: layouts::Layouts,
+    /// The live cards made in chats, and who asked for them.
+    chat_cards: Vec<chat_cards::Placed>,
+    chat_looks: Vec<String>,
     compacted: Vec<Option<String>>,
     no_commands: bool,
     no_panels: bool,
@@ -457,6 +461,9 @@ impl FakeHost {
             .route("/api/profiles/{id}/layout", get(layouts::read))
             .route("/api/profiles/{id}/layout/restore", post(layouts::restore))
             .route("/api/profiles/{id}/layout/reset", post(layouts::reset))
+            .route("/api/chats/{id}/cards", get(chat_cards::read))
+            .route("/api/chats/{id}/cards/look", post(chat_cards::look))
+            .route("/api/chats/{id}/cards/{card}/keep", post(chat_cards::keep))
             .route("/api/profiles/{id}/widgets", get(widgets::list))
             .route("/api/profiles/{id}/widgets/look", post(widgets::look))
             .route("/api/profiles/{id}/widgets/{widget}", delete(widgets::remove))
@@ -970,7 +977,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature(), g.widgets.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"connectorDefault":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets,"projectCards":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"connectorDefault":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets,"projectCards":widgets,"chatCards":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {
@@ -1766,6 +1773,12 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         ts = layouts::by_agent(&mut st.lock().unwrap(), &sid, what, ts);
     }
 
+    // "show a live card" and the like: a tool makes it, the answer has it.
+    let shown = chat_cards::by_agent(&mut st.lock().unwrap(), &sid, &text, ts);
+    if let Some((after, _)) = &shown {
+        ts = *after;
+    }
+
     // Three subagents, as the server tells about them while they work.
     if text == "Ask three helpers" {
         let all = [
@@ -1786,7 +1799,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     let full = match verdict {
         Some(true) => "Done. The old draft is gone.".to_owned(),
         Some(false) => "I left it alone.".to_owned(),
-        None => reply_for(&text),
+        None => shown.map_or_else(|| reply_for(&text), |s| s.1),
     };
     {
         let g = st.lock().unwrap();

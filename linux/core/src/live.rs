@@ -58,6 +58,23 @@ pub struct Line {
     pub warns: bool,
 }
 
+const CHAT_GONE: &str = "This chat is deleted.";
+pub(crate) const ARCHIVED: &str = "This project is archived.";
+
+/// Nothing failed, it only waits to be read: at once (`true`), or when somebody opens its chat.
+fn waits(error: &str) -> Option<bool> {
+    match error {
+        "It is being read again now." => Some(true),
+        "It is read again when its chat is open." => Some(false),
+        _ => None,
+    }
+}
+
+/// The first sentence, without its period.
+fn first(words: &str) -> &str {
+    words.split_once(". ").map_or(words, |w| w.0).trim_end_matches('.')
+}
+
 impl Live {
     /// `None` for a state this app does not know: the card then shows what the server wrote.
     pub fn from_json(v: &Value) -> Option<Live> {
@@ -76,16 +93,29 @@ impl Live {
 
     /// The line of one nothing reads, for its project is archived. That is no fault.
     pub fn at_rest(&self, now: i64) -> Line {
+        // Why it was switched off is no news where nothing is read anyway.
         if self.state == State::Off {
-            return self.line(now, true);
+            return Line { words: "Switched off".to_owned(), warns: false };
         }
         Line { words: format!("Archived · {}", self.age(now)), warns: false }
+    }
+
+    /// Nothing can read it again: its chat is deleted, or its project archived.
+    pub fn rests(&self) -> bool {
+        self.state != State::Off && self.error.as_deref().is_some_and(|e| e == CHAT_GONE || e == ARCHIVED)
+    }
+
+    /// The whole sentence about what is wrong, where there is room for it.
+    pub fn why(&self) -> Option<&str> {
+        self.error.as_deref().filter(|e| self.state != State::Ok && waits(e).is_none())
     }
 
     /// `now` is this device's clock: the age is right for a kept copy too.
     pub fn line(&self, now: i64, connected: bool) -> Line {
         if self.state == State::Off {
-            return Line { words: "Switched off".to_owned(), warns: false };
+            // The person did it, or the server says why it did.
+            let why = self.error.as_deref().map(|e| format!(" · {}", first(e)));
+            return Line { words: format!("Switched off{}", why.unwrap_or_default()), warns: false };
         }
         let age = self.age(now);
         if !connected {
@@ -93,6 +123,15 @@ impl Live {
         }
         if self.state == State::Ok {
             return Line { words: age, warns: false };
+        }
+        if let Some(soon) = self.error.as_deref().and_then(waits) {
+            let words = match (self.at, soon) {
+                (Some(_), true) if age == "Updated just now" => REFRESHING.to_owned(),
+                (Some(_), true) => format!("{age} · {REFRESHING}"),
+                (None, true) => REFRESHING.to_owned(),
+                (_, false) => age,
+            };
+            return Line { words, warns: false };
         }
         let why = self.error.as_deref().map_or("Not up to date", |e| e.trim_end_matches('.'));
         Line { words: format!("{age} · {why}"), warns: true }
@@ -114,9 +153,9 @@ pub struct Widget {
     pub live: Live,
     /// The card's title. Empty when no card uses it.
     pub title: String,
-    /// A card on Home or on a project's page shows it.
+    /// A card on Home, on a project’s page or in a chat shows it.
     pub placed: bool,
-    /// The name of the project whose page that is.
+    /// The name of the project whose page that is, or of the chat it is in.
     pub project: Option<String>,
     /// Nothing reads it although it is on: its project is archived.
     pub rests: bool,
@@ -164,6 +203,8 @@ impl Widget {
         let from = v.get("source").cloned().unwrap_or_default();
         let on = v.bool_at("on") != Some(false);
         let ours = place.filter(|p| p.str_at("type") == Some("project"));
+        // The project's name, or the title of the chat it is in.
+        let whose = place.filter(|p| matches!(p.str_at("type"), Some("project" | "chat")));
         let mut live = v.as_object()?.clone();
         // A state of a later server: what the switch says still holds.
         if State::of(v.str_at("state")).is_none() {
@@ -173,7 +214,7 @@ impl Widget {
             live: Live::from_json(&live.into())?,
             title: place.and_then(|p| p.str_at("title")).map(crate::approval::visible).unwrap_or_default(),
             placed: place.is_some(),
-            project: ours.and_then(|p| p.str_at("name")).map(crate::approval::visible).filter(|n| !n.trim().is_empty()),
+            project: whose.and_then(|p| p.str_at("name")).map(crate::approval::visible).filter(|n| !n.trim().is_empty()),
             rests: ours.is_some() && on && v.i64_at("nextAt").is_none(),
             on,
             source: source(&from),
@@ -223,7 +264,7 @@ pub fn refused(e: &ApiError) -> String {
     match e {
         ApiError::Unreachable => "Couldn’t reach the server".to_owned(),
         ApiError::Server { status: 429, .. } => "It was read a moment ago".to_owned(),
-        ApiError::Server { status: 409, message, .. } if message.ends_with("is archived.") => message.trim_end_matches('.').to_owned(),
+        ApiError::Server { status: 409, message, .. } if message.ends_with("is archived.") || message.ends_with("is deleted.") => message.trim_end_matches('.').to_owned(),
         ApiError::Server { status: 409, .. } => "This live card is switched off".to_owned(),
         ApiError::Server { status: 404, .. } => "This live card is no longer kept".to_owned(),
         _ => e.plain(),

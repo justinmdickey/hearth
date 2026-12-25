@@ -65,6 +65,11 @@ impl App {
         all
     }
 
+    /// The revision of a project's page, if it was read.
+    pub(super) fn page_rev(&self, project: &str) -> Option<i64> {
+        self.pages.known.borrow().get(project).map(|p| p.rev)
+    }
+
     pub(super) fn forget_pages(&self) {
         self.pages.known.borrow_mut().clear();
         self.pages.open.take();
@@ -167,7 +172,7 @@ impl App {
     }
 
     /// The page as it was in `rev` (0 is the one without cards).
-    fn page_back(self: &Rc<Self>, project: String, rev: i64) {
+    pub(super) fn page_back(self: &Rc<Self>, project: String, rev: i64) {
         let Some((api, ..)) = self.place() else { return };
         let (app, generation) = (self.clone(), self.generation());
         glib::spawn_future_local(async move {

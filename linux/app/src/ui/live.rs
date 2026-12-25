@@ -35,14 +35,20 @@ pub struct Lives {
 
 /// The line under a live card. Pressing it offers to read it now, and the way to its switch.
 pub fn line(app: &Rc<App>, id: &str, now: &Line) -> gtk::Button {
+    let b = foot(now);
+    let (weak, id) = (Rc::downgrade(app), id.to_owned());
+    b.connect_clicked(move |b| weak.upgrade().iter().for_each(|app| app.live_menu(b, &id)));
+    b
+}
+
+/// The same line, without what a press does.
+pub fn foot(now: &Line) -> gtk::Button {
     let inside = gtk::Box::builder().spacing(8).build();
     inside.append(&dot(Tone::Act));
     let words = label("", &["small"]);
     inside.append(&words);
     let b = gtk::Button::builder().name(LINE).child(&inside).halign(gtk::Align::Start).css_classes(["live-line"]).build();
     say(&b, now);
-    let (weak, id) = (Rc::downgrade(app), id.to_owned());
-    b.connect_clicked(move |b| weak.upgrade().iter().for_each(|app| app.live_menu(b, &id)));
     b
 }
 
@@ -77,7 +83,11 @@ impl App {
         }
     }
 
-    fn menu_row(self: &Rc<Self>, icon: &'static str, name: &'static str, act: impl Fn(&Rc<App>) + 'static) -> attach::Row {
+    pub(super) fn is_reading(&self, id: &str) -> bool {
+        self.lives.reading.borrow().contains(id)
+    }
+
+    pub(super) fn menu_row(self: &Rc<Self>, icon: &'static str, name: &'static str, act: impl Fn(&Rc<App>) + 'static) -> attach::Row {
         let weak = Rc::downgrade(self);
         attach::Row { icon, name, about: "", act: Box::new(move || weak.upgrade().iter().for_each(&act)) }
     }
@@ -123,6 +133,7 @@ impl App {
             if !matches!(got, Err(ApiError::Unreachable)) {
                 app.read_layout();
                 app.page_shown().iter().for_each(|p| app.read_page(&p.id));
+                app.reread_chat_cards();
                 app.lives_changed();
             }
         });
@@ -132,6 +143,7 @@ impl App {
     fn draw_lives(self: &Rc<Self>) {
         self.draw_home();
         self.draw_page();
+        self.draw_chat_cards();
         self.say_ages();
     }
 
@@ -141,6 +153,7 @@ impl App {
             self.lives.looked.borrow_mut().clear();
         }
         self.pages_link();
+        self.chat_cards_link();
         if self.shell.pane.home.root.is_visible() {
             self.draw_home();
         }

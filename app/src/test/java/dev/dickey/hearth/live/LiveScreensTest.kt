@@ -132,7 +132,7 @@ class LiveScreensTest {
 
     @Test @Config(qualifiers = "w360dp-h420dp-xxhdpi") fun `the sheets`() {
         var ask by mutableStateOf(false)
-        show { Box(Modifier.fillMaxSize().background(Hearth.colors.raised)) { if (ask) AskStep(Asks.liveCard("Disk"), {}, {}) else LiveMenu("Disk", {}, {}) } }
+        show { Box(Modifier.fillMaxSize().background(Hearth.colors.raised)) { if (ask) AskStep(Asks.liveCard("Disk"), {}, {}) else LiveMenu("Disk", {}) {} } }
         shoot("menu"); ask = true; shoot("delete")
     }
 }

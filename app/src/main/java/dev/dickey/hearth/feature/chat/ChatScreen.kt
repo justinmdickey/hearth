@@ -994,7 +994,22 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
     val pages by container.pages.state.collectAsState()
     dev.dickey.hearth.feature.projects.KnowPage(container, remember(chat.transcript.items) { chat.transcript.items.firstNotNullOfOrNull { (it as? StepItem)?.layout?.project } })
     fun undoPage(ch: dev.dickey.hearth.feature.home.LayoutChange) { container.pages.back(ch, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.PAGE_AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } }
+    // Live cards in the answers: asked for only when one stands here, and only while this chat is on screen.
+    val lives by container.lives.state.collectAsState()
+    val cardsNow by container.chatCards.state.collectAsState()
+    val hasCards = remember(chat.transcript.items, chat.history) { (listOf(chat.transcript) + chat.history).any { t -> dev.dickey.hearth.feature.live.ChatCardsLogic.any(t.items) } }
+    val withCards = served.features.chatCards && id.isNotEmpty()
+    dev.dickey.hearth.feature.live.LookWhileSeen(id.takeIf { withCards && hasCards && link == LinkState.Connected }, container.chatCards::look)
+    val cardsHere = if (withCards) cardsNow[id] else null
+    val cards = remember(withCards, cardsHere, lives.reading, link, me?.projectId) { if (!withCards) null else dev.dickey.hearth.feature.live.ChatCardsUi(
+        cardsHere?.all.orEmpty(), cardsHere?.loaded == true, link == LinkState.Connected, lives.reading,
+        onRefresh = { c -> cardsHere?.profile?.let { p -> container.scope.launch { container.lives.refresh(p, c, inChat = id)?.let { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(it)) } } } },
+        onSwitch = { c, on -> cardsHere?.profile?.let { p -> container.scope.launch { container.lives.switch(p, c, on, inChat = id)?.let { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(it)) } } } },
+        onKeep = { c, page, atEnd -> container.chatCards.keep(id, c, page, me?.projectId, quiet = atEnd) },
+        onLiveCards = { cardsHere?.profile?.let { shell.go(dev.dickey.hearth.feature.live.liveRoute(it)) } },
+    ) }
     val actions = ChatActions(
+        cards = cards,
         canUndoHome = { ch -> if (ch.project != null) container.pages.inUse(ch, pages) && served.features.projectCards && served.byId(ch.project)?.archived != true else home.custom && home.profile == ch.profile && home.rev == ch.rev },
         onUndoHome = { ch -> if (ch.project != null) undoPage(ch) else container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },
         questions = remember(asks, id) { QuestionText.cards(asks, id) }, onAnswer = { card, label -> container.scope.launch { container.questions.answer(card.asked, label) } }, onWrite = vm::write,

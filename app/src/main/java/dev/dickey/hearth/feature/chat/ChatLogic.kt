@@ -31,6 +31,8 @@ sealed interface Row {
     data class Ask(val card: QuestionCard) : Row { override val key get() = "qst:${card.q.id}" }
     /** The assistant gave Home another layout in the work above this: what it did, with Undo. */
     data class HomeChanged(override val key: String, val change: dev.dickey.hearth.feature.home.LayoutChange) : Row
+    /** The assistant made a live card in the work above this and did not put it in its answer. */
+    data class LiveCard(override val key: String, val made: dev.dickey.hearth.feature.live.MadeCard) : Row
     data class Queued(val index: Int, val text: String) : Row { override val key get() = "queued:$index" }
 }
 
@@ -106,7 +108,7 @@ object ChatLogic {
             val legacy = turn.any { it is StepItem && it.nameless } || mid.count { (_, it) -> (it as AssistantItem).stop == "stop" } >= 3
             mid.forEach { (_, it) ->
                 it as AssistantItem
-                if (!it.streaming && it.text.length < FOLD_MAX && (legacy || it.stop != "stop")) out += it.key
+                if (!it.streaming && it.text.length < FOLD_MAX && !dev.dickey.hearth.feature.live.ChatCardsLogic.mentions(it.text) && (legacy || it.stop != "stop")) out += it.key
             }
             a = b
         }
@@ -119,6 +121,7 @@ object ChatLogic {
         var i = 0
         val items = t.items
         val fold = folded(items)
+        val loose = dev.dickey.hearth.feature.live.ChatCardsLogic.loose(items, going = t.running || t.subagentsLeft > 0, stale = stale)
         var stopNoted = false
         if (items.isNotEmpty()) out += Row.Fresh(items.firstNotNullOfOrNull { it.key.substringAfter(":", "").substringBefore(":").toLongOrNull() }, freshKey)
         while (i < items.size) {
@@ -146,6 +149,7 @@ object ChatLogic {
                 // What waits for Allow or Deny stands in the chat, never only among the steps.
                 cards(*run.map { it.key }.toTypedArray())
                 run.lastOrNull { s -> (s as? StepItem)?.layout != null }?.let { s -> out += Row.HomeChanged("home:${s.key}", (s as StepItem).layout!!) }
+                run.forEach { s -> loose[s.key]?.let { made -> out += Row.LiveCard("live:${made.id}:${s.key}", made) } }
                 i = j
                 continue
             }

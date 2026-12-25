@@ -390,7 +390,15 @@ pub struct Row {
 
 /// The menu, made anew each time it opens: what a chat can do differs.
 pub fn menu(button: &gtk::Button, rows: Vec<Row>) -> gtk::Popover {
+    menu_with(button, None, rows)
+}
+
+/// The same under a sentence that has no other place.
+pub fn menu_with(button: &gtk::Button, says: Option<&str>, rows: Vec<Row>) -> gtk::Popover {
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(190).build();
+    if let Some(says) = says {
+        list.append(&gtk::Label::builder().label(says).xalign(0.0).wrap(true).max_width_chars(34).css_classes(["small", "dim", "menu-says"]).build());
+    }
     let pop = gtk::Popover::builder().has_arrow(false).position(gtk::PositionType::Top).halign(gtk::Align::Start).build();
     pop.add_css_class("picker");
     for r in rows {

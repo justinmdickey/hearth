@@ -555,6 +555,11 @@ impl Picks {
         }
     }
 
+    /// Whether something in `w` is picked.
+    pub fn touches(&self, w: &gtk::Widget) -> bool {
+        self.covered().is_some_and(|all| all.iter().any(|(p, _)| p.widget.is_ancestor(w)))
+    }
+
     /// The pieces that are picked, and which part of each. Nothing when an end is gone.
     fn covered(&self) -> Option<Vec<(Part, Range<usize>)>> {
         let s = self.selection.borrow();

@@ -15,6 +15,7 @@ mod auto_ship;
 mod blocked;
 mod blocks;
 mod brain;
+mod chat_cards;
 mod chat_menu;
 mod chat_pane;
 mod columns;
@@ -286,6 +287,7 @@ pub struct App {
     home_ticks: Cell<bool>,
     lives: live::Lives,
     pages: project_cards::Pages,
+    chat_cards: chat_cards::ChatCards,
     questions_noted: RefCell<hearth_core::questions::Noted>,
     /// The same for reminders, how often their sound was played, and what plays it.
     reminders_due: RefCell<reminders::Due>,
@@ -385,6 +387,7 @@ pub fn activate(application: &adw::Application) {
         home_ticks: Cell::new(false),
         lives: Default::default(),
         pages: Default::default(),
+        chat_cards: Default::default(),
         questions_noted: RefCell::new(App::open_noted(dev_server().is_some())),
         reminders_due: Default::default(),
         reminders_noted: RefCell::new(App::open_reminded(dev_server().is_some())),
@@ -397,6 +400,7 @@ pub fn activate(application: &adw::Application) {
     app.wire_layouts();
     app.wire_lives();
     app.wire_pages();
+    app.wire_chat_cards();
     app.wire_handoff();
     app.wire_picker();
     app.wire_questions();
@@ -851,6 +855,8 @@ impl App {
                     Ok(Push::Inbox(frame)) => app.inbox_pushed(&frame),
                     Ok(Push::Layout(frame)) => app.layout_pushed(&frame),
                     Ok(Push::Page(frame)) => app.page_pushed(&frame),
+                    Ok(Push::ChatCard(frame)) => app.chat_card_pushed(&frame),
+                    Ok(Push::ChatKept(frame)) => app.chat_kept_pushed(&frame),
                     Ok(Push::Projects(frame)) => {
                         let pushed = app.session.borrow_mut().as_mut().map(|s| s.projects.on_push(&frame));
                         match pushed {
@@ -1635,6 +1641,7 @@ impl App {
             if let Some(model) = model {
                 chat.know_model(model);
             }
+            self.fill_chat_cards();
             self.shell.pane.set_chat(Some(chat), &title, id);
             self.tell_engine();
             self.read_parts(id, &session_id, switches);

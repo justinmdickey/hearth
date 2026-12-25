@@ -108,10 +108,11 @@ impl AnswerRow {
         author.set_visible(false);
         tools.append(&author);
         tools.append(&run);
-        tools.append(&copy_button(move || rich_copy::answer(&all.borrow())));
+        let whose = ctx.clone();
+        tools.append(&copy_button(move || rich_copy::answer(&whose.shown(&all.borrow()))));
         if reads {
-            let all = arrived.clone();
-            tools.append(&aloud::button(&item.key, move || all.borrow().clone()));
+            let (all, whose) = (arrived.clone(), ctx.clone());
+            tools.append(&aloud::button(&item.key, move || whose.shown(&all.borrow())));
         }
         root.append(&rich::in_column(&tools));
         let inner = Inner {
@@ -194,7 +195,10 @@ impl AnswerRow {
     pub fn copied(&self) -> String {
         let me = self.inner.borrow();
         let all = me.arrived.borrow();
-        rich_copy::answer(if me.live { read::visible(&all) } else { &all })
+        if me.live {
+            return rich_copy::answer(read::visible(&all));
+        }
+        rich_copy::answer(&self.ctx.shown(&all))
     }
 
     /// Words are still on their way in (dev walk).

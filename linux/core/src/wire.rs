@@ -54,6 +54,10 @@ pub enum Push {
     ChatsChanged(Value),
     /// `page.changed`: the cards on a project's page are others, or have new values.
     Page(Value),
+    /// `chat.card`: a live card of a chat was made, changed or deleted, or has new values.
+    ChatCard(Value),
+    /// `chat.kept`: how it ended that a live card of a chat was to be kept, after a question.
+    ChatKept(Value),
     /// `layout.changed`: the assistant laid out a profile anew, or the person went back.
     Layout(Value),
     /// The session list is stale (`sessions.changed`).
@@ -120,6 +124,8 @@ pub fn parse(text: &str) -> Option<(u64, Incoming)> {
         "side.changed" => Incoming::Push(Push::Side(v.clone())),
         "inbox.changed" => Incoming::Push(Push::Inbox(v.clone())),
         "page.changed" => Incoming::Push(Push::Page(v.clone())),
+        "chat.card" => Incoming::Push(Push::ChatCard(v.clone())),
+        "chat.kept" => Incoming::Push(Push::ChatKept(v.clone())),
         "layout.changed" => Incoming::Push(Push::Layout(v.clone())),
         "projects.changed" | "projects.ship" => Incoming::Push(Push::Projects(v.clone())),
         _ => Incoming::Push(Push::Other(v.clone())),

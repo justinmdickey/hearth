@@ -20,7 +20,7 @@ data class Live(val id: String, val state: LiveState, val at: Long?, val error: 
 /** The line under a live card. [warns]: the values may not be true any more. */
 data class LiveLine(val words: String, val warns: Boolean)
 
-/** One thing the server reads again and again. [placed]: a card shows it. [script]: the whole text, when it has one. [project]: the name of the project whose page has the card. [rests]: that project is archived. */
+/** One thing the server reads again and again. [placed]: a card shows it. [script]: the whole text, when it has one. [project]: the name of the project whose page has the card, or the title of the chat that has it. [rests]: that project is archived. */
 data class LiveWidget(val live: Live, val title: String, val placed: Boolean, val on: Boolean, val source: String, val every: Long, val script: String?, val project: String? = null, val rests: Boolean = false) {
     val name: String get() = title.ifEmpty { source }
     /** Without a title the source is its name already. */
@@ -53,13 +53,29 @@ object LiveLogic {
 
     /** [now] is this phone's clock: the age is right for a kept copy too. [rests]: its project is archived, and nothing reads it. */
     fun line(l: Live, now: Long, connected: Boolean, rests: Boolean = false): LiveLine {
-        if (l.state == LiveState.Off) return LiveLine("Switched off", false)
+        // Switched off by the server, not by the person: it says why. Where nothing is read anyway, that is no news.
+        if (l.state == LiveState.Off) return LiveLine(listOfNotNull("Switched off", l.error.takeIf { !rests }?.let(::first)).joinToString(" \u00b7 "), false)
         val age = l.at?.let { ProjectLogic.span((now - it).coerceAtLeast(0)) }.let { if (it == null) "Not read yet" else if (it == "just now") "Updated just now" else "Updated $it ago" }
         if (rests) return LiveLine("Archived \u00b7 $age", false)
         if (!connected) return LiveLine("Not connected \u00b7 $age", true)
         if (l.state == LiveState.Ok) return LiveLine(age, false)
+        when (waits(l)) {
+            Waits.Read -> return LiveLine(if (l.at == null || age == "Updated just now") REFRESHING else "$age \u00b7 $REFRESHING", false)
+            Waits.Look -> return LiveLine(age, false)
+            null -> {}
+        }
         return LiveLine("$age \u00b7 ${l.error?.trimEnd('.') ?: "Not up to date"}", true)
     }
+
+    private enum class Waits { Read, Look }
+    /** Old values that nothing went wrong with: nobody had the chat open. The server says it only in these words. */
+    private fun waits(l: Live): Waits? = when { l.state != LiveState.Stale || l.error == null -> null; l.error.startsWith("It is being read again") -> Waits.Read; l.error.startsWith("It is read again") -> Waits.Look; else -> null }
+    private fun first(s: String) = s.substringBefore(". ").trimEnd('.')
+
+    /** What the server says about it, whole, where there is room for it. Null: nothing the line does not say already. */
+    fun why(l: Live): String? = if (l.state == LiveState.Ok || waits(l) != null) null else l.error
+    /** Its project was archived or its chat deleted: nothing reads it, and nobody can ask for that. */
+    fun rests(l: Live): Boolean = l.state == LiveState.Stale && l.error.orEmpty().let { it == "This project is archived." || it == "This chat is deleted." }
 
     /** Both in one line. Where it does not fit, it breaks between the two. */
     fun signed(words: String, by: String): String = "$words\u00a0\u00b7 " + by.replace(' ', '\u00a0')
@@ -83,9 +99,9 @@ object LiveLogic {
         val live = live(o) ?: live(JsonObject(o + ("state" to JsonPrimitive(if (on) "stale" else "off")))) ?: return null
         val place = o.obj("place"); val from = o.obj("source")
         // Read by nobody though it is on: only a project at rest does that to a card that is there.
-        val inProject = place?.str("type") == "project"
+        val inProject = place?.str("type") == "project"; val inChat = place?.str("type") == "chat"
         return LiveWidget(live, place?.str("title")?.let(ApprovalText::visible).orEmpty(), place != null, on, source(from), o.long("every") ?: 0L, from?.takeIf { it.str("type") == "command" }?.str("script")?.let(ApprovalText::visible),
-            if (inProject) place?.str("name")?.let(ApprovalText::visible)?.takeIf { it.isNotEmpty() } else null, inProject && on && o.long("nextAt") == null)
+            if (inProject || inChat) place?.str("name")?.let(ApprovalText::visible)?.takeIf { it.isNotEmpty() } else null, inProject && on && o.long("nextAt") == null)
     }
 
     /** The answer with all of them: first those that a card shows. */
@@ -95,7 +111,7 @@ object LiveLogic {
     fun refused(e: ProjectsException): String = when {
         e.offline -> "Couldn\u2019t reach the server"
         e.status == 429 -> "It was read a moment ago"
-        e.status == 409 && e.message.orEmpty().endsWith("is archived.") -> e.message.orEmpty().trimEnd('.')
+        e.status == 409 && e.message.orEmpty().let { it.endsWith("is archived.") || it.endsWith("is deleted.") } -> e.message.orEmpty().trimEnd('.')
         e.status == 409 -> "This live card is switched off"
         e.status == 404 -> "This live card is no longer kept"
         else -> e.message.orEmpty().ifEmpty { "That didn\u2019t work" }

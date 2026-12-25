@@ -93,14 +93,15 @@ private val foot = HearthType.caption.copy(lineHeightStyle = LineHeightStyle(Lin
 
 /** How fresh a card is, small and quiet, and who wrote it ([by]) in the same line while there is room. With [onClick] it is one target for a finger. */
 @Composable
-fun LiveFoot(line: LiveLine, onClick: (() -> Unit)?, by: String? = null) {
+fun LiveFoot(line: LiveLine, onClick: (() -> Unit)?, by: String? = null, /** In an answer: never a second line and no higher than one line of its text, so that it fits where "As of …" was written. */ oneLine: Boolean = false) {
     val c = Hearth.colors
     val tap = if (onClick != null) Modifier.reaches(48.dp).clip(RoundedCornerShape(8.dp)).rowTap(onClick, onClickLabel = "Refresh or switch off").testTag("live-line") else Modifier
     Box(tap.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = if (oneLine) Alignment.CenterVertically else Alignment.Top) {
             // Beside the first line, however many there are.
-            if (line.warns) Box(Modifier.height(with(LocalDensity.current) { HearthType.caption.lineHeight.toDp() }), contentAlignment = Alignment.Center) { Dot(c.warning) }
-            Text(if (by == null) line.words else LiveLogic.signed(line.words, by), style = foot, color = if (line.warns) c.textSecondary else c.textMuted)
+            if (line.warns) Box(if (oneLine) Modifier else Modifier.height(with(LocalDensity.current) { HearthType.caption.lineHeight.toDp() }), contentAlignment = Alignment.Center) { Dot(c.warning) }
+            Text(if (by == null) line.words else LiveLogic.signed(line.words, by), style = if (oneLine) HearthType.caption else foot, color = if (line.warns) c.textSecondary else c.textMuted,
+                maxLines = if (oneLine) 1 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
@@ -114,10 +115,12 @@ private fun Modifier.reaches(height: Dp) = layout { inside, room ->
 
 /** What can be done with a live card, from its line. [onRefresh] null = it is off, or at rest. */
 @Composable
-fun LiveMenu(title: String, onRefresh: (() -> Unit)?, onList: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+fun LiveMenu(title: String, onRefresh: (() -> Unit)?, /** What the server says about it. */ why: String? = null, more: @Composable () -> Unit = {}, onList: () -> Unit) = Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
     if (title.isNotEmpty()) Text(title, style = HearthType.title, color = Hearth.colors.text, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).semantics { heading() })
+    if (why != null) Text(why, style = HearthType.body, color = Hearth.colors.textSecondary, modifier = Modifier.padding(horizontal = 24.dp))
     Group(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 8.dp)) {
         if (onRefresh != null) SheetItem(HIcons.Retry, LiveLogic.REFRESH, onRefresh)
+        more()
         SheetItem(HIcons.Gear, LiveLogic.TITLE, onList)
     }
 }
