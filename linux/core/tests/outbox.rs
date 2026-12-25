@@ -9,7 +9,8 @@ use std::time::Duration;
 use common::*;
 use hearth_core::cache::Cache;
 use hearth_core::chat::{OutState, Source};
-use hearth_core::link::LinkState;
+use hearth_core::link::{Link, LinkState};
+use hearth_core::ServerUrl;
 use hearth_fakehost::{FakeHost, TOKEN};
 
 fn cache_in(dir: &tempfile::TempDir) -> Cache {
@@ -89,6 +90,63 @@ async fn a_message_the_server_took_is_not_run_again_after_a_restart() {
     eventually("the kept message to be settled", || cache.load_queue(&host.url(), &session).is_empty()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(host.prompts_run().len(), 1, "it is in the conversation, so it is not sent again");
+}
+
+/// Makes the next write of a session's kept messages hang until somebody reads the returned path:
+/// the disk as slow as it can be.
+fn hold_the_disk(cache: &Cache, dir: &tempfile::TempDir, host: &FakeHost, session: &str) -> std::path::PathBuf {
+    if cache.load_queue(&host.url(), session).is_empty() {
+        let some = hearth_core::cache::Kept { id: "x".into(), text: "x".into(), ..Default::default() };
+        cache.save_queue(&host.url(), session, "chat-week", &[some]);
+    }
+    let files = std::fs::read_dir(dir.path().join("chats")).unwrap().map(|f| f.unwrap().path());
+    let mut beside = files.into_iter().find(|p| p.extension().is_some_and(|e| e == "queue")).unwrap().into_os_string();
+    beside.push(".tmp");
+    assert!(std::process::Command::new("mkfifo").arg(&beside).status().unwrap().success());
+    beside.into()
+}
+
+// An app killed right after the message went out finds it on disk, and finds that it went out:
+// only then is the chat asked about it before it is sent again. So it goes out after the write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_goes_out_only_when_it_is_written_down_as_sent() {
+    // The connection has threads of its own: the hanging write must not hold it up as well.
+    let threads = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let mut early = Vec::new();
+    for waits_first in [false, true] {
+        let host = FakeHost::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = cache_in(&dir);
+        let session = host.session_of("chat-week");
+        let link = Link::start(threads.handle(), ServerUrl::normalize(&host.url()).unwrap(), TOKEN.to_owned(), fast());
+        let hub = hub(&link, &host, &cache);
+        let chat = hub.open(&session, "chat-week");
+        until(&mut chat.view(), "attached", |v| v.source == Source::Server).await;
+        if waits_first {
+            host.set_paused(true);
+            host.close_all(1012);
+            link_until(&link, "offline", |s| !s.is_online()).await;
+            chat.send("Written down first");
+            eventually("it to wait on disk", || cache.load_queue(&host.url(), &session).iter().any(|k| !k.tried)).await;
+        }
+        let disk = hold_the_disk(&cache, &dir, &host, &session);
+        if waits_first {
+            host.set_paused(false);
+            link_until(&link, "online", LinkState::is_online).await;
+        } else {
+            chat.send("Written down first");
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if !host.prompts_run().is_empty() {
+            early.push(if waits_first { "one that waited for a connection" } else { "one just typed" });
+        }
+        let free = disk.clone();
+        tokio::task::spawn_blocking(move || std::fs::read(free)).await.unwrap().unwrap();
+        eventually("it to go out after that", || host.prompts_run().len() == 1).await;
+        link.shutdown();
+    }
+    threads.shutdown_background();
+    assert!(early.is_empty(), "at the server before it was on disk: {early:?}");
 }
 
 // The same kill, but the message never reached the server: it goes out after the restart,
