@@ -36,6 +36,8 @@ import dev.dickey.hearth.ui.theme.AccentChoice
 import dev.dickey.hearth.ui.theme.HearthTheme
 import dev.dickey.hearth.ui.theme.ThemeChoice
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -159,7 +161,12 @@ class DeleteChatTest {
             rule.onNodeWithText("Delete").performClick(); until { asked.isNotEmpty() }
             runBlocking { container.sessions.openChat("c2") }; until { container.sessions.open.value == "c2" }
             assertEquals("nothing is claimed before the server has answered", false, onScreen("Undo"))
-            answer.countDown(); until { onScreen("Undo") }
+            // In one CI run the line was not seen in 30 seconds, and nothing said why. Should it happen again, this tells where it was lost.
+            val lines = CopyOnWriteArrayList<String>(); container.scope.launch(start = CoroutineStart.UNDISPATCHED) { container.snacks.collect { lines += it.text } }
+            val clock = rule.mainClock.currentTime; answer.countDown()
+            try { until { onScreen("Undo") } } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+                throw AssertionError("no Undo: lines sent $lines, asked $asked, open ${container.sessions.current.value}, the screen's clock went on by ${rule.mainClock.currentTime - clock} ms", e)
+            }
             assertEquals("c2", container.sessions.current.value)
             rule.onNodeWithText("Undo").performClick(); until { asked.size == 2 }
             assertEquals("DELETE /api/chats/c1", asked[0]); assertTrue(asked[1].endsWith("/api/chats/c1/restore")); assertEquals("c2", container.sessions.current.value)

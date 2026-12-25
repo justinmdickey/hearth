@@ -110,7 +110,8 @@ class ChatTruthControllerTest {
         connect()
         val c = controller(); c.start()
         eventually(what = "attached") { c.state.value.attached }
-        assertEquals(4, cache.load("s1").size)
+        // The screen is current a moment before the copy of it is on disk.
+        eventually(what = "saved on opening") { cache.load("s1").size == 4 }
         host.pushEvent("s1", ev("""{"type":"agent_start"}"""))
         repeat(20) { n -> host.pushEvent("s1", callEntry("x$n", 1764579800000 + n, "cx$n")) }
         eventually(what = "saved mid-run") { cache.load("s1").size == 24 }
