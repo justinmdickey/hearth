@@ -308,3 +308,125 @@ fn a_share_is_cut_straight_from_its_side_and_a_curve_goes_through_its_points() {
     assert_eq!((curve.len(), curve[0][4], curve[0][5], curve[1][4]), (2, 10.0, 10.0, 20.0));
     assert_eq!(p::curve(&[(0.0, 0.0), (10.0, 10.0), (20.0, 0.0)], true).len(), 3);
 }
+
+#[test]
+fn a_named_figure_hands_on_its_value_before_it_was_rounded_and_money_as_shown() {
+    let root: Value = serde_json::from_str(r#"{"type":"stack","children":[{"type":"slider","name":"miles","min":100,"max":2000,"value":600},{"type":"stat","name":"gallons","label":"Gas","value":"{round(miles / 28, 1)}"},{"type":"stat","name":"cans","label":"Cans","value":"{round(miles / 28, 0)}"},{"type":"stat","name":"more","label":"More","value":"{round(miles / 28, 1) + 1}"},{"type":"stat","name":"monthly","label":"Monthly","value":"{round(1000 / 3, 2)}","unit":"$"}]}"#).unwrap();
+    let vars = p::vars(&root, &Vars::new());
+    assert_eq!(p::fill("{round(gallons * 3.5, 2)}", &vars), "75"); // not 74.9, the cost of the rounded amount
+    assert_eq!(vars["cans"], 21.0);
+    assert!((vars["more"] - 22.4).abs() < 1e-9);
+    assert_eq!(p::fill("{monthly * 3}", &vars), "999.99"); // money is what is paid
+    assert_eq!(p::exact(&Value::from("round(min(a, b) * (c + 1), 1)")), Value::from("{min(a, b) * (c + 1)}"));
+    for same in ["{round(a, 0)}", "{round(a)}", "{round(a, 1) * 2}", "{round(a, 1) + round(b, 1)}", "{ceil(a)}", "{round(a, n)}"] {
+        assert_eq!(p::exact(&Value::from(same)), Value::from(same));
+    }
+}
+
+#[test]
+fn sum_avg_min_and_max_take_a_whole_list_of_given_numbers() {
+    assert_eq!(p::fill("{sum(6.5, 7, 5.5, 8, 7.5, 6, 9)} {round(avg(6.5, 7, 5.5, 8, 7.5, 6, 9), 2)} {max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)} {min(a, 3)}", &vars(&[("a", 1.0)])), "49.5 7.07 10 1");
+}
+
+#[test]
+fn compare_written_as_a_part_is_the_table_it_means() {
+    let norm = |json: &str| Value::Object(p::norm_part(&obj(json)));
+    let is = |json: &str| serde_json::from_str::<Value>(json).unwrap();
+    assert_eq!(
+        norm(r#"{"type":"compare","title":"Rent or buy","left":"Rent","right":"Buy","rows":[{"label":"Cost","left":"low","right":"high"},["Risk","none",{"text":"some","icon":"warn"}]]}"#),
+        is(r#"{"type":"table","title":"Rent or buy","columns":["","Rent","Buy"],"rows":[["Cost","low","high"],["Risk","none",{"text":"some","icon":"warn"}]]}"#)
+    );
+    assert_eq!(norm(r#"{"type":"compare","columns":["Thing","A","B"],"rows":[["Speed","1","2"],["Price",3,4]]}"#), is(r#"{"type":"table","columns":["Thing","A","B"],"rows":[["Speed","1","2"],["Price","3","4"]]}"#));
+    assert_eq!(
+        norm(r#"{"type":"compare","a":"Tea","b":"Coffee","items":[{"name":"Caffeine","a":"less","b":"more"},{"name":"Taste","values":["mild","strong"]}]}"#),
+        is(r#"{"type":"table","columns":["","Tea","Coffee"],"rows":[["Caffeine","less","more"],["Taste","mild","strong"]]}"#)
+    );
+    assert_eq!(
+        norm(r#"{"type":"compare","name":"Drinks","text":"Tea | Coffee\nCaffeine | low | high\nPick: Tea"}"#),
+        is(r#"{"type":"stack","children":[{"type":"table","title":"Drinks","columns":["","Tea","Coffee"],"rows":[["Caffeine","low","high"]]},{"type":"notice","level":"success","title":"Pick","text":"Tea"}]}"#)
+    );
+    assert_eq!(norm(r#"{"type":"compare","children":[{"type":"text","text":"One"},{"type":"pairs","items":[]}]}"#), is(r#"{"type":"stack","children":[{"type":"text","text":"One"},{"type":"pairs","items":[]}]}"#));
+    let unread = r#"{"type":"compare","A":"x","B":"y","rows":["a","b"]}"#;
+    assert_eq!(norm(unread), is(unread));
+}
+
+#[test]
+fn a_heading_row_needs_two_names() {
+    // "", Overwatered, Underwatered: one column went under, one name would be left: both go under.
+    assert_eq!(p::table_alone(&[1], &[false, true, true], &[false, false, false]), [1, 2]);
+    // Item, Price, Notes: two names are left, the grid stays.
+    assert_eq!(p::table_alone(&[2], &[true, true, true], &[false, false, false]), [2]);
+    // A column of marks stays in the grid; and nothing under, nothing changes.
+    assert_eq!(p::table_alone(&[2], &[false, true, true], &[false, true, false]), [2]);
+    assert!(p::table_alone(&[], &[false, true], &[false, false]).is_empty());
+}
+
+#[test]
+fn a_money_sign_behind_a_number_goes_in_front() {
+    assert_eq!(p::money_front("2,078 $"), "$2,078");
+    assert_eq!(p::money_front("650 \u{2013} 5196 $ gross"), "650 \u{2013} $5196 gross");
+    assert_eq!(p::money_front("12.50\u{20ac} a head"), "\u{20ac}12.50 a head");
+    assert_eq!(p::money_front("-5 $"), "-$5");
+    assert_eq!(p::money_front("3 $ and 4$"), "$3 and $4");
+    for same in ["$2,078", "5 US$", "A$ 5", "about $", "x2 $", "$5 $", "5 $x", "1. $"] {
+        assert_eq!(p::money_front(same), same);
+    }
+    assert_eq!(p::figure("{round(a, 0)} $", &vars(&[("a", 2078.0)])), "$2,078");
+    // A money sign with words behind it as a unit: the sign in front, the words behind.
+    assert_eq!(p::with_unit("5,196", "$ per month"), "$5,196 per month");
+    assert_eq!(p::with_unit("40", "$/h"), "$40/h");
+    assert_eq!(p::stat_parts("180", "$/mo"), ("$180".to_owned(), Some("/mo".to_owned())));
+    assert_eq!(p::stat_parts("251", "$ less"), ("$251".to_owned(), Some("less".to_owned())));
+    assert_eq!(p::stat_parts("9.5", "$"), ("$9.50".to_owned(), None));
+    assert_eq!(p::stat_parts("12", "km"), ("12".to_owned(), Some("km".to_owned())));
+    assert_eq!(p::stat_parts("12 km", "km"), ("12 km".to_owned(), None));
+    assert_eq!(p::with_unit("5", "$x"), "5 $x");
+    assert_eq!(hearth_core::rich_blocks::with_unit(5196.0, "$ per month"), "$5,196 per month");
+    assert_eq!(p::axis_unit("$ per month"), ("$", "per month"));
+    assert_eq!(p::axis_unit("hours of sleep"), ("", "hours of sleep"));
+    assert_eq!(p::axis_unit("kg"), ("kg", ""));
+    assert_eq!(p::axis_unit("$"), ("$", ""));
+    assert_eq!(p::money_values(&["650".to_owned(), "487".to_owned()], "$ per month").as_deref(), Some("$650 \u{b7} $487 per month"));
+    assert_eq!(p::money_values(&["1".to_owned(), "2".to_owned()], "$").as_deref(), Some("$1 \u{b7} $2"));
+    assert_eq!(p::money_values(&["1".to_owned()], "kg"), None);
+}
+
+#[test]
+fn bars_stand_upright_only_when_every_label_fits_under_its_group() {
+    assert!(p::bars_upright(&[30.0, 40.0, 34.0], 150.0));
+    assert!(!p::bars_upright(&[30.0, 46.0, 34.0], 150.0));
+    assert!(!p::bars_upright(&[], 150.0));
+}
+
+#[test]
+fn words_outside_a_shape_do_not_name_what_lies_inside_it() {
+    // Three rings, one inside the other, and words written over the outer rim: they stay there, not at the small middle one.
+    let rings =
+        p::shapes(&obj(r#"{"shapes":[{"shape":"circle","x":50,"y":32,"r":28},{"shape":"circle","x":50,"y":32,"r":15.3},{"shape":"circle","x":50,"y":32,"r":5.4},{"shape":"label","x":50,"y":6,"text":"Crust and mantle"}]}"#), &Vars::new());
+    assert!(p::owners(&rings, 3.9, 100.0, 64.0).is_empty());
+    // A seat in a room with its name right under it: both lie inside the room, so the name is the seat's.
+    let room = p::shapes(&obj(r#"{"shapes":[{"shape":"rect","x":0,"y":0,"w":100,"h":60},{"shape":"circle","x":50,"y":30,"r":4},{"shape":"label","x":50,"y":38,"text":"Armchair"}]}"#), &Vars::new());
+    assert_eq!(p::owners(&room, 3.9, 100.0, 60.0), std::collections::HashMap::from([(2, 1)]));
+}
+
+#[test]
+fn small_slips_that_have_one_meaning_are_read_as_meant() {
+    let norm = |json: &str| Value::Object(p::norm_part(&obj(json)));
+    let is = |json: &str| serde_json::from_str::<Value>(json).unwrap();
+    assert_eq!(norm(r#"{"type":"compare","names":"Cloud | Ridge","rows":["Price | 899 | 1,150","Rating | 4.6 | 4.4"]}"#), is(r#"{"type":"table","columns":["","Cloud","Ridge"],"rows":[["Price","899","1,150"],["Rating","4.6","4.4"]]}"#));
+    assert_eq!(
+        norm(r#"{"type":"steps","title":"Method","lines":["1. Heat the oil | medium heat","2) Add the onion","Blend"]}"#),
+        is(r#"{"type":"stack","children":[{"type":"text","text":"Method"},{"type":"list","ordered":true,"items":[{"text":"Heat the oil","detail":"medium heat"},{"text":"Add the onion"},{"text":"Blend"}]}]}"#)
+    );
+    assert_eq!(norm(r#"{"type":"steps","items":[{"title":"Soak","text":"20 minutes"},{"text":"Drain"}]}"#), is(r#"{"type":"list","ordered":true,"items":[{"text":"Soak","detail":"20 minutes"},{"text":"Drain"}]}"#));
+    assert_eq!(norm(r#"{"type":"steps","lines":["1. One",{"n":2}]}"#), is(r#"{"type":"steps","lines":["1. One",{"n":2}]}"#));
+    assert_eq!(
+        norm(r#"{"type":"table","columns":["Sign","Too wet"],"rows":[["Soil",[{"text":"Soggy","icon":"warn","tone":"bad"}]],["Leaves",["soft"]],["Pot","[[{\"text\":\"Heavy\",\"icon\":\"info\"}]]"],["Note","[sic] {not json}"]]}"#),
+        is(r#"{"type":"table","columns":["Sign","Too wet"],"rows":[["Soil",{"text":"Soggy","icon":"warn","tone":"bad"}],["Leaves","soft"],["Pot",{"text":"Heavy","icon":"info"}],["Note","[sic] {not json}"]]}"#)
+    );
+    assert_eq!(norm(r#"{"type":"chart","kind":"stacked","labels":["Last week"]}"#), is(r#"{"type":"chart","kind":"bar","labels":["Last week"],"stacked":true}"#));
+    assert_eq!(norm(r#"{"type":"form","children":[{"name":"role","label":"The job"},{"type":"text","text":"x"}]}"#), is(r#"{"type":"form","children":[{"type":"field","name":"role","label":"The job"},{"type":"text","text":"x"}]}"#));
+    assert_eq!(norm(r#"{"type":"field","name":"format","options":"Video call, Phone, In person"}"#), is(r#"{"type":"field","name":"format","options":["Video call","Phone","In person"]}"#));
+    let line = r#"{"type":"chart","kind":"line","labels":["a"]}"#;
+    assert_eq!(norm(line), is(line));
+}

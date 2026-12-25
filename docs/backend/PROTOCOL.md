@@ -1260,7 +1260,7 @@ than its room writes its longest column under each row with the heading in front
 An app without `ui2` shows a newer part as its words (the version 1 fallback) and ignores marks; only a `{formula}` in a
 text would be shown as written, so instructions that ask for formulas go live only once the updated apps are installed.
 
-More rules both apps keep: a free label that names a small shape near it is drawn as that shape's label; a drawing is never
+More rules both apps keep: a free label that names a small shape near it is drawn as that shape's label (not when another shape's outline lies between the two: words outside a shape do not name what is inside it); a drawing is never
 taller than 1.25 times the width it has, and empty bands above and below what is drawn are cut away when they are a
 tenth of its height or more (not beside controls, where it keeps its frame); a filled path is closed; money with one
 decimal is written with two ($74.90); the value of a stat or of a pair never shows a formula as it was written (worked
@@ -1268,6 +1268,26 @@ out, or a dash); a `steps` block written as a JSON object with `items` is read a
 a note (more than six characters, or with a space) is written under its figure; short figures in a row share a line
 where their words fit; lane labels that do not fit their bars are written under the lanes, one line a lane, and the same
 word on every bar of a lane is said once.
+
+Rules the server's reader and both apps keep alike: a formula also knows `sum(...)` and `avg(...)`, and they
+and `min` and `max` take up to 31 values (a week or a month of given numbers, so that no sum is done in the head); a
+named `stat` or `meter` whose value is one `round(x, n)` with n of 1 or more hands x on to the formulas that use its name,
+not the rounded figure (a cost worked out from "21.4 gal" is the cost of the real amount), except an amount of money
+(its unit is a money sign), which is handed on as shown because the rounded amount is what is paid; `compare` written
+as a part of a layout is the table it means (names under `left` and `right`, `a` and `b` or `columns`, and rows of a
+label with one value a name, or the lines of the `compare` block under `text`), and with other children it is those
+children one under the other; the `steps` block written as JSON is read by the server as by the apps; a table cell
+written as a list of one is that one; `compare` names or rows written as one line with bars between (`"A | B"`) are those cells; `steps` used as a part is a numbered list of its `lines` (`"1. Title | detail"`, or objects with a title and a detail) under its title; a cell written as a list of one is that one, and a cell that is the text of a mark object (`"{\"text\": ...}"`) is that object; a chart whose `kind` says "stacked" is a stacked bar chart; the children of a
+`form` that have a `name` and no `type` are its fields, and `options` written as one line are split at the commas.
+
+Rules both apps keep when drawing: a money sign written behind a number in a figure, a table cell or a chart label
+("2,078 $") is written in front ("$2,078"), and a unit that is a money sign with words ("$ per month") puts the sign in
+front and the words behind; a heading row needs two names, so when columns of a table have gone under the rows and
+fewer than two named columns are left in the grid, the others go under as well (each row is its first cell with the
+other cells under it behind their headings; a column of marks stays); the ticks of a chart carry a number with a money
+sign or a short unit, and the words of a unit are said once above the plot; bars of several series stand upright only
+when every label fits under its group uncut, otherwise they lie down, one row a label, with the label written in full;
+in a plain table a column's share of the width counts its padding, so a short first column keeps room for its word.
 
 ## Home layout
 

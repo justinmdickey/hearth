@@ -214,7 +214,7 @@ object Ui18 {
     /** A value of a series may be a formula over the block's values ([vars]). */
     fun chartOf(n: UiNode, vars: Map<String, Double> = emptyMap()): MdBlock.Chart? {
         val kind = when (n.s("kind")) { "bar" -> ChartKind.Bar; "line" -> ChartKind.Line; else -> return null }
-        val labels = n.arr("labels")?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null
+        val labels = n.arr("labels")?.map { UiPieces.moneyFront((it as? JsonPrimitive)?.content ?: return null) } ?: return null
         val series = n.arr("series")?.map { s ->
             val so = s as? JsonObject ?: return null; val vals = (so["values"] as? JsonArray)?.map { v -> ((v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.let { if (it.isString) (UiPieces.value(it, vars) ?: return null) else it.doubleOrNull } ?: Double.NaN) } ?: return null
             if (vals.size != labels.size) return null
@@ -233,7 +233,7 @@ object Ui18 {
     /** A cell may be an object (its words under `text`, with a mark beside them: [cellsOf]); words that follow a value are filled from [vars]. */
     fun tableOf(n: UiNode, vars: Map<String, Double> = emptyMap()): MdBlock.Table? {
         val cols = n.arr("columns")?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null
-        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> UiPieces.fill(if (c is JsonObject) (c["text"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty() else (c as? JsonPrimitive)?.content ?: return null, vars) } ?: return null } ?: return null
+        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> UiPieces.moneyFront(UiPieces.fill(if (c is JsonObject) (c["text"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty() else (c as? JsonPrimitive)?.content ?: return null, vars)) } ?: return null } ?: return null
         if (cols.isEmpty() || cols.size > 8 || rows.size > 60 || rows.any { it.size != cols.size }) return null
         fun cell(t: String) = listOf(Span(t))
         return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.any { Markdown.number(it[c]) != null } && rows.all { it[c].isEmpty() || Markdown.number(it[c]) != null } })

@@ -309,7 +309,8 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
     val right = t.header.indices.map { i -> i > 0 && (t.right.getOrNull(i) == true || t.rows.all { r -> words(r.getOrNull(i)).let { it.isEmpty() || Markdown.number(it) != null } }) && marks?.none { it.getOrNull(i) != null } != false }
     val end = androidx.compose.ui.text.style.TextAlign.End
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
+        // A grid of one column has no heading row: its other columns stand under each row behind their headings.
+        if (cols.size > 1) Row(Modifier.fillMaxWidth()) {
             cols.forEachIndexed { k, i -> T(words(t.header[i]).uppercase(), HearthType.captionHeading, c.textMuted, cell(k, i).padding(horizontal = 8.dp, vertical = 12.dp), maxLines = 1, align = if (right[i]) end else null) }
         }
         t.rows.forEachIndexed { r, row ->
@@ -324,7 +325,7 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
                         }
                     }
                 }
-                under.forEach { i -> val text = words(row.getOrNull(i)); if (text.isNotEmpty()) T(words(t.header[i]) + ": " + text, HearthType.body, c.textSecondary, Modifier.padding(horizontal = 8.dp)) }
+                under.forEach { i -> val text = words(row.getOrNull(i)); if (text.isNotEmpty()) T(words(t.header[i]).let { h -> if (h.isBlank()) text else "$h: $text" }, HearthType.body, c.textSecondary, Modifier.padding(horizontal = 8.dp)) }
             }
         }
     }
@@ -346,7 +347,8 @@ internal fun UiTablePart(n: UiNode, index: Int) {
         if (marks == null && (first.isEmpty() || !fits)) TableView(t, index)
         else {
             val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i) != null } == true }
-            UiTable(t, marks, UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale))
+            val room = UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale)
+            UiTable(t, marks, UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked))
         }
     }
 }

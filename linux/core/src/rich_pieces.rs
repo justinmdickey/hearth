@@ -279,7 +279,7 @@ fn takes(name: &str) -> Option<(usize, usize)> {
         "sqrt" | "cbrt" | "abs" | "floor" | "ceil" | "trunc" | "exp" | "ln" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" => (1, 1),
         "log" | "round" => (1, 2),
         "pow" | "mod" => (2, 2),
-        "min" | "max" => (1, 8),
+        "min" | "max" | "sum" | "avg" => (1, 31),
         _ => return None,
     })
 }
@@ -308,6 +308,8 @@ fn call(name: &str, a: &[f64]) -> f64 {
         "pow" => a[0].powf(a[1]),
         "min" => fold(f64::INFINITY, f64::min),
         "max" => fold(f64::NEG_INFINITY, f64::max),
+        "sum" => a.iter().sum(),
+        "avg" => a.iter().sum::<f64>() / a.len() as f64,
         "round" => round_half_away(a[0], a.get(1).copied().unwrap_or(0.0)),
         "mod" if a[1] == 0.0 => f64::NAN,
         "mod" => a[0] - a[1] * (a[0] / a[1]).floor(),
@@ -801,9 +803,10 @@ pub fn fill(text: &str, vars: &Vars) -> String {
 }
 
 /// A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written.
+/// A money sign written behind the number goes in front ([`money_front`]).
 pub fn figure(text: &str, vars: &Vars) -> String {
     if !text.contains('{') {
-        return text.to_owned();
+        return money_front(text);
     }
     let c: Vec<char> = text.chars().collect();
     let (mut out, mut from) = (String::new(), 0);
@@ -813,7 +816,7 @@ pub fn figure(text: &str, vars: &Vars) -> String {
         from = end;
     }
     out.extend(&c[from..]);
-    out
+    money_front(&out)
 }
 
 /// Every name used inside a `{formula}` anywhere in the block.
@@ -855,6 +858,44 @@ fn var_name(n: &str) -> bool {
     c.next().is_some_and(|f| f.is_ascii_alphabetic()) && n.chars().all(is_word) && n.len() <= 32
 }
 
+/// What a named figure hands on to the formulas that use it: its value before it was rounded for showing. A value that
+/// is one `round(x, n)` with n of 1 or more is x; anything else (also a rounding to whole things) is itself.
+pub fn exact(v: &Value) -> Value {
+    fn inner(s: &str) -> Option<String> {
+        let mended = braces(&Value::String(s.to_owned()));
+        let mut t = mended.as_str().unwrap_or(s).trim();
+        if let Some(r) = t.strip_prefix('{').and_then(|r| r.strip_suffix('}')).filter(|r| !r.contains(['{', '}'])) {
+            t = r.trim();
+        }
+        let rest = t.strip_prefix("round")?;
+        let open = t.len() - rest.trim_start().len();
+        if !rest.trim_start().starts_with('(') || !t.ends_with(')') {
+            return None;
+        }
+        let (mut depth, mut comma) = (0, None);
+        for (i, ch) in t.char_indices().skip_while(|(i, _)| *i < open) {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && i != t.len() - 1 {
+                        return None;
+                    }
+                }
+                ',' if depth == 1 => comma = Some(i),
+                _ => {}
+            }
+        }
+        let comma = comma.filter(|_| depth == 0)?;
+        let n = t[comma + 1..t.len() - 1].trim();
+        (n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9')).then(|| format!("{{{}}}", &t[open + 1..comma]))
+    }
+    match v {
+        Value::String(s) => inner(s).map_or_else(|| v.clone(), Value::String),
+        _ => v.clone(),
+    }
+}
+
 /// The values of a block by name, in reading order: controls, then any stat or meter that carries a name.
 /// `set` holds what the person has set since; a name not in it has its first value.
 pub fn vars(root: &Value, set: &Vars) -> Vars {
@@ -870,7 +911,9 @@ pub fn vars(root: &Value, set: &Vars) -> Vars {
                     let i = opts.iter().position(|x| same(Some(x), at(&o, "value"))).unwrap_or(0);
                     now.unwrap_or_else(|| option(opts.get(i), i))
                 }),
-                Some("stat" | "meter") => value(at(&o, "value"), vars),
+                // Money is handed on as shown (the rounded amount is what is paid); any other figure before its rounding.
+                Some("stat" | "meter") if text_of(at(&o, "unit")).is_some_and(money) => value(at(&o, "value"), vars),
+                Some("stat" | "meter") => value(at(&o, "value").map(exact).as_ref(), vars),
                 _ => None,
             };
             if let Some(x) = found {
@@ -979,7 +1022,162 @@ fn map_list(o: &mut Obj, k: &str, f: impl Fn(&Value) -> Value) {
     }
 }
 
+/// `compare` written as a part: the table it means. Two or more names (left and right, a and b, or columns) and rows of
+/// a label with one value a name become a table with the labels in the first column; written as lines of words
+/// ("A | B", then "label | a | b", perhaps "Pick: A") the same. With other children it is those children one under the
+/// other. `None`: left as it is.
+fn compare(raw: &Obj) -> Option<Obj> {
+    const SIDES: [&[&str]; 2] = [&["left", "a", "A"], &["right", "b", "B"]];
+    fn word(v: Option<&Value>) -> Option<String> {
+        text_of(v).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| num(v).map(plain))
+    }
+    fn first<'a>(o: &'a Obj, keys: &[&str]) -> Option<&'a Value> {
+        keys.iter().find_map(|k| o.get(*k))
+    }
+    fn table(title: Option<&String>, head: Vec<String>, rows: Vec<Vec<Value>>) -> Obj {
+        let mut o = Obj::new();
+        o.insert("type".to_owned(), "table".into());
+        if let Some(t) = title {
+            o.insert("title".to_owned(), t.clone().into());
+        }
+        o.insert("columns".to_owned(), head.into());
+        o.insert("rows".to_owned(), rows.into_iter().map(Value::Array).collect::<Vec<_>>().into());
+        o
+    }
+    fn stack(children: Vec<Value>) -> Obj {
+        let mut o = Obj::new();
+        o.insert("type".to_owned(), "stack".into());
+        o.insert("children".to_owned(), children.into());
+        o
+    }
+    let title = word(first(raw, &["title", "name"]));
+    // Names or a row written as one line with bars between ("A | B | C") are those cells.
+    fn bars(v: &Value) -> std::borrow::Cow<'_, Value> {
+        match v.as_str().filter(|l| l.contains('|')) {
+            Some(l) => std::borrow::Cow::Owned(Value::Array(l.split('|').map(|c| Value::String(c.trim().to_owned())).collect())),
+            None => std::borrow::Cow::Borrowed(v),
+        }
+    }
+    let cols = first(raw, &["columns", "names", "options", "headers"]).map(bars);
+    let names: Vec<String> = match cols.as_deref().and_then(Value::as_array) {
+        Some(cols) => cols.iter().map(|c| word(Some(c)).unwrap_or_default()).collect(),
+        None => SIDES.iter().map(|k| word(first(raw, k)).unwrap_or_default()).collect(),
+    };
+    if let Some(rows_raw) = first(raw, &["rows", "items"]).and_then(Value::as_array).filter(|_| (2..=7).contains(&names.len())) {
+        let rows: Option<Vec<Vec<Value>>> = rows_raw
+            .iter()
+            .map(|r0| {
+                let r = bars(r0);
+                let (label, vals): (Option<&Value>, Vec<Option<&Value>>) = match &*r {
+                    Value::Array(a) => (a.first(), a.iter().skip(1).map(Some).collect()),
+                    Value::Object(o) => (
+                        first(o, &["label", "name", "title", "aspect", "feature"]),
+                        match at(o, "values").and_then(Value::as_array) {
+                            Some(vs) => vs.iter().map(Some).collect(),
+                            None => SIDES.iter().map(|k| first(o, k)).collect(),
+                        },
+                    ),
+                    _ => return None,
+                };
+                let mut row = vec![Value::String(word(label)?)];
+                row.extend(vals.into_iter().map(|x| match x {
+                    Some(o @ Value::Object(_)) => o.clone(),
+                    other => Value::String(word(other).unwrap_or_default()),
+                }));
+                Some(row)
+            })
+            .collect();
+        if let Some(rows) = rows.filter(|r| !r.is_empty()) {
+            let head: Vec<String> = if rows[0].len() == names.len() { names.clone() } else { std::iter::once(String::new()).chain(names.iter().cloned()).collect() };
+            if head.iter().skip(1).all(|n| !n.is_empty()) && rows.iter().all(|r| r.len() == head.len()) {
+                return Some(table(title.as_ref(), head, rows));
+            }
+        }
+    }
+    let kids: &[Value] = at(raw, "children").and_then(Value::as_array).map_or(&[], Vec::as_slice);
+    fn kid_words(k: &Value) -> Option<&str> {
+        k.as_str().or_else(|| k.as_object().filter(|o| text_of(at(o, "type")) == Some("text")).and_then(|o| text_of(at(o, "text"))))
+    }
+    let line_words: Option<String> = match text_of(at(raw, "text")) {
+        Some(t) => Some(t.to_owned()),
+        None if !kids.is_empty() => kids.iter().map(kid_words).collect::<Option<Vec<_>>>().map(|l| l.join("\n")),
+        None => None,
+    };
+    if let Some(text) = line_words {
+        let is_pick = |l: &str| l.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("pick:"));
+        let ls: Vec<&str> = text.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
+        let pick = ls.iter().find(|l| is_pick(l)).map(|l| l[5..].trim_start().to_owned());
+        let cells: Vec<Vec<&str>> = ls.iter().filter(|l| !is_pick(l)).map(|l| l.split('|').map(str::trim).collect()).collect();
+        if let Some(head) = cells.first().filter(|h| (2..=7).contains(&h.len()) && cells.len() >= 2 && cells[1..].iter().all(|r| r.len() == h.len() + 1)) {
+            let head_row = std::iter::once(String::new()).chain(head.iter().map(|h| (*h).to_owned())).collect();
+            let t = table(title.as_ref(), head_row, cells[1..].iter().map(|r| r.iter().map(|c| Value::String((*c).to_owned())).collect()).collect());
+            return Some(match pick.filter(|p| !p.is_empty()) {
+                None => t,
+                Some(p) => {
+                    let mut n = Obj::new();
+                    for (k, v) in [("type", "notice"), ("level", "success"), ("title", "Pick")] {
+                        n.insert(k.to_owned(), v.into());
+                    }
+                    n.insert("text".to_owned(), p.into());
+                    stack(vec![Value::Object(t), Value::Object(n)])
+                }
+            });
+        }
+    }
+    (!kids.is_empty()).then(|| stack(kids.to_vec()))
+}
+
 /// A part with its type and keys under their own names. Only the new parts are touched: what drew before is read as before.
+/// `steps` used as a part is a numbered list: its `lines` (or `items`, `steps`) are the items, each a line as in the
+/// steps block ("1. Title | detail") or an object with a title and a detail; a title stands above. `None`: left as it is.
+fn steps(raw: &Obj) -> Option<Obj> {
+    fn words(v: Option<&Value>) -> Option<String> {
+        v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    }
+    let src = at(raw, "lines").or_else(|| at(raw, "items")).or_else(|| at(raw, "steps")).and_then(Value::as_array).filter(|a| !a.is_empty())?;
+    let mut items = Vec::new();
+    for x in src {
+        let (text, detail) = match x {
+            Value::Object(o) => {
+                let title = words(at(o, "title"));
+                let detail = words(at(o, "detail")).or_else(|| title.as_ref().and_then(|_| words(at(o, "text"))));
+                (title.or_else(|| words(at(o, "text"))).or_else(|| words(at(o, "label"))), detail)
+            }
+            Value::String(l) => {
+                let l = l.trim_start();
+                let digits = l.chars().take_while(char::is_ascii_digit).count();
+                let cut = match l[digits..].chars().next() {
+                    Some('.' | ')') if digits > 0 => l[digits + 1..].trim_start(),
+                    _ => l,
+                };
+                match cut.split_once('|') {
+                    Some((a, b)) => (words(Some(&Value::String(a.to_owned()))), words(Some(&Value::String(b.to_owned())))),
+                    None => (words(Some(&Value::String(cut.to_owned()))), None),
+                }
+            }
+            _ => (None, None),
+        };
+        let mut item = Obj::new();
+        item.insert("text".to_owned(), text?.into());
+        if let Some(d) = detail {
+            item.insert("detail".to_owned(), d.into());
+        }
+        items.push(Value::Object(item));
+    }
+    let mut list = Obj::new();
+    list.insert("type".to_owned(), "list".into());
+    list.insert("ordered".to_owned(), true.into());
+    list.insert("items".to_owned(), items.into());
+    let Some(title) = words(at(raw, "title")) else { return Some(list) };
+    let mut head = Obj::new();
+    head.insert("type".to_owned(), "text".into());
+    head.insert("text".to_owned(), title.into());
+    let mut stack = Obj::new();
+    stack.insert("type".to_owned(), "stack".into());
+    stack.insert("children".to_owned(), vec![Value::Object(head), Value::Object(list)].into());
+    Some(stack)
+}
+
 pub fn norm_part(raw: &Obj) -> Obj {
     let t0 = text_of(at(raw, "type")).unwrap_or_default();
     let t = lookup(PART_ALIASES, &t0.to_lowercase()).unwrap_or(t0).to_owned();
@@ -988,6 +1186,12 @@ pub fn norm_part(raw: &Obj) -> Obj {
         o.insert("type".to_owned(), t.clone().into());
         o
     };
+    if t == "compare" {
+        return compare(raw).map_or_else(|| raw.clone(), |c| norm_part(&c));
+    }
+    if t == "steps" {
+        return steps(raw).unwrap_or_else(|| raw.clone());
+    }
     if t == "list" || t == "pairs" {
         let Some(items) = at(raw, "items").and_then(Value::as_array) else { return raw.clone() };
         if !items.iter().any(|x| x.as_object().is_some_and(|o| MARK_KEYS.iter().any(|k| o.contains_key(*k)))) {
@@ -999,15 +1203,69 @@ pub fn norm_part(raw: &Obj) -> Obj {
     }
     if t == "table" {
         let Some(rows) = at(raw, "rows").and_then(Value::as_array) else { return raw.clone() };
-        if !rows.iter().any(|r| r.as_array().is_some_and(|r| r.iter().any(Value::is_object))) {
+        // A cell written as a list of one is that one, and a cell that is the text of such an object
+        // ("{\"text\": ...}") is the object.
+        fn inner(c: &Value) -> &Value {
+            let mut x = c;
+            while let Some([only]) = x.as_array().map(Vec::as_slice) {
+                x = only;
+            }
+            if x.is_array() {
+                c
+            } else {
+                x
+            }
+        }
+        fn one(c: &Value) -> Value {
+            let Some(s) = c.as_str() else { return inner(c).clone() };
+            if !s.trim_start().starts_with(['{', '[']) {
+                return c.clone();
+            }
+            match serde_json::from_str::<Value>(s) {
+                Ok(x) if inner(&x).as_object().is_some_and(|o| at(o, "text").is_some_and(Value::is_string)) => inner(&x).clone(),
+                _ => c.clone(),
+            }
+        }
+        if !rows.iter().any(|r| r.as_array().is_some_and(|r| r.iter().any(|c| c.is_object() || one(c) != *c))) {
             return raw.clone();
         }
         let mut o = raw.clone();
         map_list(&mut o, "rows", |r| match r {
-            Value::Array(cells) => Value::Array(cells.iter().map(|c| c.as_object().map_or_else(|| c.clone(), |c| Value::Object(cell_of(c)))).collect()),
+            Value::Array(cells) => Value::Array(cells.iter().map(one).map(|c| c.as_object().map_or_else(|| c.clone(), |c| Value::Object(cell_of(c)))).collect()),
             other => other.clone(),
         });
         return o;
+    }
+    // A chart whose kind says "stacked" is a stacked bar chart.
+    if t == "chart" && at(raw, "kind").and_then(Value::as_str).is_some_and(|k| k.to_lowercase().contains("stacked")) {
+        let mut o = typed();
+        o.insert("kind".to_owned(), "bar".into());
+        o.insert("stacked".to_owned(), true.into());
+        return o;
+    }
+    // The children of a form that have a name and no type are its fields; options written as one line are split at the commas.
+    if t == "form" {
+        let bare = |k: &Value| k.as_object().is_some_and(|k| !k.contains_key("type") && at(k, "name").is_some_and(Value::is_string));
+        if at(raw, "children").and_then(Value::as_array).is_some_and(|kids| kids.iter().any(bare)) {
+            let mut o = typed();
+            map_list(&mut o, "children", |k| match k.as_object().filter(|_| bare(k)) {
+                Some(k) => {
+                    let mut field = Obj::new();
+                    field.insert("type".to_owned(), "field".into());
+                    field.extend(k.clone());
+                    Value::Object(field)
+                }
+                None => k.clone(),
+            });
+            return o;
+        }
+    }
+    if t == "field" {
+        if let Some(line) = at(raw, "options").and_then(Value::as_str) {
+            let mut o = typed();
+            o.insert("options".to_owned(), line.split(',').map(str::trim).filter(|x| !x.is_empty()).map(Value::from).collect::<Vec<_>>().into());
+            return o;
+        }
     }
     if t == "lanes" {
         return norm_lanes(typed());
@@ -1443,6 +1701,53 @@ pub fn money(unit: &str) -> bool {
     ["$", "€", "£", "¥", "US$", "CA$", "A$"].contains(&unit.trim())
 }
 
+/// A stat's figure and the unit written quieter beside or under it. A money sign goes in front of the figure, also
+/// when words follow it in the unit ("$/mo": "$180" and "/mo"); a unit the value already carries is not said twice.
+pub fn stat_parts(value: &str, unit: &str) -> (String, Option<String>) {
+    if money(unit) {
+        return (with_unit(value, unit), None);
+    }
+    if let Some((sign, rest)) = money_parts(unit) {
+        return (with_unit(value, sign), Some(rest.to_owned()));
+    }
+    (value.to_owned(), Some(unit.to_owned()).filter(|u| !u.trim().is_empty() && !value.contains(u.trim())))
+}
+
+/// A unit that is a money sign with words behind it ("$ per month", "$/h"): the sign and the words.
+/// `None` for any other unit, a bare sign included.
+pub fn money_parts(unit: &str) -> Option<(&str, &str)> {
+    let u = unit.trim();
+    let sign = ["US$", "CA$", "A$", "$", "€", "£", "¥"].into_iter().filter(|m| u.starts_with(*m)).max_by_key(|m| m.len())?;
+    let rest = &u[sign.len()..];
+    rest.starts_with([' ', '/']).then(|| (sign, rest.trim()))
+}
+
+/// The unit of a chart's scale: what stands at every tick, and what is said once above the plot. A
+/// money sign and a short unit stand at the tick; words (see [`unit_under`]) are said once, so that
+/// they do not take the plot's room.
+pub fn axis_unit(unit: &str) -> (&str, &str) {
+    let u = unit.trim();
+    match money_parts(u) {
+        Some(parts) => parts,
+        None if unit_under(u) => ("", u),
+        None => (u, ""),
+    }
+}
+
+/// The values of one label of a chart with several series, with a money unit: "$650 · $487 per month".
+pub fn money_values(values: &[String], unit: &str) -> Option<String> {
+    let (sign, rest) = money_parts(unit).or_else(|| money(unit).then(|| (unit.trim(), "")))?;
+    let all = values.iter().map(|v| with_unit(v, sign)).collect::<Vec<_>>().join(" \u{b7} ");
+    Some(if rest.is_empty() || rest.starts_with('/') { format!("{all}{rest}") } else { format!("{all} {rest}") })
+}
+
+/// Bars of several series stand upright only when every label fits under its group, uncut; otherwise
+/// they lie down, one row a label, and the label is written in full. `labels`: the width of each
+/// label, `room`: the plot's width.
+pub fn bars_upright(labels: &[f64], room: f64) -> bool {
+    !labels.is_empty() && labels.iter().all(|w| w + 6.0 <= room / labels.len() as f64)
+}
+
 /// A money sign goes in front of the number ("$33.98"); % and ° follow without a space; any other unit follows after a space. A value that already carries the unit is left alone.
 pub fn with_unit(value: &str, unit: &str) -> String {
     let u = unit.trim();
@@ -1458,6 +1763,10 @@ pub fn with_unit(value: &str, unit: &str) -> String {
             Some(rest) => format!("-{u}{rest}"),
             None => format!("{u}{value}"),
         };
+    }
+    // A money sign with words behind it ("$ per month", "$/month"): the sign in front, the words behind.
+    if let Some((sign, rest)) = money_parts(u) {
+        return format!("{}{}{rest}", with_unit(value, sign), if rest.starts_with('/') { "" } else { " " });
     }
     if u.starts_with('%') || u.starts_with('°') {
         format!("{value}{u}")
@@ -1535,6 +1844,56 @@ pub fn table_room(under: &[usize], wide: &[f64], marked: &[bool], width: f64, le
     }
     out.sort_unstable();
     out
+}
+
+/// A heading row needs two names. When columns have left the grid and fewer than two columns with a
+/// heading are left in it, the others leave as well: every row is then its first cell with each other
+/// cell under it, behind its heading. A column that carries marks stays where it is (a mark needs the
+/// grid). `named`: whether a column has a heading.
+pub fn table_alone(under: &[usize], named: &[bool], marked: &[bool]) -> Vec<usize> {
+    if under.is_empty() {
+        return Vec::new();
+    }
+    let left: Vec<usize> = (0..named.len()).filter(|i| !under.contains(i)).collect();
+    if left.iter().filter(|i| named[**i]).count() >= 2 || left.iter().any(|i| *i > 0 && marked.get(*i).copied().unwrap_or(false)) {
+        return under.to_vec();
+    }
+    (1..named.len()).collect()
+}
+
+const MONEY_CHARS: [char; 4] = ['$', '€', '£', '¥'];
+
+/// A money sign written behind a number ("2,078 $") is written in front of it ("$2,078"), as a unit of
+/// a figure is. Only a sign that stands alone behind a plain number is moved; anything else is left
+/// as it was written.
+pub fn money_front(text: &str) -> String {
+    let mut s: Vec<char> = text.chars().collect();
+    let mut from = 0;
+    while let Some(k) = (from..s.len()).find(|i| MONEY_CHARS.contains(&s[*i])) {
+        from = k + 1;
+        if s.get(k + 1).is_some_and(|c| c.is_alphanumeric() || MONEY_CHARS.contains(c)) {
+            continue;
+        }
+        let mut e = k;
+        if e > 0 && s[e - 1] == ' ' {
+            e -= 1;
+        }
+        let mut b = e;
+        while b > 0 && (s[b - 1].is_ascii_digit() || s[b - 1] == ',' || s[b - 1] == '.') {
+            b -= 1;
+        }
+        if b == e || !s[b].is_ascii_digit() || !s[e - 1].is_ascii_digit() {
+            continue;
+        }
+        if b > 0 && (s[b - 1].is_alphanumeric() || MONEY_CHARS.contains(&s[b - 1]) || s[b - 1] == '_') {
+            continue;
+        }
+        let sign = s[k];
+        s.drain(e..=k);
+        s.insert(b, sign);
+        from = b + 1;
+    }
+    s.into_iter().collect()
 }
 
 /// The room a mark takes beside its words, in pixels.
@@ -1785,7 +2144,7 @@ fn shape_box(sh: &Shape) -> [f64; 4] {
 /// A free label that names a small shape near it is that shape's label, so it stays by it: for each
 /// label (by index) the index of the shape. Small: too narrow to hold the words. Near: straight under,
 /// over or beside it (first), then the nearest, within 0.4 of the drawing's shorter side. Each shape
-/// once, and only one without a label of its own.
+/// once, and only one without a label of its own. No other outline lies between the two.
 pub fn owners(shapes: &[Shape], s: f64, w: f64, h: f64) -> std::collections::HashMap<usize, usize> {
     let mut own = std::collections::HashMap::new();
     let mut taken = std::collections::HashSet::new();
@@ -1808,6 +2167,12 @@ pub fn owners(shapes: &[Shape], s: f64, w: f64, h: f64) -> std::collections::Has
             }
             let d = dx.hypot(dy);
             if d > 0.4 * w.min(h) {
+                continue;
+            }
+            // Words outside a shape do not name what lies inside it: no other outline between the two.
+            let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            let holds = |o: &Shape, x: f64, y: f64| if o.kind == "rect" { x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h } else { (x - o.x).hypot(y - o.y) <= o.r };
+            if shapes.iter().enumerate().any(|(oi, o)| oi != si && ["rect", "circle"].contains(&o.kind) && holds(o, l.x, l.y) != holds(o, cx, cy)) {
                 continue;
             }
             let off = dx.min(dy);

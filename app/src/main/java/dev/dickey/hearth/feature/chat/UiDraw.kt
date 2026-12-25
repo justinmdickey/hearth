@@ -95,10 +95,12 @@ object UiDraw {
 
     private fun box(sh: Shape): DoubleArray = if (sh.kind == "rect") doubleArrayOf(sh.x, sh.y, sh.x + sh.w, sh.y + sh.h) else doubleArrayOf(sh.x - sh.r, sh.y - sh.r, sh.x + sh.r, sh.y + sh.r)
 
+    private fun holds(o: Shape, x: Double, y: Double) = if (o.kind == "rect") x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h else kotlin.math.hypot(x - o.x, y - o.y) <= o.r
+
     /**
      * A free label that names a small shape near it is that shape's label, so it stays by it: for each label (by index) the
      * index of the shape. Small: too narrow to hold the words. Near: straight under, over or beside it (first), then the
-     * nearest, within 0.4 of the drawing's shorter side. Each shape once, and only one without a label of its own.
+     * nearest, within 0.4 of the drawing's shorter side, with no other outline between the two. Each shape once, and only one without a label of its own.
      */
     fun owners(shapes: List<Shape>, s: Double, w: Double, h: Double): Map<Int, Int> {
         val own = HashMap<Int, Int>(); val taken = HashSet<Int>()
@@ -115,6 +117,9 @@ object UiDraw {
                 if (dx * s > tw / 2 && dy * s > 7) return@forEachIndexed
                 val d = kotlin.math.hypot(dx, dy)
                 if (d > 0.4 * minOf(w, h)) return@forEachIndexed
+                // Words outside a shape do not name what lies inside it: no other outline between the two.
+                val cx = (b[0] + b[2]) / 2; val cy = (b[1] + b[3]) / 2
+                if (shapes.withIndex().any { (oi, o) -> oi != si && o.kind in setOf("rect", "circle") && holds(o, l.x, l.y) != holds(o, cx, cy) }) return@forEachIndexed
                 val off = minOf(dx, dy); val now = best
                 if (now == null || off < now.first || (off == now.first && d < now.second)) best = Triple(off, d, si)
             }

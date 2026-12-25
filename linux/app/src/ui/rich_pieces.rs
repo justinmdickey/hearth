@@ -408,13 +408,11 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     let line = row(5);
     let (unit, value) = (n.s("unit").unwrap_or_default(), live.figure(&n.s("value").unwrap_or_default()));
     // A money sign is written in front of the figure; any other unit follows it, quieter.
-    let money = pieces::money(&unit);
-    let figure = if money { pieces::with_unit(&value, &unit) } else { value.clone() };
+    let (figure, unit) = pieces::stat_parts(&value, &unit);
     // A figure is never broken inside: its unit moves down first.
     let shown = draw::text(&figure, &[if n.b("big") { "big" } else { "stat-value" }, "nums", level]);
     shown.set_wrap_mode(gtk::pango::WrapMode::Word);
     line.append(&shown);
-    let unit = Some(unit).filter(|u| !money && !u.trim().is_empty() && !value.contains(u.trim()));
     if let Some(u) = unit.as_ref().filter(|u| !pieces::unit_under(u)) {
         let u = words(u, &["dim"]);
         u.set_wrap(false);
@@ -605,11 +603,13 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
     let mark_at = |r: usize, c: usize| marks.as_ref().and_then(|m| m.get(r)).and_then(|m| m.get(c)).and_then(Option::as_ref);
     let wide: Vec<f64> = (0..cols).map(|c| g.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0, |t| len(t).min(28)) as f64 * 8.0 + pieces::mark_room(mark_at(r, c))).fold(heads[c] as f64 * 8.0, f64::max) + 24.0).collect();
     let marked: Vec<bool> = (0..cols).map(|c| (0..g.rows.len()).any(|r| mark_at(r, c).is_some())).collect();
-    let under = pieces::table_room(&first, &wide, &marked, width, 96.0);
+    let named: Vec<bool> = g.columns.iter().map(|h| !h.trim().is_empty()).collect();
+    let under = pieces::table_alone(&pieces::table_room(&first, &wide, &marked, width, 96.0), &named, &marked);
     let shown: Vec<usize> = (0..cols).filter(|c| !under.contains(c)).collect();
     let grid = gtk::Grid::new();
     let right = |c: usize| c > 0 && g.right.get(c).copied().unwrap_or(false) && !marked[c];
-    for (k, c) in shown.iter().enumerate() {
+    // A grid of one column has no heading row: its other columns stand under each row behind their headings.
+    for (k, c) in shown.iter().enumerate().filter(|_| shown.len() > 1) {
         let l = words(&g.columns[*c], &["th-cell"]);
         l.set_wrap(false);
         l.set_xalign(if right(*c) { 1.0 } else { 0.0 });
@@ -647,7 +647,7 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
             }
             grid.attach(&cell, k as i32, top + 2, 1, 1);
         }
-        let below: Vec<String> = under.iter().filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| format!("{}: {t}", g.columns[*c]))).collect();
+        let below: Vec<String> = under.iter().filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) })).collect();
         if !below.is_empty() {
             let col = column(2);
             col.add_css_class("cell-under");

@@ -191,7 +191,7 @@ impl Node {
             "line" => ChartKind::Line,
             _ => return None,
         };
-        let labels = self.arr("labels")?.iter().map(content).collect::<Option<Vec<_>>>()?;
+        let labels = self.arr("labels")?.iter().map(|l| content(l).map(|t| pieces::money_front(&t))).collect::<Option<Vec<_>>>()?;
         let one = |v: &Value| {
             // Written as words it is a formula, and one that cannot be worked out spoils the chart.
             let values = v.get("values")?.as_array()?.iter().map(|x| if x.is_string() { pieces::value(Some(x), vars).map(Some) } else { Some(double(x)) }).collect::<Option<Vec<Option<f64>>>>()?;
@@ -222,7 +222,7 @@ impl Node {
             None => content(c),
         };
         let columns = words(self.arr("columns")?)?;
-        let rows = self.arr("rows")?.iter().map(|r| r.as_array()?.iter().map(|c| cell(c).map(|t| pieces::fill(&t, vars))).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
+        let rows = self.arr("rows")?.iter().map(|r| r.as_array()?.iter().map(|c| cell(c).map(|t| pieces::money_front(&pieces::fill(&t, vars)))).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
         if !(1..=8).contains(&columns.len()) || rows.len() > 60 || rows.iter().any(|r| r.len() != columns.len()) {
             return None;
         }

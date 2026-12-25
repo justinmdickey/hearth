@@ -220,4 +220,85 @@ class UiPiecesTest {
         // Never the first column, and it ends when nothing is left to move.
         assertEquals(listOf(1), UiPieces.tableRoom(emptyList(), listOf(100.0, 900.0), listOf(false, false), 388.0, 96.0))
     }
+
+    @Test fun `a named figure hands on its value before it was rounded and money as shown`() {
+        val root = Json.parseToJsonElement("""{"type":"stack","children":[{"type":"slider","name":"miles","min":100,"max":2000,"value":600},{"type":"stat","name":"gallons","label":"Gas","value":"{round(miles / 28, 1)}"},{"type":"stat","name":"cans","label":"Cans","value":"{round(miles / 28, 0)}"},{"type":"stat","name":"more","label":"More","value":"{round(miles / 28, 1) + 1}"},{"type":"stat","name":"monthly","label":"Monthly","value":"{round(1000 / 3, 2)}","unit":"$"}]}""")
+        val vars = UiPieces.vars(root)
+        assertEquals("75", UiPieces.fill("{round(gallons * 3.5, 2)}", vars))   // not 74.9, the cost of the rounded amount
+        assertEquals(21.0, vars.getValue("cans"), 0.0); assertEquals(22.4, vars.getValue("more"), 1e-9)
+        assertEquals("999.99", UiPieces.fill("{monthly * 3}", vars))           // money is what is paid
+        assertEquals("{min(a, b) * (c + 1)}", UiPieces.str(UiPieces.exact(JsonPrimitive("round(min(a, b) * (c + 1), 1)"))))
+        for (same in listOf("{round(a, 0)}", "{round(a)}", "{round(a, 1) * 2}", "{round(a, 1) + round(b, 1)}", "{ceil(a)}", "{round(a, n)}")) assertEquals(same, UiPieces.str(UiPieces.exact(JsonPrimitive(same))))
+    }
+
+    @Test fun `sum avg min and max take a whole list of given numbers`() {
+        assertEquals("49.5 7.07 10 1", UiPieces.fill("{sum(6.5, 7, 5.5, 8, 7.5, 6, 9)} {round(avg(6.5, 7, 5.5, 8, 7.5, 6, 9), 2)} {max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)} {min(a, 3)}", mapOf("a" to 1.0)))
+    }
+
+    @Test fun `compare written as a part is the table it means`() {
+        fun norm(json: String) = UiPieces.normPart(Json.parseToJsonElement(json).jsonObject).toString()
+        assertEquals("""{"type":"table","title":"Rent or buy","columns":["","Rent","Buy"],"rows":[["Cost","low","high"],["Risk","none",{"text":"some","icon":"warn"}]]}""",
+            norm("""{"type":"compare","title":"Rent or buy","left":"Rent","right":"Buy","rows":[{"label":"Cost","left":"low","right":"high"},["Risk","none",{"text":"some","icon":"warn"}]]}"""))
+        assertEquals("""{"type":"table","columns":["Thing","A","B"],"rows":[["Speed","1","2"],["Price","3","4"]]}""", norm("""{"type":"compare","columns":["Thing","A","B"],"rows":[["Speed","1","2"],["Price",3,4]]}"""))
+        assertEquals("""{"type":"table","columns":["","Tea","Coffee"],"rows":[["Caffeine","less","more"],["Taste","mild","strong"]]}""", norm("""{"type":"compare","a":"Tea","b":"Coffee","items":[{"name":"Caffeine","a":"less","b":"more"},{"name":"Taste","values":["mild","strong"]}]}"""))
+        assertEquals("""{"type":"stack","children":[{"type":"table","title":"Drinks","columns":["","Tea","Coffee"],"rows":[["Caffeine","low","high"]]},{"type":"notice","level":"success","title":"Pick","text":"Tea"}]}""", norm("""{"type":"compare","name":"Drinks","text":"Tea | Coffee\nCaffeine | low | high\nPick: Tea"}"""))
+        assertEquals("""{"type":"stack","children":[{"type":"text","text":"One"},{"type":"pairs","items":[]}]}""", norm("""{"type":"compare","children":[{"type":"text","text":"One"},{"type":"pairs","items":[]}]}"""))
+        val unread = """{"type":"compare","A":"x","B":"y","rows":["a","b"]}"""
+        assertEquals(unread, norm(unread))
+    }
+
+    @Test fun `a heading row needs two names`() {
+        // "", Overwatered, Underwatered: one column went under, one name would be left: both go under.
+        assertEquals(listOf(1, 2), UiPieces.tableAlone(listOf(1), listOf(false, true, true), listOf(false, false, false)))
+        // Item, Price, Notes: two names are left, the grid stays.
+        assertEquals(listOf(2), UiPieces.tableAlone(listOf(2), listOf(true, true, true), listOf(false, false, false)))
+        // A column of marks stays in the grid; and nothing under, nothing changes.
+        assertEquals(listOf(2), UiPieces.tableAlone(listOf(2), listOf(false, true, true), listOf(false, true, false)))
+        assertEquals(emptyList<Int>(), UiPieces.tableAlone(emptyList(), listOf(false, true), listOf(false, false)))
+    }
+
+    @Test fun `a money sign behind a number goes in front`() {
+        assertEquals("$2,078", UiPieces.moneyFront("2,078 $")); assertEquals("650 \u2013 $5196 gross", UiPieces.moneyFront("650 \u2013 5196 $ gross"))
+        assertEquals("\u20ac12.50 a head", UiPieces.moneyFront("12.50\u20ac a head")); assertEquals("-$5", UiPieces.moneyFront("-5 $"))
+        assertEquals("$3 and $4", UiPieces.moneyFront("3 $ and 4$"))
+        for (same in listOf("$2,078", "5 US$", "A$ 5", "about $", "x2 $", "$5 $", "5 \$x", "1. $")) assertEquals(same, UiPieces.moneyFront(same))
+        assertEquals("$2,078", UiPieces.figure("{round(a, 0)} $", mapOf("a" to 2078.0)))
+        // A money sign with words behind it as a unit: the sign in front, the words behind.
+        assertEquals("$180" to "/mo", UiPieces.statParts("180", "$/mo")); assertEquals("$251" to "less", UiPieces.statParts("251", "$ less")); assertEquals("$9.50" to null, UiPieces.statParts("9.5", "$"))
+        assertEquals("12" to "km", UiPieces.statParts("12", "km")); assertEquals("12 km" to null, UiPieces.statParts("12 km", "km"))
+        assertEquals("$5,196 per month", UiPieces.withUnit("5,196", "$ per month")); assertEquals("$40/h", UiPieces.withUnit("40", "$/h")); assertEquals("5 \$x", UiPieces.withUnit("5", "\$x"))
+        assertEquals("$5,196 per month", chartValue(5196.0, "$ per month"))
+        assertEquals("$" to "per month", UiPieces.axisUnit("$ per month")); assertEquals("" to "hours of sleep", UiPieces.axisUnit("hours of sleep")); assertEquals("kg" to "", UiPieces.axisUnit("kg")); assertEquals("$" to "", UiPieces.axisUnit("$"))
+        assertEquals("$650 \u00b7 $487 per month", UiPieces.moneyValues(listOf("650", "487"), "$ per month")); assertEquals("$1 \u00b7 $2", UiPieces.moneyValues(listOf("1", "2"), "$")); assertNull(UiPieces.moneyValues(listOf("1"), "kg"))
+    }
+
+    @Test fun `bars stand upright only when every label fits under its group`() {
+        assertTrue(UiPieces.barsUpright(listOf(30.0, 40.0, 34.0), 150.0))
+        assertFalse(UiPieces.barsUpright(listOf(30.0, 46.0, 34.0), 150.0))
+        assertFalse(UiPieces.barsUpright(emptyList(), 150.0))
+    }
+
+    @Test fun `words outside a shape do not name what lies inside it`() {
+        // Three rings, one inside the other, and words written over the outer rim: they stay there, not at the small middle one.
+        val rings = UiDraw.shapes(Json.parseToJsonElement("""{"shapes":[{"shape":"circle","x":50,"y":32,"r":28},{"shape":"circle","x":50,"y":32,"r":15.3},{"shape":"circle","x":50,"y":32,"r":5.4},{"shape":"label","x":50,"y":6,"text":"Crust and mantle"}]}""").jsonObject, emptyMap())
+        assertEquals(emptyMap<Int, Int>(), UiDraw.owners(rings, 3.9, 100.0, 64.0))
+        // A seat in a room with its name right under it: both lie inside the room, so the name is the seat's.
+        val room = UiDraw.shapes(Json.parseToJsonElement("""{"shapes":[{"shape":"rect","x":0,"y":0,"w":100,"h":60},{"shape":"circle","x":50,"y":30,"r":4},{"shape":"label","x":50,"y":38,"text":"Armchair"}]}""").jsonObject, emptyMap())
+        assertEquals(mapOf(2 to 1), UiDraw.owners(room, 3.9, 100.0, 60.0))
+    }
+
+    @Test fun `small slips that have one meaning are read as meant`() {
+        fun norm(json: String) = UiPieces.normPart(Json.parseToJsonElement(json).jsonObject).toString()
+        assertEquals("""{"type":"table","columns":["","Cloud","Ridge"],"rows":[["Price","899","1,150"],["Rating","4.6","4.4"]]}""", norm("""{"type":"compare","names":"Cloud | Ridge","rows":["Price | 899 | 1,150","Rating | 4.6 | 4.4"]}"""))
+        assertEquals("""{"type":"stack","children":[{"type":"text","text":"Method"},{"type":"list","ordered":true,"items":[{"text":"Heat the oil","detail":"medium heat"},{"text":"Add the onion"},{"text":"Blend"}]}]}""", norm("""{"type":"steps","title":"Method","lines":["1. Heat the oil | medium heat","2) Add the onion","Blend"]}"""))
+        assertEquals("""{"type":"list","ordered":true,"items":[{"text":"Soak","detail":"20 minutes"},{"text":"Drain"}]}""", norm("""{"type":"steps","items":[{"title":"Soak","text":"20 minutes"},{"text":"Drain"}]}"""))
+        assertEquals("""{"type":"steps","lines":["1. One",{"n":2}]}""", norm("""{"type":"steps","lines":["1. One",{"n":2}]}"""))
+        assertEquals("""{"type":"table","columns":["Sign","Too wet"],"rows":[["Soil",{"text":"Soggy","icon":"warn","tone":"bad"}],["Leaves","soft"],["Pot",{"text":"Heavy","icon":"info"}],["Note","[sic] {not json}"]]}""",
+            norm("""{"type":"table","columns":["Sign","Too wet"],"rows":[["Soil",[{"text":"Soggy","icon":"warn","tone":"bad"}]],["Leaves",["soft"]],["Pot","[[{\"text\":\"Heavy\",\"icon\":\"info\"}]]"],["Note","[sic] {not json}"]]}"""))
+        assertEquals("""{"type":"chart","kind":"bar","labels":["Last week"],"stacked":true}""", norm("""{"type":"chart","kind":"stacked","labels":["Last week"]}"""))
+        assertEquals("""{"type":"form","children":[{"type":"field","name":"role","label":"The job"},{"type":"text","text":"x"}]}""", norm("""{"type":"form","children":[{"name":"role","label":"The job"},{"type":"text","text":"x"}]}"""))
+        assertEquals("""{"type":"field","name":"format","options":["Video call","Phone","In person"]}""", norm("""{"type":"field","name":"format","options":"Video call, Phone, In person"}"""))
+        val line = """{"type":"chart","kind":"line","labels":["a"]}"""
+        assertEquals(line, norm(line))
+    }
 }

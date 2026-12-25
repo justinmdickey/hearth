@@ -4833,6 +4833,364 @@
      }
     ]
    }
+  },
+  {
+   "name": "pieces: compare written as a part is the table it means",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"title\":\"Rent or buy\",\"left\":\"Rent\",\"right\":\"Buy\",\"rows\":[{\"label\":\"Cost\",\"left\":\"low\",\"right\":\"high\"},[\"Risk\",\"none\",{\"text\":\"some\",\"icon\":\"warn\",\"tone\":\"warn\"}]]}]}",
+   "outline": "stack[table]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "title": "Rent or buy",
+      "left": "Rent",
+      "right": "Buy",
+      "rows": [
+       {
+        "label": "Cost",
+        "left": "low",
+        "right": "high"
+       },
+       [
+        "Risk",
+        "none",
+        {
+         "text": "some",
+         "icon": "warn",
+         "tone": "warn"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: compare with columns, and with a and b",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"columns\":[\"Thing\",\"A\",\"B\"],\"rows\":[[\"Speed\",\"1\",\"2\"],[\"Price\",3,4]]},{\"type\":\"compare\",\"a\":\"Tea\",\"b\":\"Coffee\",\"items\":[{\"name\":\"Caffeine\",\"a\":\"less\",\"b\":\"more\"},{\"name\":\"Taste\",\"values\":[\"mild\",\"strong\"]}]}]}",
+   "outline": "stack[table,table]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "columns": [
+       "Thing",
+       "A",
+       "B"
+      ],
+      "rows": [
+       [
+        "Speed",
+        "1",
+        "2"
+       ],
+       [
+        "Price",
+        3,
+        4
+       ]
+      ]
+     },
+     {
+      "type": "compare",
+      "a": "Tea",
+      "b": "Coffee",
+      "items": [
+       {
+        "name": "Caffeine",
+        "a": "less",
+        "b": "more"
+       },
+       {
+        "name": "Taste",
+        "values": [
+         "mild",
+         "strong"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: compare with children is those children",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"children\":[{\"type\":\"text\",\"text\":\"Botanist says fruit\"},{\"type\":\"pairs\",\"items\":[{\"label\":\"Why\",\"value\":\"Seeds\"}]}]}]}",
+   "outline": "stack[stack[text(Botanist says fruit),pairs]]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "children": [
+       {
+        "type": "text",
+        "text": "Botanist says fruit"
+       },
+       {
+        "type": "pairs",
+        "items": [
+         {
+          "label": "Why",
+          "value": "Seeds"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: compare written as lines of words, with a pick",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"name\":\"Drinks\",\"text\":\"Tea | Coffee\\nCaffeine | low | high\\nPrice | $3 | $4\\nPick: Tea\"}]}",
+   "outline": "stack[stack[table,notice]]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "name": "Drinks",
+      "text": "Tea | Coffee\nCaffeine | low | high\nPrice | $3 | $4\nPick: Tea"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: compare nobody can read is words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"compare\",\"title\":\"One tomato\",\"A\":\"Botanist\",\"B\":\"Chef\",\"rows\":[\"Definition\",\"Fruit\"]}]}",
+   "outline": "stack[text(Before),text(One tomato\n\nDefinition · Fruit)]",
+   "trims": [],
+   "broken": [
+    "unknown:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "compare",
+      "title": "One tomato",
+      "A": "Botanist",
+      "B": "Chef",
+      "rows": [
+       "Definition",
+       "Fruit"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: sums over a list, and a figure handed on before it was rounded",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"miles\",\"min\":100,\"max\":2000,\"value\":600},{\"type\":\"stat\",\"name\":\"gallons\",\"label\":\"Gas\",\"value\":\"{round(miles / 28, 1)}\"},{\"type\":\"stat\",\"label\":\"Cost\",\"value\":\"{round(gallons * 3.5, 2)}\",\"unit\":\"$\"},{\"type\":\"text\",\"text\":\"{sum(6.5, 7, 5.5, 8, 7.5, 6, 9)} {avg(6.5, 7, 5.5, 8, 7.5, 6, 9)} {max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)}\"}]}",
+   "outline": "stack[slider,stat,stat,text({sum(6.5, 7, 5.5, 8, 7.5, 6, 9)} {avg(6.5, 7, 5.5, 8, 7.5, 6, 9)} {max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)})]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "miles",
+      "min": 100,
+      "max": 2000,
+      "value": 600
+     },
+     {
+      "type": "stat",
+      "name": "gallons",
+      "label": "Gas",
+      "value": "{round(miles / 28, 1)}"
+     },
+     {
+      "type": "stat",
+      "label": "Cost",
+      "value": "{round(gallons * 3.5, 2)}",
+      "unit": "$"
+     },
+     {
+      "type": "text",
+      "text": "{sum(6.5, 7, 5.5, 8, 7.5, 6, 9)} {avg(6.5, 7, 5.5, 8, 7.5, 6, 9)} {max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a cell written as a list of one is that one",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Sign\",\"Too wet\"],\"rows\":[[\"Soil\",[{\"text\":\"Soggy\",\"icon\":\"warn\",\"tone\":\"bad\"}]],[\"Leaves\",[\"soft\"]],[\"Pot\",\"[[{\\\"text\\\":\\\"Heavy\\\",\\\"icon\\\":\\\"info\\\"}]]\"],[\"Note\",\"[sic] {not json}\"]]}]}",
+   "outline": "stack[table]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Sign",
+       "Too wet"
+      ],
+      "rows": [
+       [
+        "Soil",
+        [
+         {
+          "text": "Soggy",
+          "icon": "warn",
+          "tone": "bad"
+         }
+        ]
+       ],
+       [
+        "Leaves",
+        [
+         "soft"
+        ]
+       ],
+       [
+        "Pot",
+        "[[{\"text\":\"Heavy\",\"icon\":\"info\"}]]"
+       ],
+       [
+        "Note",
+        "[sic] {not json}"
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: compare written with bars between is the table",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"names\":\"Cloud | Ridge\",\"rows\":[\"Price | 899 | 1,150\",\"Rating | 4.6 | 4.4\"]}]}",
+   "outline": "stack[table]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "names": "Cloud | Ridge",
+      "rows": [
+       "Price | 899 | 1,150",
+       "Rating | 4.6 | 4.4"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: steps used as a part is a numbered list",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"steps\",\"title\":\"Method\",\"lines\":[\"1. Heat the oil | medium heat\",\"2) Add the onion\",\"Blend\"]},{\"type\":\"steps\",\"items\":[{\"title\":\"Soak\",\"text\":\"20 minutes\"},{\"text\":\"Drain\"}]}]}",
+   "outline": "stack[stack[text(Method),list],list]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "steps",
+      "title": "Method",
+      "lines": [
+       "1. Heat the oil | medium heat",
+       "2) Add the onion",
+       "Blend"
+      ]
+     },
+     {
+      "type": "steps",
+      "items": [
+       {
+        "title": "Soak",
+        "text": "20 minutes"
+       },
+       {
+        "text": "Drain"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a chart whose kind says stacked is a stacked bar chart",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"chart\",\"kind\":\"stacked\",\"unit\":\"h\",\"labels\":[\"Last week\"],\"series\":[{\"name\":\"Ana\",\"values\":[19]},{\"name\":\"Ben\",\"values\":[14]}]}]}",
+   "outline": "stack[chart]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "chart",
+      "kind": "stacked",
+      "unit": "h",
+      "labels": [
+       "Last week"
+      ],
+      "series": [
+       {
+        "name": "Ana",
+        "values": [
+         19
+        ]
+       },
+       {
+        "name": "Ben",
+        "values": [
+         14
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: form children with a name and no type are its fields",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"form\",\"title\":\"Details\",\"submit\":\"Send\",\"children\":[{\"name\":\"role\",\"label\":\"The job\",\"kind\":\"text\",\"required\":true},{\"name\":\"format\",\"label\":\"Format\",\"kind\":\"choice\",\"options\":\"Video call, Phone, In person\"}]}]}",
+   "outline": "stack[form[field,field]]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "form",
+      "title": "Details",
+      "submit": "Send",
+      "children": [
+       {
+        "name": "role",
+        "label": "The job",
+        "kind": "text",
+        "required": true
+       },
+       {
+        "name": "format",
+        "label": "Format",
+        "kind": "choice",
+        "options": "Video call, Phone, In person"
+       }
+      ]
+     }
+    ]
+   }
   }
  ],
  "fallbacks": [

@@ -49,6 +49,10 @@ fn values_of(c: &Chart, row: usize) -> String {
     if hearth_core::rich_pieces::money(&c.unit) {
         return c.series.iter().map(|s| show(s.values[row], &c.unit)).collect::<Vec<_>>().join(" · ");
     }
+    // Money with words behind the sign: the sign at every value, the words once ("$650 · $487 per month").
+    if let Some((sign, rest)) = hearth_core::rich_pieces::money_parts(&c.unit) {
+        return c.series.iter().map(|s| show(s.values[row], sign)).collect::<Vec<_>>().join(" · ") + if rest.starts_with('/') { "" } else { " " } + rest;
+    }
     let tail = if c.unit.is_empty() { String::new() } else { with_unit(0.0, &c.unit).trim_start_matches('0').to_owned() };
     c.series.iter().map(|s| show(s.values[row], "")).collect::<Vec<_>>().join(" · ") + &tail
 }
@@ -101,6 +105,26 @@ fn sideways(c: &Chart) -> bool {
     c.kind == ChartKind::Bar && (c.stacked || c.series.len() == 1)
 }
 
+/// Bars of several series side by side, each with its own bar.
+fn grouped(c: &Chart) -> bool {
+    c.kind == ChartKind::Bar && !c.stacked && c.series.len() > 1
+}
+
+/// Whether the bars lie down at this width: always for one series or a pile; for groups when a
+/// label would not fit under its group uncut (`rich_pieces::bars_upright`).
+fn lies(on: &Canvas, c: &Chart, width: f32) -> bool {
+    if !grouped(c) {
+        return sideways(c);
+    }
+    let labels: Vec<f64> = c.labels.iter().map(|l| f64::from(on.width_of(l, SMALL))).collect();
+    !hearth_core::rich_pieces::bars_upright(&labels, f64::from(Plot::new(on, c, width).w))
+}
+
+/// The height of one row of lying bars: a group has one thin bar a series.
+fn row_height(c: &Chart, above: bool) -> f32 {
+    (if above { ROW_ABOVE } else { ROW }) + if grouped(c) { (c.series.len() - 1) as f32 * 11.0 } else { 0.0 }
+}
+
 fn dashed(pen: &Pen, from: (f32, f32), to: (f32, f32)) {
     pen.lines(|cr| {
         set_color(cr, &pen.c.muted);
@@ -114,21 +138,37 @@ fn dashed(pen: &Pen, from: (f32, f32), to: (f32, f32)) {
 
 fn draw_sideways(pen: &Pen, c: &Chart, pick: Option<usize>) {
     let p = plan(pen.on, c, pen.w);
-    let total = |r: usize| c.series.iter().filter_map(|s| s.values[r]).map(f64::abs).sum::<f64>();
+    let group = grouped(c);
+    let total = |r: usize| {
+        let all = c.series.iter().filter_map(|s| s.values[r]).map(f64::abs);
+        if group {
+            all.fold(0.0, f64::max)
+        } else {
+            all.sum::<f64>()
+        }
+    };
     let top = (0..c.labels.len()).map(total).chain(c.reference.iter().map(|r| r.0.abs())).fold(0.0, f64::max);
     let top = if top > 0.0 { top } else { 1.0 };
     let (x0, x1) = if p.above { (0.0, p.wide) } else { (p.label + 12.0, p.wide - p.value - 12.0) };
-    let (room, row) = ((x1 - x0).max(10.0), if p.above { ROW_ABOVE } else { ROW });
+    let (room, row) = ((x1 - x0).max(10.0), row_height(c, p.above));
+    let more = row - if p.above { ROW_ABOVE } else { ROW };
     for (r, label) in c.labels.iter().enumerate() {
         let dim = pick.is_some_and(|n| n != r);
         let y = r as f32 * row;
-        let (text_y, bar_y) = if p.above { (y + 12.0, y + 32.0) } else { (y + row / 2.0, y + row / 2.0) };
+        let (text_y, bar_y) = if p.above { (y + 12.0, y + 32.0 + more / 2.0) } else { (y + row / 2.0, y + row / 2.0) };
         let most = if p.above { p.wide - p.value - 12.0 } else { p.label + 1.0 };
         pen.text(label, 0.0, text_y, TEXT, false, At::Left, Some(most), if dim { &pen.c.muted } else { &pen.c.text2 });
         pen.text(&values_of(c, r), p.wide, text_y, TEXT, false, At::Right, None, if dim { &pen.c.muted } else { &pen.c.text });
         let mut x = x0;
         let shown = c.series.iter().enumerate().filter_map(|(i, s)| Some((i, s.values[r]?)));
         for (i, v) in shown {
+            if group {
+                // One thin bar a series, one under the other, each from the same start.
+                let w = ((v.abs() / top) as f32 * room).clamp(room * 0.02, room);
+                let color = if v < 0.0 { pen.c.error } else { pen.c.series(i) };
+                pen.rect(x0, bar_y - more / 2.0 - 4.0 + i as f32 * 11.0, w, 8.0, 4.0, &faded(color, if dim { 0.4 } else { 1.0 }));
+                continue;
+            }
             // A value is never invisible; a part of a pile leaves a thin gap to the next.
             let least = if c.series.len() == 1 { room * 0.02 } else { 1.0 };
             let w = ((v.abs() / top) as f32 * room).clamp(least, room);
@@ -155,7 +195,8 @@ impl Plot {
     fn new(on: &Canvas, c: &Chart, width: f32) -> Plot {
         let (lo, hi) = range(c);
         let ticks = ticks(lo, hi, 4.0);
-        let axis = ticks.iter().map(|t| on.width_of(&with_unit(*t, &c.unit), SMALL)).fold(0.0, f32::max).ceil();
+        let tick = hearth_core::rich_pieces::axis_unit(&c.unit).0;
+        let axis = ticks.iter().map(|t| on.width_of(&with_unit(*t, tick), SMALL)).fold(0.0, f32::max).ceil();
         let x = axis + 10.0;
         Plot { x, w: (width - x - 6.0).max(20.0), ticks }
     }
@@ -184,7 +225,7 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
     for t in &p.ticks {
         let y = p.y(*t);
         pen.rect(p.x, y - 0.5, p.w, 1.0, 0.0, if *t == 0.0 { &pen.c.track } else { &pen.c.hairline });
-        pen.text(&with_unit(*t, &c.unit), p.x - 10.0, y, SMALL, false, At::Right, None, &pen.c.muted);
+        pen.text(&with_unit(*t, hearth_core::rich_pieces::axis_unit(&c.unit).0), p.x - 10.0, y, SMALL, false, At::Right, None, &pen.c.muted);
     }
     // As many labels as fit without touching, the first always, evenly apart.
     let widest = c.labels.iter().map(|l| pen.on.width_of(l, SMALL)).fold(0.0, f32::max).min(110.0);
@@ -293,14 +334,14 @@ pub fn chart(c: &Chart) -> gtk::Widget {
     let pick: Rc<Cell<Option<usize>>> = Rc::default();
     let (c1, c2, p2) = (c.clone(), c.clone(), pick.clone());
     let height = move |on: &Canvas, w: i32| {
-        if sideways(&c1) {
-            (c1.labels.len() as f32 * if plan(on, &c1, w as f32).above { ROW_ABOVE } else { ROW }) as i32
+        if lies(on, &c1, w as f32) {
+            (c1.labels.len() as f32 * row_height(&c1, plan(on, &c1, w as f32).above)) as i32
         } else {
             PLOT as i32 + 36
         }
     };
     let canvas = Canvas::new(&spoken(&c), (200, 640), height, move |pen| {
-        if sideways(&c2) {
+        if lies(pen.on, &c2, pen.w) {
             draw_sideways(pen, &c2, p2.get());
         } else {
             draw_upright(pen, &c2, p2.get());
@@ -322,8 +363,8 @@ pub fn chart(c: &Chart) -> gtk::Widget {
     motion.connect_motion(move |_, x, y| {
         let Some(on) = weak.upgrade() else { return };
         let w = on.width() as f32;
-        s(Some(if sideways(&c3) {
-            let row = if plan(&on, &c3, w).above { ROW_ABOVE } else { ROW };
+        s(Some(if lies(&on, &c3, w) {
+            let row = row_height(&c3, plan(&on, &c3, w).above);
             ((y as f32 / row).max(0.0) as usize).min(c3.labels.len() - 1)
         } else {
             Plot::new(&on, &c3, w).nearest(&c3, x as f32)
@@ -361,6 +402,11 @@ pub fn chart(c: &Chart) -> gtk::Widget {
             legend.append(&one);
         }
         out.append(&legend);
+    }
+    // The words of a unit are said once above an upright plot; its ticks carry the bare numbers.
+    let once = hearth_core::rich_pieces::axis_unit(&c.unit).1;
+    if !sideways(&c) && !once.is_empty() {
+        out.append(&words(once, &["small", "muted"]));
     }
     out.append(&Whole::new(&canvas, tabbed(&chart_rows(&c))));
     if let Some(line) = reference_line(&c) {

@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature.chat
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -60,7 +61,7 @@ object UiPieces {
     // ---- formulas
 
     private val funcs: Map<String, IntRange> = listOf("sqrt", "cbrt", "abs", "floor", "ceil", "trunc", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan").associateWith { 1..1 } +
-        mapOf("log" to 1..2, "pow" to 2..2, "min" to 1..8, "max" to 1..8, "round" to 1..2, "mod" to 2..2)
+        mapOf("log" to 1..2, "pow" to 2..2, "min" to 1..31, "max" to 1..31, "sum" to 1..31, "avg" to 1..31, "round" to 1..2, "mod" to 2..2)
 
     private class No : Exception()
 
@@ -79,6 +80,8 @@ object UiPieces {
         "pow" -> a[0].pow(a[1])
         "min" -> a.fold(Double.POSITIVE_INFINITY) { x, y -> if (x.isNaN() || y.isNaN()) Double.NaN else minOf(x, y) }
         "max" -> a.fold(Double.NEGATIVE_INFINITY) { x, y -> if (x.isNaN() || y.isNaN()) Double.NaN else maxOf(x, y) }
+        "sum" -> a.fold(0.0) { x, y -> x + y }
+        "avg" -> a.fold(0.0) { x, y -> x + y } / a.size
         "round" -> roundHalfAway(a[0], if (a.size == 1) 0.0 else a[1])
         "mod" -> if (a[1] == 0.0) Double.NaN else a[0] - a[1] * floor(a[0] / a[1])
         else -> throw No()
@@ -226,16 +229,40 @@ object UiPieces {
         return calc(if (oneFormula.matches(t)) t.substring(1, t.length - 1) else t, vars)
     }
 
+    private val roundHead = Regex("^round\\s*\\(")
+    private val oneToNine = Regex("^[1-9]$")
+    /**
+     * What a named figure hands on to the formulas that use it: its value before it was rounded for showing. A value
+     * that is one `round(x, n)` with n of 1 or more is x; anything else (also a rounding to whole things) is itself.
+     */
+    fun exact(v: JsonElement?): JsonElement? {
+        val s = str(v) ?: return v
+        var t = (str(braces(J(s))) ?: s).trim()
+        if (oneFormula.matches(t)) t = t.substring(1, t.length - 1).trim()
+        val m = roundHead.find(t) ?: return v
+        if (!t.endsWith(")")) return v
+        var depth = 0; var comma = -1
+        for (i in m.value.length - 1 until t.length) {
+            when (t[i]) {
+                '(' -> depth++
+                ')' -> { depth--; if (depth == 0 && i != t.length - 1) return v }
+                ',' -> if (depth == 1) comma = i
+            }
+        }
+        if (depth != 0 || comma < 0 || !oneToNine.matches(t.substring(comma + 1, t.length - 1).trim())) return v
+        return J("{" + t.substring(m.value.length, comma) + "}")
+    }
+
     /** Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank. Without set values the text is left alone. */
     fun fill(text: String, vars: Map<String, Double>): String {
         if (vars.isEmpty() || !text.contains('{')) return text
         return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
     }
 
-    /** A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written. */
+    /** A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written. A money sign written behind the number goes in front ([moneyFront]). */
     fun figure(text: String, vars: Map<String, Double>): String {
-        if (!text.contains('{')) return text
-        return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
+        if (!text.contains('{')) return moneyFront(text)
+        return moneyFront(formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" })
     }
 
     /** Every name used inside a `{formula}` anywhere in the block. */
@@ -268,7 +295,8 @@ object UiPieces {
                     val i = maxOf(0, opts.indexOfFirst { same(it, o["value"]) })
                     vars[name] = set[name] ?: option(opts[i], i)
                 }
-                "stat", "meter" -> value(o["value"], vars)?.let { vars[name] = it }
+                // Money is handed on as shown (the rounded amount is what is paid); any other figure before its rounding.
+                "stat", "meter" -> value(if (money(str(o["unit"]))) o["value"] else exact(o["value"]), vars)?.let { vars[name] = it }
             }
             (v["children"] as? JsonArray)?.forEach { walk(it, d + 1) }
             (v["tabs"] as? JsonArray)?.forEach { walk(it, d + 1) }
@@ -315,11 +343,92 @@ object UiPieces {
     private val leadingNumber = Regex("^\\s*\\d+(\\.\\d+)?")
     private val noFill = Regex("^(none|transparent)$", RegexOption.IGNORE_CASE)
 
+    private val pickLine = Regex("^pick:\\s*", RegexOption.IGNORE_CASE)
+    private val compareSides = listOf(listOf("left", "a", "A"), listOf("right", "b", "B"))
+    /**
+     * `compare` written as a part: the table it means. Two or more names (left and right, a and b, or columns) and rows
+     * of a label with one value a name become a table with the labels in the first column; written as lines of words
+     * ("A | B", then "label | a | b", perhaps "Pick: A") the same. With other children it is those children one under
+     * the other. Anything else is left as it is.
+     */
+    private fun compare(raw: JsonObject): JsonObject {
+        fun word(v: JsonElement?): String? = str(v)?.trim()?.takeIf { it.isNotEmpty() } ?: num(v)?.let(::plain)
+        fun first(o: JsonObject, keys: List<String>): JsonElement? = keys.firstNotNullOfOrNull { o[it] }
+        fun table(title: String?, head: List<String>, rows: List<List<JsonElement>>): JsonObject = JsonObject(LinkedHashMap<String, JsonElement>().also {
+            it["type"] = J("table"); if (title != null) it["title"] = J(title)
+            it["columns"] = JsonArray(head.map(::J)); it["rows"] = JsonArray(rows.map(::JsonArray))
+        })
+        val title = word(first(raw, listOf("title", "name")))
+        // Names or a row written as one line with bars between ("A | B | C") are those cells.
+        fun bars(v: JsonElement?): JsonElement? = str(v)?.takeIf { it.contains('|') }?.let { l -> JsonArray(l.split("|").map { J(it.trim()) }) } ?: v
+        val cols = bars(first(raw, listOf("columns", "names", "options", "headers")))
+        val names = if (cols is JsonArray) cols.map { word(it) ?: "" } else compareSides.map { word(first(raw, it)) ?: "" }
+        val rowsRaw = first(raw, listOf("rows", "items"))
+        if (rowsRaw is JsonArray && names.size in 2..7) {
+            val rows = ArrayList<List<JsonElement>>()
+            for (r0 in rowsRaw) {
+                val r = bars(r0)
+                val label: JsonElement?; val vals: List<JsonElement?>?
+                when (r) {
+                    is JsonArray -> { label = r.firstOrNull(); vals = r.drop(1) }
+                    is JsonObject -> { label = first(r, listOf("label", "name", "title", "aspect", "feature")); vals = (r["values"] as? JsonArray)?.toList() ?: compareSides.map { first(r, it) } }
+                    else -> { label = null; vals = null }
+                }
+                val l = word(label)
+                if (vals == null || l == null) { rows.clear(); break }
+                rows += listOf(J(l)) + vals.map { x -> if (x is JsonObject) x else J(word(x) ?: "") }
+            }
+            val head = if (rows.isNotEmpty() && rows[0].size == names.size) names else listOf("") + names
+            if (rows.isNotEmpty() && head.drop(1).all { it.isNotEmpty() } && rows.all { it.size == head.size }) return table(title, head, rows)
+        }
+        val kids = (raw["children"] as? JsonArray).orEmpty()
+        val lineWords = str(raw["text"]) ?: kids.takeIf { k -> k.isNotEmpty() && k.all { str(it) != null || (it is JsonObject && str(it["type"]) == "text" && str(it["text"]) != null) } }
+            ?.joinToString("\n") { str(it) ?: str((it as JsonObject)["text"]).orEmpty() }
+        if (lineWords != null) {
+            val ls = lineWords.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            val pick = ls.filter { pickLine.containsMatchIn(it) }.map { it.replace(pickLine, "") }.firstOrNull()
+            val cells = ls.filter { !pickLine.containsMatchIn(it) }.map { l -> l.split("|").map { it.trim() } }
+            val head = cells.firstOrNull()
+            if (head != null && head.size in 2..7 && cells.size >= 2 && cells.drop(1).all { it.size == head.size + 1 }) {
+                val t = table(title, listOf("") + head, cells.drop(1).map { r -> r.map(::J) })
+                if (pick.isNullOrEmpty()) return t
+                val notice = JsonObject(linkedMapOf("type" to J("notice"), "level" to J("success"), "title" to J("Pick"), "text" to J(pick)))
+                return JsonObject(linkedMapOf("type" to J("stack"), "children" to JsonArray(listOf(t, notice))))
+            }
+        }
+        if (kids.isNotEmpty()) return JsonObject(linkedMapOf("type" to J("stack"), "children" to JsonArray(kids)))
+        return raw
+    }
+
     /** A part with its type and keys under their own names. Only the new parts are touched: what drew before is read as before. */
+    /**
+     * `steps` used as a part is a numbered list: its `lines` (or `items`, `steps`) are the items, each a line as in the steps
+     * block ("1. Title | detail") or an object with a title and a detail; a title stands above. Anything else is left as it is.
+     */
+    private val stepNumber = Regex("^\\s*\\d+[.)]\\s*")
+    private fun steps(raw: JsonObject): JsonObject {
+        fun words(v: JsonElement?): String? = str(v)?.trim()?.takeIf { it.isNotEmpty() }
+        val src = (raw["lines"] ?: raw["items"] ?: raw["steps"]) as? JsonArray ?: return raw
+        if (src.isEmpty()) return raw
+        val items = ArrayList<JsonElement>()
+        for (x in src) {
+            var text: String? = null; var detail: String? = null
+            if (x is JsonObject) { val title = words(x["title"]); text = title ?: words(x["text"]) ?: words(x["label"]); detail = words(x["detail"]) ?: if (title == null) null else words(x["text"]) }
+            else str(x)?.let { l -> val cut = l.replace(stepNumber, ""); val k = cut.indexOf('|'); text = (if (k < 0) cut else cut.substring(0, k)).trim().takeIf { it.isNotEmpty() }; detail = if (k < 0) null else cut.substring(k + 1).trim().takeIf { it.isNotEmpty() } }
+            val t = text ?: return raw
+            items += JsonObject(LinkedHashMap<String, JsonElement>().also { it["text"] = J(t); detail?.let { d -> it["detail"] = J(d) } })
+        }
+        val list = JsonObject(linkedMapOf("type" to J("list"), "ordered" to JsonPrimitive(true), "items" to JsonArray(items)))
+        val title = words(raw["title"]) ?: return list
+        return JsonObject(linkedMapOf("type" to J("stack"), "children" to JsonArray(listOf(JsonObject(linkedMapOf("type" to J("text"), "text" to J(title))), list))))
+    }
+
     fun normPart(raw: JsonObject): JsonObject {
         val t0 = str(raw["type"]) ?: ""
         val t = partAliases[t0.lowercase()] ?: t0
         fun typed(): LinkedHashMap<String, JsonElement> = LinkedHashMap(raw).also { it["type"] = J(t) }
+        if (t == "compare") { val c = compare(raw); return if (c === raw) raw else normPart(c) }
+        if (t == "steps") return steps(raw)
         if (t == "list" || t == "pairs") {
             val items = raw["items"] as? JsonArray ?: return raw
             if (items.none { it is JsonObject && normMark(it) !== it }) return raw
@@ -327,9 +436,26 @@ object UiPieces {
         }
         if (t == "table") {
             val rows = raw["rows"] as? JsonArray ?: return raw
-            if (rows.none { r -> r is JsonArray && r.any { it is JsonObject } }) return raw
-            return JsonObject(LinkedHashMap(raw).also { it["rows"] = JsonArray(rows.map { r -> if (r is JsonArray) JsonArray(r.map { c -> if (c is JsonObject) cellOf(c) else c }) else r }) })
+            // A cell written as a list of one is that one, and a cell that is the text of such an object ("{\"text\": ...}") is the object.
+            fun inner(c: JsonElement): JsonElement { var x = c; while (x is JsonArray && x.size == 1) x = x[0]; return if (x is JsonArray) c else x }
+            fun one(c: JsonElement): JsonElement {
+                val s = (c as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return inner(c)
+                if (!s.trimStart().startsWith("{") && !s.trimStart().startsWith("[")) return c
+                val x = runCatching { inner(Json.parseToJsonElement(s)) }.getOrNull()
+                return if (x is JsonObject && (x["text"] as? JsonPrimitive)?.isString == true) x else c
+            }
+            if (rows.none { r -> r is JsonArray && r.any { it is JsonObject || one(it) !== it } }) return raw
+            return JsonObject(LinkedHashMap(raw).also { it["rows"] = JsonArray(rows.map { r -> if (r is JsonArray) JsonArray(r.map { c -> one(c).let { x -> if (x is JsonObject) cellOf(x) else x } }) else r }) })
         }
+        // A chart whose kind says "stacked" is a stacked bar chart.
+        if (t == "chart" && str(raw["kind"])?.contains("stacked", ignoreCase = true) == true && raw["kind"] is JsonPrimitive) return JsonObject(typed().also { it["kind"] = J("bar"); it["stacked"] = JsonPrimitive(true) })
+        // The children of a form that have a name and no type are its fields; options written as one line are split at the commas.
+        if (t == "form") {
+            fun bare(k: JsonElement) = k is JsonObject && k["type"] == null && (k["name"] as? JsonPrimitive)?.isString == true
+            val kids = raw["children"] as? JsonArray
+            if (kids != null && kids.any { bare(it) }) return JsonObject(typed().also { it["children"] = JsonArray(kids.map { k -> if (bare(k)) JsonObject(linkedMapOf<String, JsonElement>("type" to J("field")).also { m -> m.putAll(k as JsonObject) }) else k }) })
+        }
+        if (t == "field" && (raw["options"] as? JsonPrimitive)?.isString == true) return JsonObject(typed().also { it["options"] = JsonArray(str(raw["options"]).orEmpty().split(",").map { x -> x.trim() }.filter { x -> x.isNotEmpty() }.map { x -> J(x) }) })
         if (t == "lanes") {
             val o = typed()
             pickKey(o, "labels", listOf("columns", "scale", "days", "hours", "stops")); pickKey(o, "rows", listOf("lanes", "tracks", "children"))
@@ -566,13 +692,55 @@ object UiPieces {
     private val moneySign = setOf("$", "€", "£", "¥", "US$", "CA$", "A$")
     fun money(unit: String?): Boolean = unit != null && unit.trim() in moneySign
 
+    /** A unit that is a money sign with words behind it ("$ per month", "$/h"): the sign and the words. Null for any other unit, a bare sign included. */
+    fun moneyParts(unit: String?): Pair<String, String>? {
+        val u = unit?.trim().orEmpty()
+        val sign = moneySign.filter { u.startsWith(it) }.maxByOrNull { it.length } ?: return null
+        if (u.length == sign.length || (u[sign.length] != ' ' && u[sign.length] != '/')) return null
+        return sign to u.substring(sign.length).trim()
+    }
+
+    /**
+     * The unit of a chart's scale: what stands at every tick, and what is said once above the plot. A money sign and a
+     * short unit stand at the tick; words (see [unitUnder]) are said once, so that they do not take the plot's room.
+     */
+    fun axisUnit(unit: String?): Pair<String, String> {
+        val u = unit?.trim().orEmpty()
+        moneyParts(u)?.let { return it }
+        return if (unitUnder(u)) "" to u else u to ""
+    }
+
+    /** The values of one label of a chart with several series, with a money unit: "$650 · $487 per month". */
+    fun moneyValues(values: List<String>, unit: String?): String? {
+        val (sign, rest) = moneyParts(unit) ?: (if (money(unit)) unit!!.trim() to "" else return null)
+        return values.joinToString(" \u00b7 ") { withUnit(it, sign) } + (if (rest.isEmpty() || rest.startsWith("/")) rest else " $rest")
+    }
+
+    /**
+     * Bars of several series stand upright only when every label fits under its group, uncut; otherwise they lie down,
+     * one row a label, and the label is written in full. [labels]: the width of each label, [room]: the plot's width.
+     */
+    fun barsUpright(labels: List<Double>, room: Double): Boolean = labels.isNotEmpty() && labels.all { it + 6 <= room / labels.size }
+
     /** A money sign goes in front of the number ("$33.98"); % and ° follow without a space; any other unit follows after a space. A value that already carries the unit is left alone. */
     private val oneDecimal = Regex("-?[\\d,]+\\.\\d")
     fun withUnit(value: String, unit: String?): String {
         val u = unit?.trim().orEmpty()
         if (u.isEmpty() || value.contains(u)) return value
         if (money(u)) { val v = if (oneDecimal.matches(value)) value + "0" else value; return if (v.startsWith("-")) "-" + u + v.substring(1) else u + v }   // money has two decimals or none: $74.90
+        // A money sign with words behind it ("$ per month", "$/month"): the sign in front, the words behind.
+        moneyParts(u)?.let { (sign, rest) -> return withUnit(value, sign) + (if (rest.startsWith("/")) "" else " ") + rest }
         return if (u.startsWith("%") || u.startsWith("°")) value + u else "$value $u"
+    }
+
+    /**
+     * A stat's figure and the unit written quieter beside or under it. A money sign goes in front of the figure, also when
+     * words follow it in the unit ("$/mo": "$180" and "/mo"); a unit the value already carries is not said twice.
+     */
+    fun statParts(value: String, unit: String?): Pair<String, String?> {
+        if (money(unit)) return withUnit(value, unit) to null
+        moneyParts(unit)?.let { (sign, rest) -> return withUnit(value, sign) to rest }
+        return value to unit?.takeIf { it.trim().isNotEmpty() && it.trim() !in value }
     }
 
     /** 90 -> "1:30", 3700 -> "1:01:40". */
@@ -618,6 +786,41 @@ object UiPieces {
         }
         return out.sorted()
     }
+
+    /**
+     * A heading row needs two names. When columns have left the grid and fewer than two columns with a heading are
+     * left in it, the others leave as well: every row is then its first cell with each other cell under it, behind its
+     * heading. A column that carries marks stays where it is (a mark needs the grid). [named]: whether a column has a heading.
+     */
+    fun tableAlone(under: List<Int>, named: List<Boolean>, marked: List<Boolean>): List<Int> {
+        if (under.isEmpty()) return under
+        val left = named.indices.filter { it !in under }
+        if (left.count { named[it] } >= 2 || left.any { it > 0 && marked.getOrElse(it) { false } }) return under
+        return named.indices.drop(1)
+    }
+
+    /**
+     * A money sign written behind a number ("2,078 $") is written in front of it ("$2,078"), as a unit of a figure is.
+     * Only a sign that stands alone behind a plain number is moved; anything else is left as it was written.
+     */
+    fun moneyFront(text: String): String {
+        var s = text
+        var from = 0
+        while (true) {
+            val k = (from until s.length).firstOrNull { s[it] in moneyChars } ?: return s
+            from = k + 1
+            if (k + 1 < s.length && (s[k + 1].isLetterOrDigit() || s[k + 1] in moneyChars)) continue
+            var e = k
+            if (e > 0 && s[e - 1] == ' ') e--
+            var b = e
+            while (b > 0 && (s[b - 1] in '0'..'9' || s[b - 1] == ',' || s[b - 1] == '.')) b--
+            if (b == e || s[b] !in '0'..'9' || s[e - 1] !in '0'..'9') continue
+            if (b > 0 && (s[b - 1].isLetterOrDigit() || s[b - 1] in moneyChars || s[b - 1] == '_')) continue
+            s = s.substring(0, b) + s[k] + s.substring(b, e) + s.substring(k + 1)
+            from = b + 1
+        }
+    }
+    private const val moneyChars = "\$\u20ac\u00a3\u00a5"
 
     /** The room a mark takes beside its words, in dp. */
     fun markRoom(m: JsonObject?): Float = when {

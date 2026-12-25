@@ -163,10 +163,9 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter. The figure is never
             // broken: a unit that does not fit beside it, or that is a note, goes under it.
-            val money = UiPieces.money(n.s("unit")); val value = live.figure(n.s("value").orEmpty())
-            val unit = if (money) null else n.s("unit")?.takeIf { it.trim() !in value }
+            val (figure, unit) = UiPieces.statParts(live.figure(n.s("value").orEmpty()), n.s("unit"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                T(if (money) UiPieces.withUnit(value, n.s("unit")) else value, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
+                T(figure, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
                 if (unit != null && !UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary, Modifier.alignByBaseline())
             }
             if (unit != null && UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary)

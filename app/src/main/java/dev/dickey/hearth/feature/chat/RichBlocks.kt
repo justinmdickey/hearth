@@ -244,7 +244,8 @@ fun TableView(b: MdBlock.Table, index: Int) {
     } else
     Box(Modifier.fillMaxWidth()) {
         Column(if (scroll) Modifier.width((weights.sum() * 9 + cols * 16).dp) else Modifier.fillMaxWidth()) {
-            fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(weights[i].toFloat())
+            // A column's share counts its padding too, so that a short first column ("Mon") keeps room for its word.
+            fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(weights[i] * 8f + 16f)
             Row(Modifier.fillMaxWidth()) {
                 b.header.forEachIndexed { i, h ->
                     val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
@@ -475,49 +476,13 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
             b.series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); Text(s.name, style = HearthType.caption, color = c.textSecondary) } }
         }
         if (b.kind == ChartKind.Bar && !b.stacked && b.series.size > 1) {
-            groupedBars(b, colors, pick, setPicked)
-        } else if (b.kind == ChartKind.Bar) {
-            val raw = maxOf(b.series.flatMap { it.values.toList() }.filter { !it.isNaN() }.maxOfOrNull { abs(it) } ?: 0.0, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
-            val top = if (raw > 0) raw else 1.0
+            // Upright only when every label fits under its group; otherwise lying down, each label written in full.
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val tm = androidx.compose.ui.text.rememberTextMeasurer()
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                fun wDp(t: String) = with(density) { tm.measure(t, HearthType.body, maxLines = 1, softWrap = false).size.width.toDp() }
-                // Labels get up to 45 % of the width. One that does not fit goes on its own line above its bar instead of being cut.
-                val room = maxWidth * 0.45f
-                val fits = b.labels.map { wDp(it) <= room }
-                val labelW = b.labels.filterIndexed { i, _ -> fits[i] }.maxOfOrNull { wDp(it) } ?: 0.dp
-                val unitTail = if (b.series.size > 1 && b.unit.isNotEmpty()) chartValue(0.0, b.unit).removePrefix("0") else ""
-                val values = b.labels.indices.map { r -> if (b.series.size > 1) b.series.joinToString(" · ") { chartValue(it.values[r], "") } + unitTail else chartValue(b.series[0].values[r], b.unit) }
-                val valueW = values.maxOfOrNull { wDp(it) } ?: 0.dp
-                val stackValues = valueW > maxWidth * 0.4f                  // many series: the numbers sit on the label line and the bars get the full width
-                Column(Modifier.fillMaxWidth()) {
-                    b.labels.forEachIndexed { r, label ->
-                        val dim = pick != null && pick != r
-                        val labelColor = if (dim) c.textMuted else c.textSecondary
-                        @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            b.series.forEachIndexed { si, s ->
-                                val v = s.values[r]
-                                if (v.isNaN()) Spacer(Modifier.height(8.dp))   // a gap: no bar
-                                else Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
-                            }
-                        }
-                        @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
-                        Column(Modifier.fillMaxWidth().tapUnless(still, "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
-                            if (stackValues) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); value() }
-                                bars(Modifier.fillMaxWidth())
-                            } else if (fits[r]) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(label, style = HearthType.body, color = labelColor, maxLines = 1, softWrap = false, modifier = Modifier.width(labelW))
-                                bars(Modifier.weight(1f)); value()
-                            } else {
-                                Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { bars(Modifier.weight(1f)); value() }
-                            }
-                        }
-                    }
-                }
+                if (barsUpright(b, maxWidth.value.toDouble())) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) { groupedBars(b, colors, pick, setPicked) }
+                else lyingBars(b, colors, pick, setPicked)
             }
+        } else if (b.kind == ChartKind.Bar) {
+            lyingBars(b, colors, pick, setPicked)
         } else {
             val all = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
             val lo = minOf(0.0, all.min()); val hi = all.max().let { if (it == lo) lo + 1 else it }
@@ -563,6 +528,66 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
     }
 }
 
+/** Bars lying down, one row a label: the label is written in full, the value stands at the end of the row. */
+@Composable
+private fun lyingBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
+    val c = Hearth.colors
+    val still = LocalStill.current
+    val raw = maxOf(b.series.flatMap { it.values.toList() }.filter { !it.isNaN() }.maxOfOrNull { abs(it) } ?: 0.0, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
+    val top = if (raw > 0) raw else 1.0
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tm = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        fun wDp(t: String) = with(density) { tm.measure(t, HearthType.body, maxLines = 1, softWrap = false).size.width.toDp() }
+        // Labels get up to 45 % of the width. One that does not fit goes on its own line above its bar instead of being cut.
+        val room = maxWidth * 0.45f
+        val fits = b.labels.map { wDp(it) <= room }
+        val labelW = b.labels.filterIndexed { i, _ -> fits[i] }.maxOfOrNull { wDp(it) } ?: 0.dp
+        val unitTail = if (b.series.size > 1 && b.unit.isNotEmpty()) chartValue(0.0, b.unit).removePrefix("0") else ""
+        val values = b.labels.indices.map { r -> if (b.series.size > 1) UiPieces.moneyValues(b.series.map { chartValue(it.values[r], "") }, b.unit) ?: (b.series.joinToString(" · ") { chartValue(it.values[r], "") } + unitTail) else chartValue(b.series[0].values[r], b.unit) }
+        val valueW = values.maxOfOrNull { wDp(it) } ?: 0.dp
+        val stackValues = valueW > maxWidth * 0.4f                  // many series: the numbers sit on the label line and the bars get the full width
+        Column(Modifier.fillMaxWidth()) {
+            b.labels.forEachIndexed { r, label ->
+                val dim = pick != null && pick != r
+                val labelColor = if (dim) c.textMuted else c.textSecondary
+                @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    b.series.forEachIndexed { si, s ->
+                        val v = s.values[r]
+                        if (v.isNaN()) Spacer(Modifier.height(8.dp))   // a gap: no bar
+                        else Box(Modifier.fillMaxWidth(((abs(v) / top).toFloat()).coerceIn(0.02f, 1f)).height(8.dp).clip(RoundedCornerShape(4.dp)).background((if (v < 0) c.error else colors[si % colors.size]).copy(alpha = if (dim) 0.4f else 1f)))
+                    }
+                }
+                @Composable fun value() = Text(values[r], style = HearthType.body, color = if (dim) c.textMuted else c.text, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(valueW))
+                Column(Modifier.fillMaxWidth().tapUnless(still, "Pick $label") { setPicked(if (pick == r) "" else r.toString()) }.heightIn(min = 32.dp).padding(vertical = 2.dp), verticalArrangement = Arrangement.Center) {
+                    if (stackValues) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); value() }
+                        bars(Modifier.fillMaxWidth())
+                    } else if (fits[r]) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(label, style = HearthType.body, color = labelColor, maxLines = 1, softWrap = false, modifier = Modifier.width(labelW))
+                        bars(Modifier.weight(1f)); value()
+                    } else {
+                        Text(label, style = HearthType.body, color = labelColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { bars(Modifier.weight(1f)); value() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Whether grouped bars have room to stand upright in [width] dp: every label fits under its group, uncut ([UiPieces.barsUpright]). */
+@Composable
+private fun barsUpright(b: MdBlock.Chart, width: Double): Boolean {
+    val tm = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    fun w(t: String) = with(density) { tm.measure(t, HearthType.caption, maxLines = 1, softWrap = false).size.width.toDp().value.toDouble() }
+    val flat = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
+    val tick = UiPieces.axisUnit(b.unit).first
+    val axis = maxOf(w(chartValue(flat.max(), tick)), w(chartValue(minOf(0.0, flat.min()), tick))) + 10 + 8
+    return UiPieces.barsUpright(b.labels.map(::w), width - axis)
+}
+
 /** A grouped (side-by-side) bar chart: several value columns on one `chart bar` without `stacked`. One group of columns per label. */
 @Composable
 private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
@@ -572,11 +597,13 @@ private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPi
     val flat = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
     val lo = minOf(0.0, flat.min()); val hi = flat.max().let { if (it == lo) lo + 1 else it }
     // The axis says what the top and bottom of the scale mean, in the chart's unit ("40 GB", "40%").
-    val topLabel = chartValue(hi, b.unit); val botLabel = chartValue(lo, b.unit)
+    val (tick, once) = UiPieces.axisUnit(b.unit)   // words of a unit are said once, above the plot
+    val topLabel = chartValue(hi, tick); val botLabel = chartValue(lo, tick)
     val tm = androidx.compose.ui.text.rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     fun wDp(t: String) = with(density) { tm.measure(t, HearthType.caption, maxLines = 1, softWrap = false).size.width.toDp() }
     val axisW = maxOf(wDp(topLabel), wDp(botLabel)) + 10.dp
+    if (once.isNotEmpty()) Text(once, style = HearthType.caption, color = c.textMuted)
     Row(Modifier.fillMaxWidth()) {
         Column(Modifier.width(axisW).height(160.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
             Text(topLabel, style = HearthType.caption, color = c.textMuted, maxLines = 1, softWrap = false)
