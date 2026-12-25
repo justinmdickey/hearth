@@ -68,6 +68,13 @@ fn words_follow_the_values_they_are_worked_out_from() {
     assert_eq!((p::number(1234.5), p::number(3.0), p::number(-0.125)), ("1,234.5".to_owned(), "3".to_owned(), "-0.13".to_owned()));
     // What cannot be worked out is a dash, never a 0, a blank or the formula itself.
     assert_eq!(p::fill("{rate / nothing} left", &rate), "\u{2014} left");
+    // A figure never shows its formula: worked out without any set value, or a dash.
+    assert_eq!((p::fill("{sum_all / 7}", &Vars::new()), p::figure("{sum_all / 7}", &Vars::new())), ("{sum_all / 7}".to_owned(), "\u{2014}".to_owned()));
+    assert_eq!((p::figure("{round(22 / 60 * 100, 0)}", &Vars::new()), p::figure("about 5", &Vars::new())), ("37".to_owned(), "about 5".to_owned()));
+    // Steps written as JSON are the same steps.
+    let st = hearth_core::rich_blocks::steps("", r#"{"type":"steps","title":"Jump start","items":[{"text":"Park close","detail":"Engines off."},"Clamp red"]}"#).unwrap();
+    assert_eq!((st.title.as_deref(), st.steps.len(), st.steps[0].1.as_deref(), st.steps[1].1.as_deref()), (Some("Jump start"), 2, Some("Engines off."), None));
+    assert!(hearth_core::rich_blocks::steps("", r#"{"type":"steps","items":[{"text":"Only one"}]}"#).is_none() && hearth_core::rich_blocks::steps("", "{not json").is_none());
     assert_eq!(p::fill("{1 / 0}", &rate), "\u{2014}");
     // A block without values leaves braces alone: they are only words there.
     assert_eq!(p::fill("{rate}", &Vars::new()), "{rate}");

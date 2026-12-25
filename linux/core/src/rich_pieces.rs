@@ -800,6 +800,22 @@ pub fn fill(text: &str, vars: &Vars) -> String {
     out
 }
 
+/// A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written.
+pub fn figure(text: &str, vars: &Vars) -> String {
+    if !text.contains('{') {
+        return text.to_owned();
+    }
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut from) = (String::new(), 0);
+    for (start, end, inner) in formulas_in(&c) {
+        out.extend(&c[from..start]);
+        out.push_str(&calc(&inner, vars).map_or_else(|| "\u{2014}".to_owned(), number));
+        from = end;
+    }
+    out.extend(&c[from..]);
+    out
+}
+
 /// Every name used inside a `{formula}` anywhere in the block.
 pub fn names_used(root: &Value) -> BTreeSet<String> {
     fn walk(v: &Value, depth: usize, out: &mut BTreeSet<String>) {

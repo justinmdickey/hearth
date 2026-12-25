@@ -232,6 +232,12 @@ object UiPieces {
         return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
     }
 
+    /** A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written. */
+    fun figure(text: String, vars: Map<String, Double>): String {
+        if (!text.contains('{')) return text
+        return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
+    }
+
     /** Every name used inside a `{formula}` anywhere in the block. */
     fun namesUsed(root: JsonElement): Set<String> {
         val out = HashSet<String>()

@@ -124,7 +124,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         // A row of nothing but figures: short ones share a line, a long one gets its own; any other row wraps as it always did.
         "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Short figures share a line where their words fit whole; long ones get a line each.
-            val figures = n.kids.map { k -> val v = live.fill(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
+            val figures = n.kids.map { k -> val v = live.figure(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
             val rows = UiPieces.statRows(figures, maxWidth.value.toDouble(), LocalDensity.current.fontScale.toDouble())
             var at = 0
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(need.toFloat())) { UiNodeView(n.kids[first + i], x) } } } } }
@@ -163,7 +163,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
             // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter. The figure is never
             // broken: a unit that does not fit beside it, or that is a note, goes under it.
-            val money = UiPieces.money(n.s("unit")); val value = live.fill(n.s("value").orEmpty())
+            val money = UiPieces.money(n.s("unit")); val value = live.figure(n.s("value").orEmpty())
             val unit = if (money) null else n.s("unit")?.takeIf { it.trim() !in value }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 T(if (money) UiPieces.withUnit(value, n.s("unit")) else value, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
@@ -208,7 +208,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         }
         "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun row(o: JsonObject, bold: Boolean) = Marked(o) { m -> KvRow(
-                (o["label"] as? JsonPrimitive)?.content.orEmpty(), live.fill((o["value"] as? JsonPrimitive)?.content.orEmpty()),
+                (o["label"] as? JsonPrimitive)?.content.orEmpty(), live.figure((o["value"] as? JsonPrimitive)?.content.orEmpty()),
                 HearthType.rowTitle, HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), if (bold) c.text else c.textSecondary, modifier = m) }
             n.arr("items")?.forEach { (it as? JsonObject)?.let { o -> row(o, false) } }
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }

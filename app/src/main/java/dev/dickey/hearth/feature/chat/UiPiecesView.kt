@@ -82,6 +82,7 @@ import kotlin.math.sin
 /** The values of one block as they are now, and where what the person set is kept. */
 internal class UiLive(val vars: Map<String, Double> = emptyMap(), val key: String = "", val state: MutableMap<String, String>? = null) {
     fun fill(s: String): String = UiPieces.fill(s, vars)
+    fun figure(s: String): String = UiPieces.figure(s, vars)
     fun set(name: String, v: Double) { state?.put("$key:v:$name", v.toString()) }
 }
 

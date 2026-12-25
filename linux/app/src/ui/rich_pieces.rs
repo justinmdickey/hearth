@@ -53,6 +53,11 @@ impl Live {
         pieces::fill(text, &self.vars.borrow())
     }
 
+    /// A figure with its formulas worked out, or a dash.
+    pub fn figure(&self, text: &str) -> String {
+        pieces::figure(text, &self.vars.borrow())
+    }
+
     pub fn set(&self, name: &str, v: f64) {
         if self.set.borrow().get(name) == Some(&v) {
             return;
@@ -401,7 +406,7 @@ pub fn stat(live: &Live, n: &Node, level: &'static str) -> gtk::Widget {
     let p = plate(0);
     p.append(&words(&n.s("label").unwrap_or_default(), &["dim"]));
     let line = row(5);
-    let (unit, value) = (n.s("unit").unwrap_or_default(), live.fill(&n.s("value").unwrap_or_default()));
+    let (unit, value) = (n.s("unit").unwrap_or_default(), live.figure(&n.s("value").unwrap_or_default()));
     // A money sign is written in front of the figure; any other unit follows it, quieter.
     let money = pieces::money(&unit);
     let figure = if money { pieces::with_unit(&value, &unit) } else { value.clone() };
@@ -526,7 +531,7 @@ pub fn pairs(live: &Live, n: &Node) -> gtk::Widget {
             col.append(&line);
         }
         let class: &[&str] = if total { &["name"] } else { &["dim"] };
-        let line = pair(&label, &live.fill(&value), class, if total { &["name", "nums"] } else { &["nums"] });
+        let line = pair(&label, &live.figure(&value), class, if total { &["name", "nums"] } else { &["nums"] });
         if let Some(m) = marks.get(i).and_then(Option::as_ref).filter(|_| !total).and_then(|m| mark(m, &vars)) {
             line.append(&m);
         }

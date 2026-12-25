@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature
 
+import dev.dickey.hearth.feature.chat.Blocks18
 import dev.dickey.hearth.feature.chat.Markdown
 import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.feature.chat.UiBlock
@@ -49,6 +50,13 @@ class UiPiecesTest {
         assertEquals("1,234.5", UiPieces.number(1234.5)); assertEquals("3", UiPieces.number(3.0)); assertEquals("-0.13", UiPieces.number(-0.125))
         // What cannot be worked out is a dash, never a 0, a blank or the formula itself.
         assertEquals("\u2014 left", UiPieces.fill("{rate / nothing} left", rate))
+        // A figure never shows its formula: worked out without any set value, or a dash.
+        assertEquals("{sum_all / 7}", UiPieces.fill("{sum_all / 7}", emptyMap())); assertEquals("\u2014", UiPieces.figure("{sum_all / 7}", emptyMap()))
+        assertEquals("37", UiPieces.figure("{round(22 / 60 * 100, 0)}", emptyMap())); assertEquals("about 5", UiPieces.figure("about 5", emptyMap()))
+        // Steps written as JSON are the same steps.
+        val st = Blocks18.steps("", """{"type":"steps","title":"Jump start","items":[{"text":"Park close","detail":"Engines off."},"Clamp red"]}""")
+        assertEquals("Jump start" to listOf("Park close" to "Engines off.", "Clamp red" to null), st?.title to st?.steps)
+        assertNull(Blocks18.steps("", """{"type":"steps","items":[{"text":"Only one"}]}""")); assertNull(Blocks18.steps("", "{not json"))
         assertEquals("\u2014", UiPieces.fill("{1 / 0}", rate))
         // A block without values leaves braces alone: they are only words there.
         assertEquals("{rate}", UiPieces.fill("{rate}", emptyMap()))
