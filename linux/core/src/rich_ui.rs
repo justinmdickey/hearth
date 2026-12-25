@@ -226,7 +226,8 @@ impl Node {
         if !(1..=8).contains(&columns.len()) || rows.len() > 60 || rows.iter().any(|r| r.len() != columns.len()) {
             return None;
         }
-        let right = (0..columns.len()).map(|c| !rows.is_empty() && rows.iter().all(|r| blocks::number(&r[c]).is_some())).collect();
+        let said: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+        let right = crate::rich_table::rights(&said, columns.len(), &[]);
         Some(Grid { columns, rows, right })
     }
 

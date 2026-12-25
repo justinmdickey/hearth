@@ -201,6 +201,8 @@ object Markdown {
         }
         val t = tableOf(if (head > 0) lines.drop(lines.indexOfFirst { it.isNotBlank() } + head).joinToString("\n") else body) as? MdBlock.Table ?: return null
         if (t.header.size !in 2..7 || t.rows.size !in 2..40) return null
+        // A row with a cell too many: which value is which label's is not known. The table shows them all.
+        if (t.header.size > 2 && t.header.last().isEmpty()) return null
         val cols = t.header.size
         // An empty cell or a lone "-" is a gap (NaN): a line breaks there, a bar is missing.
         val series = (1 until cols).map { c ->
@@ -280,30 +282,25 @@ object Markdown {
 
     // ---- tables ----
 
-    private fun cells(line: String): List<String> {
-        var s = line.trim(); if (s.startsWith("|")) s = s.drop(1); if (s.endsWith("|") && !s.endsWith("\\|")) s = s.dropLast(1)
-        val out = ArrayList<String>(); val cur = StringBuilder(); var i = 0
-        while (i < s.length) { if (s[i] == '\\' && i + 1 < s.length && s[i + 1] == '|') { cur.append('|'); i += 2; continue }; if (s[i] == '|') { out += cur.toString().trim(); cur.setLength(0) } else cur.append(s[i]); i++ }
-        out += cur.toString().trim()
-        return out
-    }
-
     private val sepCell = Regex("^:?-{1,}:?$")
 
+    /** A heading and the line under it. A line with edges of its own may have another count of cells: it is still nothing else. */
     private fun isTableStart(lines: List<String>, i: Int): Boolean {
         if (i + 1 >= lines.size || !lines[i].contains('|')) return false
-        val sep = cells(lines[i + 1])
-        return lines[i + 1].contains('-') && sep.isNotEmpty() && sep.all { sepCell.matches(it) } && cells(lines[i]).size == sep.size
+        val sep = TableLogic.split(lines[i + 1])
+        return lines[i + 1].contains('-') && sep.all { sepCell.matches(it) } && ('|' in lines[i + 1] || TableLogic.cells(lines[i], sep.size).size == sep.size)
     }
 
+    /** The table and the line after it. Rows with too many or too few cells: [TableLogic.fit]. */
     private fun table(lines: List<String>, start: Int): Pair<MdBlock.Table, Int> {
-        val head = cells(lines[start]); val sep = cells(lines[start + 1])
+        val sep = TableLogic.split(lines[start + 1]); val head = TableLogic.cells(lines[start], sep.size)
         var j = start + 2
-        val rows = ArrayList<List<List<Span>>>()
-        while (j < lines.size && lines[j].isNotBlank() && lines[j].contains('|')) {
-            val c = cells(lines[j]); rows += (0 until head.size).map { inline(c.getOrNull(it).orEmpty()) }; j++
-        }
-        return MdBlock.Table(head.map { inline(it) }, rows, sep.map { it.endsWith(":") }) to j
+        val all = ArrayList<List<String>>()
+        while (j < lines.size && lines[j].isNotBlank() && lines[j].contains('|')) all += TableLogic.cells(lines[j++], head.size)
+        val (cols, fitted) = TableLogic.fit(all, head.size)
+        val rows = fitted.map { r -> r.map { inline(it) } }
+        val right = TableLogic.rights(rows.map { r -> r.map { it.joinToString("") { s -> s.text } } }, cols, sep.map { it.endsWith(":") && !it.startsWith(":") })
+        return MdBlock.Table((0 until cols).map { inline(head.getOrElse(it) { "" }) }, rows, right) to j
     }
 
     // ---- a picture or a file alone on a line ----

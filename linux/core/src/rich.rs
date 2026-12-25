@@ -5,6 +5,7 @@
 
 use crate::markdown::{self, MdBlock};
 use crate::rich_blocks::{self as blocks, Audio, Board, Calc, Chart, ChartKind, Choices, Compare, Device, Diff, Form, Gauge, MapCard, Series, Source, Steps, Timeline, Weather};
+use crate::rich_table;
 use crate::rich_tex::{self, Tex};
 use crate::rich_ui::{self, Ui};
 
@@ -357,13 +358,8 @@ pub(crate) fn standalone(t: &str) -> Option<Block> {
 
 // ---- tables and charts ----
 
-fn cells(line: &str) -> Vec<String> {
-    let s = line.trim();
-    let s = s.strip_prefix('|').unwrap_or(s);
-    let s = if s.ends_with("\\|") { s } else { s.strip_suffix('|').unwrap_or(s) };
-    s.replace("\\|", "\u{0}").split('|').map(|c| c.replace('\u{0}', "|").trim().to_owned()).collect()
-}
-
+/// A heading and the line under it. A line with edges of its own may have another count of cells:
+/// it is still nothing else.
 pub(crate) fn is_table(lines: &[&str], i: usize) -> bool {
     let Some(under) = lines.get(i + 1).filter(|l| l.contains('-') && lines[i].contains('|')) else { return false };
     let rule = |c: &String| {
@@ -371,24 +367,24 @@ pub(crate) fn is_table(lines: &[&str], i: usize) -> bool {
         let d = d.strip_suffix(':').unwrap_or(d);
         !d.is_empty() && d.bytes().all(|b| b == b'-')
     };
-    let under = cells(under);
-    under.iter().all(rule) && cells(lines[i]).len() == under.len()
+    let sep = rich_table::split_plain(under);
+    sep.iter().all(rule) && (under.contains('|') || rich_table::cells(lines[i], sep.len()).len() == sep.len())
 }
 
-/// The table that starts on line `i`, and the line after it.
+/// The table that starts on line `i`, and the line after it. Rows with too many or too few cells:
+/// [`rich_table::fit`].
 fn table(lines: &[&str], i: usize) -> (Table, usize) {
-    let head = cells(lines[i]);
-    let right = cells(lines[i + 1]).iter().map(|c| c.ends_with(':')).collect();
-    let rows: Vec<Vec<Cell>> = lines[i + 2..]
-        .iter()
-        .take_while(|l| !l.trim().is_empty() && l.contains('|'))
-        .map(|l| {
-            let c = cells(l);
-            (0..head.len()).map(|k| Cell::new(c.get(k).map(String::as_str).unwrap_or(""))).collect()
-        })
-        .collect();
+    let sep = rich_table::split_plain(lines[i + 1]);
+    let mut head = rich_table::cells(lines[i], sep.len());
+    let marked: Vec<bool> = sep.iter().map(|c| c.ends_with(':') && !c.starts_with(':')).collect();
+    let mut rows: Vec<Vec<String>> = lines[i + 2..].iter().take_while(|l| !l.trim().is_empty() && l.contains('|')).map(|l| rich_table::cells(l, head.len())).collect();
     let end = i + 2 + rows.len();
-    (Table { head: head.iter().map(|c| Cell::new(c)).collect(), rows, right }, end)
+    head.resize(rich_table::fit(&mut rows, head.len()), String::new());
+    let row = |r: &Vec<String>| r.iter().map(|c| Cell::new(c)).collect::<Vec<_>>();
+    let rows: Vec<Vec<Cell>> = rows.iter().map(row).collect();
+    let said: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().map(|c| c.text.as_str()).collect()).collect();
+    let right = rich_table::rights(&said, head.len(), &marked);
+    (Table { head: row(&head), rows, right }, end)
 }
 
 fn table_of(body: &str) -> Option<Table> {
@@ -433,6 +429,10 @@ fn chart(kind: &str, body: &str) -> Option<Chart> {
     }
     let t = table_of(&lines.collect::<Vec<_>>().join("\n"))?;
     if !(2..=7).contains(&t.head.len()) || !(2..=40).contains(&t.rows.len()) {
+        return None;
+    }
+    // A row with a cell too many: which value is which label's is not known. The table shows them all.
+    if t.head.len() > 2 && t.head.last().is_some_and(|h| h.text.is_empty()) {
         return None;
     }
     let series = (1..t.head.len())

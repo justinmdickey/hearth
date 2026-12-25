@@ -228,7 +228,7 @@ fun BlockView(b: MdBlock, idx: Int, soft: SoftRuns? = null) {
         }
         is MdBlock.Code -> CodeBlockView(b, soft)
         MdBlock.Rule -> HorizontalDivider(color = c.hairline)
-        is MdBlock.Table -> TableView(b, idx)
+        is MdBlock.Table -> TableView(b, idx, lengths = true)
         is MdBlock.Checklist -> ChecklistView(b, idx, soft)
         is MdBlock.Callout -> CalloutView(b, soft)
         is MdBlock.MathBlock -> MathView(b)

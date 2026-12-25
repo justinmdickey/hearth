@@ -6,7 +6,8 @@ use super::sizes::out_of_reach;
 use super::*;
 use crate::style;
 
-const NAMES: [&str; 22] = ["card", "table", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken", "guide", "week"];
+const NAMES: [&str; 23] =
+    ["card", "table", "uneven", "bars", "line", "choices", "form", "weather", "map", "timeline", "steps", "diff", "pictures", "audio", "device", "calc", "layout", "words", "dashboard", "board", "broken", "guide", "week"];
 
 /// A picture of one answer, however tall, on the page's own background.
 pub async fn card(app: &App, dir: &str, name: &str, w: &gtk::Widget) {

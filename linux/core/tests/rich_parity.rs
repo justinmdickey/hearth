@@ -168,3 +168,26 @@ fn trimming_never_panics_on_what_it_does_not_understand() {
         rich_ui::reading("", body);
     }
 }
+
+/// Plain Markdown tables: every cell kept, the same columns to the right, the same bars.
+#[test]
+fn plain_tables_as_both_apps_read_them() {
+    let file: Value = serde_json::from_str(include_str!("../../../app/src/test/resources/fixtures/table-columns.json")).expect("the cases are JSON");
+    for c in file["markdown"].as_array().expect("cases") {
+        let blocks = hearth_core::rich::parse(c["md"].as_str().unwrap());
+        let [hearth_core::rich::Block::Table(t)] = blocks.as_slice() else { panic!("{}: not one table: {blocks:?}", c["name"]) };
+        fn words(r: &[hearth_core::rich::Cell]) -> Vec<&str> {
+            r.iter().map(|c| c.text.as_str()).collect()
+        }
+        let rows: Vec<Vec<&str>> = t.rows.iter().map(|r| words(r)).collect();
+        assert_eq!(serde_json::json!(words(&t.head)), c["head"], "{}", c["name"]);
+        assert_eq!(serde_json::json!(rows), c["rows"], "{}", c["name"]);
+        assert_eq!(serde_json::json!(t.right), c["right"], "{}", c["name"]);
+        let bars = hearth_core::rich_table::bars(&words(&t.head), &rows);
+        assert_eq!(bars.as_ref().map(|b| b.col as u64), c["bars"]["col"].as_u64(), "{}", c["name"]);
+        let Some(bars) = bars else { continue };
+        let want: Vec<Option<f64>> = c["bars"]["parts"].as_array().unwrap().iter().map(Value::as_f64).collect();
+        let near = |a: &Option<f64>, b: &Option<f64>| a.is_some() == b.is_some() && (a.unwrap_or(0.0) - b.unwrap_or(0.0)).abs() < 1e-9;
+        assert!(want.len() == bars.parts.len() && want.iter().zip(&bars.parts).all(|(a, b)| near(a, b)), "{}: {:?}", c["name"], bars.parts);
+    }
+}

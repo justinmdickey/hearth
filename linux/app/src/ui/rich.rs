@@ -17,11 +17,12 @@ use hearth_core::rich_blocks::{self as read, Board, BoardRow, BoardStatus, Compa
 use hearth_core::rich_net::{self, Tick, Ticks};
 use hearth_core::rich_store::RichStore;
 use hearth_core::rich_sub::{SubState, Subagent};
+use hearth_core::rich_table;
 use hearth_core::rich_tex::{self, Tex};
 use hearth_core::rich_ui;
 
 use super::chat_pane::ChatPane;
-use super::rich_draw::{Columns, Lane, Sideways};
+use super::rich_draw::{Canvas, Columns, Lane, Sideways};
 use super::rich_pick::Whole;
 use super::{blocks, icons, rich_act, rich_chart, rich_layout, rich_media, rich_page};
 use crate::rt;
@@ -505,7 +506,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
     let env = &ctx.env;
     match b {
         Block::Md(md) => blocks::md_block(env, md),
-        Block::Table(t) => table(ctx, t, at),
+        Block::Table(t) => table(ctx, t, at, true),
         Block::Checklist { index, items } => checklist(ctx, *index, items, at),
         Block::Callout(kind, markup) => callout(env, *kind, markup),
         Block::Math(tex) => math_block(tex),
@@ -572,12 +573,16 @@ pub fn failed(source: &str) -> gtk::Widget {
 
 /// Rows in the order of one column: by number when all of them are, else by letter.
 fn sorted(t: &Table, by: usize, up: bool) -> Vec<usize> {
-    let cell = |r: usize| t.rows[r].get(by).map(|c| c.text.trim().to_owned()).unwrap_or_default();
+    let cell = |r: usize| t.rows[r].get(by).map(|c| c.text.trim()).unwrap_or_default();
     let mut order: Vec<usize> = (0..t.rows.len()).collect();
-    let numbers: Option<Vec<f64>> = order.iter().map(|r| read::number(&cell(*r))).collect();
+    let numbers = rich_table::numbers(&order.iter().map(|r| cell(*r)).collect::<Vec<_>>());
     order.sort_by(|a, b| {
         let by = match &numbers {
-            Some(n) => n[*a].total_cmp(&n[*b]),
+            Some(n) => match (n[*a], n[*b]) {
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                // What is not there stands last both ways.
+                (a, b) => return a.is_none().cmp(&b.is_none()),
+            },
             None => cell(*a).to_lowercase().cmp(&cell(*b).to_lowercase()),
         };
         if up {
@@ -589,23 +594,70 @@ fn sorted(t: &Table, by: usize, up: bool) -> Vec<usize> {
     order
 }
 
+/// A cell with a quiet bar in the free room before its number, `widest` being the widest one of
+/// the column: all begin at the same place. It takes no room of its own, says nothing the number
+/// does not, and is left out where it would be too short to compare.
+fn barred(cell: &gtk::Label, widest: &str, part: f64) -> gtk::Widget {
+    let (label, widest) = (cell.downgrade(), widest.to_owned());
+    let bar = Canvas::new(
+        "",
+        (0, 0),
+        |_, _| 0,
+        move |pen| {
+            let Some(label) = label.upgrade() else { return };
+            // 12 and 9 are the padding of a cell.
+            let (w, h) = label.create_pango_layout(Some(&widest)).pixel_size();
+            let to = pen.w - 24.0 - w as f32;
+            let from = (to - 160.0).max(12.0);
+            if to - from >= 40.0 {
+                pen.rect(from, 9.0 + (h as f32 - 6.0) / 2.0, ((to - from) * part as f32).max(3.0), 6.0, 3.0, &pen.c.track);
+            }
+        },
+    );
+    bar.set_accessible_role(gtk::AccessibleRole::Presentation);
+    bar.set_can_target(false);
+    let over = gtk::Overlay::builder().child(cell).hexpand(true).build();
+    over.add_overlay(&bar);
+    over.upcast()
+}
+
 /// A table: press a heading to sort by it, once more for the other way, once more for as it was.
-pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
+/// `lengths`: a column of comparable amounts gets quiet bars beside its numbers
+/// (`rich_table::bars`). A `ui` block says itself where it wants bars.
+pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str, lengths: bool) -> gtk::Widget {
     let grid = gtk::Grid::new();
     let cols = t.head.len();
     let key = format!("{at}#sort");
     let len = |c: usize| t.rows.iter().filter_map(|r| r.get(c)).chain([&t.head[c]]).map(|x| x.text.chars().count()).max().unwrap_or(0) as i32;
-    let cells: Vec<Vec<gtk::Label>> = t
+    // A column without a heading holds what a row had too much: most of its cells are empty and say nothing.
+    let named: Vec<bool> = t.head.iter().map(|h| !h.text.trim().is_empty()).collect();
+    fn said(r: &[hearth_core::rich::Cell]) -> Vec<&str> {
+        r.iter().map(|c| c.text.as_str()).collect()
+    }
+    let bars = lengths.then(|| rich_table::bars(&said(&t.head), &t.rows.iter().map(|r| said(r)).collect::<Vec<_>>())).flatten();
+    let widest = bars.as_ref().and_then(|b| t.rows.iter().map(|r| r[b.col].text.as_str()).max_by_key(|t| t.chars().count())).unwrap_or("");
+    let cells: Vec<Vec<gtk::Widget>> = t
         .rows
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(n, r)| {
             r.iter()
                 .take(cols)
                 .enumerate()
                 .map(|(c, x)| {
                     // An empty cell gets a dash, or it looks like something is missing.
                     let empty = x.text.trim().is_empty();
-                    let l = marked(&ctx.env, if empty { "–" } else { &x.markup }, if empty { &["cell", "muted"] } else { &["cell"] });
+                    let l = marked(
+                        &ctx.env,
+                        if !empty {
+                            &x.markup
+                        } else if named[c] {
+                            "–"
+                        } else {
+                            ""
+                        },
+                        if empty { &["cell", "muted"] } else { &["cell"] },
+                    );
                     // A long text wraps in its column; a short one is never broken.
                     l.set_width_chars(len(c).clamp(1, 18));
                     l.set_max_width_chars(44);
@@ -616,7 +668,10 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
                         l.add_css_class("nums");
                     }
                     l.set_hexpand(true);
-                    l
+                    match bars.as_ref().filter(|b| b.col == c).and_then(|b| b.parts[n]) {
+                        Some(part) => barred(&l, widest, part),
+                        None => l.upcast(),
+                    }
                 })
                 .collect()
         })
@@ -629,7 +684,7 @@ pub fn table(ctx: &Rc<Ctx>, t: &Table, at: &str) -> gtk::Widget {
             let l = words(&h.text, &[]);
             l.set_xalign(if t.right[c] { 1.0 } else { 0.0 });
             l.set_width_chars((h.text.chars().count() as i32 + 2).clamp(1, 18));
-            let b = gtk::Button::builder().child(&l).tooltip_text(format!("Sort by {}", h.text)).build();
+            let b = gtk::Button::builder().child(&l).tooltip_text(if named[c] { format!("Sort by {}", h.text) } else { format!("Sort by column {}", c + 1) }).build();
             b.add_css_class("sort");
             grid.attach(&b, c as i32, 0, 1, 1);
             (b, l)

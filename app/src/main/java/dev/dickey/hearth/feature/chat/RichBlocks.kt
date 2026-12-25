@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -83,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -103,6 +106,7 @@ import dev.dickey.hearth.ui.theme.HearthColors
 import dev.dickey.hearth.ui.theme.HearthType
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 
 // ---------- shared ----------
@@ -196,30 +200,30 @@ private fun Modifier.tapUnless(still: Boolean, label: String, onTap: () -> Unit)
 
 // ---------- table ----------
 
+/** [lengths]: a column of comparable amounts gets quiet bars beside its numbers ([TableLogic.bars]). A `ui` block says itself where it wants bars. */
 @Composable
-fun TableView(b: MdBlock.Table, index: Int) {
+fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     val c = Hearth.colors
     val still = LocalStill.current
     val (sortState, setSort) = rememberUi(stateKey(index, "sort"), "")
     val sortCol = sortState.substringBefore(':', "").toIntOrNull()
     val asc = sortState.substringAfter(':', "") == "asc"
-    val rows = remember(b, sortState) {
-        if (sortCol == null || sortCol >= b.header.size) b.rows else {
-            fun cell(r: List<List<Span>>) = r.getOrNull(sortCol)?.joinToString("") { it.text }.orEmpty()
-            val nums = b.rows.map { Markdown.number(cell(it)) }
-            val cmp: Comparator<List<List<Span>>> = if (nums.all { it != null }) compareBy { Markdown.number(cell(it)) ?: 0.0 } else compareBy(String.CASE_INSENSITIVE_ORDER) { cell(it) }
-            b.rows.sortedWith(if (asc) cmp else cmp.reversed())
-        }
-    }
+    val said = remember(b) { b.rows.map { r -> r.map { it.joinToString("") { s -> s.text } } } }
+    // The rows in the order they are drawn, by their place in the table.
+    val order = remember(b, sortState) { if (sortCol == null || sortCol >= b.header.size) b.rows.indices.toList() else TableLogic.order(said.map { it.getOrElse(sortCol) { "" } }, asc) }
+    val rows = order.map { b.rows[it] }
+    val bars = remember(b, lengths) { if (lengths && !still) TableLogic.bars(b.header.map { h -> h.joinToString("") { it.text } }, said) else null }
+    val tm = androidx.compose.ui.text.rememberTextMeasurer()
+    val number = if (bars == null) androidx.compose.ui.unit.IntSize.Zero else said.map { tm.measure(it.getOrElse(bars.col) { "" }, HearthType.rowTitle, maxLines = 1, softWrap = false).size }.maxBy { it.width }
     val cols = b.header.size
     fun len(col: Int) = max(b.header[col].sumOf { it.text.length }, rows.maxOfOrNull { r -> r.getOrNull(col)?.sumOf { it.text.length } ?: 0 } ?: 0).coerceIn(4, 28)
     val weights = (0 until cols).map { len(it) }
     val scroll = false
-    // A column stands left or right as one, its heading too: right when it says so or holds only numbers.
-    val aligns = remember(b) { (0 until cols).map { i ->
-        val right = b.right.getOrNull(i) == true || (i > 0 && b.rows.isNotEmpty() && b.rows.all { r -> Markdown.number(r.getOrNull(i)?.joinToString("") { it.text }.orEmpty()) != null })
-        if (right) TextAlign.End else TextAlign.Start
-    } }
+    // A column stands left or right as one, its heading too ([TableLogic.rights]).
+    val aligns = (0 until cols).map { i -> if (b.right.getOrNull(i) == true) TextAlign.End else TextAlign.Start }
+    // A column without a heading holds what a row had too much: most of its cells are empty and say nothing.
+    val named = b.header.map { h -> h.any { it.text.isNotBlank() } }
+    fun sortBy(i: Int) = "Sort by " + if (named[i]) b.header[i].joinToString("") { it.text } else "column ${i + 1}"
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
     val stacked = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp)
@@ -227,9 +231,10 @@ fun TableView(b: MdBlock.Table, index: Int) {
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             b.header.forEachIndexed { i, h ->
+                if (!named[i]) return@forEachIndexed
                 val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
                 Text(h.joinToString("") { it.text } + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
-                    modifier = Modifier.heightIn(min = if (still) 0.dp else 40.dp).tapUnless(still, "Sort by ${h.joinToString("") { it.text }}") { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
+                    modifier = Modifier.heightIn(min = if (still) 0.dp else 40.dp).tapUnless(still, sortBy(i)) { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
             }
         }
         rows.forEach { r ->
@@ -238,9 +243,9 @@ fun TableView(b: MdBlock.Table, index: Int) {
                 (0 until cols).forEach { i ->
                     val spans = r.getOrNull(i).orEmpty()
                     if (i == 0) LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle.copy(fontWeight = FontWeight.SemiBold), color = c.text)
-                    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    else if (named[i] || spans.any { it.text.isNotEmpty() }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(b.header[i].joinToString("") { it.text }, style = HearthType.caption, color = c.textMuted, modifier = Modifier.weight(0.4f))
-                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.body, color = c.textMuted, modifier = Modifier.weight(0.6f))
+                        if (spans.all { it.text.isEmpty() }) Text("–", style = HearthType.body, color = c.textMuted, modifier = Modifier.weight(0.6f))
                         else LinkText(spansToAnnotated(spans, c), style = HearthType.body, color = c.text, modifier = Modifier.weight(0.6f))
                     }
                 }
@@ -258,26 +263,36 @@ fun TableView(b: MdBlock.Table, index: Int) {
                         h.joinToString("") { it.text }.uppercase() + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
                         textAlign = aligns[i],
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = cellMod(i).tapUnless(still, "Sort by ${h.joinToString("") { it.text }}") {
+                        modifier = cellMod(i).tapUnless(still, sortBy(i)) {
                             setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" })
                         }.heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }
             }
-            rows.forEach { r ->
+            rows.forEachIndexed { at, r ->
                 HorizontalDivider(color = c.hairline)
                 Row(Modifier.fillMaxWidth()) {
                     (0 until cols).forEach { i ->
                         val spans = r.getOrNull(i).orEmpty()
-                        // On a card of Home nothing is a quiet dash.
-                        if (still && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = aligns[i], modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
-                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = aligns[i], modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        val part = if (bars?.col == i) bars.parts[order[at]] else null
+                        // Nothing is a quiet dash, as on the desktop.
+                        if (named[i] && spans.all { it.text.isEmpty() }) Text("–", style = HearthType.rowTitle, color = c.textMuted, textAlign = aligns[i], modifier = cellMod(i).padding(horizontal = 8.dp, vertical = 12.dp))
+                        else LinkText(spansToAnnotated(spans, c), style = HearthType.rowTitle, color = c.text, textAlign = aligns[i], modifier = cellMod(i).then(if (part == null) Modifier else Modifier.lengthBar(part, number, c.track)).padding(horizontal = 8.dp, vertical = 12.dp))
                     }
                 }
             }
         }
     }
     }
+}
+
+/**
+ * A quiet bar in the free room before a cell's number, [number] being the size of the widest one of the column: all begin at the same place.
+ * It takes no room of its own, says nothing the number does not, and is left out where it would be too short to compare.
+ */
+private fun Modifier.lengthBar(part: Double, number: androidx.compose.ui.unit.IntSize, color: Color) = drawBehind {
+    val to = size.width - 20.dp.toPx() - number.width; val from = maxOf(8.dp.toPx(), to - 160.dp.toPx()); val h = 6.dp.toPx()
+    if (to - from >= 40.dp.toPx()) drawRoundRect(color, Offset(from, 12.dp.toPx() + (number.height - h) / 2), Size(((to - from) * part.toFloat()).coerceAtLeast(3.dp.toPx()), h), CornerRadius(h / 2))
 }
 
 // ---------- checklist ----------

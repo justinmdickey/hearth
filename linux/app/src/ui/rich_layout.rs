@@ -289,7 +289,7 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
                     .or_else(|| {
                         let g = n.table_live(&vars)?;
                         let cells = |r: &[String]| r.iter().map(|c| Td::plain(c)).collect::<Vec<_>>();
-                        Some(draw::table(&l2.ctx, &Table { head: cells(&g.columns), rows: g.rows.iter().map(|r| cells(r)).collect(), right: g.right }, &key))
+                        Some(draw::table(&l2.ctx, &Table { head: cells(&g.columns), rows: g.rows.iter().map(|r| cells(r)).collect(), right: g.right }, &key, false))
                     })
                     .unwrap_or_else(|| column(0).upcast())
             })
