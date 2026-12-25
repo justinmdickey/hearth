@@ -249,6 +249,8 @@ class InboxScreenTest {
         rule.waitForIdle()
         rule.onNodeWithText("Settled").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("Fence quote").fetchSemanticsNodes().size)
+        settled()
+        assertEquals("nothing while the bar is up", emptyList<String>(), fake.changing())
         rule.onNodeWithText("Undo").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Fence quote").assertIsDisplayed()

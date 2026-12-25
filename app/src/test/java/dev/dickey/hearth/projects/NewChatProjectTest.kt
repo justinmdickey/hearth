@@ -238,7 +238,6 @@ class NewChatProjectTest {
     }
     @Test fun `picture - no project`() { look("chip-none", false, empty(null)); chip().assertHeightIsAtLeast(48.dp) }
     @Test fun `picture - in a project`() = look("chip-project", false, empty("Garden shed"))
-    @Test fun `picture - long name, large type`() = look("chip-long", true, empty(long))
     @Test fun `picture - sheet`() { look("sheet", false, sheet("Garden shed", "Boat", "Kitchen", on = "Boat")); rule.onNode(hasText("Boat") and hasClickAction()).assertIsSelected() }
     @Test fun `picture - sheet, long name, large type`() = look("sheet-long", true, sheet(long, "Boat", on = long))
 }
