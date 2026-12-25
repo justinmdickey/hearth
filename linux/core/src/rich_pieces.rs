@@ -1057,7 +1057,7 @@ fn said(c: &Value) -> String {
 /// "icon=check tone=good" as its words; `None`: the text is something else.
 fn tail_pairs(s: &str) -> Option<Vec<Value>> {
     let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || ",;=:".contains(c)).filter(|w| !w.is_empty()).collect();
-    let keys = words.len() >= 2 && words.len() % 2 == 0 && words.chunks(2).all(|p| (p[0] == "tone" || p[0] == "icon") && p[1].chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-'));
+    let keys = words.len() >= 2 && words.len().is_multiple_of(2) && words.chunks(2).all(|p| (p[0] == "tone" || p[0] == "icon") && p[1].chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-'));
     (keys && s.matches(['=', ':']).count() == words.len() / 2).then(|| words.into_iter().map(Value::from).collect())
 }
 
