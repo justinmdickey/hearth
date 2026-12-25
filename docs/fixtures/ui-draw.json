@@ -1712,6 +1712,122 @@
    "key": []
   },
   {
+   "name": "labels under small shapes in a row stay by them, the next gets a number over its shape",
+   "part": {
+    "type": "draw",
+    "width": 100,
+    "height": 60,
+    "shapes": [
+     {
+      "shape": "circle",
+      "x": 20,
+      "y": 30,
+      "r": 2,
+      "fill": true,
+      "label": "Mercury"
+     },
+     {
+      "shape": "circle",
+      "x": 26,
+      "y": 30,
+      "r": 2,
+      "fill": true,
+      "label": "Venus"
+     },
+     {
+      "shape": "circle",
+      "x": 32,
+      "y": 30,
+      "r": 2,
+      "fill": true,
+      "label": "Earth"
+     },
+     {
+      "shape": "circle",
+      "x": 38,
+      "y": 30,
+      "r": 2,
+      "fill": true,
+      "label": "Mars"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "fit": [
+    2.96,
+    296.0,
+    177.6
+   ],
+   "wants": [
+    {
+     "x": 59.2,
+     "y": 88.8,
+     "text": "Mercury",
+     "tone": "plain",
+     "room": 9.84,
+     "under": 94.72
+    },
+    {
+     "x": 76.96,
+     "y": 88.8,
+     "text": "Venus",
+     "tone": "plain",
+     "room": 9.84,
+     "under": 94.72
+    },
+    {
+     "x": 94.72,
+     "y": 88.8,
+     "text": "Earth",
+     "tone": "plain",
+     "room": 9.84,
+     "under": 94.72
+    },
+    {
+     "x": 112.48,
+     "y": 88.8,
+     "text": "Mars",
+     "tone": "plain",
+     "room": 9.84,
+     "under": 94.72
+    }
+   ],
+   "placed": [
+    {
+     "x": 59.2,
+     "y": 103.72,
+     "text": "Mercury",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 76.96,
+     "y": 117.72,
+     "text": "Venus",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 94.72,
+     "y": 73.88,
+     "text": "1",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 112.48,
+     "y": 103.72,
+     "text": "Mars",
+     "tone": "plain",
+     "size": 11
+    }
+   ],
+   "key": [
+    "1 Earth"
+   ]
+  },
+  {
    "name": "labels on one spot move down, up, then get numbers",
    "part": {
     "type": "draw",

@@ -1760,23 +1760,28 @@ pub fn place(wants: &[Want], w: f64, h: f64, scale: f64, width: &dyn Fn(&str, u3
                 y = under + 9.0 * scale;
             }
         }
-        let fit = |text: &str, size: u32, y0: f64, put: &[(f64, f64, f64)]| -> Option<(f64, f64, f64)> {
+        // A label that left its shape stays right under it, or one line lower: further away nobody knows whose it is.
+        let moved = y != l.y;
+        const ALL: &[f64] = &[0.0, 1.0, -1.0, 2.0, -2.0];
+        let fit = |text: &str, size: u32, y0: f64, steps: &[f64], put: &[(f64, f64, f64)]| -> Option<(f64, f64, f64)> {
             let tw = width(text, size);
             if tw > w {
                 return None;
             }
             let x = l.x.clamp(tw / 2.0, w - tw / 2.0);
             let hit = |yy: f64| yy - line / 2.0 < 0.0 || yy + line / 2.0 > h || put.iter().any(|b| (b.0 - x).abs() < (b.2 + tw) / 2.0 + 2.0 && (b.1 - yy).abs() < line * 0.9);
-            [0.0, 1.0, -1.0, 2.0, -2.0].iter().map(|k| y0 + k * line).find(|yy| !hit(*yy)).map(|yy| (x, yy, tw))
+            steps.iter().map(|k| y0 + k * line).find(|yy| !hit(*yy)).map(|yy| (x, yy, tw))
         };
         let mut text = l.text.clone();
-        let at = match fit(&text, size, y, &put) {
+        let at = match fit(&text, size, y, if moved { &ALL[..2] } else { ALL }, &put) {
             Some(at) => at,
             None => {
                 out.key.push(format!("{} {}", out.key.len() + 1, l.text));
                 text = out.key.len().to_string();
                 size = 11;
-                fit(&text, size, l.y, &put).unwrap_or_else(|| (l.x.clamp(4f64.min(w / 2.0), (w - 4.0).max(w / 2.0)), l.y.clamp((line / 2.0).min(h / 2.0), (h - line / 2.0).max(h / 2.0)), width(&text, size)))
+                // Its number goes right over the shape, so a small shape stays to be seen.
+                let over = l.under.filter(|_| moved).and_then(|under| fit(&text, size, 2.0 * l.y - under - 9.0 * scale, &ALL[..1], &put));
+                over.or_else(|| fit(&text, size, l.y, ALL, &put)).unwrap_or_else(|| (l.x.clamp(4f64.min(w / 2.0), (w - 4.0).max(w / 2.0)), l.y.clamp((line / 2.0).min(h / 2.0), (h - line / 2.0).max(h / 2.0)), width(&text, size)))
             }
         };
         put.push(at);

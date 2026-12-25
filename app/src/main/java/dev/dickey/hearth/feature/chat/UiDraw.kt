@@ -111,19 +111,23 @@ object UiDraw {
         for (l in wants) {
             var size = 12; var y = l.y
             if (l.room != null && width(l.text, 12) > l.room) { size = 11; if (width(l.text, 11) > l.room && l.under != null) y = l.under + 9 * scale }
-            fun fit(text: String, y0: Double): Box? {
+            // A label that left its shape stays right under it, or one line lower: further away nobody knows whose it is.
+            val moved = y != l.y
+            fun fit(text: String, y0: Double, steps: IntArray = intArrayOf(0, 1, -1, 2, -2)): Box? {
                 val tw = width(text, size)
                 if (tw > w) return null
                 val x = l.x.coerceIn(tw / 2, w - tw / 2)
                 fun hit(yy: Double) = yy - line / 2 < 0 || yy + line / 2 > h || put.any { b -> abs(b.x - x) < (b.w + tw) / 2 + 2 && abs(b.y - yy) < line * 0.9 }
-                for (k in intArrayOf(0, 1, -1, 2, -2)) { val yy = y0 + k * line; if (!hit(yy)) return Box(x, yy, tw) }
+                for (k in steps) { val yy = y0 + k * line; if (!hit(yy)) return Box(x, yy, tw) }
                 return null
             }
             var text = l.text
-            var at = fit(text, y)
+            var at = if (moved) fit(text, y, intArrayOf(0, 1)) else fit(text, y)
             if (at == null) {
                 key += "${key.size + 1} ${l.text}"; text = key.size.toString(); size = 11
-                at = fit(text, l.y) ?: Box(l.x.coerceIn(minOf(4.0, w / 2), maxOf(w - 4.0, w / 2)), l.y.coerceIn(minOf(line / 2, h / 2), maxOf(h - line / 2, h / 2)), width(text, size))
+                // Its number goes right over the shape, so a small shape stays to be seen.
+                val over = if (moved && l.under != null) fit(text, 2 * l.y - l.under - 9 * scale, intArrayOf(0)) else null
+                at = over ?: fit(text, l.y) ?: Box(l.x.coerceIn(minOf(4.0, w / 2), maxOf(w - 4.0, w / 2)), l.y.coerceIn(minOf(line / 2, h / 2), maxOf(h - line / 2, h / 2)), width(text, size))
             }
             put += at
             out += Placed(at.x, at.y, text, if (text == l.text) l.tone else "plain", size)
