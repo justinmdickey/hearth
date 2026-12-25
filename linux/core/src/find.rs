@@ -461,7 +461,11 @@ fn node(n: &Node, vars: &Vars) -> Vec<String> {
     match n.kind.as_str() {
         "text" => words(&fill(n.s("text").unwrap_or_default())),
         "tabs" => n.tabs.iter().flat_map(|(t, all)| std::iter::once(t.clone()).chain(kids(all))).collect(),
-        "stat" => some([&n.s("label"), &Some(pieces::figure(&n.s("value").unwrap_or_default(), vars)), &n.s("unit"), &n.s("delta")]).collect(),
+        "stat" => {
+            // A countdown shows the time that is left; the moment itself is in `value` and is not on the screen.
+            let value = n.s("until").is_none().then(|| pieces::figure(&n.s("value").unwrap_or_default(), vars));
+            some([&n.s("label"), &value, &n.s("unit"), &n.s("delta")]).collect()
+        }
         "notice" => title().into_iter().chain(n.s("text").map(fill)).collect(),
         "tags" => n.words("items"),
         "pairs" => items("items").chain(n.props.get("total")).flat_map(|o| at(o, "label").into_iter().chain(at(o, "value").map(|v| pieces::figure(&v, vars)))).collect(),

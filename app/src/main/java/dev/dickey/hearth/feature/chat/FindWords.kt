@@ -89,7 +89,8 @@ object FindWords {
         return when (n.type) {
             "text" -> blocks(Markdown.parse(fill(n.s("text").orEmpty())))
             "tabs" -> n.tabs.flatMap { (t, all) -> listOf(t) + kids(all) }
-            "stat" -> listOfNotNull(n.s("label"), UiPieces.figure(n.s("value").orEmpty(), vars), n.s("unit"), n.s("delta"))
+            // A countdown shows the time that is left; the moment itself is in `value` and is not on the screen.
+            "stat" -> listOfNotNull(n.s("label"), if (n.s("until") == null) UiPieces.figure(n.s("value").orEmpty(), vars) else null, n.s("unit"), n.s("delta"))
             "notice" -> title + fill(n.s("text").orEmpty())
             "tags" -> strings(n.arr("items"))
             "pairs" -> (objects(n.arr("items")) + listOfNotNull(n.p["total"] as? JsonObject)).flatMap { listOfNotNull(str(it, "label"), str(it, "value")?.let { v -> UiPieces.figure(v, vars) }) }
