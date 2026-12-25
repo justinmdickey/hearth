@@ -94,6 +94,21 @@ fn grouped(v: f64, digits: usize) -> String {
     out
 }
 
+/// The series that are hidden after a press on number `i` of `n` in the legend. The last one that is
+/// shown cannot be hidden: a press on it brings them all back, so there is always something to see
+/// and always a way back.
+pub fn hide(hidden: &[usize], i: usize, n: usize) -> Vec<usize> {
+    let mut next: Vec<usize> = hidden.iter().copied().filter(|h| *h != i).collect();
+    if next.len() == hidden.len() {
+        next.push(i);
+        next.sort_unstable();
+    }
+    if next.len() >= n {
+        next.clear();
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

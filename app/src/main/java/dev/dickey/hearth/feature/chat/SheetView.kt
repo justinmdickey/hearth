@@ -78,14 +78,15 @@ internal fun SheetPart(n: UiNode, sheet: UiSheet, id: String) {
     var kept by remember(id, sheet) { mutableStateOf(sheet.restore(env.blocks.get("sheet:$id")) ?: sheet.start()) }
     var undo by remember(id, sheet) { mutableStateOf<Pair<String, List<SheetRow>>?>(null) }
     val now = sent ?: kept
-    val on = sent == null && !msg.streaming && !env.readOnly
+    // All of it stands there while the answer is still being written: nothing moves when it is done.
+    val mine = sent == null && !env.readOnly; val on = mine && !msg.streaming
     fun put(next: List<SheetRow>, back: Pair<String, List<SheetRow>>? = null) {
         if (!on) return
         kept = next; undo = back; env.blocks.put("sheet:$id", if (sheet.changed(next)) sheet.write(next) else null)
     }
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         if (sheet.title.isNotBlank()) T(sheet.title, HearthType.title, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp))
-        if (sheet.kind == "list") SheetList(n, sheet, now, { sent ?: kept }, on, ::put) else SheetGrid(sheet, now, on) { put(it) }
+        if (sheet.kind == "list") SheetList(n, sheet, now, { sent ?: kept }, mine, on, ::put) else SheetGrid(sheet, now, on) { put(it) }
         undo?.takeIf { on }?.let { (what, before) ->
             HorizontalDivider(color = c.hairline)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { T("Removed $what", HearthType.body, c.textSecondary, Modifier.weight(1f), maxLines = 1); TextAction("Undo", { put(before) }) }
@@ -112,7 +113,7 @@ private fun lineKey(now: List<SheetRow>, at: Int): Int? = now.getOrNull(at)?.let
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -> List<SheetRow>, on: Boolean, put: (List<SheetRow>, Pair<String, List<SheetRow>>?) -> Unit) {
+private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -> List<SheetRow>, mine: Boolean, on: Boolean, put: (List<SheetRow>, Pair<String, List<SheetRow>>?) -> Unit) {
     val c = Hearth.colors; val live = LocalUiLive.current
     var open by remember(sheet) { mutableIntStateOf(-1) }
     var held by remember(sheet) { mutableIntStateOf(-1) }        // the line that is being dragged, and how far from its place it is
@@ -161,9 +162,9 @@ private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -
                         item?.let { UiPieces.str(it["detail"]) }?.let { UiWords(live.fill(it), HearthType.body, c.textSecondary) }
                     }
                     if (item != null && item.hasMark()) MarkView(item)
-                    if (sheet.grows && on && open != i) HIcon(HIcons.Edit, null, c.textMuted, 18.dp)
-                    if (sheet.arrange && on) Box(Modifier.size(48.dp).pointerInput(sheet) {
-                        detectVerticalDragGestures({ held = at; off = 0f; open = -1 }, { held = -1; off = 0f }, { held = -1; off = 0f }) { e, by -> e.consume(); pull(by) }
+                    if (sheet.grows && mine && !(on && open == i)) HIcon(HIcons.Edit, null, c.textMuted, 18.dp)
+                    if (sheet.arrange && mine) Box(Modifier.size(48.dp).pointerInput(sheet, on) {
+                        if (on) detectVerticalDragGestures({ held = at; off = 0f; open = -1 }, { held = -1; off = 0f }, { held = -1; off = 0f }) { e, by -> e.consume(); pull(by) }
                     }, contentAlignment = Alignment.Center) { HIcon(HIcons.Grip, "Drag to move", c.textSecondary, 20.dp) }
                     else Box(Modifier.width(8.dp))
                 }
@@ -176,17 +177,17 @@ private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -
             }
         }
     }
-    if (sheet.grows && on && now.size < UiSheet.MOST) {
+    if (sheet.grows && mine && now.size < UiSheet.MOST) {
         HorizontalDivider(color = c.hairline)
         var line by remember(sheet) { mutableStateOf("") }
         fun add() { if (line.isNotBlank()) { change(sheet.add(rows(), line), null); line = "" } }
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(c.raised).border(1.dp, c.track, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                 if (line.isEmpty()) T("Add a line", HearthType.rowTitle, c.textMuted, maxLines = 1)
-                BasicTextField(line, { line = it }, Modifier.fillMaxWidth().semantics { contentDescription = "Add a line" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                BasicTextField(line, { line = it }, enabled = on, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Add a line" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
             }
-            TextAction("Add", ::add, enabled = line.isNotBlank())
+            TextAction("Add", ::add, enabled = on && line.isNotBlank())
         }
     }
 }

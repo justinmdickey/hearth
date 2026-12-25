@@ -47,7 +47,7 @@ class UiSheet(val kind: String, val title: String, val heads: List<String>, val 
         val was = rows.map { TableLogic.amount(it[c]) }; val said = TableLogic.amount(t)
         val are = now.map { TableLogic.amount(it.cells[c]) }
         val sums = said != null && was.all { it != null && it.second == said.second } && kotlin.math.abs(was.sumOf { it!!.first } - said.first) < 0.011
-        if (sums && are.all { it != null && it.second == said!!.second }) like(t, UiPieces.number(are.sumOf { it?.first ?: 0.0 })) else "–"
+        if (sums && are.all { it != null && it.second == said.second }) like(t, UiPieces.number(are.sumOf { it?.first ?: 0.0 })) else "–"
     }
 
     // ---- what is sent ----
@@ -159,7 +159,8 @@ class UiSheet(val kind: String, val title: String, val heads: List<String>, val 
                     val t = Ui18.tableOf(n, vars) ?: return null
                     fun words(spans: List<Span>) = spans.joinToString("") { it.text }
                     val heads = t.header.map(::words); val all = t.rows.map { r -> r.map(::words) }
-                    val named = n.arr("edit")?.mapNotNull { UiPieces.str(it)?.trim()?.lowercase() }
+                    // `true`, the headings of the columns, or the heading of the only one.
+                    val named = (n.arr("edit")?.mapNotNull(UiPieces::str) ?: n.s("edit")?.takeIf { it != "true" && it != "false" }?.let(::listOf))?.map { it.trim().lowercase() }
                     var cols = heads.indices.filter { i -> if (named != null) heads[i].trim().lowercase() in named else on && i > 0 }.toSet()
                     // Worked out, or a mark that would no longer say the same as its number.
                     val rows = n.arr("rows").orEmpty()

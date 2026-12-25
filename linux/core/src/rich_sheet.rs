@@ -124,7 +124,9 @@ impl Sheet {
             }
             "table" => {
                 let g = n.table_live(vars)?;
-                let named: Option<Vec<String>> = n.arr("edit").map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_lowercase()).collect());
+                // `true`, the headings of the columns, or the heading of the only one.
+                let list = n.arr("edit").map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>());
+                let named: Option<Vec<String>> = list.or_else(|| n.s("edit").filter(|s| !["true", "false"].contains(&s.as_str())).map(|s| vec![s])).map(|a| a.iter().map(|s| s.trim().to_lowercase()).collect());
                 // Worked out, or a mark that would no longer say the same as its number.
                 let fixed = |c: usize| {
                     n.arr("rows").into_iter().flatten().filter_map(|r| r.get(c)).any(|x| match x {

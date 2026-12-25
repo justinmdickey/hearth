@@ -1,6 +1,7 @@
 //! What goes to the assistant when something in a layout is answered: the cases the phone and this
 //! app must read alike. The file is the phone's test fixture. Invented data only.
 
+use hearth_core::rich_axis;
 use hearth_core::rich_pieces::{self, Vars};
 use hearth_core::rich_sheet::{self as sheet, Sheet};
 use hearth_core::rich_table;
@@ -119,5 +120,14 @@ fn a_button_sends_the_values_that_were_set() {
             let back = sheet::read_set(&setters, &sent(answer, "e:0/set"));
             assert!(setters.iter().all(|s| back[&s.name] == stand.get(&s.name).copied().unwrap_or(s.first)));
         }
+    }
+}
+
+#[test]
+fn the_legend_hides_a_series_and_never_all_of_them() {
+    let places = |v: &Value| all(v).map(|n| n.as_u64().unwrap() as usize).collect::<Vec<_>>();
+    for c in all(&shared()["legend"]["cases"]) {
+        let at = |i: usize| c[i].as_u64().unwrap() as usize;
+        assert_eq!(rich_axis::hide(&places(&c[0]), at(1), at(2)), places(&c[3]), "{c}");
     }
 }

@@ -1,5 +1,6 @@
 package dev.dickey.hearth.feature
 
+import dev.dickey.hearth.feature.chat.ChartAxis
 import dev.dickey.hearth.feature.chat.FindWords
 import dev.dickey.hearth.feature.chat.TableLogic
 import dev.dickey.hearth.feature.chat.Ui18
@@ -97,5 +98,10 @@ class UiAnswersTest {
             assertEquals(c.word("name"), answer, UiAnswers.pressed(c.word("send"), "e:0/set", "Book", setters, at, vars))
             if ("```" in answer) { val back = UiAnswers.readSet(setters, sent(answer, "e:0/set")); setters.forEach { assertNotNull(it.name, back[it.name]); assertEquals(it.name, at[it.name] ?: it.first, back[it.name]!!, 0.0) } }
         }
+    }
+
+    @Test fun `the legend hides a series and never all of them`() {
+        fun JsonElement.places() = jsonArray.map { it.jsonPrimitive.int }.toSet()
+        for (c in shared["legend"]!!.at("cases")!!.jsonArray.map { it.jsonArray }) assertEquals("$c", c[3].places(), ChartAxis.hide(c[0].places(), c[1].jsonPrimitive.int, c[2].jsonPrimitive.int))
     }
 }

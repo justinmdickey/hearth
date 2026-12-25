@@ -456,6 +456,37 @@
     ]
    },
    "sheet": false
+  },
+  {
+   "name": "the only column by its name",
+   "node": {
+    "type": "table",
+    "title": "Plan",
+    "edit": "Hours",
+    "columns": [
+     "Task",
+     "Hours"
+    ],
+    "rows": [
+     [
+      "Paint",
+      "3"
+     ],
+     [
+      "Sand",
+      "2"
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "4"
+    ]
+   ],
+   "answer": "Changes to Plan:\n- Paint, Hours: 3 → 4\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Plan\",\"values\":{\"changes\":[{\"row\":\"Paint\",\"n\":1,\"column\":\"Hours\",\"c\":2,\"from\":\"3\",\"to\":\"4\"}]}}\n```"
   }
  ],
  "like": [
@@ -787,5 +818,65 @@
    },
    "answer": "Tell me more\n- People: 2 people\n- size: Small\n- Wifi: no\n- Budget: $1,500\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/set\",\"title\":\"Book\",\"values\":{\"people\":2,\"size\":\"Small\",\"wifi\":false,\"budget\":\"$1,500\"}}\n```"
   }
- ]
+ ],
+ "legend": {
+  "about": "What is hidden, which entry is pressed, of how many, and what is hidden then.",
+  "cases": [
+   [
+    [],
+    1,
+    3,
+    [
+     1
+    ]
+   ],
+   [
+    [
+     1
+    ],
+    0,
+    3,
+    [
+     0,
+     1
+    ]
+   ],
+   [
+    [
+     0,
+     1
+    ],
+    1,
+    3,
+    [
+     0
+    ]
+   ],
+   [
+    [
+     0,
+     1
+    ],
+    2,
+    3,
+    []
+   ],
+   [
+    [],
+    0,
+    2,
+    [
+     0
+    ]
+   ],
+   [
+    [
+     0
+    ],
+    1,
+    2,
+    []
+   ]
+  ]
+ }
 }
