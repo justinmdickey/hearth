@@ -26,6 +26,7 @@ pub mod backoff;
 pub mod brain;
 pub mod cache;
 pub mod chat;
+pub mod chat_cards;
 pub mod chat_list;
 pub mod cleared;
 pub mod commands;

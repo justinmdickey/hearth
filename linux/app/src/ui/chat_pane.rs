@@ -172,6 +172,8 @@ pub struct Around {
 pub struct ChatPane {
     /// What the cards in the answers work with.
     pub rich: Rc<super::rich::Env>,
+    /// The live cards of the open chat.
+    pub live: super::chat_cards::Here,
     /// What is selected on the page.
     pub picks: Rc<super::rich_pick::Picks>,
     pub root: adw::ToolbarView,
@@ -588,6 +590,7 @@ impl ChatPane {
             save_queued: Cell::new(false),
             draft_key: RefCell::new(String::new()),
             seen_retracted: Cell::new(0),
+            live: Default::default(),
             follow: Cell::new(true),
             earlier_queued: Cell::default(),
             latest_button: latest_button.clone(),
@@ -2283,6 +2286,34 @@ impl ChatPane {
             a.configure(a.value() + by, a.lower(), a.upper() + by, a.step_increment(), a.page_increment(), a.page_size());
         }
         true
+    }
+
+    /// Does `swap`, which may make `part` of the page higher. That is no scroll anybody sees: at
+    /// the end, and when the top of `part` is over the edge, what stands under it stays where it
+    /// is, else what stands over it. Before the layout, like [`Self::hold_anchor`].
+    pub fn swap_in(&self, part: &gtk::Widget, swap: impl FnOnce()) {
+        self.hold_anchor();
+        // Nothing before it is laid out: nobody has seen it yet.
+        let height = || if part.width() == 0 { 0 } else { part.measure(gtk::Orientation::Vertical, part.width()).0 };
+        let was = height();
+        swap();
+        if let Some(held) = self.anchor.borrow_mut().as_mut() {
+            held.heights = self.row_heights();
+        }
+        let by = f64::from(height() - was);
+        if by == 0.0 || self.place.borrow().is_some() {
+            return;
+        }
+        let over = part.compute_point(&self.scroller, &gtk::graphene::Point::new(0.0, 0.0)).is_some_and(|p| p.y() < 0.0);
+        let a = self.scroller.vadjustment();
+        if over || self.follow.get() {
+            a.configure(a.value() + by, a.lower(), a.upper() + by, a.step_increment(), a.page_increment(), a.page_size());
+        }
+    }
+
+    /// Whether the end of the chat is on screen and stays there.
+    pub fn follows(&self) -> bool {
+        self.follow.get()
     }
 
     /// What was typed in the box of question `id` before its row was drawn again.

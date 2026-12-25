@@ -27,7 +27,8 @@
 @side = id chatId question status=running|done|failed answer cut error at doneAt becameChat
 @file = id name size type
 @attachment = +@file received status=uploading|ready|sent chatId
-@widget = id place{type card title project name} source{type script fact project entity} fields* every span approved on state=ok|stale|off at triedAt error nextAt createdAt
+@widget = id place{type card title project name chat} source{type script fact project entity} fields* every span approved on state=ok|stale|off at triedAt error nextAt createdAt
+@chatcard = id title createdAt ui* live{id state=ok|stale|off|removed at triedAt error every} keep{home page}
 @connectorref = id name tool canAlwaysAllow
 @approval = id sessionId tool risk summary detail truncated detailLength connector:@connectorref createdAt expiresAt expiresInMs
 @releasefiles = version changed
@@ -161,6 +162,9 @@ POST /api/profiles/{id}/connectors/{connector}/sign-in < -> url message
 POST /api/profiles/{id}/connectors/{connector}/check < -> connector:@connector message
 PUT /api/profiles/{id}/connectors/{connector}/always < tool allow -> connector:@connector
 
+GET /api/chats/{id}/cards -> profile chatId cards:@chatcard
+POST /api/chats/{id}/cards/look < -> ok forMs
+POST /api/chats/{id}/cards/{card}/keep < place=home|page -> place card rev previous asking
 GET /api/profiles/{id}/layout -> layout* rev revs{rev at note by{chatId entryId} before}
 POST /api/profiles/{id}/layout/restore < rev -> layout* rev previous
 POST /api/profiles/{id}/layout/reset < -> layout* rev previous
@@ -189,6 +193,8 @@ WS projects.ship : projectId profile ship:@ship
 WS library.changed : kind=artifact|file id path change=added|renamed|deleted|updated from
 WS layout.changed : profile rev layout*
 WS page.changed : profile projectId rev page*
+WS chat.card : profile chatId card:@chatcard
+WS chat.kept : profile chatId card place=home|page ok rev previous message
 
 # The frame `result` answers by id; what is in it follows from what was asked.
 RES sessions.attach : sessionId entries* leafId state{model* thinkingLevel isStreaming isCompacting steeringMode followUpMode sessionFile sessionId sessionName autoCompactionEnabled messageCount pendingMessageCount} pendingUi:@uirequest queue{steering followUp} status=idle|streaming|needs_input|error replacedHistory

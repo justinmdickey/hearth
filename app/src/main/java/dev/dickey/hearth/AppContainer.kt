@@ -216,7 +216,17 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
     /** The cards the assistant put on the projects' pages. */
     val pages = dev.dickey.hearth.data.PagesRepository(projectsApi, client.frames, scope)
     /** What keeps itself up to date on Home and on the projects' pages. */
-    val lives = dev.dickey.hearth.data.LivesRepository(projectsApi, shown = { layout.refresh() }, page = { pages.load(it) })
+    val lives = dev.dickey.hearth.data.LivesRepository(projectsApi, shown = { layout.refresh() }, page = { pages.load(it) }, chat = { chatCards.load(it) })
+    /** The live cards inside the answers of a chat. */
+    val chatCards: dev.dickey.hearth.data.ChatCardsRepository = dev.dickey.hearth.data.ChatCardsRepository(projectsApi, client.frames, client.state, scope) { said -> snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(said.words, said.back?.let { b -> { undoKept(b) } })) }
+    /** Undo of a kept card, only while nothing newer stands there. */
+    private fun undoKept(c: dev.dickey.hearth.feature.home.LayoutChange) {
+        fun say(line: String) { snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) }
+        val now = if (c.project != null) pages.state.value[c.project]?.rev else layout.state.value.takeIf { it.profile == c.profile }?.rev
+        if (now != null && now > c.rev || c.project == null && activeProfile() != c.profile) { say(dev.dickey.hearth.feature.live.ChatCardsLogic.CHANGED_SINCE); return }
+        if (c.project != null) pages.back(c, done = { say(dev.dickey.hearth.feature.home.LayoutLogic.PAGE_AS_BEFORE) }, failed = ::say)
+        else layout.back(c.previous, done = { say(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE) }, failed = ::say)
+    }
     /** Text typed into a full-page editor and not saved yet. On disk, so it outlives rotation, the app being closed and a failed save. */
     val drafts = dev.dickey.hearth.feature.projects.DraftStore(File(app.filesDir, "drafts"))
     private val editors = java.util.concurrent.ConcurrentHashMap<String, dev.dickey.hearth.feature.projects.DocEditor>()

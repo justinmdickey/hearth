@@ -16,7 +16,7 @@ data class LivesState(val lists: Map<String, List<LiveWidget>> = emptyMap(), val
  * What the server reads again and again for a profile's cards (PROTOCOL.md "Live cards"). It knows nothing of where a card is shown:
  * [shown] reads again whatever shows them.
  */
-class LivesRepository(private val api: ProjectsApi, private val shown: suspend () -> Unit, /** Reads a project's page again. */ private val page: suspend (String) -> Unit = {}, private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
+class LivesRepository(private val api: ProjectsApi, private val shown: suspend () -> Unit, /** Reads a project's page again. */ private val page: suspend (String) -> Unit = {}, /** Reads a chat's cards again. */ private val chat: suspend (String) -> Unit = {}, private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
     private val _state = MutableStateFlow(LivesState())
     val state: StateFlow<LivesState> = _state.asStateFlow()
 
@@ -54,22 +54,22 @@ class LivesRepository(private val api: ProjectsApi, private val shown: suspend (
     }
 
     /** Reads one now. Returns the line to say when it was not. A reading that failed is an answer too: the card says it. */
-    suspend fun refresh(profile: String, id: String, /** The page it was asked on; null = Home or the list. */ project: String? = null): String? {
+    suspend fun refresh(profile: String, id: String, /** The page it was asked on; null = Home or the list. */ project: String? = null, /** The chat it was asked in. */ inChat: String? = null): String? {
         if (id in _state.value.reading) return null
         _state.update { it.copy(reading = it.reading + id) }
         // Read again also after a no: the card may have been switched off or deleted elsewhere.
-        return try { said { api.refreshWidget(profile, id) }.also { after(profile, project) } } finally { _state.update { it.copy(reading = it.reading - id) } }
+        return try { said { api.refreshWidget(profile, id) }.also { after(profile, project, inChat) } } finally { _state.update { it.copy(reading = it.reading - id) } }
     }
 
-    suspend fun switch(profile: String, id: String, on: Boolean): String? = change(profile, id) { api.switchWidget(profile, id, on) }
+    suspend fun switch(profile: String, id: String, on: Boolean, inChat: String? = null): String? = change(profile, id, inChat) { api.switchWidget(profile, id, on) }
     suspend fun delete(profile: String, id: String): String? = change(profile, id) { api.deleteWidget(profile, id) }
 
-    private suspend fun change(profile: String, id: String, act: suspend () -> Unit): String? {
+    private suspend fun change(profile: String, id: String, inChat: String? = null, act: suspend () -> Unit): String? {
         if (id in _state.value.changing) return null
         _state.update { it.copy(changing = it.changing + id) }
-        return try { said(act).also { after(profile) } } finally { _state.update { it.copy(changing = it.changing - id) } }
+        return try { said(act).also { after(profile, inChat = inChat) } } finally { _state.update { it.copy(changing = it.changing - id) } }
     }
 
     private suspend fun said(act: suspend () -> Unit): String? = try { act(); null } catch (e: ProjectsException) { LiveLogic.refused(e) }
-    private suspend fun after(profile: String, project: String? = null) { turns++; if (_state.value.lists.containsKey(profile)) load(profile); if (project == null) shown() else page(project) }
+    private suspend fun after(profile: String, project: String? = null, inChat: String? = null) { turns++; if (_state.value.lists.containsKey(profile)) load(profile); if (inChat != null) chat(inChat) else if (project == null) shown() else page(project) }
 }

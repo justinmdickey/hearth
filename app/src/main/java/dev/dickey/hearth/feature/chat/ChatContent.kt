@@ -119,6 +119,8 @@ data class ComposerState(
 class ChatActions(
     /** Is the layout of Home this one brought still in use, so that Undo means something? */
     val canUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Boolean = { false }, val onUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Unit = {},
+    /** The live cards of this chat; null where the server has none in chats. */
+    val cards: dev.dickey.hearth.feature.live.ChatCardsUi? = null,
     val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Pick photos. */ val onAttach: () -> Unit = {},
     /** Pick any files, and the connectors of this chat's profile: each is null where it does not work, and then not in the + menu. */
     val onFile: (() -> Unit)? = null, val onConnectors: (() -> Unit)? = null, val onRemoveFile: (String) -> Unit = {}, val onRetryFile: (String) -> Unit = {},
@@ -228,8 +230,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
     }
     val split = partRows.size
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions) {
-        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions, a.cards != null) {
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { (a.cards != null || it !is Row.LiveCard) && it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
@@ -252,6 +254,9 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         fun theirs() = list.isScrollInProgress && !following
         val near = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
         LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it } }
+        val spaces = remember { dev.dickey.hearth.feature.live.CardSpaces(list) { pinned } }
+        var openCard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+        a.cards?.let { cards -> cards.cards[openCard]?.let { dev.dickey.hearth.feature.live.ChatCardSheet(it, cards, atEnd = !list.canScrollForward) { openCard = null } } }
         val calm = dev.dickey.hearth.reply.LocalReplyEnv.current.reduceMotion
         val sentKey = (rows.lastOrNull { it is Row.Message && it.item is UserItem && it.item.automation == null } as? Row.Message)?.item?.key
         // Reads the list's own item count, not `rows`: the effects below outlive the composition that created them, and a captured `rows` goes stale.
@@ -305,8 +310,9 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         // The keyboard itself: follow its inset every frame of the animation, so the last line never slips under it.
         val imeBottom = androidx.compose.foundation.layout.WindowInsets.Companion.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
         LaunchedEffect(imeBottom) { if (opened && pinned) toBottom() }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            androidx.compose.runtime.CompositionLocalProvider(LocalStreamFresh provides opened) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val drawn = remember(a.cards, spaces) { a.cards?.let { dev.dickey.hearth.feature.live.ChatCardsHere(it.cards, it.loaded, it.connected, it.reading, spaces) { id -> openCard = id } } }
+        Box(Modifier.weight(1f).fillMaxWidth().then(spaces.view)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalStreamFresh provides opened, dev.dickey.hearth.feature.live.LocalChatCards provides drawn) { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(rows.size, key = { keys[it] }) { i ->
                 if (a.head != null && i == split) a.head.invoke()
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
@@ -319,6 +325,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                     is Row.Note -> NoteLine(r.text)
                     is Row.Working -> WorkLine(r, { steps = it }, a.onSendText)
                     is Row.HomeChanged -> dev.dickey.hearth.feature.home.HomeChangedCard(r.change, if (a.canUndoHome(r.change)) ({ a.onUndoHome(r.change) }) else null)
+                    is Row.LiveCard -> dev.dickey.hearth.feature.live.LooseCard(r.key, r.made)
                     is Row.Approval -> ApprovalCardView(r.card, { a.onApprove(r.card.id, true) }, { a.onApprove(r.card.id, false) }, { a.onAlways(r.card.id) })
                     is Row.Ask -> QuestionCardView(r.card, enabled = connection == null, onAnswer = { a.onAnswer(r.card, it) }, onWrite = a.onWrite)
                     is Row.Queued -> if (r.index >= ChatLogic.UNSENT_ROW) chat.transcript.unsent.firstOrNull { it.n == r.index - ChatLogic.UNSENT_ROW }.let { u -> UserBubble(UserItem("q", r.text, u?.images.orEmpty(), failed = true), onResend = { a.onResendUnsent(r.index - ChatLogic.UNSENT_ROW) }, onRemove = if (u?.kept != null) ({ a.onRemoveUnsent(r.index - ChatLogic.UNSENT_ROW) }) else null) } else if (r.index >= 1000) UserBubble(UserItem("q", r.text, failed = true), onResend = { a.onResendOutbox(r.index - 1000) }) else UserBubble(UserItem("q", r.text, queued = true))
@@ -328,7 +335,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                             UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
                                 onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, it.text) }, lastRun = if (i == actions) chat.lastRun else null, author = a.authors[it.key])
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, a.cards?.let { x -> dev.dickey.hearth.feature.live.ChatCardsLogic.shown(it.text, x.cards) } ?: it.text) }, lastRun = if (i == actions) chat.lastRun else null, author = a.authors[it.key])
                         // Always among the steps of a [Row.Working].
                         is StepItem -> {}
                         is CompactItem -> CompactMarker(it)

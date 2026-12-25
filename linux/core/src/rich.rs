@@ -147,7 +147,7 @@ pub fn unmarked(markup: &str) -> String {
 pub(crate) struct Fence<'a> {
     pub(crate) mark: char,
     pub(crate) len: usize,
-    info: &'a str,
+    pub(crate) info: &'a str,
 }
 
 pub(crate) fn fence(t: &str) -> Option<Fence<'_>> {

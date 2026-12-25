@@ -43,6 +43,8 @@ pub struct Features {
     pub widgets: bool,
     /// The assistant puts cards on a project's page.
     pub project_cards: bool,
+    /// Live cards inside the answers of a chat.
+    pub chat_cards: bool,
 }
 
 impl Features {
@@ -67,6 +69,7 @@ impl Features {
             own_models: on("claudeOwnModels"),
             widgets: on("widgets"),
             project_cards: on("projectCards"),
+            chat_cards: on("chatCards"),
         }
     }
 }

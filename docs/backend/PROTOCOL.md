@@ -1334,8 +1334,8 @@ asked for that. Present when `features.widgets: 1`; without it nothing below is 
 All calls are under `/api/profiles/:id/widgets`. A no is `{error, message, what}` with `what` = `feature`, `profile` or `widget`.
 
 - `GET` → `{widgets: [{id, place, source, fields, every, span, approved, on, state, at, triedAt, error, nextAt, createdAt}]}`. `place` is
-  `{type: "home", card, title}`, `{type: "project", project, name, card, title}` (see "Cards on a project's page"), or null for one that is kept
-  only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
+  `{type: "home", card, title}`, `{type: "project", project, name, card, title}` (see "Cards on a project's page"),
+  `{type: "chat", chat, name, card, title}` with the chat's title as `name` (see "Live cards in a chat"), or null for one that is kept only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
   `{type: "hearth", fact, project?}` with `fact` one of `inbox reminder project_checks project_changes project_release`.
 - `POST /look` `{}` → `{ok, forMs: 120000}`: somebody looks. Reading the layout counts as looking too.
 - `POST /:wid/refresh` `{}` → `{widget}` after the reading, which may take 20 seconds. A reading that failed is a 200 with `stale`. 409 when it is off,
@@ -1393,6 +1393,48 @@ What the app holds itself to:
   archived project; there only the list of live cards says it.
 - A page without cards has one quiet line that tells how to ask for one.
 - "Live cards" names the project of a card first.
+
+## Live cards in a chat
+
+A live card inside an answer, which shows the values of now whenever the chat is opened again. Present when `features.chatCards: 1`; without it
+nothing below is asked and the block is drawn as it was written. Examples both apps are tested against: `docs/fixtures/chat-cards.json`.
+
+The answer has an ordinary `ui` block whose root names the card. An app that does not know `live` draws the values of then, with their date:
+
+```json
+{ "type": "stack", "live": "wgt_0123456789abcdef", "children": [ { "type": "meter", "label": "Used", "value": 41, "unit": "%" },
+  { "type": "text", "text": "As of Dec 25, 2026, 2:05 PM" } ] }
+```
+
+- `GET /api/chats/:id/cards` → `{profile, chatId, cards: [{id, title, createdAt, ui, live, keep: {home, page}}]}`. Reading it counts as looking. `ui` and
+  `live` are those of "Live cards". `keep` says where the card may be kept.
+- `POST /api/chats/:id/cards/look` `{}` → `{ok, forMs: 120000}`: somebody looks.
+- `POST /api/chats/:id/cards/:wid/keep` `{place: "home" | "page"}` → `{place, card, rev, previous}`, or 202 `{asking: true, place}` when a person has to
+  allow it first: the approval appears in the chat. A 409 has a sentence to show. What is kept is a copy; the card in the chat stays.
+- Undo of a kept card is the `restore` of the layout or of the project's page, with `previous`.
+- Event `chat.card` `{profile, chatId, card}`: one was made, switched or deleted (`live.state: "removed"`), or has new values. New values come only while
+  somebody looks. It may arrive before the answer that has the block.
+- Event `chat.kept` `{profile, chatId, card, place, ok, rev, previous, message}`: how it ended after a 202. It goes to every app of the person.
+- The tool's result has `details: {kind: "live_card", profile, chatId, id, title}`.
+- Refresh, the switch and Delete are those of "Live cards", under the profile of the chat.
+- When there are too many, newer cards switch older ones off: `off` with an `error`. Without an `error` the person switched it off.
+- `stale` with "It is being read again now." or "It is read again when its chat is open." is not a failure. With "This chat is deleted." or "This project
+  is archived." nothing reads it.
+
+What the app holds itself to:
+
+- A block is live only when its id is one of this chat's cards. Until they are known, offline, and for a deleted card, the block is drawn as it was
+  written. A chat that shows no such block asks for nothing.
+- Nothing scrolls. New values are drawn in place, and the room of a card never gets smaller while the chat is open. When it has to grow, what stands under
+  it stays where it is at the end of the chat, and when its top is over the edge of the screen; else what stands over it does.
+- `ui` can have another shape with every reading: the first has figures only, and the graph comes with a later one. All of it is drawn again. A `unit`
+  is drawn as it is, with the space it begins with (" of 11.6 GiB").
+- `look` when the chat comes on screen and once a minute while it is there, never from the background or for a chat that something covers. After more than
+  two minutes without one the cards are read again.
+- When no answer of the same turn has the block, the card of the tool's result is drawn under that step, once, after the turn has ended.
+- Copy takes the values that are shown, with "As of" and their time, and without the id. An older version of an answer keeps the values of then.
+- Only the app that asked to keep a card says how that ended. After a 202 it says "Needs your approval in this chat", except at the end of the chat, where
+  the approval comes in sight by itself.
 
 ## Change a message
 

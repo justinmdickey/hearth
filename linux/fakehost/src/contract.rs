@@ -352,6 +352,7 @@ mod tests {
             ("aloud.rs", &["architecture", "keyed", "output_modalities", "voices"]),
             ("attach.rs", &["attachmentLimits", "ready"]),
             ("cache.rs", &["after", "ahead", "cameBack", "format", "lastEntryId", "page", "pictures", "savedAt", "server", "tried", "unsent", "waiting"]),
+            ("chat_cards.rs", &["children"]),
             ("dictation.rs", &["fallback"]),
             ("layout.rs", &["accent", "app", "blocked", "cards", "children", "doc", "home", "menu", "rows", "theme", "v"]),
             ("rich.rs", &["bar", "line"]),

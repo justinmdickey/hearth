@@ -13,6 +13,7 @@ use crate::{layouts, refuse, AppState, FakeHost, Inner};
 const ARCHIVED: &str = "This project is archived.";
 const MIN: i64 = 60_000;
 
+#[derive(Clone)]
 struct Widget {
     id: &'static str,
     on: bool,
@@ -106,13 +107,35 @@ impl Widgets {
         doc
     }
 
+    /// A live card as it is now: its layout with a line for older apps, and how fresh it is.
+    pub(crate) fn now(&self, id: &str) -> Option<(Value, Value)> {
+        let doc = self.shown(json!({"cards": [{"live": self.all.iter().find(|w| w.id == id)?.id}]}));
+        Some((doc["cards"][0]["ui"].clone(), doc["cards"][0]["live"].clone()))
+    }
+
+    /// The block of it as the agent writes it into its answer: values of a while ago, and its id.
+    pub(crate) fn written(&self, id: &str) -> Option<Value> {
+        let mut w = self.all.iter().find(|w| w.id == id)?.clone();
+        w.value -= 6;
+        Some(json!({"type": "stack", "live": id, "children": [Widgets::block(&w), {"type": "text", "text": "As of Dec 25, 2026, 2:05 PM"}]}))
+    }
+
+    /// Another one that reads the same.
+    pub(crate) fn copy(&mut self, id: &str) -> &'static str {
+        const KEPT: &str = "wgt_kept";
+        if let Some(w) = self.all.iter().find(|w| w.id == id).cloned().filter(|_| !self.all.iter().any(|w| w.id == KEPT)) {
+            self.all.push(Widget { id: KEPT, ..w });
+        }
+        KEPT
+    }
+
     fn info(g: &Inner, w: &Widget, profile: &str) -> Value {
         let of = |doc: Value, part: &str| doc[part].as_array().and_then(|all| all.iter().find(|c| c["live"] == w.id).cloned());
         let page = Widgets::page_of(g, w.id);
         let place = match (&page, of(g.layouts.now(profile), "home")) {
             (_, Some(c)) => json!({"type": "home", "card": c["id"], "title": c["title"]}),
             (Some(id), _) => of(g.pages.now(id), "cards").map_or(Value::Null, |c| json!({"type": "project", "project": id, "name": g.projects[id].name, "card": c["id"], "title": c["title"]})),
-            _ => Value::Null,
+            _ => g.chat_cards.iter().find(|c| c.id == w.id).map_or(Value::Null, |c| json!({"type": "chat", "chat": c.chat, "name": g.sessions[&c.chat].title, "card": c.id, "title": c.title})),
         };
         let next = if w.on && !place.is_null() && !page.is_some_and(|id| g.projects[&id].archived) { json!(w.tried + w.every * 1000) } else { Value::Null };
         json!({"id": w.id, "place": place, "source": w.source, "fields": w.fields, "every": w.every, "span": 24, "approved": true, "on": w.on, "state": Widgets::state(w),
@@ -143,6 +166,11 @@ fn no(status: StatusCode, error: &str, message: &str, what: &str) -> Response {
     (status, Json(json!({"error": error, "message": message, "what": what}))).into_response()
 }
 
+/// The chats that have it hear of it.
+fn in_chats(g: &Inner, id: &str) {
+    g.chat_cards.iter().filter(|c| c.id == id).for_each(|c| crate::chat_cards::tell(g, &c.chat, id));
+}
+
 /// Does `act` with the widget `id`, or says why not.
 fn with(g: &mut Inner, id: &str, act: impl FnOnce(&mut Widget) -> Option<Response>, profile: &str) -> Response {
     if !g.widgets.on {
@@ -156,6 +184,7 @@ fn with(g: &mut Inner, id: &str, act: impl FnOnce(&mut Widget) -> Option<Respons
         Some(project) => crate::project_cards::tell(g, &project),
         None => layouts::tell(g, profile),
     }
+    in_chats(g, id);
     let w = g.widgets.all.iter().find(|w| w.id == id).expect("it was there");
     Json(json!({"widget": Widgets::info(g, w, profile)})).into_response()
 }
@@ -238,6 +267,8 @@ pub(crate) async fn remove(State((st, _)): State<AppState>, headers: HeaderMap, 
         Some(project) => crate::project_cards::tell(&g, &project),
         None => layouts::tell(&g, &id),
     }
+    in_chats(&g, &wid);
+    g.chat_cards.retain(|c| c.id != wid);
     Json(json!({"ok": true})).into_response()
 }
 

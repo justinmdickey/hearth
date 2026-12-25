@@ -219,10 +219,20 @@ impl Ctx {
         Rc::new(Ctx { pane: Weak::new(), env: env.clone(), key: key.to_owned(), entry: RefCell::default(), live: Cell::default(), later: RefCell::default(), pressed: Cell::new(true), watch: RefCell::default() })
     }
 
+    /// The chat it stands in. `None`: it is only looked at.
+    pub fn pane(&self) -> Option<Rc<ChatPane>> {
+        self.pane.upgrade()
+    }
+
     /// The name of a block in this message, the same on every device once the message is stored.
     pub fn id(&self, index: usize) -> String {
         let entry = self.entry.borrow();
         format!("{}:{index}", if entry.is_empty() { &self.key } else { &*entry })
+    }
+
+    /// `text` of this message with the values its live cards show.
+    pub fn shown(&self, text: &str) -> String {
+        self.pane().map_or_else(|| text.to_owned(), |p| p.live.shown(text))
     }
 
     pub fn stored(&self) -> bool {
@@ -532,7 +542,7 @@ pub fn block(ctx: &Rc<Ctx>, b: &Block, at: &str) -> gtk::Widget {
         Block::Steps { index, block } => rich_act::steps(ctx, block, *index),
         Block::Gauge(g) => gauge(g),
         Block::Board(b) => board(ctx, b),
-        Block::Ui { index, block } => rich_layout::layout(ctx, block, *index, at),
+        Block::Ui { index, block } => super::chat_cards::slot(ctx, block, *index, at).unwrap_or_else(|| rich_layout::layout(ctx, block, *index, at)),
         Block::UiFailed(source) => failed(source),
     }
 }

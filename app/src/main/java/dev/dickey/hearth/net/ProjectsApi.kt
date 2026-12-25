@@ -198,6 +198,13 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     /** For good, with its values and history. */
     open suspend fun deleteWidget(profile: String, id: String) { call("DELETE", "api", "profiles", profile, "widgets", id) }
 
+    // ---- live cards in a chat (PROTOCOL.md "Live cards in a chat"). ChatCardsLogic reads the answers.
+    open suspend fun chatCards(chat: String): JsonObject = call("GET", "api", "chats", chat, "cards")
+    /** Somebody has the chat open now. */
+    open suspend fun lookAtChat(chat: String) { call("POST", "api", "chats", chat, "cards", "look", body = buildJsonObject { }) }
+    /** A copy of the card on Home or on the page of the chat's project ([place]: `home`, `page`). The answer comes after its first reading. */
+    open suspend fun keepCard(chat: String, id: String, place: String): JsonObject = call("POST", "api", "chats", chat, "cards", id, "keep", body = buildJsonObject { put("place", place) }, timeoutSec = 45)
+
     // ---- per-chat model
     open suspend fun setChatModel(chatId: String, model: ModelRef): ModelSwitch = call("POST", "api", "chats", chatId, "model", body = modelJson(model)).let { o ->
         ModelSwitch(ChatParse.chat(o.obj("chat")) ?: bad(), o.bool("switched") == true, ProjectParse.handoff(o.obj("handoff")))

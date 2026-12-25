@@ -232,6 +232,7 @@ list.files > row:hover { background: {{raised}}; }
 /* what is beside something: the project's work, on its page and beside its chat */
 .tile { background: {{track}}; border-radius: 8px; font-size: 11px; font-weight: 600; color: {{text2}}; }
 .menu-row { background: transparent; box-shadow: none; border-radius: 8px; padding: 0 12px; min-height: 34px; font-weight: 400; }
+.menu-says { padding: 6px 12px 8px; }
 .menu-row:hover { background: alpha({{track}}, .6); }
 .menu-row:active { background: {{track}}; }
 menubutton.sort > button { background: transparent; box-shadow: none; border-radius: 999px; min-height: 30px; padding: 0 12px; font-size: 13px; font-weight: 500; color: {{text2}}; }

@@ -140,13 +140,6 @@ fn doc(what: &str) -> Value {
 /// The agent's tool sets a layout: the call, its result with what changed, and the push.
 pub(crate) fn by_agent(g: &mut Inner, sid: &str, what: &str, ts: i64) -> i64 {
     let profile = g.sessions[sid].profile.clone();
-    let call = format!("layout-{ts}");
-    let message = json!({"role": "assistant", "timestamp": ts, "stopReason": "toolUse", "content": [{"type": "toolCall", "id": call, "name": "hearth_layout", "arguments": {}}]});
-    g.event(sid, json!({"type": "message_start", "message": {"role": "assistant", "timestamp": ts, "content": []}}));
-    g.event(sid, json!({"type": "message_end", "message": message}));
-    let entry = g.store(sid, ts, message);
-    g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
-    g.event(sid, json!({"type": "tool_execution_start", "toolCallId": call, "toolName": "hearth_layout", "args": {}}));
     let project = g.sessions[sid].project.clone().filter(|_| what == "this page");
     let details = match project {
         Some(id) => {
@@ -158,10 +151,22 @@ pub(crate) fn by_agent(g: &mut Inner, sid: &str, what: &str, ts: i64) -> i64 {
             json!({"kind": "layout", "action": "set", "profile": profile, "rev": rev, "previous": previous, "note": "Shortcuts and your plants first"})
         }
     };
+    step(g, sid, "hearth_layout", details, ts)
+}
+
+/// One step of the agent, done at once: the call of the tool `name`, and its result with `details`.
+pub(crate) fn step(g: &mut Inner, sid: &str, name: &str, details: Value, ts: i64) -> i64 {
+    let call = format!("{name}-{ts}");
+    let message = json!({"role": "assistant", "timestamp": ts, "stopReason": "toolUse", "content": [{"type": "toolCall", "id": call, "name": name, "arguments": {}}]});
+    g.event(sid, json!({"type": "message_start", "message": {"role": "assistant", "timestamp": ts, "content": []}}));
+    g.event(sid, json!({"type": "message_end", "message": message}));
+    let entry = g.store(sid, ts, message);
+    g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
+    g.event(sid, json!({"type": "tool_execution_start", "toolCallId": call, "toolName": name, "args": {}}));
     let content = json!([{"type": "text", "text": "Set."}]);
-    g.event(sid, json!({"type": "tool_execution_end", "toolCallId": call, "toolName": "hearth_layout", "isError": false, "result": {"content": content, "details": details}}));
+    g.event(sid, json!({"type": "tool_execution_end", "toolCallId": call, "toolName": name, "isError": false, "result": {"content": content, "details": details}}));
     let rts = g.tick();
-    let entry = g.store(sid, rts, json!({"role": "toolResult", "toolCallId": call, "toolName": "hearth_layout", "timestamp": rts, "isError": false, "content": content, "details": details}));
+    let entry = g.store(sid, rts, json!({"role": "toolResult", "toolCallId": call, "toolName": name, "timestamp": rts, "isError": false, "content": content, "details": details}));
     g.push(sid, json!({"v": 1, "type": "pi.event", "sessionId": sid, "synthesized": true, "event": {"type": "entry_appended", "entry": entry}}));
     let ts = g.tick();
     if let Some(r) = g.sessions.get_mut(sid).and_then(|s| s.run.as_mut()) {

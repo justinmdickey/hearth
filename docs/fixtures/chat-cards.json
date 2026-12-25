@@ -1,0 +1,1059 @@
+{
+ "about": "Made-up live cards inside a chat's answers (docs/backend/PROTOCOL.md, \"Live cards in a chat\"). Both apps are tested against this file: which block becomes a card, the line under it, what is copied, and what the calls answer.",
+ "now": 1798226400000,
+ "features": {
+  "layout": 2,
+  "widgets": 1,
+  "projectCards": 1,
+  "chatCards": 1
+ },
+ "answers": {
+  "one": "Here is your disk. It keeps itself up to date.\n\n```ui Disk use\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000001\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Used\",\"value\":41,\"unit\":\"%\"},{\"type\":\"chart\",\"kind\":\"line\",\"unit\":\"%\",\"labels\":[\"2:05 PM\"],\"series\":[{\"name\":\"Used\",\"values\":[41]}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```\n\nTell me when it gets tight.",
+  "two": "Both of them:\n\n```ui Disk use\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000001\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Used\",\"value\":41,\"unit\":\"%\"},{\"type\":\"chart\",\"kind\":\"line\",\"unit\":\"%\",\"labels\":[\"2:05 PM\"],\"series\":[{\"name\":\"Used\",\"values\":[41]}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```\n\nAnd the plant:\n\n```ui Fern\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000002\",\"children\":[{\"type\":\"stat\",\"label\":\"Moisture\",\"value\":38,\"unit\":\"%\"},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```",
+  "unknown": "Copied from somewhere else:\n\n```ui Disk use\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000009\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Used\",\"value\":41,\"unit\":\"%\"},{\"type\":\"chart\",\"kind\":\"line\",\"unit\":\"%\",\"labels\":[\"2:05 PM\"],\"series\":[{\"name\":\"Used\",\"values\":[41]}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```",
+  "plain": "No card here, only a \"live\" word.\n\n```ui Disk use\n{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Used\",\"value\":41,\"unit\":\"%\"},{\"type\":\"chart\",\"kind\":\"line\",\"unit\":\"%\",\"labels\":[\"2:05 PM\"],\"series\":[{\"name\":\"Used\",\"values\":[41]}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```",
+  "forgot": "Done. The card shows your disk from now on."
+ },
+ "ids": {
+  "one": [
+   "wgt_0000000000000001"
+  ],
+  "two": [
+   "wgt_0000000000000001",
+   "wgt_0000000000000002"
+  ],
+  "unknown": [
+   "wgt_0000000000000009"
+  ],
+  "plain": [],
+  "forgot": []
+ },
+ "details": {
+  "kind": "live_card",
+  "profile": "personal",
+  "chatId": "42",
+  "id": "wgt_0000000000000001",
+  "title": "Disk use"
+ },
+ "cards": {
+  "profile": "personal",
+  "chatId": "42",
+  "cards": [
+   {
+    "id": "wgt_0000000000000001",
+    "title": "Disk use",
+    "createdAt": 1798225500000,
+    "ui": {
+     "type": "stack",
+     "children": [
+      {
+       "type": "stack",
+       "children": [
+        {
+         "type": "stat",
+         "label": "Used",
+         "value": 47,
+         "unit": "%"
+        },
+        {
+         "type": "chart",
+         "kind": "line",
+         "unit": "%",
+         "labels": [
+          "2:05 PM",
+          "2:10 PM",
+          "2:15 PM",
+          "2:20 PM"
+         ],
+         "series": [
+          {
+           "name": "Used",
+           "values": [
+            41,
+            null,
+            45,
+            47
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "Updated 2:19 PM"
+      }
+     ]
+    },
+    "live": {
+     "id": "wgt_0000000000000001",
+     "state": "ok",
+     "at": 1798226380000,
+     "triedAt": 1798226380000,
+     "error": null,
+     "every": 60
+    },
+    "keep": {
+     "home": true,
+     "page": true
+    }
+   },
+   {
+    "id": "wgt_0000000000000002",
+    "title": "Fern",
+    "createdAt": 1798225500000,
+    "ui": {
+     "type": "stack",
+     "children": [
+      {
+       "type": "stat",
+       "label": "Moisture",
+       "value": 44,
+       "unit": "%"
+      },
+      {
+       "type": "text",
+       "text": "Updated 2:15 PM"
+      }
+     ]
+    },
+    "live": {
+     "id": "wgt_0000000000000002",
+     "state": "ok",
+     "at": 1798226100000,
+     "triedAt": 1798226100000,
+     "error": null,
+     "every": 60
+    },
+    "keep": {
+     "home": true,
+     "page": false
+    }
+   }
+  ]
+ },
+ "none": {
+  "profile": "personal",
+  "chatId": "42",
+  "cards": []
+ },
+ "states": {
+  "old": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:10 PM",
+         "2:15 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           null,
+           45,
+           47
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Not up to date. Last value from Dec 17, 2:20 PM. It is being read again now."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "stale",
+    "at": 1797535200000,
+    "triedAt": 1797535200000,
+    "error": "It is being read again now.",
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "failed": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:10 PM",
+         "2:15 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           null,
+           45,
+           47
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Not up to date. Last value from 2:15 PM. The command failed (exit 3)."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "stale",
+    "at": 1798226100000,
+    "triedAt": 1798226100000,
+    "error": "The command failed (exit 3).",
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "retired": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:10 PM",
+         "2:15 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           null,
+           45,
+           47
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Switched off. Last value from 2:15 PM."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "off",
+    "at": 1798226100000,
+    "triedAt": 1798226100000,
+    "error": "Newer live cards took its place. Switch it on to go on.",
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "off": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:10 PM",
+         "2:15 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           null,
+           45,
+           47
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Switched off. Last value from 2:15 PM."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "off",
+    "at": 1798226100000,
+    "triedAt": 1798226100000,
+    "error": null,
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "archived": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:10 PM",
+         "2:15 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           null,
+           45,
+           47
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Not up to date. Last value from 2:15 PM. This project is archived."
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "stale",
+    "at": 1798226100000,
+    "triedAt": 1798226100000,
+    "error": "This project is archived.",
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "removed": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "text",
+    "text": "This live card is no longer kept. Ask for it again to get it back."
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "removed",
+    "at": null,
+    "triedAt": null,
+    "error": null,
+    "every": null
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "tall": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stat",
+        "label": "Used",
+        "value": 47,
+        "unit": "%"
+       },
+       {
+        "type": "chart",
+        "kind": "line",
+        "unit": "%",
+        "labels": [
+         "2:05 PM",
+         "2:20 PM"
+        ],
+        "series": [
+         {
+          "name": "Used",
+          "values": [
+           41,
+           47
+          ]
+         }
+        ]
+       },
+       {
+        "type": "list",
+        "items": [
+         "Pictures take the most room",
+         "Music has not grown",
+         "Two old backups could go",
+         "Nothing else is large"
+        ]
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Updated 2:19 PM"
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "ok",
+    "at": 1798226380000,
+    "triedAt": 1798226380000,
+    "error": null,
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  },
+  "short": {
+   "id": "wgt_0000000000000001",
+   "title": "Disk use",
+   "createdAt": 1798225500000,
+   "ui": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Used",
+      "value": 47,
+      "unit": "%"
+     },
+     {
+      "type": "text",
+      "text": "Updated 2:19 PM"
+     }
+    ]
+   },
+   "live": {
+    "id": "wgt_0000000000000001",
+    "state": "ok",
+    "at": 1798226380000,
+    "triedAt": 1798226380000,
+    "error": null,
+    "every": 60
+   },
+   "keep": {
+    "home": true,
+    "page": false
+   }
+  }
+ },
+ "readings": {
+  "answer": "Both of them:\n\n```ui Load\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000003\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"grid\",\"children\":[{\"type\":\"stat\",\"label\":\"Load 1\",\"value\":0.52},{\"type\":\"stat\",\"label\":\"Load 5\",\"value\":0.61},{\"type\":\"stat\",\"label\":\"Load 15\",\"value\":0.58}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```\n\nAnd the disk:\n\n```ui Disk space\n{\"type\":\"stack\",\"live\":\"wgt_0000000000000004\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"meter\",\"label\":\"Used\",\"value\":6.1,\"max\":11.6,\"unit\":\" of 11.6 GiB\"}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:05 PM\"}]}\n```\n\nBoth go on by themselves.",
+  "first": {
+   "profile": "personal",
+   "chatId": "42",
+   "cards": [
+    {
+     "id": "wgt_0000000000000003",
+     "title": "Load",
+     "createdAt": 1798225500000,
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "grid",
+          "children": [
+           {
+            "type": "stat",
+            "label": "Load 1",
+            "value": 0.52
+           },
+           {
+            "type": "stat",
+            "label": "Load 5",
+            "value": 0.61
+           },
+           {
+            "type": "stat",
+            "label": "Load 15",
+            "value": 0.58
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:19 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000003",
+      "state": "ok",
+      "at": 1798226380000,
+      "triedAt": 1798226380000,
+      "error": null,
+      "every": 300
+     },
+     "keep": {
+      "home": true,
+      "page": false
+     }
+    },
+    {
+     "id": "wgt_0000000000000004",
+     "title": "Disk space",
+     "createdAt": 1798225500000,
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "meter",
+          "label": "Used",
+          "value": 6.1,
+          "max": 11.6,
+          "unit": " of 11.6 GiB"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:19 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000004",
+      "state": "ok",
+      "at": 1798226380000,
+      "triedAt": 1798226380000,
+      "error": null,
+      "every": 300
+     },
+     "keep": {
+      "home": true,
+      "page": false
+     }
+    }
+   ]
+  },
+  "third": {
+   "profile": "personal",
+   "chatId": "42",
+   "cards": [
+    {
+     "id": "wgt_0000000000000003",
+     "title": "Load",
+     "createdAt": 1798225500000,
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "grid",
+          "children": [
+           {
+            "type": "stat",
+            "label": "Load 1",
+            "value": 0.4
+           },
+           {
+            "type": "stat",
+            "label": "Load 5",
+            "value": 0.55
+           },
+           {
+            "type": "stat",
+            "label": "Load 15",
+            "value": 0.57
+           }
+          ]
+         },
+         {
+          "type": "chart",
+          "kind": "line",
+          "labels": [
+           "1:45 PM",
+           "2:05 PM",
+           "2:25 PM"
+          ],
+          "series": [
+           {
+            "name": "Load 1",
+            "values": [
+             0.52,
+             0.75,
+             0.4
+            ]
+           },
+           {
+            "name": "Load 5",
+            "values": [
+             0.61,
+             0.64,
+             0.55
+            ]
+           },
+           {
+            "name": "Load 15",
+            "values": [
+             0.58,
+             0.59,
+             0.57
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:19 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000003",
+      "state": "ok",
+      "at": 1798226380000,
+      "triedAt": 1798226380000,
+      "error": null,
+      "every": 300
+     },
+     "keep": {
+      "home": true,
+      "page": false
+     }
+    },
+    {
+     "id": "wgt_0000000000000004",
+     "title": "Disk space",
+     "createdAt": 1798225500000,
+     "ui": {
+      "type": "stack",
+      "children": [
+       {
+        "type": "stack",
+        "children": [
+         {
+          "type": "meter",
+          "label": "Used",
+          "value": 6.2,
+          "max": 11.6,
+          "unit": " of 11.6 GiB"
+         },
+         {
+          "type": "chart",
+          "kind": "line",
+          "unit": "GiB",
+          "labels": [
+           "1:45 PM",
+           "2:05 PM",
+           "2:25 PM"
+          ],
+          "series": [
+           {
+            "name": "Used",
+            "values": [
+             6.1,
+             6.2,
+             6.2
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "Updated 2:19 PM"
+       }
+      ]
+     },
+     "live": {
+      "id": "wgt_0000000000000004",
+      "state": "ok",
+      "at": 1798226380000,
+      "triedAt": 1798226380000,
+      "error": null,
+      "every": 300
+     },
+     "keep": {
+      "home": true,
+      "page": false
+     }
+    }
+   ]
+  },
+  "says": [
+   "6.1 of 11.6 GiB",
+   "6.2 of 11.6 GiB"
+  ]
+ },
+ "lines": [
+  {
+   "state": "ok",
+   "at": 1798226380000,
+   "error": null,
+   "connected": true,
+   "words": "Updated just now",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1797535200000,
+   "error": "It is being read again now.",
+   "connected": true,
+   "words": "Updated 8 days ago · Updating…",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226380000,
+   "error": "It is being read again now.",
+   "connected": true,
+   "words": "Updating…",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": null,
+   "error": "It is being read again now.",
+   "connected": true,
+   "words": "Updating…",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "It is read again when its chat is open.",
+   "connected": true,
+   "words": "Updated 5 min ago",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1797535200000,
+   "error": "It is being read again now.",
+   "connected": false,
+   "words": "Not connected · Updated 8 days ago",
+   "warns": true,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "The command failed (exit 3).",
+   "connected": true,
+   "words": "Updated 5 min ago · The command failed (exit 3)",
+   "warns": true,
+   "why": "The command failed (exit 3).",
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "This chat is deleted.",
+   "connected": true,
+   "words": "Updated 5 min ago · This chat is deleted",
+   "warns": true,
+   "why": "This chat is deleted.",
+   "rests": true
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "This project is archived.",
+   "connected": true,
+   "words": "Archived · Updated 5 min ago",
+   "warns": false,
+   "why": "This project is archived.",
+   "rests": true
+  },
+  {
+   "state": "off",
+   "at": 1798226100000,
+   "error": "Newer live cards took its place. Switch it on to go on.",
+   "connected": true,
+   "words": "Switched off · Newer live cards took its place",
+   "warns": false,
+   "why": "Newer live cards took its place. Switch it on to go on.",
+   "rests": false
+  },
+  {
+   "state": "off",
+   "at": 1798226100000,
+   "error": null,
+   "connected": true,
+   "words": "Switched off",
+   "warns": false,
+   "why": null,
+   "rests": false
+  }
+ ],
+ "zone": "America/New_York",
+ "copied": "Here is your disk. It keeps itself up to date.\n\n```ui Disk use\n{\"type\":\"stack\",\"children\":[{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Used\",\"value\":47,\"unit\":\"%\"},{\"type\":\"chart\",\"kind\":\"line\",\"unit\":\"%\",\"labels\":[\"2:05 PM\",\"2:10 PM\",\"2:15 PM\",\"2:20 PM\"],\"series\":[{\"name\":\"Used\",\"values\":[41,null,45,47]}]}]},{\"type\":\"text\",\"text\":\"As of Dec 25, 2026, 2:19 PM\"}]}\n```\n\nTell me when it gets tight.",
+ "look": {
+  "ok": true,
+  "forMs": 120000
+ },
+ "kept": {
+  "place": "home",
+  "card": "disk-use",
+  "rev": 5,
+  "previous": 4
+ },
+ "asking": {
+  "asking": true,
+  "place": "home"
+ },
+ "refused": {
+  "error": "conflict",
+  "message": "Home has this card already."
+ },
+ "events": {
+  "card": {
+   "type": "chat.card",
+   "profile": "personal",
+   "chatId": "42",
+   "card": {
+    "id": "wgt_0000000000000001",
+    "title": "Disk use",
+    "createdAt": 1798225500000,
+    "ui": {
+     "type": "stack",
+     "children": [
+      {
+       "type": "stack",
+       "children": [
+        {
+         "type": "stat",
+         "label": "Used",
+         "value": 47,
+         "unit": "%"
+        },
+        {
+         "type": "chart",
+         "kind": "line",
+         "unit": "%",
+         "labels": [
+          "2:05 PM",
+          "2:10 PM",
+          "2:15 PM",
+          "2:20 PM"
+         ],
+         "series": [
+          {
+           "name": "Used",
+           "values": [
+            41,
+            null,
+            45,
+            47
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "Updated 2:19 PM"
+      }
+     ]
+    },
+    "live": {
+     "id": "wgt_0000000000000001",
+     "state": "ok",
+     "at": 1798226380000,
+     "triedAt": 1798226380000,
+     "error": null,
+     "every": 60
+    },
+    "keep": {
+     "home": true,
+     "page": true
+    }
+   }
+  },
+  "kept": {
+   "type": "chat.kept",
+   "profile": "personal",
+   "chatId": "42",
+   "card": "wgt_0000000000000001",
+   "place": "home",
+   "ok": true,
+   "rev": 5,
+   "previous": 4,
+   "message": null
+  },
+  "not_kept": {
+   "type": "chat.kept",
+   "profile": "personal",
+   "chatId": "42",
+   "card": "wgt_0000000000000001",
+   "place": "home",
+   "ok": false,
+   "rev": null,
+   "previous": null,
+   "message": "The card was not kept, because it was not approved."
+  }
+ },
+ "widget": {
+  "id": "wgt_0000000000000001",
+  "place": {
+   "type": "chat",
+   "chat": "42",
+   "name": "Disk space",
+   "card": "wgt_0000000000000001",
+   "title": "Disk use"
+  },
+  "source": {
+   "type": "command",
+   "script": "df --output=pcent / | tail -1 | tr -dc 0-9 | sed 's/.*/{\"used\":&}/'"
+  },
+  "fields": {
+   "used": "number"
+  },
+  "every": 60,
+  "span": 24,
+  "approved": true,
+  "on": true,
+  "state": "stale",
+  "at": 1797535200000,
+  "triedAt": 1797535200000,
+  "error": "It is read again when its chat is open.",
+  "nextAt": null,
+  "createdAt": 1798225500000
+ },
+ "row": {
+  "title": "Disk use",
+  "about": "Disk space · A script · Every minute",
+  "line": "Updated 8 days ago",
+  "rests": false
+ }
+}

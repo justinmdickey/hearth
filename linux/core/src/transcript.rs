@@ -102,6 +102,8 @@ pub enum Block {
     Subagent(crate::rich_sub::Subagent),
     /// The assistant laid out Home anew.
     Layout(crate::layout::Change),
+    /// The assistant made a live card for this chat. It is drawn here only when no answer has it.
+    LiveCard(crate::chat_cards::Made),
     /// A quiet one-line note (an error text, a summary marker).
     Note(String),
     /// Here the earlier part of the chat was shrunk to `summary`. `before`: how many tokens it
@@ -786,8 +788,12 @@ impl Transcript {
             if let Some(last) = steps.last_mut() {
                 last.at.1 = ended.get(last.call_id.as_str()).copied();
             }
-            if let Some(change) = m.get("details").filter(|_| m.str_at("role") == Some("toolResult") && m.bool_at("isError") != Some(true)).and_then(crate::layout::change) {
+            let details = m.get("details").filter(|_| m.str_at("role") == Some("toolResult") && m.bool_at("isError") != Some(true));
+            if let Some(change) = details.and_then(crate::layout::change) {
                 out.push(Item { key: format!("layout:{id}"), block: Block::Layout(change), live: false, entry: id.to_owned() });
+            }
+            if let Some(made) = details.and_then(crate::chat_cards::made) {
+                out.push(Item { key: format!("live:{id}"), block: Block::LiveCard(made), live: false, entry: id.to_owned() });
             }
             self.orphans_after(&mut out, &key, None, &mut shown, &named, &results);
         }
@@ -916,6 +922,7 @@ mod tests {
                 Block::Subagent(s) => format!("A:{}", s.description),
                 Block::Note(n) => format!("N:{n}"),
                 Block::Layout(c) => format!("L:{}", c.note),
+                Block::LiveCard(c) => format!("V:{}", c.id),
                 Block::Compacted { summary, before, .. } => format!("C:{summary}:{before}"),
                 Block::Automation(name) => format!("R:{name}"),
             })

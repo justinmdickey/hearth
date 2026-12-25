@@ -111,10 +111,16 @@ fn notes(items: &[ItemRef]) -> Vec<bool> {
 
 /// The rows of a conversation, oldest first.
 pub fn rows(items: &[ItemRef], now: Now) -> Vec<Row> {
+    // The live cards that no answer has stand after the work that made them.
+    let (items, cards) = crate::chat_cards::loose(items, now);
+    let (items, mut cards) = (items.as_ref(), cards.into_iter().peekable());
     let note = notes(items);
     let mut out: Vec<Row> = Vec::with_capacity(items.len());
     let mut i = 0;
     while i < items.len() {
+        while let Some((_, card)) = cards.next_if(|c| c.0 <= i) {
+            out.push(Row::Item(card));
+        }
         if !is_step(&items[i]) {
             out.push(Row::Item(items[i].clone()));
             i += 1;
@@ -127,6 +133,7 @@ pub fn rows(items: &[ItemRef], now: Now) -> Vec<Row> {
         out.push(Row::Work(Work { key: format!("work:{}", items[i].key), items: run, state, before }));
         i = end;
     }
+    out.extend(cards.map(|c| Row::Item(c.1)));
     // Work right before the place where the person stopped it was stopped, not finished.
     let mut last: Option<usize> = None;
     for n in 0..out.len() {

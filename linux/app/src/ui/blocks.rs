@@ -199,6 +199,8 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::Layout(change) => super::layouts::change_card(change, &Default::default()).0,
                 Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
                 Block::Automation(name) => automation(name),
+                // Its values are those of now, and this is not.
+                Block::LiveCard(_) => continue,
             },
         };
         page.append(&w);
@@ -475,6 +477,7 @@ fn item(pane: &Rc<ChatPane>, i: &ItemRef) -> gtk::Widget {
         }
         Block::Note(text) => plain_label(text, "note").upcast(),
         Block::Layout(change) => pane.layout_card(change),
+        Block::LiveCard(made) => super::chat_cards::loose(pane, made, &i.key, &i.entry),
         Block::Compacted { summary, before, .. } => super::commands::compacted(summary, *before),
         Block::Automation(name) => automation(name),
     }

@@ -122,7 +122,8 @@ object LayoutLogic {
         HomeAction(text(a, "label", MAX_LABEL) ?: return@mapNotNull null, text(a, "prompt", MAX_PROMPT) ?: return@mapNotNull null)
     }
 
-    private fun card(o: JsonObject): HomeSection.Card? {
+    /** One card of Home, of a project's page or of a chat. */
+    internal fun card(o: JsonObject): HomeSection.Card? {
         val id = o.str("id")?.takeIf { it.isNotEmpty() } ?: return null
         val whole = o["ui"] as? JsonObject ?: return null
         val title = text(o, "title", MAX_TITLE).orEmpty()

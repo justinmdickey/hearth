@@ -280,6 +280,9 @@ impl App {
         if !self.chat_gone.root.is_visible() || !self.chat_gone.undo.is_visible() {
             return false;
         }
+        if self.unkeep() {
+            return true;
+        }
         if let Some(rev) = self.layout_undo.take() {
             self.chat_gone.root.set_visible(false);
             self.layout_back(rev);
@@ -354,10 +357,19 @@ impl App {
         });
     }
 
+    /// Takes the line at the bottom away early, unless something can still be undone there.
+    pub(super) fn hush(&self) {
+        let bar = &self.chat_gone;
+        if !bar.undo.is_visible() {
+            bar.root.set_visible(false);
+        }
+    }
+
     /// A line at the bottom of the window for a moment.
     pub(super) fn say_at_bottom(self: &Rc<Self>, text: &str, undo: bool) {
         let bar = &self.chat_gone;
         self.layout_undo.set(None);
+        self.drop_kept_undo();
         bar.text.set_label(text);
         bar.undo.set_visible(undo);
         bar.root.set_visible(true);
