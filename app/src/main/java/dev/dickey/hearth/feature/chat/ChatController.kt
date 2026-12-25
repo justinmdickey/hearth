@@ -133,6 +133,7 @@ class ChatController(
     private var entries = ArrayList<JsonObject>()
     /** Guards [entries]: frames, an attach and a save (which may come from the main thread) all touch it. */
     private val entriesLock = Any()
+    private val saveLock = Any()
     /** One attach at a time, so the second asks only for what the first did not bring. */
     private val attachLock = kotlinx.coroutines.sync.Mutex()
     /** Frames and the attach answer change the transcript one after the other, never interleaved. */
@@ -585,8 +586,8 @@ class ChatController(
     /** Write the copy this phone keeps. Called when a run ends, when the chat closes, and every so often while entries arrive. */
     fun persist() {
         unsaved = 0; savedClock = System.currentTimeMillis()
-        val copy = synchronized(entriesLock) { entries.takeLast(600) }
-        cache.save(sessionId, copy)
+        // One after the other, each with what is there when its turn comes: an older copy never lands on a newer one.
+        val copy = synchronized(saveLock) { synchronized(entriesLock) { entries.takeLast(600) }.also { cache.save(sessionId, it) } }
         if (copy.isNotEmpty()) _state.update { it.copy(savedAt = savedClock) }
     }
 

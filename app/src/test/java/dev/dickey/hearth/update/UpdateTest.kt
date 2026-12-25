@@ -226,8 +226,10 @@ class UpdateTest {
         val inst = FakeInstaller(); val m = manager(inst); m.checkNow()
         eventually { m.state.value is UpdateState.Available }
         m.install()
-        eventually { m.state.value is UpdateState.Installing }
+        eventually { m.state.value is UpdateState.Installing && inst.installed != null }
         assertTrue(inst.installed!!.readBytes().contentEquals(gh.apk))
+        assertEquals("hearth-1.4.0.apk", inst.installed!!.name)
+        assertEquals("downloaded once", 1, gh.hits.count { it == "/dl/hearth-1.4.0.apk" })
     }
 
     @Test fun `without the unknown apps switch it asks and then goes on`() = runBlocking {

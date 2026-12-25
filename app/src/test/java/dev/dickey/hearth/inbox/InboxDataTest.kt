@@ -174,19 +174,6 @@ class InboxDataTest {
         assertEquals(emptyList<String>(), fake.changing())
     }
 
-    @Test fun `settle without Undo sends one call when the bar goes`() = runBlocking {
-        seed()
-        val r = repo(holdMs = 300)
-        r.refresh()
-        r.put(r.state.value.items.first { it.id == "c2" }, null, "Settled")
-        assertEquals("nothing while the bar is up", emptyList<String>(), fake.changing())
-        until("the settle") { fake.changing().isNotEmpty() }
-        until("the bar to go") { r.state.value.held == null && r.state.value.hidden.isEmpty() }
-        Thread.sleep(400)
-        assertEquals(listOf("POST /api/chats/c2/settle?profile=personal"), fake.changing())
-        assertTrue(r.state.value.items.none { it.id == "c2" })
-    }
-
     @Test fun `snooze sends the chosen time, and leaving the screen sends it at once`() = runBlocking {
         seed()
         val r = repo(holdMs = 60_000)

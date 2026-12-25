@@ -95,11 +95,10 @@ pub struct Place {
     at: f32,
 }
 
-/// The row that keeps its place in the window while earlier ones come above it.
+/// What is read keeps its place in the window while earlier rows come above it.
 struct Anchor {
-    row: glib::WeakRef<gtk::Box>,
-    /// How much was above it when last looked at.
-    above: f64,
+    /// The rows and the room each took when last looked at.
+    heights: Vec<(gtk::Box, i32)>,
     frames: u32,
 }
 const ANCHOR_FRAMES: u32 = 30;
@@ -2205,8 +2204,11 @@ impl ChatPane {
         if hidden > all.len() {
             return;
         }
-        // The first row that is there keeps its place in the window.
-        let stays = self.rows.borrow().first().map(|r| r.holder.clone());
+        // What is read keeps its place in the window. While a batch from a moment ago still moves
+        // the page, the heights from then are the ones to go by.
+        let running = self.anchor.borrow_mut().take();
+        let ticks = running.is_some();
+        let heights = running.map_or_else(|| self.row_heights(), |held| held.heights);
         let mut earlier: Vec<Row> = all.into_iter().take(hidden).skip(from).map(|r| self.new_row(r, false)).collect();
         // Whatever comes before a widget makes GTK work out the looks of all that follow in the
         // same box, with all that is in them. So these rows get a box of their own, in the box
@@ -2227,11 +2229,9 @@ impl ChatPane {
         mark_steps(&rows);
         self.hidden.set(from);
         drop(rows);
-        let Some(stays) = stays else { return };
+        self.anchor.replace(Some(Anchor { heights, frames: ANCHOR_FRAMES }));
         self.hold_anchor();
-        let running = self.anchor.replace(Some(Anchor { row: stays.downgrade(), above: 0.0, frames: ANCHOR_FRAMES })).is_some();
-        self.hold_anchor();
-        if !running {
+        if !ticks {
             // What is above may still change its height when it is first laid out.
             let weak = Rc::downgrade(self);
             self.root.add_tick_callback(move |_, _| match weak.upgrade() {
@@ -2241,28 +2241,45 @@ impl ChatPane {
         }
     }
 
-    /// Moves the view by what came above its anchor since the last time. Before the layout, by
-    /// what the rows will measure: once it is done would be a frame too late, one with other
-    /// lines in it. False when there is nothing to hold any more.
+    /// Every row and the room it takes. By what the rows measure: the last ones that came may not
+    /// be laid out yet.
+    fn row_heights(&self) -> Vec<(gtk::Box, i32)> {
+        let (width, space) = (self.page.width(), self.page.spacing());
+        let rows = self.rows.borrow();
+        rows.iter().map(|r| (r.holder.clone(), r.holder.measure(gtk::Orientation::Vertical, width).1 + space)).collect()
+    }
+
+    /// Moves the view by what came above the row at its top since the last time. That row is
+    /// looked for each time, by the heights from then: the person may have scrolled meanwhile, and
+    /// what grows below the top must not move the page. Before the layout, by what the rows will
+    /// measure: once it is done would be a frame too late, one with other lines in it. False when
+    /// there is nothing to hold any more.
     fn hold_anchor(&self) -> bool {
         let mut anchor = self.anchor.borrow_mut();
         let Some(held) = anchor.as_mut() else { return false };
-        let rows = self.rows.borrow();
-        let Some(at) = held.row.upgrade().and_then(|row| rows.iter().position(|r| r.holder == row)) else {
-            anchor.take();
-            return false;
-        };
-        let (width, space) = (self.page.width(), self.page.spacing());
-        let above = f64::from(rows[..at].iter().map(|r| r.holder.measure(gtk::Orientation::Vertical, width).1 + space).sum::<i32>());
-        drop(rows);
-        let by = above - std::mem::replace(&mut held.above, above);
+        let now = self.row_heights();
+        let before = std::mem::replace(&mut held.heights, now);
+        let a = self.scroller.vadjustment();
+        let mut by = None;
+        let mut above = 0;
+        for (row, height) in &before {
+            let next = above + height;
+            if f64::from(next) > a.value() {
+                // A row that is gone cannot be held: the next one is.
+                if let Some(at) = held.heights.iter().position(|(r, _)| r == row) {
+                    by = Some(held.heights[..at].iter().map(|(_, h)| h).sum::<i32>() - above);
+                    break;
+                }
+            }
+            above = next;
+        }
         held.frames -= 1;
-        if held.frames == 0 {
+        if held.frames == 0 || by.is_none() {
             anchor.take();
         }
         drop(anchor);
+        let Some(by) = by.map(f64::from) else { return false };
         if by != 0.0 && self.place.borrow().is_none() {
-            let a = self.scroller.vadjustment();
             a.configure(a.value() + by, a.lower(), a.upper() + by, a.step_increment(), a.page_increment(), a.page_size());
         }
         true

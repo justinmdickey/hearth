@@ -156,26 +156,42 @@ pub async fn walk(app: Rc<App>, _dir: String) {
 
     let clock = app.window.frame_clock().unwrap();
     let mut most = 0;
-    for round in 0..6 {
+    // Batches come one by one with a rest between them, right after each other while the page is
+    // still settling from the last one, and two in one go.
+    for (round, (rest, batches)) in [(40, 1), (0, 1), (0, 1), (40, 1), (0, 1), (40, 2), (0, 2), (0, 1)].into_iter().enumerate() {
+        super::frames(&app, rest).await;
         let built = pane.row_counts().0;
         let row = pane.answers().remove(0);
-        // Where the topmost answer was painted, frame by frame.
-        let seen = Rc::new(RefCell::new(Vec::<f32>::new()));
-        adj.set_value(300.0);
-        let (scroller, painted) = (pane.scroller.clone(), seen.clone());
+        let place = {
+            let (row, scroller) = (row.clone(), pane.scroller.clone());
+            move || row.compute_point(&scroller, &gtk::graphene::Point::new(0.0, 0.0)).map_or(f32::NAN, |p| p.y())
+        };
+        // Where the topmost answer has to be painted from now on. Not where the first frame has
+        // it: the earlier rows are often there before that frame, with the jump they made. And
+        // reckoned right after a frame: only then the place of a row and the value belong together.
+        let (right, seen) = (Rc::new(Cell::new(f32::NAN)), Rc::new(RefCell::new(Vec::<f32>::new())));
+        let (want, painted, moving, sheet) = (right.clone(), seen.clone(), adj.clone(), pane.clone());
         let id = clock.connect_after_paint(move |_| {
-            let at = row.compute_point(&scroller, &gtk::graphene::Point::new(0.0, 0.0)).map_or(f32::NAN, |p| p.y());
-            painted.borrow_mut().push(at);
+            if !want.get().is_nan() {
+                painted.borrow_mut().push(place());
+                return;
+            }
+            let was = moving.value();
+            want.set(place() + was as f32);
+            moving.set_value(300.0);
+            want.set(want.get() - moving.value() as f32);
+            (1..batches).for_each(|_| sheet.show_earlier());
         });
+        pane.scroller.queue_draw();
         until("earlier rows", || pane.row_counts().0 > built).await;
         super::frames(&app, 8).await;
         clock.disconnect(id);
-        most = most.max(pane.row_counts().0 - built);
-        let seen = seen.borrow();
-        let moved = seen.iter().fold(0.0f32, |m, y| m.max((y - seen[0]).abs()));
+        most = most.max((pane.row_counts().0 - built) / batches);
+        let (seen, right) = (seen.borrow(), right.get());
+        let moved = seen.iter().fold(0.0f32, |m, y| m.max((y - right).abs()));
         println!("round {round}: {} rows, {} frames, moved {moved}", pane.row_counts().0, seen.len());
-        if seen.len() < 4 || moved > 1.0 || moved.is_nan() {
-            fail(&format!("what is read jumped by {moved} when earlier rows came: {seen:?}"));
+        if seen.len() < 4 || moved > 1.0 || seen.iter().any(|y| y.is_nan()) {
+            fail(&format!("what is read jumped by {moved} when earlier rows came (round {round}): {seen:?} and not {right}"));
         }
     }
     if most > AT_ONCE {

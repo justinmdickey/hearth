@@ -669,8 +669,8 @@ impl Task {
         }
     }
 
-    fn publish(&mut self) {
-        self.keep_time();
+    /// Writes down the messages the server has not answered for, when they changed.
+    fn keep_waiting(&mut self) {
         // On disk from Send until the server has answered for it: waiting, on its way, or not sent.
         // One that came back is kept as not sent until the box says it has it.
         let keep = |id: &str, text: &str, images: &[Picture], files: &[SentFile], unsent: bool| Kept {
@@ -694,6 +694,11 @@ impl Task {
             }
             self.kept = waiting;
         }
+    }
+
+    fn publish(&mut self) {
+        self.keep_time();
+        self.keep_waiting();
         let mine: Vec<String> = self.outbox.iter().map(Outgoing::as_waiting).collect();
         let mut queued_elsewhere = Vec::new();
         let mut used = vec![false; mine.len()];
@@ -1186,6 +1191,8 @@ impl Task {
         if busy {
             command["streamingBehavior"] = json!("steer");
         }
+        // Before it goes out, not after: an app killed in between must know that it was sent.
+        self.keep_waiting();
         self.command(command, self.options.send_timeout, Await::Prompt { id, text, busy });
     }
 

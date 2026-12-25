@@ -91,16 +91,6 @@ class SettingsUpdateTest {
     }
     private fun manager(src: FakeSource, inst: FakeInstaller) = UpdateManager(src, inst, "1.0.0", 1, tmp.newFolder(), scope)
 
-    @Test fun `Update - one tap downloads and hands the file to the installer`() = runBlocking {
-        val src = FakeSource(rel); val inst = FakeInstaller(); val m = manager(src, inst)
-        m.checkNow()
-        eventually(what = "on offer") { m.state.value is UpdateState.Available }
-        m.install()
-        eventually(what = "handed over") { m.state.value is UpdateState.Installing && inst.installed != null }
-        assertEquals(1, src.downloads)
-        assertEquals("hearth-9.9.0.apk", inst.installed?.name)
-    }
-
     @Test fun `install permission missing - back from Android's page with it allowed, the install goes on by itself and nothing is downloaded twice`() = runBlocking {
         val src = FakeSource(rel); val inst = FakeInstaller(allowed = false); val m = manager(src, inst)
         m.onAppForeground()

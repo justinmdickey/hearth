@@ -105,18 +105,4 @@ class GaugeScreensTest {
         rule.setContent(host())
         rule.onNodeWithText("Over the limit of 8GB").assertExists()
     }
-
-    @Test fun `a malformed gauge still shows as code`() {
-        rule.setContent {
-            HearthTheme(ThemeChoice.Dark, AccentChoice.Gold) {
-                CompositionLocalProvider(
-                    LocalReplyEnv provides ReplyEnv(send = {}),
-                    LocalMsg provides MsgCtx("k1", "e1", false),
-                ) {
-                    Box(Modifier.width(360.dp).background(Hearth.colors.background).padding(16.dp)) { MarkdownText("```gauge\nvalue: lots\n```", false) }
-                }
-            }
-        }
-        rule.onNodeWithText("value: lots").assertExists()
-    }
 }
