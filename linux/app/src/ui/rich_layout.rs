@@ -341,7 +341,7 @@ fn part(l: &Layout, n: &Node) -> gtk::Widget {
                     let (Some(b), Some(live)) = (b.upgrade(), live.upgrade()) else { return };
                     let (stand, vars) = (live.standing(), live.vars());
                     b.set_label(&sheet::filled(&label, &live.setters, &stand, &vars));
-                    b.set_tooltip_text(Some(sheet::filled(&send, &live.setters, &stand, &vars)).filter(|_| send != label).as_deref());
+                    b.set_tooltip_text((send != label).then(|| sheet::filled(&send, &live.setters, &stand, &vars)).as_deref());
                 }
             };
             show();

@@ -615,7 +615,7 @@ impl Transcript {
     }
 
     fn step(&self, step: Step) -> Block {
-        self.subagents.get(&step.call_id).cloned().map_or_else(|| Block::Step(step), Block::Subagent)
+        self.subagents.get(&step.call_id).cloned().map_or(Block::Step(step), Block::Subagent)
     }
 
     /// The conversation as blocks, oldest first.

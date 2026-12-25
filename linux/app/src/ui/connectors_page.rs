@@ -639,7 +639,7 @@ impl ConnectorsPage {
             b.append(&gtk::Label::builder().label(&p.name).xalign(0.0).hexpand(true).ellipsize(pango::EllipsizeMode::End).build());
             b
         };
-        let shown = profiles.iter().find(|p| p.id == at).map(&inside).unwrap_or_default();
+        let shown = profiles.iter().find(|p| p.id == at).map(inside).unwrap_or_default();
         let mark = icons::image("chevron-down");
         mark.add_css_class("chevron");
         shown.append(&mark);

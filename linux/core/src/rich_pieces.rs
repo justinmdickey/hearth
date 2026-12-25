@@ -1428,7 +1428,7 @@ fn compare(raw: &Obj) -> Option<Obj> {
         let row_keys = |r: &Obj| -> Vec<String> { r.keys().filter(|k| ![COMPARE_LABELS, COMPARE_NOTES, COMPARE_OTHER].iter().any(|l| l.contains(&low(k).as_str()))).cloned().collect() };
         if names.iter().all(String::is_empty) {
             // Nobody named the sides: they are the keys every row has, or the title says them ("Tea vs Coffee").
-            let keys = rows_raw.iter().map(|r| r.as_object().map(&row_keys)).collect::<Option<Vec<_>>>().and_then(|all| all.iter().all(|k| *k == all[0]).then(|| all[0].clone()));
+            let keys = rows_raw.iter().map(|r| r.as_object().map(row_keys)).collect::<Option<Vec<_>>>().and_then(|all| all.iter().all(|k| *k == all[0]).then(|| all[0].clone()));
             if let Some(keys) = keys.filter(|k| k.len() >= 2 && !k.iter().any(|k| SIDES.iter().any(|s| s.contains(&k.as_str())))) {
                 names = keys.iter().map(|k| k.trim().to_owned()).collect();
                 keyed = true;
