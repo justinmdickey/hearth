@@ -431,6 +431,19 @@ object Blocks18 {
 
     fun steps(info: String, src: String): StepsBlock? {
         val title = info.trim().ifEmpty { null }; if (title != null && title.length > 80) return null
+        // Written as a JSON object with items (the shape of a list part) instead of numbered lines: the same steps.
+        if (src.trimStart().startsWith("{")) {
+            val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(src) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return null
+            fun word(v: kotlinx.serialization.json.JsonElement?) = (v as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            val head = title ?: word(o["title"])?.ifEmpty { null }; if (head != null && head.length > 80) return null
+            val items = (o["items"] as? kotlinx.serialization.json.JsonArray ?: return null).map { i ->
+                val t = word(i) ?: word((i as? kotlinx.serialization.json.JsonObject)?.get("text")) ?: return null
+                val d = word((i as? kotlinx.serialization.json.JsonObject)?.get("detail"))?.ifEmpty { null }
+                if (t.isEmpty() || t.length > 80 || (d != null && d.length > 300)) return null
+                t to d
+            }
+            return if (items.size in 2..20) StepsBlock(head, items) else null
+        }
         var n = 0
         val steps = body(src).map { l ->
             val m = Regex("^(\\d+)[.)]\\s+(.*)$").matchEntire(l) ?: return null

@@ -42,7 +42,8 @@ message pick the pretend answer: `table`, `code`, `long`, `delete` (asks first),
 opening a window (in a headless Weston, which has to be installed), checks each step and saves a
 picture of it. With a name behind the folder it does one walk, `--list` prints the names: the
 whole app in dark and light at three widths, the sizes of the interface, everything a reply can
-hold (`rich-dark`), chats, pages, a long chat. CI runs every walk of the list as a job of its own
+hold (`rich-dark`), the newer parts of a layout (`pieces`: values that are set, drawings, lanes,
+marks, timers), chats, pages, a long chat. CI runs every walk of the list as a job of its own
 and keeps its pictures as `screens-<walk>`; a walk that did not get to its end fails the run.
 
 ## Sizes

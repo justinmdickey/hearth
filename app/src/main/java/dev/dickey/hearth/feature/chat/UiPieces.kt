@@ -1,0 +1,735 @@
+package dev.dickey.hearth.feature.chat
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.pow
+
+/**
+ * The newer parts of a `ui` block, as the server reads them (`hearth-blocks.ts`) and the desktop app too (`rich_pieces.rs`):
+ * values a person sets (`slider`, `pick`, `toggle`) with `{formulas}` that follow them, lists to tick or reveal, a `timer`,
+ * a described drawing (`draw`), items on a scale (`lanes`), small marks beside words and a big figure.
+ *
+ * Everything here is plain reading and arithmetic: other spellings are read as the part they mean, a formula is a small
+ * recursive-descent calculation (nothing is ever run), and whatever cannot be read falls back to words in [Ui18].
+ */
+object UiPieces {
+    val tones = listOf("plain", "muted", "accent", "good", "warn", "bad", "info")
+    val shapes = listOf("rect", "circle", "line", "path", "label")
+    val icons = listOf("check", "cross", "star", "heart", "warn", "info", "up", "down", "right", "left", "sun", "moon", "cloud", "rain", "snow", "bolt", "leaf", "clock", "flag", "home", "plane", "phone", "music", "tool", "cup", "mail", "gear", "ball")
+    private val colorTones = mapOf("green" to "good", "red" to "bad", "yellow" to "warn", "orange" to "warn", "amber" to "warn", "blue" to "info", "cyan" to "info", "teal" to "info", "purple" to "accent", "violet" to "accent", "pink" to "accent", "gray" to "muted", "grey" to "muted", "brown" to "muted", "black" to "plain", "white" to "plain", "success" to "good", "warning" to "warn", "error" to "bad", "danger" to "bad", "neutral" to "plain", "primary" to "accent", "secondary" to "muted")
+    private val partAliases: Map<String, String> = listOf("week", "schedule", "gantt", "calendar", "lane", "tracks", "swimlane", "swimlanes", "agenda").associateWith { "lanes" } +
+        mapOf("gauge" to "meter", "progress" to "meter", "metric" to "stat", "range" to "slider", "select" to "pick", "dropdown" to "pick", "picker" to "pick", "segmented" to "pick", "switch" to "toggle", "checkbox" to "toggle", "countdown" to "timer", "canvas" to "draw", "drawing" to "draw", "diagram" to "draw", "svg" to "draw")
+    private val iconAliases = mapOf("tick" to "check", "done" to "check", "yes" to "check", "ok" to "check", "x" to "cross", "no" to "cross", "close" to "cross", "warning" to "warn", "alert" to "warn", "caution" to "warn", "arrow_up" to "up", "arrow_down" to "down", "arrow_right" to "right", "arrow_left" to "left", "sunny" to "sun", "night" to "moon", "cloudy" to "cloud", "rainy" to "rain", "umbrella" to "rain", "lightning" to "bolt", "energy" to "bolt", "zap" to "bolt", "plant" to "leaf", "time" to "clock", "timer" to "clock", "pin" to "flag", "location" to "flag", "house" to "home", "flight" to "plane", "travel" to "plane", "call" to "phone", "note" to "music", "wrench" to "tool", "tools" to "tool", "coffee" to "cup", "drink" to "cup", "email" to "mail", "settings" to "gear", "sport" to "ball", "favorite" to "heart", "love" to "heart")
+    private val shapeAliases = mapOf("curve" to "path", "spline" to "path", "rectangle" to "rect", "box" to "rect", "square" to "rect", "ellipse" to "circle", "dot" to "circle", "arc" to "circle", "arrow" to "line", "polyline" to "path", "polygon" to "path", "text" to "label")
+    private val sides = mapOf("east" to "right", "west" to "left", "north" to "top", "south" to "bottom", "up" to "top", "down" to "bottom", "above" to "top", "below" to "bottom")
+    private val markKeys = listOf("bar", "ring", "dots", "icon", "tone", "progress", "percent", "rating", "stars", "color", "colour", "level")
+    private val varName = Regex("^[A-Za-z][A-Za-z0-9_]{0,31}$")
+    private val formula = Regex("\\{([^{}]{1,400})\\}")
+    private val word = Regex("[A-Za-z][A-Za-z0-9_]*")
+
+    // ---- JSON as the server's language sees it
+
+    fun str(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+    fun num(e: JsonElement?): Double? = (e as? JsonPrimitive)?.takeIf { !it.isString && it !is JsonNull && it.booleanOrNull == null }?.doubleOrNull?.takeIf { it.isFinite() }
+    private fun bool(e: JsonElement?): Boolean? = (e as? JsonPrimitive)?.takeIf { !it.isString && it !is JsonNull }?.booleanOrNull
+    private fun J(s: String): JsonElement = JsonPrimitive(s)
+    private fun J(d: Double): JsonElement = JsonPrimitive(d)
+    /** Two written values that are the same value: `5` and `5.0`, or the same words. */
+    private fun same(a: JsonElement?, b: JsonElement?): Boolean {
+        if (a == null || b == null) return false
+        val x = num(a); val y = num(b)
+        if (x != null || y != null) return x != null && y != null && x == y
+        return a == b
+    }
+    /** A value as words: a whole number without a point. */
+    private fun words(e: JsonElement?): String = when {
+        e == null -> "undefined"
+        num(e) != null -> plain(num(e)!!)
+        e is JsonPrimitive -> e.content
+        else -> ""
+    }
+    private fun plain(d: Double): String = if (d == floor(d) && abs(d) < 1e15) d.toLong().toString() else d.toString()
+
+    // ---- formulas
+
+    private val funcs: Map<String, IntRange> = listOf("sqrt", "cbrt", "abs", "floor", "ceil", "trunc", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan").associateWith { 1..1 } +
+        mapOf("log" to 1..2, "pow" to 2..2, "min" to 1..8, "max" to 1..8, "round" to 1..2, "mod" to 2..2)
+
+    private class No : Exception()
+
+    private fun roundHalfAway(x: Double, digits: Double): Double {
+        if (digits != floor(digits) || digits < 0 || digits > 10) return Double.NaN
+        if (!x.isFinite()) return x
+        val r = java.math.BigDecimal(abs(x).toString()).setScale(digits.toInt(), java.math.RoundingMode.HALF_UP).toDouble()
+        return if (x < 0) -r else r
+    }
+
+    private fun call(name: String, a: List<Double>): Double = when (name) {
+        "sqrt" -> kotlin.math.sqrt(a[0]); "cbrt" -> Math.cbrt(a[0]); "abs" -> abs(a[0]); "floor" -> floor(a[0]); "ceil" -> kotlin.math.ceil(a[0]); "trunc" -> kotlin.math.truncate(a[0])
+        "exp" -> kotlin.math.exp(a[0]); "ln" -> kotlin.math.ln(a[0]); "log2" -> kotlin.math.log2(a[0]); "log10" -> kotlin.math.log10(a[0])
+        "sin" -> kotlin.math.sin(a[0]); "cos" -> kotlin.math.cos(a[0]); "tan" -> kotlin.math.tan(a[0]); "asin" -> kotlin.math.asin(a[0]); "acos" -> kotlin.math.acos(a[0]); "atan" -> kotlin.math.atan(a[0])
+        "log" -> if (a.size == 1) kotlin.math.log10(a[0]) else kotlin.math.ln(a[0]) / kotlin.math.ln(a[1])
+        "pow" -> a[0].pow(a[1])
+        "min" -> a.fold(Double.POSITIVE_INFINITY) { x, y -> if (x.isNaN() || y.isNaN()) Double.NaN else minOf(x, y) }
+        "max" -> a.fold(Double.NEGATIVE_INFINITY) { x, y -> if (x.isNaN() || y.isNaN()) Double.NaN else maxOf(x, y) }
+        "round" -> roundHalfAway(a[0], if (a.size == 1) 0.0 else a[1])
+        "mod" -> if (a[1] == 0.0) Double.NaN else a[0] - a[1] * floor(a[0] / a[1])
+        else -> throw No()
+    }
+
+    private sealed interface Tok { data class N(val v: Double) : Tok; data class Id(val v: String) : Tok; data class Op(val v: Char) : Tok }
+
+    private fun tokens(s: String): List<Tok>? {
+        val out = ArrayList<Tok>(); var i = 0
+        fun digit(k: Int) = k < s.length && s[k] in '0'..'9'
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch.isWhitespace()) { i++; continue }
+            if (digit(i) || (ch == '.' && digit(i + 1))) {
+                val st = i
+                if (digit(i)) { while (digit(i)) i++; if (i < s.length && s[i] == '.') { i++; while (digit(i)) i++ } } else { i++; while (digit(i)) i++ }
+                if (i < s.length && (s[i] == 'e' || s[i] == 'E')) { var j = i + 1; if (j < s.length && (s[j] == '+' || s[j] == '-')) j++; if (digit(j)) { while (digit(j)) j++; i = j } }
+                out += Tok.N(s.substring(st, i).toDoubleOrNull() ?: return null); continue
+            }
+            if (ch in 'A'..'Z' || ch in 'a'..'z') { val st = i; while (i < s.length && (s[i] in 'A'..'Z' || s[i] in 'a'..'z' || s[i] in '0'..'9' || s[i] == '_')) i++; out += Tok.Id(s.substring(st, i)); continue }
+            if (ch in "+-*/%^(),") { out += Tok.Op(ch); i++; continue }
+            return null
+        }
+        return out
+    }
+
+    private fun eval(expr: String, vars: Map<String, Double>): Double? {
+        if (expr.length > 400) return null
+        val toks = tokens(expr) ?: return null
+        var p = 0; var depth = 0
+        fun isOp(c: Char): Boolean { val t = toks.getOrNull(p); return t is Tok.Op && t.v == c }
+        fun enter() { if (++depth > 20) throw No() }
+        lateinit var additive: () -> Double
+        lateinit var unary: () -> Double
+        fun primary(): Double {
+            val t = toks.getOrNull(p++) ?: throw No()
+            if (t is Tok.N) return t.v
+            if (t is Tok.Op) { if (t.v != '(') throw No(); enter(); val v = additive(); depth--; if (!isOp(')')) throw No(); p++; return v }
+            val name = (t as Tok.Id).v
+            // A name followed by a bracket is the function, also when a control has that name.
+            if (isOp('(') && name in funcs) {
+                p++
+                val args = ArrayList<Double>()
+                enter()
+                if (!isOp(')')) while (true) { args += additive(); if (isOp(',')) { p++; continue }; break }
+                depth--
+                if (!isOp(')')) throw No()
+                p++
+                if (args.size !in funcs.getValue(name)) throw No()
+                return call(name, args)
+            }
+            vars[name]?.let { return it }
+            return when (name) { "pi" -> Math.PI; "e" -> Math.E; else -> throw No() }
+        }
+        unary = {
+            enter()
+            try {
+                if (isOp('-')) { p++; -unary() } else if (isOp('+')) { p++; unary() } else { val b = primary(); if (isOp('^')) { p++; b.pow(unary()) } else b }
+            } finally { depth-- }
+        }
+        fun multiplicative(): Double {
+            var v = unary()
+            while (true) { if (isOp('*')) { p++; v *= unary() } else if (isOp('/')) { p++; v /= unary() } else if (isOp('%')) { p++; v %= unary() } else return v }
+        }
+        additive = {
+            var v = multiplicative()
+            while (true) { if (isOp('+')) { p++; v += multiplicative() } else if (isOp('-')) { p++; v -= multiplicative() } else break }
+            v
+        }
+        return try { val v = additive(); if (p != toks.size || !v.isFinite()) null else v } catch (_: No) { null }
+    }
+
+    private val mathDot = Regex("\\bMath\\s*\\.\\s*")
+    private val bigPi = Regex("\\bPI\\b")
+    private val toLocale = Regex("\\.\\s*toLocaleString\\s*\\(\\s*\\)")
+    private val toFixed = Regex("\\.\\s*toFixed\\s*\\(\\s*(\\d?)\\s*\\)")
+    private fun wordChar(c: Char) = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '_'
+
+    /** A formula as the calc language reads it: `Math.pow(a, b)`, `a ** b`, `(x).toFixed(1)`, `Math.PI`, `x.toLocaleString()` each have one plain meaning. */
+    fun expr(src: String): String {
+        var e = src.replace(mathDot, "").replace("**", "^").replace(bigPi, "pi").replace(toLocale, "")
+        repeat(8) {
+            val m = toFixed.find(e) ?: return e
+            val at = m.range.first
+            var start = at
+            if (start > 0 && e[start - 1] == ')') {
+                var depth = 0
+                start = at - 1
+                while (start >= 0) { if (e[start] == ')') depth++ else if (e[start] == '(' && --depth == 0) break; start-- }
+                if (start < 0) return e
+                while (start > 0 && wordChar(e[start - 1])) start--
+            } else { while (start > 0 && (wordChar(e[start - 1]) || e[start - 1] == '.')) start-- }
+            if (start == at) return e
+            e = e.substring(0, start) + "round(" + e.substring(start, at) + ", " + m.groupValues[1].ifEmpty { "0" } + ")" + e.substring(m.range.last + 1)
+        }
+        return e
+    }
+
+    /** What a formula comes to with these values; null when it cannot be worked out. */
+    fun calc(src: String, vars: Map<String, Double>): Double? = eval(expr(src), vars)
+
+    /** A formula whose closing brace was forgotten ("{round(a * b, 2)") gets it back, when it is the last thing in its text and its brackets are even. */
+    fun braces(v: JsonElement, depth: Int = 0): JsonElement {
+        if (depth > 14) return v
+        str(v)?.let { s ->
+            val i = s.lastIndexOf('{')
+            if (i < 0 || s.indexOf('}', i) >= 0) return v
+            val tail = s.substring(i + 1).trimEnd()
+            if (tail.isEmpty() || tail.length > 400) return v
+            var d = 0
+            for (ch in tail) { if (ch == '(') d++ else if (ch == ')' && --d < 0) return v }
+            val first = tail.first(); val last = tail.last()
+            val ok = d == 0 && (wordChar(first) || first == '(' || first == '.' || first.isWhitespace() || first == '-') && (wordChar(last) || last == ')') && tail.any { it in "-+*/^(" }
+            return if (ok) J(s.trimEnd() + "}") else v
+        }
+        if (v is JsonArray) return JsonArray(v.map { braces(it, depth + 1) })
+        if (v is JsonObject) return JsonObject(v.mapValuesTo(LinkedHashMap()) { braces(it.value, depth + 1) })
+        return v
+    }
+
+    /** 1234.5 -> "1,234.5", 3 -> "3": at most two decimals. */
+    fun number(v: Double): String {
+        val r = roundHalfAway(v, 2.0)
+        val fixed = java.math.BigDecimal(abs(r).toString()).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+        val whole = fixed.substringBefore('.'); val frac = fixed.substringAfter('.', "").trimEnd('0')
+        val grouped = whole.reversed().chunked(3).joinToString(",").reversed()
+        return (if (r < 0) "-" else "") + grouped + if (frac.isEmpty()) "" else ".$frac"
+    }
+
+    private val thousands = Regex("(\\d),(?=\\d{3})")
+    private val firstNumber = Regex("-?\\d+(?:\\.\\d+)?")
+    /** The number an option of a pick stands for: itself, or the first number written in it ("15 years", "18%"), else its place in the list from 1. */
+    fun option(v: JsonElement?, i: Int): Double {
+        num(v)?.let { return it }
+        val m = str(v)?.let { firstNumber.find(it.replace(thousands, "$1")) }
+        return m?.value?.toDoubleOrNull() ?: (i + 1).toDouble()
+    }
+
+    private val oneFormula = Regex("^\\{[^{}]*\\}$")
+    /** A number, or text that is one formula (`{rate / 12}`, braces optional). Null: cannot be worked out. */
+    fun value(v: JsonElement?, vars: Map<String, Double>): Double? {
+        if (v is JsonPrimitive && !v.isString) return num(v)
+        val s = str(v) ?: return null
+        val t = (str(braces(J(s))) ?: s).trim()
+        return calc(if (oneFormula.matches(t)) t.substring(1, t.length - 1) else t, vars)
+    }
+
+    /** Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank. Without set values the text is left alone. */
+    fun fill(text: String, vars: Map<String, Double>): String {
+        if (vars.isEmpty() || !text.contains('{')) return text
+        return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
+    }
+
+    /** A figure (the value of a stat or of a pair): a formula in it is always worked out, or a dash; it is never shown as it was written. */
+    fun figure(text: String, vars: Map<String, Double>): String {
+        if (!text.contains('{')) return text
+        return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
+    }
+
+    /** Every name used inside a `{formula}` anywhere in the block. */
+    fun namesUsed(root: JsonElement): Set<String> {
+        val out = HashSet<String>()
+        fun walk(v: JsonElement, depth: Int) {
+            if (depth > 12) return
+            str(v)?.let { s -> formula.findAll(s).forEach { m -> word.findAll(m.groupValues[1]).forEach { out += it.value } }; return }
+            if (v is JsonArray) v.forEach { walk(it, depth + 1) }
+            if (v is JsonObject) v.values.forEach { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return out
+    }
+
+    /**
+     * The values of a block by name, in reading order: controls, then any stat or meter that carries a name.
+     * [set] holds what the person has set since; a name not in it has its first value.
+     */
+    fun vars(root: JsonElement, set: Map<String, Double> = emptyMap()): Map<String, Double> {
+        val vars = LinkedHashMap<String, Double>()
+        fun walk(v: JsonElement, d: Int) {
+            if (v !is JsonObject || d > 12) return
+            val o = normPart(v)
+            val name = str(o["name"])?.takeIf { varName.matches(it) }
+            if (name != null) when (str(o["type"])) {
+                "slider" -> (set[name] ?: num(o["value"]) ?: num(o["min"]))?.let { vars[name] = it }
+                "toggle" -> vars[name] = set[name] ?: if (bool(o["value"]) == true) 1.0 else 0.0
+                "pick" -> (o["options"] as? JsonArray)?.takeIf { it.isNotEmpty() }?.let { opts ->
+                    val i = maxOf(0, opts.indexOfFirst { same(it, o["value"]) })
+                    vars[name] = set[name] ?: option(opts[i], i)
+                }
+                "stat", "meter" -> value(o["value"], vars)?.let { vars[name] = it }
+            }
+            (v["children"] as? JsonArray)?.forEach { walk(it, d + 1) }
+            (v["tabs"] as? JsonArray)?.forEach { walk(it, d + 1) }
+        }
+        walk(root, 0)
+        return vars
+    }
+
+    // ---- other spellings
+
+    private fun toneWord(v: JsonElement?): String? {
+        val s = str(v) ?: return null
+        var w = s.lowercase()
+        for (pre in listOf("light", "dark")) if (w.startsWith(pre)) { w = w.removePrefix(pre); if (w.startsWith(" ") || w.startsWith("-")) w = w.substring(1); break }
+        return if (w in tones) w else colorTones[w] ?: "plain"
+    }
+
+    private fun pickKey(o: MutableMap<String, JsonElement>, to: String, from: List<String>) {
+        if (to in o) return
+        for (k in from) if (k in o) { o[to] = o.getValue(k); o.remove(k); return }
+    }
+
+    private val spaces = Regex("[ -]+")
+
+    /** A mark beside words: `bar` or `ring` (0 to 100), `dots` filled `of` so many, an `icon` by name, in a `tone`. The same object back when it carries none. */
+    fun normMark(raw: JsonObject): JsonObject {
+        if (markKeys.none { it in raw }) return raw
+        val o = LinkedHashMap(raw)
+        pickKey(o, "bar", listOf("progress", "percent")); pickKey(o, "dots", listOf("rating", "stars")); pickKey(o, "of", listOf("outOf", "out_of", "max")); pickKey(o, "tone", listOf("color", "colour", "level"))
+        if ("tone" in o) o["tone"] = J(toneWord(o["tone"]) ?: "plain")
+        str(o["icon"])?.let { s -> val w = s.lowercase().replace(spaces, "_"); val k = if (w in icons) w else iconAliases[w]; if (k == null) o.remove("icon") else o["icon"] = J(k) }
+        return JsonObject(o)
+    }
+
+    private fun cellOf(c: JsonObject): JsonObject {
+        val out = LinkedHashMap(normMark(c))
+        pickKey(out, "text", listOf("value", "label"))
+        num(out["text"])?.let { out["text"] = J(plain(it)) }
+        return JsonObject(out)
+    }
+
+    private val numeric = Regex("^-?\\d+(\\.\\d+)?$")
+    private val shareText = Regex("^\\s*\\d+(\\.\\d+)?\\s*%?\\s*$")
+    private val leadingNumber = Regex("^\\s*\\d+(\\.\\d+)?")
+    private val noFill = Regex("^(none|transparent)$", RegexOption.IGNORE_CASE)
+
+    /** A part with its type and keys under their own names. Only the new parts are touched: what drew before is read as before. */
+    fun normPart(raw: JsonObject): JsonObject {
+        val t0 = str(raw["type"]) ?: ""
+        val t = partAliases[t0.lowercase()] ?: t0
+        fun typed(): LinkedHashMap<String, JsonElement> = LinkedHashMap(raw).also { it["type"] = J(t) }
+        if (t == "list" || t == "pairs") {
+            val items = raw["items"] as? JsonArray ?: return raw
+            if (items.none { it is JsonObject && normMark(it) !== it }) return raw
+            return JsonObject(LinkedHashMap(raw).also { it["items"] = JsonArray(items.map { x -> if (x is JsonObject) normMark(x) else x }) })
+        }
+        if (t == "table") {
+            val rows = raw["rows"] as? JsonArray ?: return raw
+            if (rows.none { r -> r is JsonArray && r.any { it is JsonObject } }) return raw
+            return JsonObject(LinkedHashMap(raw).also { it["rows"] = JsonArray(rows.map { r -> if (r is JsonArray) JsonArray(r.map { c -> if (c is JsonObject) cellOf(c) else c }) else r }) })
+        }
+        if (t == "lanes") {
+            val o = typed()
+            pickKey(o, "labels", listOf("columns", "scale", "days", "hours", "stops")); pickKey(o, "rows", listOf("lanes", "tracks", "children"))
+            val labels = (o["labels"] as? JsonArray)?.map { words(it).trim().lowercase() } ?: emptyList()
+            fun place(v: JsonElement?, end: Boolean): JsonElement? {
+                val s = str(v) ?: return v
+                val i = labels.indexOf(s.trim().lowercase())
+                return if (i < 0) (if (numeric.matches(s.trim())) J(s.trim().toDouble()) else v) else J((i + if (end) 1 else 0).toDouble())
+            }
+            (o["rows"] as? JsonArray)?.let { rows ->
+                o["rows"] = JsonArray(rows.map { r ->
+                    if (r !is JsonObject) return@map r
+                    val row = LinkedHashMap(r)
+                    pickKey(row, "label", listOf("title", "name")); pickKey(row, "items", listOf("bars", "events", "blocks", "spans", "children"))
+                    (row["items"] as? JsonArray)?.let { items ->
+                        row["items"] = JsonArray(items.map { it0 ->
+                            if (it0 !is JsonObject) return@map it0
+                            val b = LinkedHashMap(it0)
+                            pickKey(b, "from", listOf("at", "start", "day", "col", "column")); pickKey(b, "to", listOf("end", "until")); pickKey(b, "label", listOf("title", "text", "name")); pickKey(b, "tone", listOf("color", "colour", "level"))
+                            place(b["from"], false).let { if (it == null) b.remove("from") else b["from"] = it }
+                            if ("to" in b) place(b["to"], true)?.let { b["to"] = it }
+                            for (k in listOf("span", "length", "duration")) { val n = num(b[k]); val from = num(b["from"]); if (n != null && from != null && "to" !in b) { b["to"] = J(from + n); b.remove(k) } }
+                            if ("tone" in b) b["tone"] = J(toneWord(b["tone"]) ?: "plain")
+                            JsonObject(b)
+                        })
+                    }
+                    JsonObject(row)
+                })
+            }
+            return JsonObject(o)
+        }
+        if (t !in setOf("slider", "pick", "toggle", "timer", "draw")) return if (t == t0) raw else JsonObject(typed())
+        val o = typed()
+        str(o["name"])?.let { o["name"] = J(it.trim().replace(spaces, "_")) }
+        when (t) {
+            "slider" -> pickKey(o, "value", listOf("start", "default", "initial"))
+            "pick" -> {
+                pickKey(o, "options", listOf("choices", "items", "values")); pickKey(o, "value", listOf("start", "default", "selected", "initial"))
+                (o["options"] as? JsonArray)?.let { opts -> o["options"] = JsonArray(opts.map { x -> if (x is JsonObject) (listOf("label", "text", "value").firstNotNullOfOrNull { k -> x[k]?.takeIf { it !is JsonNull } } ?: JsonNull) else x }) }
+            }
+            "toggle" -> pickKey(o, "value", listOf("on", "default", "checked", "start"))
+            "timer" -> {
+                pickKey(o, "seconds", listOf("duration", "time"))
+                if ("seconds" !in o) num(o["minutes"])?.let { m -> o["seconds"] = J(floor(m * 60 + 0.5)); o.remove("minutes") }
+                pickKey(o, "label", listOf("title", "name"))
+            }
+            "draw" -> {
+                pickKey(o, "shapes", listOf("items", "elements", "children", "content")); pickKey(o, "caption", listOf("title", "label")); pickKey(o, "alt", listOf("description", "desc"))
+                for (key in listOf("caption", "alt")) if (str(o[key])?.trim() == "") o.remove(key)
+                (o["shapes"] as? JsonArray)?.let { list -> o["shapes"] = JsonArray(list.map { x -> if (x is JsonObject) normShape(x) else x }.filter { x -> !(x is JsonObject && str(x["shape"]) == "label" && "text" !in x) }) }
+            }
+        }
+        return JsonObject(o)
+    }
+
+    private fun normShape(x: JsonObject): JsonObject {
+        val sh = LinkedHashMap(x)
+        pickKey(sh, "shape", listOf("type", "kind"))
+        val k0 = str(sh["shape"])?.lowercase() ?: ""
+        val k = shapeAliases[k0] ?: k0
+        sh["shape"] = J(k)
+        if (k0 == "arrow" && "arrow" !in sh) sh["arrow"] = JsonPrimitive(true)
+        if (k0 == "polygon" && "closed" !in sh) sh["closed"] = JsonPrimitive(true)
+        if ((k0 == "curve" || k0 == "spline") && "smooth" !in sh) sh["smooth"] = JsonPrimitive(true)
+        for (key in listOf("label", "text")) str(sh[key])?.let { v -> val tr = v.trim(); if (tr.isEmpty()) sh.remove(key) else if (tr.length > 60) sh[key] = J(tr.substring(0, 59) + "\u2026") }
+        pickKey(sh, "x", listOf("cx", "left")); pickKey(sh, "y", listOf("cy", "top"))
+        pickKey(sh, "share", listOf("part", "lit", "filled", "percent")); pickKey(sh, "side", listOf("from_side", "edge"))
+        str(sh["share"])?.let { s -> if (shareText.matches(s)) leadingNumber.find(s)?.value?.trim()?.toDoubleOrNull()?.let { sh["share"] = J(it) } }
+        num(sh["share"])?.let { v0 -> val v = if (v0 > 1) v0 / 100 else v0; sh["share"] = J(v.coerceIn(0.0, 1.0)) }
+        str(sh["side"])?.let { s -> val sd = s.trim().lowercase(); sh["side"] = J(sides[sd] ?: sd) }
+        if ("share" !in sh) sh.remove("side")
+        pickKey(sh, "w", listOf("width")); pickKey(sh, "h", listOf("height")); pickKey(sh, "r", listOf("radius", "rx"))
+        pickKey(sh, "x1", listOf("fromX")); pickKey(sh, "y1", listOf("fromY")); pickKey(sh, "x2", listOf("toX")); pickKey(sh, "y2", listOf("toY"))
+        val from = sh["from"]; val to = sh["to"]
+        if (k == "line" && from is JsonArray && to is JsonArray) {
+            from.getOrNull(0)?.let { sh["x1"] = it }; from.getOrNull(1)?.let { sh["y1"] = it }; to.getOrNull(0)?.let { sh["x2"] = it }; to.getOrNull(1)?.let { sh["y2"] = it }
+            if (from.size < 2 || to.size < 2) { if (from.isEmpty()) sh.remove("x1"); if (from.size < 2) sh.remove("y1"); if (to.isEmpty()) sh.remove("x2"); if (to.size < 2) sh.remove("y2") }
+            sh.remove("from"); sh.remove("to")
+        }
+        if (k == "label") pickKey(sh, "text", listOf("label", "content", "value")) else pickKey(sh, "label", listOf("text", "title", "name"))
+        pickKey(sh, "tone", listOf("color", "colour", "level", "stroke"))
+        str(sh["fill"])?.let { f -> if ("tone" !in sh) sh["tone"] = J(f); sh["fill"] = JsonPrimitive(!noFill.matches(f)) }
+        if (str(sh["tone"]) != null) sh["tone"] = J(toneWord(sh["tone"]) ?: "plain")
+        return JsonObject(sh)
+    }
+
+    // ---- the rules of each new part (a part that breaks one is shown as its words by Ui18)
+
+    class Bad : Exception()
+    private fun bad(): Nothing = throw Bad()
+
+    private fun text(o: JsonObject, k: String, min: Int, max: Int, req: Boolean): String? {
+        val v = o[k]
+        if (v == null || v is JsonNull) { if (req) bad(); return null }
+        val t = (str(v) ?: bad()).trim()
+        if (t.length < min || t.length > max) bad()
+        return t
+    }
+    private fun flag(o: JsonObject, k: String): Boolean? { val v = o[k] ?: return null; return bool(v) ?: bad() }
+    private fun number(o: JsonObject, k: String): Double? { val v = o[k] ?: return null; return num(v) ?: bad() }
+    private fun oneOf(o: JsonObject, k: String, allowed: List<String>): String? { val v = o[k] ?: return null; return str(v)?.takeIf { it in allowed } ?: bad() }
+    private fun list(o: JsonObject, k: String, min: Int, max: Int): JsonArray { val v = o[k] as? JsonArray ?: bad(); if (v.size < min || v.size > max) bad(); return v }
+
+    /** What a block's formulas are checked against: its values as first shown, and every name a formula uses. */
+    class Ctx(val vars: Map<String, Double>, val used: Set<String>) {
+        companion object { fun of(root: JsonElement) = Ctx(vars(root), namesUsed(root)) }
+    }
+
+    /** Every `{formula}` in shown words must work out with the block's values as first shown. */
+    fun formulas(v: JsonElement?, x: Ctx) {
+        val s = str(v) ?: return
+        if (x.vars.isEmpty()) return
+        for (m in formula.findAll(s)) if (calc(m.groupValues[1], x.vars) == null) bad()
+    }
+    private fun live(v: JsonElement?, x: Ctx): Double = value(v, x.vars) ?: bad()
+
+    /** The name of a value: of a control (which at least one formula must use), or of a figure other formulas name. */
+    fun name(o: JsonObject, req: Boolean, x: Ctx) {
+        val n = text(o, "name", 1, 32, req) ?: return
+        if (!varName.matches(n) || n == "pi" || n == "e") bad()
+        if (req && n !in x.used) bad()   // a control that moves nothing is not drawn
+    }
+
+    /** The mark beside the words of a list item, a pair or a table cell. */
+    fun mark(m: JsonObject, x: Ctx) {
+        for (k in listOf("bar", "ring")) if (k in m) { val v = live(m[k], x); if (v < 0 || v > 100) bad() }
+        if ("dots" in m) { val of = number(m, "of") ?: 5.0; val d = number(m, "dots")!!; if (of != floor(of) || of < 1 || of > 10 || d < 0 || d > of) bad() }
+        oneOf(m, "icon", icons); oneOf(m, "tone", tones)
+    }
+
+    private fun shape(sh: JsonElement, x: Ctx) {
+        if (sh !is JsonObject) bad()
+        val k = oneOf(sh, "shape", shapes) ?: bad()
+        oneOf(sh, "tone", tones); flag(sh, "fill")
+        fun need(vararg keys: String) = keys.forEach { live(sh[it], x) }
+        if (k == "rect" || k == "circle") {
+            if ("share" in sh) {
+                val v = sh["share"]
+                if (v is JsonPrimitive && !v.isString && v !is JsonNull && v.booleanOrNull == null) { val n = num(v) ?: bad(); if (n < 0 || n > 1) bad() } else live(v, x)
+                if ("side" in sh && str(sh["side"]) !in listOf("left", "right", "top", "bottom")) bad()
+            }
+        } else if ("share" in sh || "side" in sh) bad()
+        when (k) {
+            "rect" -> need("x", "y", "w", "h")
+            "circle" -> { need("x", "y", "r"); if ("from" in sh || "to" in sh) need("from", "to") }
+            "line" -> { need("x1", "y1", "x2", "y2"); flag(sh, "arrow") }
+            "path" -> {
+                for (pt in list(sh, "points", 2, 40)) { if (pt !is JsonArray || pt.size != 2) bad(); live(pt[0], x); live(pt[1], x) }
+                flag(sh, "closed"); flag(sh, "smooth")
+            }
+        }
+        if (k == "label") { need("x", "y"); text(sh, "text", 1, 60, true); formulas(sh["text"], x) } else { text(sh, "label", 1, 60, false); formulas(sh["label"], x) }
+    }
+
+    /**
+     * One of the new parts, checked: its props as they are drawn (a drawing without the shapes that could not be read,
+     * each counted in [broken]). Throws [Bad] when the part breaks a rule. Null: not one of the new parts.
+     */
+    fun check(t: String, o: JsonObject, x: Ctx, broken: MutableList<String>): JsonObject? {
+        when (t) {
+            "slider" -> {
+                name(o, true, x); text(o, "label", 1, 60, false); text(o, "unit", 0, 40, false)
+                val min = number(o, "min"); val max = number(o, "max"); val step = number(o, "step")
+                if (min == null || max == null || min >= max) bad()
+                val v = number(o, "value") ?: min
+                if (v < min || v > max) bad()
+                if (step != null && !(step > 0)) bad()
+            }
+            "pick" -> {
+                name(o, true, x); text(o, "label", 1, 60, false); text(o, "unit", 0, 40, false)
+                val opts = list(o, "options", 2, 8)
+                if (!opts.all { e -> num(e) != null || (str(e)?.let { it.trim().isNotEmpty() && it.length <= 30 } == true) }) bad()
+                if ("value" in o && opts.none { same(it, o["value"]) }) bad()
+            }
+            "toggle" -> { name(o, true, x); text(o, "label", 1, 60, true); flag(o, "value") }
+            "timer" -> {
+                val sec = number(o, "seconds")
+                if (sec == null || sec != floor(sec) || sec < 1 || sec > 86400) bad()
+                text(o, "label", 1, 60, false)
+            }
+            "draw" -> {
+                val w = number(o, "width") ?: 100.0; val h = number(o, "height") ?: 60.0
+                if (w < 1 || w > 1000 || h < 1 || h > 1000) bad()
+                text(o, "caption", 1, 120, false); text(o, "alt", 1, 200, false)
+                // A shape that cannot be read is left out and the rest of the drawing stays; a drawing with nothing left is its words.
+                val kept = list(o, "shapes", 1, 60).filter { sh -> try { shape(sh, x); true } catch (_: Bad) { broken += "shape:broken"; false } }
+                if (kept.isEmpty()) bad()
+                return JsonObject(LinkedHashMap(o).also { it["shapes"] = JsonArray(kept) })
+            }
+            "lanes" -> {
+                text(o, "title", 1, 80, false)
+                val labels = list(o, "labels", 2, 31)
+                if (!labels.all { l -> num(l) != null || (str(l)?.let { it.trim().isNotEmpty() && it.length <= 20 } == true) }) bad()
+                for (r in list(o, "rows", 1, 12)) {
+                    if (r !is JsonObject) bad()
+                    text(r, "label", 1, 30, false)
+                    for (it in list(r, "items", 0, 12)) {
+                        if (it !is JsonObject) bad()
+                        val from = number(it, "from"); val to = number(it, "to") ?: from?.plus(1)
+                        if (from == null || to == null || from < 0 || to > labels.size || to <= from) bad()
+                        text(it, "label", 1, 40, false); oneOf(it, "tone", tones)
+                    }
+                }
+            }
+            else -> return null
+        }
+        return o
+    }
+
+    // ---- how a figure is written (the same in every app)
+
+    /** A unit that is really a note ("18% of income", "per person") is written under its figure; a short one ("kg", "%") stays beside it. */
+    fun unitUnder(unit: String?): Boolean = unit != null && unit.trim().let { it.length > 6 || ' ' in it }
+
+    /** A list whose rows carry a mark or a second line has no bullets: the words start at the left edge. A numbered list keeps its numbers. */
+    fun listBare(ordered: Boolean, items: List<JsonElement>): Boolean = !ordered && items.any { it is JsonObject && (listOf("bar", "ring", "dots", "detail").any { k -> k in it && it[k] !is JsonNull }) }
+
+    /**
+     * Which figures share a line in [width] (dp, at text scale [scale]): each line takes figures while their words fit whole, at
+     * most three, so short figures stand side by side and a long one gets a line of its own. Returns the room each figure
+     * needs, line by line. [figures]: for each the length of its label, the length of what is written large, and whether that
+     * is a big figure.
+     */
+    fun statRows(figures: List<Triple<Int, Int, Boolean>>, width: Double, scale: Double): List<List<Double>> {
+        val rows = ArrayList<MutableList<Double>>()
+        for ((label, value, big) in figures) {
+            val need = maxOf(label * 8.5, value * (if (big) 24.0 else 13.5)) * scale + 34
+            val last = rows.lastOrNull()
+            if (last != null && last.size < 3 && last.sum() + last.size * 8 + need <= width) last += need else rows += mutableListOf(need)
+        }
+        return rows
+    }
+
+    private val moneySign = setOf("$", "€", "£", "¥", "US$", "CA$", "A$")
+    fun money(unit: String?): Boolean = unit != null && unit.trim() in moneySign
+
+    /** A money sign goes in front of the number ("$33.98"); % and ° follow without a space; any other unit follows after a space. A value that already carries the unit is left alone. */
+    private val oneDecimal = Regex("-?[\\d,]+\\.\\d")
+    fun withUnit(value: String, unit: String?): String {
+        val u = unit?.trim().orEmpty()
+        if (u.isEmpty() || value.contains(u)) return value
+        if (money(u)) { val v = if (oneDecimal.matches(value)) value + "0" else value; return if (v.startsWith("-")) "-" + u + v.substring(1) else u + v }   // money has two decimals or none: $74.90
+        return if (u.startsWith("%") || u.startsWith("°")) value + u else "$value $u"
+    }
+
+    /** 90 -> "1:30", 3700 -> "1:01:40". */
+    fun clock(seconds: Int): String {
+        val s = maxOf(0, seconds)
+        val tail = ":" + (s % 60).toString().padStart(2, '0')
+        return if (s >= 3600) "${s / 3600}:" + ((s / 60) % 60).toString().padStart(2, '0') + tail else "${s / 60}" + tail
+    }
+
+    /**
+     * A table is never cut off and never scrolls sideways. When its columns do not fit [width], the column with the
+     * longest words leaves the grid and is written under each row with its heading in front; then the next, until what
+     * is left fits. The first column always stays, and a column of short words (under 12) is never moved.
+     * [lens] is the longest cell of each column in characters, [heads] the length of each heading, [char] the width of one.
+     */
+    fun tableUnder(lens: List<Int>, heads: List<Int>, width: Double, char: Double): List<Int> {
+        val under = ArrayList<Int>()
+        fun need() = lens.indices.filter { it !in under }.sumOf { (maxOf(lens[it], heads[it]).coerceIn(4, 28) * char) + 2 * char }
+        while (need() > width) {
+            val rest = lens.indices.filter { it > 0 && it !in under }
+            if (rest.size < 2) break
+            var worst = rest[0]
+            for (i in rest) if (lens[i] > lens[worst]) worst = i
+            if (lens[worst] < 12) break
+            under += worst
+        }
+        return under.sorted()
+    }
+
+    /**
+     * After [tableUnder]: the columns beside the first one keep their own width ([wide]), so more of them go under the
+     * row until the first column has [least] left of [width]. A column without a mark goes first, the widest of those first.
+     */
+    fun tableRoom(under: List<Int>, wide: List<Double>, marked: List<Boolean>, width: Double, least: Double): List<Int> {
+        val out = under.toMutableList()
+        while (true) {
+            val rest = wide.indices.filter { it > 0 && it !in out }
+            if (rest.isEmpty() || width - rest.sumOf { wide[it] } >= least) break
+            val plain = rest.filter { !marked.getOrElse(it) { false } }.ifEmpty { rest }
+            var worst = plain[0]
+            for (i in plain) if (wide[i] > wide[worst]) worst = i
+            out += worst
+        }
+        return out.sorted()
+    }
+
+    /** The room a mark takes beside its words, in dp. */
+    fun markRoom(m: JsonObject?): Float = when {
+        m == null -> 0f
+        "bar" in m -> 72f
+        "dots" in m -> 8f + 11f * (num(m["of"]) ?: 5.0).toInt().coerceIn(1, 10)
+        "ring" in m || "icon" in m -> 28f
+        else -> 0f
+    }
+
+    /** What a mark shows, in words (for a screen reader, and wherever the mark itself cannot be drawn). */
+    fun markWords(m: JsonObject, vars: Map<String, Double>): String? = when {
+        "bar" in m -> value(m["bar"], vars)?.let { number(it) + " of 100" }
+        "ring" in m -> value(m["ring"], vars)?.let { number(it) + " of 100" }
+        "dots" in m -> num(m["dots"])?.let { number(it) + " of " + number(num(m["of"]) ?: 5.0) }
+        "icon" in m -> str(m["icon"])
+        else -> null
+    }
+
+    /** Whether the columns left in the grid (all but [under]) fit [width]. */
+    fun tableFits(lens: List<Int>, heads: List<Int>, under: List<Int>, width: Double, char: Double): Boolean =
+        lens.indices.filter { it !in under }.sumOf { maxOf(lens[it], heads[it]).coerceIn(4, 28) * char + 2 * char } <= width
+
+    /** Every how-many-th label of a scale is written, so that labels [widest] wide do not run into each other on a [track] of [count] cells. */
+    fun laneStep(count: Int, widest: Double, track: Double): Int {
+        if (count <= 0 || track <= 0) return 1
+        var step = 1
+        while (track / count * step < widest && step < count) step++
+        return step
+    }
+
+    /**
+     * The words under a set of lanes for the labels that did not fit their bars: one line a lane. [rows]: a lane's name and,
+     * for each such bar, its place on the scale and its label. The same word on every bar of a lane is said once
+     * ("Run: jog"); different ones are listed with their place ("Run: warm up (0) · tempo (10)").
+     */
+    fun laneNotes(rows: List<Pair<String, List<Pair<String, String>>>>): List<String> = rows.mapNotNull { (lane, bars) ->
+        if (bars.isEmpty()) return@mapNotNull null
+        val said = if (bars.all { it.second == bars[0].second }) bars[0].second
+        else bars.joinToString(" · ") { (place, label) -> if (place.isEmpty()) label else "$label ($place)" }
+        if (lane.isEmpty()) said else "$lane: $said"
+    }
+
+    /** A part of a whole in percent, to the nearest whole number. */
+    fun share(part: Double, sum: Double): String = if (sum > 0) "${floor(part / sum * 100 + 0.5).toLong()}%" else "0%"
+
+    /** Where a slider stops: on its step, or on whole numbers when it spans 20 or more, else on a hundredth of its span. */
+    fun snap(v: Double, min: Double, max: Double, step: Double?): Double {
+        val st = step?.takeIf { it > 0 } ?: if (max - min >= 20) 1.0 else (max - min) / 100
+        val x = min + Math.floor((v - min) / st + 0.5) * st
+        return (Math.floor(x * 1e6 + 0.5) / 1e6).coerceIn(min, max)
+    }
+
+    /**
+     * A timer keeps one word of state: nothing (not started), `r:<when it ends, ms>` while it runs, `p:<seconds left>` when paused.
+     * The seconds left at [now], and whether it is running.
+     */
+    fun timerLeft(state: String?, total: Int, now: Long): Int = when {
+        state == null -> total
+        state.startsWith("r:") -> state.substring(2).toLongOrNull()?.let { end -> ((end - now + 999) / 1000).toInt().coerceIn(0, total) } ?: total
+        state.startsWith("p:") -> state.substring(2).toIntOrNull()?.coerceIn(0, total) ?: total
+        else -> total
+    }
+    fun timerRuns(state: String?, total: Int, now: Long): Boolean = state?.startsWith("r:") == true && timerLeft(state, total, now) > 0
+    /** Start or pause: the next state. A timer that ran out starts again from the top. */
+    fun timerTap(state: String?, total: Int, now: Long): String {
+        val left = timerLeft(state, total, now)
+        return if (timerRuns(state, total, now)) "p:$left" else "r:" + (now + (if (left == 0) total else left) * 1000L)
+    }
+
+    /** The icons by name, as strokes on a 24 by 24 grid (`docs/fixtures/ui-icons.json` is the same table). */
+    val iconPaths: Map<String, String> = linkedMapOf(
+        "check" to "M5,12 L10,17 L19,7",
+        "cross" to "M6,6 L18,18 M18,6 L6,18",
+        "star" to "M12,3 L14.6,9.2 L21.3,9.8 L16.2,14.2 L17.8,20.7 L12,17.2 L6.2,20.7 L7.8,14.2 L2.7,9.8 L9.4,9.2 Z",
+        "heart" to "M12,20 L4.5,12.5 Q2,10 3.5,7 Q6,3.5 9.5,5.5 L12,8 L14.5,5.5 Q18,3.5 20.5,7 Q22,10 19.5,12.5 Z",
+        "warn" to "M12,3 L22,20 L2,20 Z M12,10 L12,14 M12,17 L12,17.2",
+        "info" to "O12,12,9 M12,11 L12,17 M12,7.5 L12,7.7",
+        "up" to "M12,20 L12,4 M6,10 L12,4 L18,10",
+        "down" to "M12,4 L12,20 M6,14 L12,20 L18,14",
+        "right" to "M4,12 L20,12 M14,6 L20,12 L14,18",
+        "left" to "M20,12 L4,12 M10,6 L4,12 L10,18",
+        "sun" to "O12,12,4 M12,2 L12,5 M12,19 L12,22 M2,12 L5,12 M19,12 L22,12 M5,5 L7,7 M17,17 L19,19 M5,19 L7,17 M17,7 L19,5",
+        "moon" to "M20,14.5 Q16,16.5 12,14 Q7.5,10.5 9.5,4 Q3,6 3.5,13 Q4.5,20 12,20.5 Q18,20.5 20,14.5 Z",
+        "cloud" to "M7,18 Q3,18 3,14.5 Q3,11 6.5,11 Q7,6 12,6 Q16.5,6 17.5,10.5 Q21,10.5 21,14 Q21,18 17,18 Z",
+        "rain" to "M7,14 Q3,14 3,11 Q3,8 6.5,8 Q7,4 12,4 Q16.5,4 17.5,7.5 Q21,7.5 21,11 Q21,14 17,14 Z M8,17 L7,20 M12,17 L11,20 M16,17 L15,20",
+        "snow" to "M12,3 L12,21 M4.2,7.5 L19.8,16.5 M4.2,16.5 L19.8,7.5 M12,3 L10,5 M12,3 L14,5 M12,21 L10,19 M12,21 L14,19",
+        "bolt" to "M13,2 L5,13 L11,13 L10,22 L19,10 L13,10 Z",
+        "leaf" to "M5,19 Q4,8 19,5 Q20,18 8,18 Z M5,19 L13,11",
+        "clock" to "O12,12,9 M12,7 L12,12 L15.5,14",
+        "flag" to "M6,21 L6,3 L18,7 L6,11",
+        "home" to "M3,11 L12,3 L21,11 M5.5,9.5 L5.5,20 L18.5,20 L18.5,9.5 M10,20 L10,14 L14,14 L14,20",
+        "plane" to "M2,13 L22,4 L15,21 L11.5,14 Z M11.5,14 L22,4",
+        "phone" to "M8,2.5 L16,2.5 L16,21.5 L8,21.5 Z M11,18.5 L13,18.5",
+        "music" to "M9,18 L9,5 L19,3 L19,16 O6.5,18,2.5 O16.5,16,2.5",
+        "tool" to "M14.5,6 Q15,3 18,2.5 L16,5.5 L18.5,8 L21.5,6 Q21,9.5 17.5,9.5 L7,20 Q5,21.5 3.5,20 Q2.5,18.5 4,17 Z",
+        "cup" to "M5,8 L17,8 L16,19 L6,19 Z M17,10 Q21,10 21,13 Q21,16 16.5,16 M8,2.5 L8,5 M12,2.5 L12,5",
+        "mail" to "M3,6 L21,6 L21,18 L3,18 Z M3,6 L12,13 L21,6",
+        "gear" to "O12,12,3.5 O12,12,8 M12,1.5 L12,4 M12,20 L12,22.5 M1.5,12 L4,12 M20,12 L22.5,12 M4.6,4.6 L6.3,6.3 M17.7,17.7 L19.4,19.4 M4.6,19.4 L6.3,17.7 M17.7,6.3 L19.4,4.6",
+        "ball" to "O12,12,9 M12,7.5 L16.3,10.6 L14.6,15.6 L9.4,15.6 L7.7,10.6 Z M12,3 L12,7.5 M20.5,9.5 L16.3,10.6 M17.3,19.3 L14.6,15.6 M6.7,19.3 L9.4,15.6 M3.5,9.5 L7.7,10.6",
+    )
+
+    /** One stroke of an icon: M, L, Q, Z or O (a circle), with its numbers. */
+    class Stroke(val op: Char, val n: List<Float>)
+    fun strokes(icon: String): List<Stroke> = iconPaths[icon].orEmpty().split(' ').filter { it.isNotEmpty() }.let { parts ->
+        val out = ArrayList<Stroke>(); var i = 0
+        while (i < parts.size) {
+            val p = parts[i]; val op = p[0]
+            val nums = ArrayList(p.substring(1).split(',').filter { it.isNotEmpty() }.map { it.toFloat() })
+            if (op == 'Q') { i++; nums += parts[i].split(',').map { it.toFloat() } }
+            out += Stroke(op, nums); i++
+        }
+        out
+    }
+}

@@ -87,6 +87,18 @@ impl FakeHost {
         }
     }
 
+    /// Adds the chat `chat-pieces`: replies with the newer parts of a layout (values that are set,
+    /// drawings, lanes, marks, timers). The same invented replies the phone is tested with.
+    pub fn add_pieces_chat(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-pieces".to_owned(), Sess { title: "Plans and figures".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-pieces".to_owned());
+        for (name, text) in PIECES {
+            g.add_entry("chat-pieces", "user", &format!("Show {name}"), None);
+            g.add_entry("chat-pieces", "assistant", text, Some("stop"));
+        }
+    }
+
     /// Adds the chat `chat-long` with this many stored messages of every kind: cards, code, lists,
     /// pictures (sent and shown) and plain words.
     pub fn add_mixed_chat(&self, entries: usize) {
@@ -307,3 +319,16 @@ fn garden(w: u32, h: u32) -> Vec<u8> {
     }
     out
 }
+
+/// The replies of `chat-pieces`, by name.
+pub const PIECES: [(&str, &str); 9] = [
+    ("workout", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/workout.md")),
+    ("budget", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/budget.md")),
+    ("garden", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/garden.md")),
+    ("tip", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/tip.md")),
+    ("vacuums", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/vacuums.md")),
+    ("running", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/running.md")),
+    ("planets", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/planets.md")),
+    ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
+    ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
+];

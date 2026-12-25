@@ -10,7 +10,9 @@
 
 use serde_json::{json, Map, Value};
 
-pub const VERSION: usize = 1;
+pub const VERSION: usize = 2;
+/// Said in `hello` (`capabilities.features`): this app reads version 2 of the block (formulas, drawings, lanes, marks, timers).
+pub const FEATURE: &str = "ui2";
 pub const CHARS: usize = 12_000;
 pub const TITLE: usize = 80;
 pub const NODES: usize = 80;
@@ -39,13 +41,19 @@ pub const WORDS: Table = &[
     ("sources", &[("items[].title", 100), ("items[].note", 160)]),
     ("image", &[("alt", 120), ("caption", 120)]),
     ("chart", &[("title", 100), ("unit", 40), ("labels[]", 30), ("series[].name", 60)]),
-    ("table", &[("title", 100), ("columns[]", 60), ("rows[][]", 80)]),
+    ("table", &[("title", 100), ("columns[]", 60), ("rows[][]", 80), ("rows[][].text", 80)]),
     ("timeline", &[("title", 80), ("events[].when", 30), ("events[].title", 80), ("events[].detail", 200)]),
     ("board", &[("title", 80), ("footer", 160), ("rows[].title", 80), ("rows[].detail", 200), ("rows[].version", 40)]),
     ("choices", &[("prompt", 200)]),
     ("button", &[("label", 40)]),
     ("form", &[("title", 80), ("submit", 30)]),
     ("field", &[("label", 60), ("placeholder", 60)]),
+    ("slider", &[("label", 60), ("unit", 40)]),
+    ("pick", &[("label", 60), ("unit", 40)]),
+    ("toggle", &[("label", 60)]),
+    ("timer", &[("label", 60)]),
+    ("draw", &[("caption", 120), ("alt", 200), ("shapes[].text", 60), ("shapes[].label", 60)]),
+    ("lanes", &[("title", 80), ("labels[]", 20), ("rows[].label", 30), ("rows[].items[].label", 40)]),
 ];
 
 /// Per node type: lists that are shown, and how many items of each are kept.
@@ -58,15 +66,18 @@ pub const LISTS: Table = &[
     ("table", &[("columns", 8), ("rows", 60)]),
     ("timeline", &[("events", 20)]),
     ("board", &[("rows", 12)]),
+    ("pick", &[("options", 8)]),
+    ("draw", &[("shapes", 60)]),
+    ("lanes", &[("labels", 31), ("rows", 12)]),
 ];
 
 /// The words of a part that cannot be drawn, in this order: its own, then those of what it holds.
 pub const FALLBACK_WORDS: &[&str] = &["when", "title", "label", "prompt", "text", "value", "unit", "detail", "note", "caption", "alt", "footer"];
-pub const FALLBACK_LISTS: &[&str] = &["items", "options", "columns", "rows", "events", "total", "children", "tabs", "content"];
+pub const FALLBACK_LISTS: &[&str] = &["items", "options", "columns", "rows", "events", "total", "children", "tabs", "content", "shapes"];
 
 pub const KNOWN: &[&str] = &[
     "stack", "grid", "card", "section", "tabs", "text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "board", "map", "weather", "audio", "device", "choices", "field", "button",
-    "form",
+    "form", "slider", "pick", "toggle", "timer", "draw", "lanes",
 ];
 const BOXES: &[&str] = &["stack", "grid", "card", "section", "form"];
 // Named here and not written into each `get`: the contract test (fakehost) takes a name in a `get` for one read off the wire.
@@ -282,7 +293,8 @@ impl Trim {
         let mut shorter = false;
         for (path, max) in row(WORDS, kind) {
             map_path(&mut out, &segments(path), &mut |s: &str| {
-                let c = cut(s, *max);
+                // Words that follow a value keep their formula whole.
+                let c = cut(s, if crate::rich_pieces::has_formula(s) { (*max).max(460) } else { *max });
                 shorter |= c != s;
                 c
             });

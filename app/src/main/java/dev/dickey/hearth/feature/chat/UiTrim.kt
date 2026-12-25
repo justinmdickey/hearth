@@ -24,7 +24,9 @@ import kotlin.math.floor
  * ([fallbackText]) while the rest is drawn.
  */
 object UiTrim {
-    const val VERSION = 1
+    const val VERSION = 2
+    /** Said in `hello` (`capabilities.features`): this app reads version 2 of the block (formulas, drawings, lanes, marks, timers). */
+    const val FEATURE = "ui2"
     const val CHARS = 12000
     const val TITLE = 80
     const val NODES = 80
@@ -51,13 +53,19 @@ object UiTrim {
         "sources" to listOf("items[].title" to 100, "items[].note" to 160),
         "image" to listOf("alt" to 120, "caption" to 120),
         "chart" to listOf("title" to 100, "unit" to 40, "labels[]" to 30, "series[].name" to 60),
-        "table" to listOf("title" to 100, "columns[]" to 60, "rows[][]" to 80),
+        "table" to listOf("title" to 100, "columns[]" to 60, "rows[][]" to 80, "rows[][].text" to 80),
         "timeline" to listOf("title" to 80, "events[].when" to 30, "events[].title" to 80, "events[].detail" to 200),
         "board" to listOf("title" to 80, "footer" to 160, "rows[].title" to 80, "rows[].detail" to 200, "rows[].version" to 40),
         "choices" to listOf("prompt" to 200),
         "button" to listOf("label" to 40),
         "form" to listOf("title" to 80, "submit" to 30),
         "field" to listOf("label" to 60, "placeholder" to 60),
+        "slider" to listOf("label" to 60, "unit" to 40),
+        "pick" to listOf("label" to 60, "unit" to 40),
+        "toggle" to listOf("label" to 60),
+        "timer" to listOf("label" to 60),
+        "draw" to listOf("caption" to 120, "alt" to 200, "shapes[].text" to 60, "shapes[].label" to 60),
+        "lanes" to listOf("title" to 80, "labels[]" to 20, "rows[].label" to 30, "rows[].items[].label" to 40),
     )
 
     /** Per node type: lists that are shown, and how many items of each are kept. */
@@ -70,14 +78,18 @@ object UiTrim {
         "table" to listOf("columns" to 8, "rows" to 60),
         "timeline" to listOf("events" to 20),
         "board" to listOf("rows" to 12),
+        "pick" to listOf("options" to 8),
+        "draw" to listOf("shapes" to 60),
+        "lanes" to listOf("labels" to 31, "rows" to 12),
     )
 
     /** The words of a part that cannot be drawn, in this order: its own, then those of what it holds. */
     val fallbackWords = listOf("when", "title", "label", "prompt", "text", "value", "unit", "detail", "note", "caption", "alt", "footer")
-    val fallbackLists = listOf("items", "options", "columns", "rows", "events", "total", "children", "tabs", "content")
+    val fallbackLists = listOf("items", "options", "columns", "rows", "events", "total", "children", "tabs", "content", "shapes")
 
-    val known = setOf("stack", "grid", "card", "section", "tabs", "text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "board", "map", "weather", "audio", "device", "choices", "field", "button", "form")
+    val known = setOf("stack", "grid", "card", "section", "tabs", "text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "board", "map", "weather", "audio", "device", "choices", "field", "button", "form", "slider", "pick", "toggle", "timer", "draw", "lanes")
     private val alias = mapOf("gauge" to "meter", "progress" to "meter", "metric" to "stat")
+    private val hasFormula = Regex("\\{[^{}]+\\}")
     private val boxes = setOf("stack", "grid", "card", "section", "form")
 
     /** The limits as the shared file writes them, for the test that compares the two. */
@@ -189,7 +201,7 @@ object UiTrim {
             if (kind == "unknown") return v
             var o: JsonObject = v
             var shorter = false
-            for ((path, max) in words[kind].orEmpty()) o = mapPath(o, segments(path)) { s -> val c = cut(s, max); if (c != s) shorter = true; c } as JsonObject
+            for ((path, max) in words[kind].orEmpty()) o = mapPath(o, segments(path)) { s -> val c = cut(s, if (hasFormula.containsMatchIn(s)) maxOf(max, 460) else max); if (c != s) shorter = true; c } as JsonObject   // words that follow a value keep their formula whole
             if (shorter) trims += "$kind:length"
             var fewer = false
             for ((key, max) in lists[kind].orEmpty()) { val a = o[key]; if (a is JsonArray && a.size > max) { o = replaced(o, key, JsonArray(a.subList(0, max))); fewer = true } }

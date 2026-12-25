@@ -1,0 +1,310 @@
+//! The newer parts of the `ui` block: values and the words that follow them, drawings, tables,
+//! timers. The same cases as the phone's `UiPiecesTest`, against the same shared files.
+//! Invented data only.
+
+use hearth_core::rich_pieces::{self as p, Obj, Vars};
+use hearth_core::rich_ui::{self, trim};
+use serde_json::Value;
+
+const DRAW: &str = include_str!("../../../docs/fixtures/ui-draw.json");
+const ICONS: &str = include_str!("../../../docs/fixtures/ui-icons.json");
+const REPLIES: &[(&str, &str)] = &[
+    ("workout", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/workout.md")),
+    ("budget", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/budget.md")),
+    ("garden", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/garden.md")),
+    ("tip", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/tip.md")),
+    ("vacuums", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/vacuums.md")),
+    ("running", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/running.md")),
+    ("planets", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/planets.md")),
+    ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
+    ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
+];
+
+/// The body of the `ui` block of a reply.
+fn body(reply: &str) -> &str {
+    let from = reply.find("```ui").expect("a ui block");
+    let start = from + reply[from..].find('\n').unwrap() + 1;
+    &reply[start..start + reply[start..].find("\n```").expect("its end")]
+}
+
+fn reply(name: &str) -> rich_ui::Ui {
+    let (_, text) = REPLIES.iter().find(|(n, _)| *n == name).unwrap();
+    rich_ui::parse("", body(text)).unwrap_or_else(|| panic!("{name} is not read"))
+}
+
+fn obj(json: &str) -> Obj {
+    serde_json::from_str::<Value>(json).unwrap().as_object().unwrap().clone()
+}
+
+fn vars(all: &[(&str, f64)]) -> Vars {
+    all.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect()
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.01
+}
+
+#[test]
+fn every_example_reply_is_read_whole() {
+    for (name, _) in REPLIES {
+        let u = reply(name);
+        assert!(!u.partial, "{name} lost a part: {:?}", u.missing);
+    }
+}
+
+#[test]
+fn this_app_says_in_hello_that_it_reads_the_newer_parts() {
+    assert_eq!((trim::FEATURE, trim::VERSION), ("ui2", 2));
+    let hello = hearth_core::wire::hello(1, "t", "0.0.0");
+    assert!(hello.contains(r#""features":["ui2"]"#), "{hello}");
+}
+
+#[test]
+fn words_follow_the_values_they_are_worked_out_from() {
+    let rate = vars(&[("rate", 18.0)]);
+    assert!((p::calc("round(86.40 * rate / 100, 2)", &rate).unwrap() - 15.55).abs() < 1e-9);
+    assert_eq!(p::fill("Each pays {round(86.40 * (1 + rate / 100) / 3, 2)}", &rate), "Each pays 33.98");
+    assert_eq!(p::fill("{round(86.40 * (1 + rate / 100) / 3, 2)}", &vars(&[("rate", 20.0)])), "34.56");
+    assert_eq!((p::number(1234.5), p::number(3.0), p::number(-0.125)), ("1,234.5".to_owned(), "3".to_owned(), "-0.13".to_owned()));
+    // What cannot be worked out is a dash, never a 0, a blank or the formula itself.
+    assert_eq!(p::fill("{rate / nothing} left", &rate), "\u{2014} left");
+    // A figure never shows its formula: worked out without any set value, or a dash.
+    assert_eq!((p::fill("{sum_all / 7}", &Vars::new()), p::figure("{sum_all / 7}", &Vars::new())), ("{sum_all / 7}".to_owned(), "\u{2014}".to_owned()));
+    assert_eq!((p::figure("{round(22 / 60 * 100, 0)}", &Vars::new()), p::figure("about 5", &Vars::new())), ("37".to_owned(), "about 5".to_owned()));
+    // Steps written as JSON are the same steps.
+    let st = hearth_core::rich_blocks::steps("", r#"{"type":"steps","title":"Jump start","items":[{"text":"Park close","detail":"Engines off."},"Clamp red"]}"#).unwrap();
+    assert_eq!((st.title.as_deref(), st.steps.len(), st.steps[0].1.as_deref(), st.steps[1].1.as_deref()), (Some("Jump start"), 2, Some("Engines off."), None));
+    assert!(hearth_core::rich_blocks::steps("", r#"{"type":"steps","items":[{"text":"Only one"}]}"#).is_none() && hearth_core::rich_blocks::steps("", "{not json").is_none());
+    assert_eq!(p::fill("{1 / 0}", &rate), "\u{2014}");
+    // A block without values leaves braces alone: they are only words there.
+    assert_eq!(p::fill("{rate}", &Vars::new()), "{rate}");
+}
+
+#[test]
+fn a_value_the_person_sets_moves_everything_named_after_it() {
+    let root = Value::Object(reply("controls").root.props);
+    let first = p::vars(&root, &Vars::new());
+    assert_eq!((first["km"], first["pace"], first["hills"], first["mins"]), (10.0, 6.0, 0.0, 60.0));
+    let set = p::vars(&root, &vars(&[("km", 20.0), ("hills", 1.0)]));
+    assert_eq!(set["mins"], 132.0);
+    assert_eq!(p::fill("{round(mins / 20 * 0.15, 1)} L", &set), "1 L");
+}
+
+#[test]
+fn a_part_that_breaks_a_rule_is_its_words_and_the_rest_stays() {
+    // A slider nothing follows, a pick with one option, a timer of no length: each is words, none is an empty frame.
+    let b = rich_ui::parse(
+        "",
+        r#"{"type":"stack","children":[{"type":"text","text":"Before"},{"type":"slider","name":"a","label":"Amount","min":1,"max":5},{"type":"pick","name":"p","label":"Plan","options":["Only one"]},{"type":"timer","seconds":0,"label":"Tea"},{"type":"toggle","name":"t"}]}"#,
+    )
+    .unwrap();
+    assert!(b.partial);
+    assert!(b.root.kids.iter().all(|k| k.kind == "text" && !k.s("text").unwrap_or_default().trim().is_empty()));
+    let first: Vec<String> = b.root.kids.iter().take(3).map(|k| k.s("text").unwrap().lines().next().unwrap().to_owned()).collect();
+    assert_eq!(first, ["Before", "Amount", "Plan"]);
+    // A drawing loses only the shape that cannot be read.
+    let d = rich_ui::parse("", r#"{"type":"stack","children":[{"type":"draw","caption":"Bed","shapes":[{"shape":"rect","x":0,"y":0,"w":50,"h":20,"label":"Peas"},{"shape":"rect","x":0,"y":0,"w":"{nothing * 2}","h":20}]}]}"#).unwrap();
+    assert_eq!((d.root.kids.len(), d.root.kids[0].kind.as_str(), d.root.kids[0].props["shapes"].as_array().unwrap().len(), d.partial), (1, "draw", 1, true));
+    // A drawing with nothing left is its caption and its labels.
+    let w = rich_ui::parse("", r#"{"type":"stack","children":[{"type":"draw","caption":"The bed from above","shapes":[{"shape":"blob","label":"Peas"}]}]}"#).unwrap();
+    let words = w.root.kids[0].s("text").unwrap();
+    assert_eq!(w.root.kids[0].kind, "text");
+    assert!(words.contains("The bed from above") && words.contains("Peas"), "{words}");
+}
+
+#[test]
+fn a_shape_whose_numbers_stop_working_out_is_left_out_never_drawn_wrong() {
+    let u = rich_ui::parse(
+        "",
+        r#"{"type":"stack","children":[{"type":"slider","name":"n","min":0,"max":10,"value":4},{"type":"draw","shapes":[{"shape":"rect","x":0,"y":0,"w":"{40 / n}","h":10,"label":"{n} wide"},{"shape":"circle","x":50,"y":30,"r":5}]}]}"#,
+    )
+    .unwrap();
+    let n = &u.root.kids[1];
+    let now = p::shapes(&n.props, &vars(&[("n", 4.0)]));
+    assert_eq!(now.iter().map(|s| s.kind).collect::<Vec<_>>(), ["rect", "circle"]);
+    assert_eq!((now[0].w, now[0].label.as_deref()), (10.0, Some("4 wide")));
+    assert_eq!(p::shapes(&n.props, &vars(&[("n", 0.0)])).iter().map(|s| s.kind).collect::<Vec<_>>(), ["circle"]);
+}
+
+#[test]
+fn money_is_written_with_its_sign_in_front() {
+    for (value, unit, want) in [
+        ("33.98", "$", "$33.98"),
+        ("74.9", "$", "$74.90"),
+        ("-1,200.5", "$", "-$1,200.50"),
+        ("7.5", "kg", "7.5 kg"),
+        ("-5", "$", "-$5"),
+        ("12", "€", "€12"),
+        ("72", "%", "72%"),
+        ("21", "°C", "21°C"),
+        ("5", "kg", "5 kg"),
+        ("$740", "$", "$740"),
+        ("5 kg", "kg", "5 kg"),
+        ("5", "", "5"),
+    ] {
+        assert_eq!(p::with_unit(value, unit), want);
+    }
+    assert_eq!((p::share(1450.0, 3460.0), p::share(1.0, 0.0)), ("42%".to_owned(), "0%".to_owned()));
+}
+
+#[test]
+fn a_table_that_is_too_wide_puts_its_longest_column_under_each_row() {
+    // Model, Price, Rating, Reviews, Notes: the notes are long.
+    let (lens, heads) = ([13, 4, 5, 5, 44], [5, 5, 6, 7, 5]);
+    assert_eq!(p::table_under(&lens, &heads, 328.0, 8.0), [4]);
+    assert!(p::table_fits(&lens, &heads, &[4], 328.0, 8.0));
+    assert!(p::table_under(&lens, &heads, 700.0, 8.0).is_empty());
+    assert_eq!(p::table_under(&lens, &heads, 328.0 * 1.3, 8.0 * 1.3), [4]);
+    // Two long columns: the longest goes first, then the next. The first column never moves.
+    assert_eq!(p::table_under(&[40, 30, 20, 4], &[4, 4, 4, 4], 200.0, 8.0), [1, 2]);
+    // Many short columns: none is moved (the table stacks as it always did).
+    let short = [5; 8];
+    assert!(p::table_under(&short, &short, 328.0, 8.0).is_empty());
+    assert!(!p::table_fits(&short, &short, &[], 328.0, 8.0));
+    assert!(p::table_under(&[10, 60], &[4, 4], 100.0, 8.0).is_empty());
+}
+
+#[test]
+fn columns_beside_the_first_keep_their_width_and_the_rest_goes_under_the_row() {
+    assert_eq!(p::table_room(&[4], &[120.0, 60.0, 126.0, 80.0, 300.0], &[false, false, true, false, false], 388.0, 96.0), [4]);
+    assert_eq!(p::table_room(&[4], &[150.0, 78.0, 150.0, 102.0, 300.0], &[false, false, true, false, false], 388.0, 124.0), [3, 4]);
+    assert_eq!(p::table_room(&[], &[100.0, 900.0], &[false, false], 388.0, 96.0), [1]);
+}
+
+#[test]
+fn a_timer_counts_from_when_it_was_started_and_keeps_its_place_when_paused() {
+    assert_eq!((p::clock(90), p::clock(5), p::clock(3700), p::clock(-3)), ("1:30".to_owned(), "0:05".to_owned(), "1:01:40".to_owned(), "0:00".to_owned()));
+    assert_eq!(p::timer_left(None, 90, 1_000), 90);
+    assert!(!p::timer_runs(None, 90, 1_000));
+    let run = p::timer_tap(None, 90, 1_000);
+    assert_eq!(run, "r:91000");
+    assert!(p::timer_runs(Some(&run), 90, 1_000));
+    assert_eq!(p::timer_left(Some(&run), 90, 31_000), 60);
+    let paused = p::timer_tap(Some(&run), 90, 31_000);
+    assert_eq!(paused, "p:60");
+    assert_eq!(p::timer_left(Some(&paused), 90, 999_000), 60);
+    assert!(!p::timer_runs(Some(&paused), 90, 999_000));
+    assert_eq!(p::timer_tap(Some(&paused), 90, 100_000), "r:160000");
+    assert_eq!(p::timer_left(Some(&run), 90, 200_000), 0);
+    assert!(!p::timer_runs(Some(&run), 90, 200_000));
+    // Run out: the next tap starts it again from the top.
+    assert_eq!(p::timer_tap(Some(&run), 90, 200_000), "r:290000");
+    assert_eq!(p::timer_left(Some("nonsense"), 90, 0), 90);
+}
+
+#[test]
+fn a_slider_stops_on_its_step() {
+    assert!((p::snap(6.52, 3.0, 10.0, Some(0.125)) - 6.5).abs() < 1e-9);
+    assert_eq!(p::snap(17.4, 1.0, 42.0, None), 17.0);
+    assert!((p::snap(0.3712, 0.0, 1.0, None) - 0.37).abs() < 1e-9);
+    assert_eq!((p::snap(99.0, 3.0, 10.0, Some(0.125)), p::snap(-4.0, 3.0, 10.0, Some(1.0))), (10.0, 3.0));
+}
+
+#[test]
+fn scale_labels_are_thinned_out_before_they_run_into_each_other() {
+    assert_eq!(["kg", "km/h", "18% of income", "per day"].map(p::unit_under), [false, false, true, true]);
+    let bare = |ordered: bool, items: Value| p::list_bare(ordered, items.as_array().unwrap());
+    assert!(!bare(false, serde_json::json!(["a", {"text": "b"}])) && bare(false, serde_json::json!([{"text": "b", "bar": 40}])) && bare(false, serde_json::json!(["a", {"text": "b", "detail": "more"}])));
+    assert!(!bare(true, serde_json::json!([{"text": "b", "detail": "more"}])) && !bare(false, serde_json::json!([{"text": "b", "icon": "sun"}])));
+    let t = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let rows = [
+        ("Run".to_owned(), vec![t("0", "jog"), t("4", "jog")]),
+        ("Rest".to_owned(), vec![]),
+        ("Finish".to_owned(), vec![t("20", "stretch")]),
+        ("Bike".to_owned(), vec![t("0", "warm up"), t("10", "tempo")]),
+        (String::new(), vec![t("", "alone")]),
+    ];
+    assert_eq!(p::lane_notes(&rows), ["Run: jog", "Finish: stretch", "Bike: warm up (0) · tempo (10)", "alone"]);
+    assert_eq!((p::lane_step(7, 30.0, 230.0), p::lane_step(31, 20.0, 230.0), p::lane_step(0, 20.0, 230.0)), (1, 3, 1));
+}
+
+#[test]
+fn a_mark_says_in_words_what_it_shows() {
+    let none = Vars::new();
+    assert_eq!(p::mark_words(&obj(r#"{"bar":35}"#), &none).as_deref(), Some("35 of 100"));
+    assert_eq!(p::mark_words(&obj(r#"{"dots":3}"#), &none).as_deref(), Some("3 of 5"));
+    assert_eq!(p::mark_words(&obj(r#"{"ring":"{n * 5}"}"#), &vars(&[("n", 10.0)])).as_deref(), Some("50 of 100"));
+    assert_eq!(p::mark_words(&obj(r#"{"icon":"leaf"}"#), &none).as_deref(), Some("leaf"));
+    assert_eq!(p::mark_words(&obj(r#"{"text":"x"}"#), &none), None);
+}
+
+#[test]
+fn the_icons_are_the_shared_table_and_every_one_can_be_drawn() {
+    let shared: Value = serde_json::from_str(ICONS).unwrap();
+    let shared = shared["icons"].as_object().unwrap();
+    assert_eq!(shared.len(), p::ICON_PATHS.len());
+    for (name, path) in p::ICON_PATHS {
+        assert_eq!(shared.get(*name).and_then(Value::as_str), Some(*path), "{name}");
+        let strokes = p::strokes(name);
+        assert!(!strokes.is_empty() && "MO".contains(strokes[0].op), "{name}");
+        for s in &strokes {
+            let n = match s.op {
+                'M' | 'L' => 2,
+                'Q' => 4,
+                'Z' => 0,
+                'O' => 3,
+                other => panic!("{name}: {other}"),
+            };
+            assert_eq!(s.n.len(), n, "{name} {}", s.op);
+            assert!(s.n.iter().all(|v| (0.0..=24.0).contains(v)), "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_labels_of_a_drawing_go_where_the_shared_cases_say() {
+    let doc: Value = serde_json::from_str(DRAW).unwrap();
+    let cases = doc["cases"].as_array().unwrap();
+    assert!(cases.len() >= 13);
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let part = c["part"].as_object().unwrap();
+        let scale = c["scale"].as_f64().unwrap();
+        let (shapes, high) = p::crop(p::shapes(part, &Vars::new()), p::num(part.get("width")).unwrap_or(100.0), p::num(part.get("height")).unwrap_or(60.0), c["avail"].as_f64().unwrap());
+        assert!(close(c["height"].as_f64().unwrap(), high), "{name}: height");
+        let f = p::fit(p::num(part.get("width")).unwrap_or(100.0), high, c["avail"].as_f64().unwrap());
+        for (i, v) in c["fit"].as_array().unwrap().iter().enumerate() {
+            assert!(close(v.as_f64().unwrap(), f[i]), "{name}: fit {i}");
+        }
+        let wants = p::wants(&shapes, f[0], p::num(part.get("width")).unwrap_or(100.0), high);
+        let wanted = c["wants"].as_array().unwrap();
+        assert_eq!(wanted.len(), wants.len(), "{name}");
+        for (w, got) in wanted.iter().zip(&wants) {
+            assert_eq!((w["text"].as_str().unwrap(), w["tone"].as_str().unwrap()), (got.text.as_str(), got.tone.as_str()), "{name}");
+            assert!(close(w["x"].as_f64().unwrap(), got.x) && close(w["y"].as_f64().unwrap(), got.y), "{name}: {}", got.text);
+            match (w.get("room").and_then(Value::as_f64), got.room) {
+                (None, None) => {}
+                (Some(a), Some(b)) => assert!(close(a, b), "{name}: room of {}", got.text),
+                other => panic!("{name}: room of {} {other:?}", got.text),
+            }
+        }
+        let width = |t: &str, size: u32| t.encode_utf16().count() as f64 * 0.56 * f64::from(size) * scale;
+        let got = p::place(&wants, f[1], f[2], scale, &width);
+        let placed = c["placed"].as_array().unwrap();
+        assert_eq!(placed.iter().map(|w| w["text"].as_str().unwrap()).collect::<Vec<_>>(), got.placed.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), "{name}");
+        for (w, g) in placed.iter().zip(&got.placed) {
+            assert_eq!((w["size"].as_u64().unwrap(), w["tone"].as_str().unwrap()), (u64::from(g.size), g.tone.as_str()), "{name}: {}", g.text);
+            assert!(close(w["x"].as_f64().unwrap(), g.x) && close(w["y"].as_f64().unwrap(), g.y), "{name}: {} at {} {}", g.text, g.x, g.y);
+        }
+        assert_eq!(c["key"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect::<Vec<_>>(), got.key.iter().map(String::as_str).collect::<Vec<_>>(), "{name}");
+        // The rules themselves, whatever the case: nothing under 11, no label on another.
+        assert!(got.placed.iter().all(|l| l.size >= 11), "{name}");
+        for a in 0..got.placed.len() {
+            for b in 0..a {
+                let (la, lb) = (&got.placed[a], &got.placed[b]);
+                let apart = (la.x - lb.x).abs() >= (width(&la.text, la.size) + width(&lb.text, lb.size)) / 2.0 || (la.y - lb.y).abs() >= 14.0 * scale * 0.9;
+                assert!(apart || la.text.encode_utf16().count() <= 2, "{name}: {} lies on {}", la.text, lb.text);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_share_is_cut_straight_from_its_side_and_a_curve_goes_through_its_points() {
+    let s = p::shapes(&obj(r#"{"shapes":[{"shape":"circle","x":50,"y":30,"r":10,"share":0.25,"side":"right"},{"shape":"rect","x":0,"y":0,"w":40,"h":20,"share":0.5}]}"#), &Vars::new());
+    assert_eq!(p::share_box(&s[0]).1, [55.0, 20.0, 5.0, 20.0]);
+    assert_eq!(p::share_box(&s[1]).1, [0.0, 10.0, 40.0, 10.0]);
+    let curve = p::curve(&[(0.0, 0.0), (10.0, 10.0), (20.0, 0.0)], false);
+    assert_eq!((curve.len(), curve[0][4], curve[0][5], curve[1][4]), (2, 10.0, 10.0, 20.0));
+    assert_eq!(p::curve(&[(0.0, 0.0), (10.0, 10.0), (20.0, 0.0)], true).len(), 3);
+}

@@ -1,0 +1,223 @@
+package dev.dickey.hearth.feature
+
+import dev.dickey.hearth.feature.chat.Blocks18
+import dev.dickey.hearth.feature.chat.Markdown
+import dev.dickey.hearth.feature.chat.Ui18
+import dev.dickey.hearth.feature.chat.UiBlock
+import dev.dickey.hearth.feature.chat.UiDraw
+import dev.dickey.hearth.feature.chat.UiPieces
+import dev.dickey.hearth.feature.chat.UiTrim
+import dev.dickey.hearth.feature.chat.chartValue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** The newer parts of the `ui` block (issue #38): values and the words that follow them, drawings, tables, timers. Invented data only. */
+class UiPiecesTest {
+    private val replies = listOf("workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls")
+    private fun reply(name: String) = javaClass.classLoader!!.getResource("fixtures/ui-pieces/$name.md")!!.readText()
+    private fun ui(md: String): UiBlock = Markdown.parse(md).filterIsInstance<UiBlock>().single()
+    private fun doc(name: String) = Json.parseToJsonElement((File("../docs/fixtures/$name").takeIf { it.exists() } ?: File("docs/fixtures/$name")).readText()).jsonObject
+    private fun part(json: String) = Ui18.parse("", json)
+
+    @Test fun `every example reply is read whole`() {
+        for (r in replies) { val b = ui(reply(r)); assertFalse("$r lost a part", b.partial) }
+    }
+
+    @Test fun `this app says in hello that it reads the newer parts`() {
+        assertEquals("ui2", UiTrim.FEATURE); assertEquals(2, UiTrim.VERSION)
+    }
+
+    @Test fun `words follow the values they are worked out from`() {
+        val rate = mapOf("rate" to 18.0)
+        assertEquals(15.55, UiPieces.calc("round(86.40 * rate / 100, 2)", rate)!!, 1e-9)
+        assertEquals("Each pays 33.98", UiPieces.fill("Each pays {round(86.40 * (1 + rate / 100) / 3, 2)}", rate))
+        assertEquals("34.56", UiPieces.fill("{round(86.40 * (1 + rate / 100) / 3, 2)}", mapOf("rate" to 20.0)))
+        assertEquals("1,234.5", UiPieces.number(1234.5)); assertEquals("3", UiPieces.number(3.0)); assertEquals("-0.13", UiPieces.number(-0.125))
+        // What cannot be worked out is a dash, never a 0, a blank or the formula itself.
+        assertEquals("\u2014 left", UiPieces.fill("{rate / nothing} left", rate))
+        // A figure never shows its formula: worked out without any set value, or a dash.
+        assertEquals("{sum_all / 7}", UiPieces.fill("{sum_all / 7}", emptyMap())); assertEquals("\u2014", UiPieces.figure("{sum_all / 7}", emptyMap()))
+        assertEquals("37", UiPieces.figure("{round(22 / 60 * 100, 0)}", emptyMap())); assertEquals("about 5", UiPieces.figure("about 5", emptyMap()))
+        // Steps written as JSON are the same steps.
+        val st = Blocks18.steps("", """{"type":"steps","title":"Jump start","items":[{"text":"Park close","detail":"Engines off."},"Clamp red"]}""")
+        assertEquals("Jump start" to listOf("Park close" to "Engines off.", "Clamp red" to null), st?.title to st?.steps)
+        assertNull(Blocks18.steps("", """{"type":"steps","items":[{"text":"Only one"}]}""")); assertNull(Blocks18.steps("", "{not json"))
+        assertEquals("\u2014", UiPieces.fill("{1 / 0}", rate))
+        // A block without values leaves braces alone: they are only words there.
+        assertEquals("{rate}", UiPieces.fill("{rate}", emptyMap()))
+    }
+
+    @Test fun `a value the person sets moves everything named after it`() {
+        val root = ui(reply("controls")).root.p
+        val first = UiPieces.vars(root)
+        assertEquals(10.0, first.getValue("km"), 0.0); assertEquals(6.0, first.getValue("pace"), 0.0); assertEquals(0.0, first.getValue("hills"), 0.0); assertEquals(60.0, first.getValue("mins"), 0.0)
+        val set = UiPieces.vars(root, mapOf("km" to 20.0, "hills" to 1.0))
+        assertEquals(132.0, set.getValue("mins"), 0.0)
+        assertEquals("1 L", UiPieces.fill("{round(mins / 20 * 0.15, 1)} L", set))
+    }
+
+    @Test fun `a part that breaks a rule is its words and the rest stays`() {
+        // A slider nothing follows, a pick with one option, a timer of no length: each is words, none is an empty frame.
+        val b = part("""{"type":"stack","children":[{"type":"text","text":"Before"},{"type":"slider","name":"a","label":"Amount","min":1,"max":5},{"type":"pick","name":"p","label":"Plan","options":["Only one"]},{"type":"timer","seconds":0,"label":"Tea"},{"type":"toggle","name":"t"}]}""")
+        assertNotNull(b); assertTrue(b!!.partial)
+        assertTrue(b.root.kids.all { it.type == "text" && it.s("text").orEmpty().isNotBlank() })
+        assertEquals(listOf("Before", "Amount", "Plan"), b.root.kids.take(3).map { it.s("text")!!.lineSequence().first() })
+        // A drawing loses only the shape that cannot be read.
+        val d = part("""{"type":"stack","children":[{"type":"draw","caption":"Bed","shapes":[{"shape":"rect","x":0,"y":0,"w":50,"h":20,"label":"Peas"},{"shape":"rect","x":0,"y":0,"w":"{nothing * 2}","h":20}]}]}""")
+        assertEquals("draw", d!!.root.kids.single().type); assertEquals(1, d.root.kids.single().arr("shapes")!!.size); assertTrue(d.partial)
+        // A drawing with nothing left is its caption and its labels.
+        val words = part("""{"type":"stack","children":[{"type":"draw","caption":"The bed from above","shapes":[{"shape":"blob","label":"Peas"}]}]}""")!!.root.kids.single()
+        assertEquals("text", words.type); assertTrue(words.s("text")!!.contains("The bed from above")); assertTrue(words.s("text")!!.contains("Peas"))
+    }
+
+    @Test fun `a shape whose numbers stop working out is left out, never drawn wrong`() {
+        val n = part("""{"type":"stack","children":[{"type":"slider","name":"n","min":0,"max":10,"value":4},{"type":"draw","shapes":[{"shape":"rect","x":0,"y":0,"w":"{40 / n}","h":10,"label":"{n} wide"},{"shape":"circle","x":50,"y":30,"r":5}]}]}""")!!.root.kids[1]
+        val now = UiDraw.shapes(n.p, mapOf("n" to 4.0))
+        assertEquals(listOf("rect", "circle"), now.map { it.kind }); assertEquals(10.0, now[0].w, 0.0); assertEquals("4 wide", now[0].label)
+        assertEquals(listOf("circle"), UiDraw.shapes(n.p, mapOf("n" to 0.0)).map { it.kind })
+    }
+
+    @Test fun `money is written with its sign in front`() {
+        assertEquals("$33.98", UiPieces.withUnit("33.98", "$")); assertEquals("$74.90", UiPieces.withUnit("74.9", "$")); assertEquals("-$1,200.50", UiPieces.withUnit("-1,200.5", "$")); assertEquals("7.5 kg", UiPieces.withUnit("7.5", "kg")); assertEquals("-$5", UiPieces.withUnit("-5", "$")); assertEquals("€12", UiPieces.withUnit("12", "€"))
+        assertEquals("72%", UiPieces.withUnit("72", "%")); assertEquals("21°C", UiPieces.withUnit("21", "°C")); assertEquals("5 kg", UiPieces.withUnit("5", "kg"))
+        assertEquals("$740", UiPieces.withUnit("$740", "$")); assertEquals("5 kg", UiPieces.withUnit("5 kg", "kg")); assertEquals("5", UiPieces.withUnit("5", null))
+        assertTrue(chartValue(1450.0, "$").startsWith("$")); assertEquals("\u2013", chartValue(Double.NaN, "$"))
+        assertEquals("42%", UiPieces.share(1450.0, 3460.0)); assertEquals("0%", UiPieces.share(1.0, 0.0))
+    }
+
+    @Test fun `a table that is too wide puts its longest column under each row`() {
+        // Model, Price, Rating, Reviews, Notes: the notes are long.
+        val lens = listOf(13, 4, 5, 5, 44); val heads = listOf(5, 5, 6, 7, 5)
+        assertEquals(listOf(4), UiPieces.tableUnder(lens, heads, 328.0, 8.0))
+        assertTrue(UiPieces.tableFits(lens, heads, listOf(4), 328.0, 8.0))
+        assertEquals(emptyList<Int>(), UiPieces.tableUnder(lens, heads, 700.0, 8.0))                       // wide enough: nothing moves
+        assertEquals(listOf(4), UiPieces.tableUnder(lens, heads, 328.0 * 1.3, 8.0 * 1.3))                   // large type: the same answer
+        // Two long columns: the longest goes first, then the next. The first column never moves.
+        assertEquals(listOf(1, 2), UiPieces.tableUnder(listOf(40, 30, 20, 4), listOf(4, 4, 4, 4), 200.0, 8.0))
+        // Many short columns: none is moved (the table stacks as it always did).
+        val short = List(8) { 5 }
+        assertEquals(emptyList<Int>(), UiPieces.tableUnder(short, short, 328.0, 8.0)); assertFalse(UiPieces.tableFits(short, short, emptyList(), 328.0, 8.0))
+        assertEquals(emptyList<Int>(), UiPieces.tableUnder(listOf(10, 60), listOf(4, 4), 100.0, 8.0))   // two columns stay a grid
+    }
+
+    @Test fun `a timer counts from when it was started and keeps its place when paused`() {
+        assertEquals("1:30", UiPieces.clock(90)); assertEquals("0:05", UiPieces.clock(5)); assertEquals("1:01:40", UiPieces.clock(3700)); assertEquals("0:00", UiPieces.clock(-3))
+        assertEquals(90, UiPieces.timerLeft(null, 90, 1_000)); assertFalse(UiPieces.timerRuns(null, 90, 1_000))
+        val run = UiPieces.timerTap(null, 90, 1_000)
+        assertEquals("r:91000", run); assertTrue(UiPieces.timerRuns(run, 90, 1_000))
+        assertEquals(60, UiPieces.timerLeft(run, 90, 31_000)); assertEquals(60, UiPieces.timerLeft(run, 90, 30_500 + 500))
+        val paused = UiPieces.timerTap(run, 90, 31_000)
+        assertEquals("p:60", paused); assertEquals(60, UiPieces.timerLeft(paused, 90, 999_000)); assertFalse(UiPieces.timerRuns(paused, 90, 999_000))
+        assertEquals("r:160000", UiPieces.timerTap(paused, 90, 100_000))
+        assertEquals(0, UiPieces.timerLeft(run, 90, 200_000)); assertFalse(UiPieces.timerRuns(run, 90, 200_000))
+        assertEquals("r:290000", UiPieces.timerTap(run, 90, 200_000))                                   // run out: the next tap starts it again from the top
+        assertEquals(90, UiPieces.timerLeft("nonsense", 90, 0))
+    }
+
+    @Test fun `a slider stops on its step`() {
+        assertEquals(6.5, UiPieces.snap(6.52, 3.0, 10.0, 0.125), 1e-9); assertEquals(17.0, UiPieces.snap(17.4, 1.0, 42.0, null), 0.0)
+        assertEquals(0.37, UiPieces.snap(0.3712, 0.0, 1.0, null), 1e-9); assertEquals(10.0, UiPieces.snap(99.0, 3.0, 10.0, 0.125), 0.0); assertEquals(3.0, UiPieces.snap(-4.0, 3.0, 10.0, 1.0), 0.0)
+    }
+
+    @Test fun `scale labels are thinned out before they run into each other`() {
+        assertEquals(listOf("Run: jog", "Finish: stretch", "Bike: warm up (0) · tempo (10)", "alone"), UiPieces.laneNotes(listOf("Run" to listOf("0" to "jog", "4" to "jog"), "Rest" to emptyList(), "Finish" to listOf("20" to "stretch"), "Bike" to listOf("0" to "warm up", "10" to "tempo"), "" to listOf("" to "alone"))))
+        assertEquals(listOf(false, false, true, true, false), listOf("kg", "km/h", "18% of income", "per day", null).map(UiPieces::unitUnder))
+        fun rows(w: Double, scale: Double, vararg f: Triple<Int, Int, Boolean>) = UiPieces.statRows(f.toList(), w, scale).map { it.size }
+        assertEquals(listOf(3), rows(388.0, 1.0, Triple(3, 5, false), Triple(5, 6, false), Triple(4, 5, false)))
+        assertEquals(listOf(2, 1), rows(388.0, 1.0, Triple(10, 6, false), Triple(6, 1, true), Triple(16, 5, false)))   // the long one gets its own line
+        assertEquals(listOf(1, 2), rows(388.0, 1.0, Triple(10, 13, true), Triple(13, 5, false), Triple(14, 6, false)))
+        assertEquals(listOf(1, 1), rows(388.0, 1.6, Triple(3, 6, false), Triple(9, 6, true)))
+        assertEquals(emptyList<Int>(), rows(388.0, 1.0))
+        fun items(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as kotlinx.serialization.json.JsonArray
+        assertEquals(listOf(false, true, true, false, false), listOf(UiPieces.listBare(false, items("""["a",{"text":"b"}]""")), UiPieces.listBare(false, items("""[{"text":"b","bar":40}]""")), UiPieces.listBare(false, items("""["a",{"text":"b","detail":"more"}]""")), UiPieces.listBare(true, items("""[{"text":"b","detail":"more"}]""")), UiPieces.listBare(false, items("""[{"text":"b","icon":"sun"}]"""))))
+        assertEquals(1, UiPieces.laneStep(7, 30.0, 230.0)); assertEquals(3, UiPieces.laneStep(31, 20.0, 230.0)); assertEquals(1, UiPieces.laneStep(0, 20.0, 230.0))
+    }
+
+    @Test fun `a mark says in words what it shows`() {
+        fun m(json: String) = Json.parseToJsonElement(json).jsonObject
+        assertEquals("35 of 100", UiPieces.markWords(m("""{"bar":35}"""), emptyMap())); assertEquals("3 of 5", UiPieces.markWords(m("""{"dots":3}"""), emptyMap()))
+        assertEquals("50 of 100", UiPieces.markWords(m("""{"ring":"{n * 5}"}"""), mapOf("n" to 10.0))); assertEquals("leaf", UiPieces.markWords(m("""{"icon":"leaf"}"""), emptyMap()))
+        assertNull(UiPieces.markWords(m("""{"text":"x"}"""), emptyMap()))
+    }
+
+    @Test fun `the icons are the shared table and every one can be drawn`() {
+        val shared = doc("ui-icons.json").getValue("icons").jsonObject
+        assertEquals(shared.keys.toList(), UiPieces.icons); assertEquals(UiPieces.icons, UiPieces.iconPaths.keys.toList())
+        for ((name, path) in shared) {
+            assertEquals(name, path.jsonPrimitive.content, UiPieces.iconPaths[name])
+            val strokes = UiPieces.strokes(name)
+            assertTrue(name, strokes.isNotEmpty() && strokes.first().op in "MO")
+            for (s in strokes) assertEquals("$name ${s.op}", mapOf('M' to 2, 'L' to 2, 'Q' to 4, 'Z' to 0, 'O' to 3).getValue(s.op), s.n.size)
+            assertTrue(name, strokes.all { s -> s.n.all { it in 0f..24f } })
+        }
+    }
+
+    @Test fun `the labels of a drawing go where the shared cases say`() {
+        val cases = doc("ui-draw.json").getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 13)
+        for (c in cases) {
+            val name = c.getValue("name").jsonPrimitive.content
+            val p = c.getValue("part").jsonObject; val scale = c.getValue("scale").jsonPrimitive.double
+            val (shapes, high) = UiDraw.crop(UiDraw.shapes(p, emptyMap()), UiPieces.num(p["width"]) ?: 100.0, UiPieces.num(p["height"]) ?: 60.0, c.getValue("avail").jsonPrimitive.double)
+            assertEquals(name, c.getValue("height").jsonPrimitive.double, high, 0.01)
+            val f = UiDraw.fit(UiPieces.num(p["width"]) ?: 100.0, high, c.getValue("avail").jsonPrimitive.double)
+            c.getValue("fit").jsonArray.forEachIndexed { i, v -> assertEquals(name, v.jsonPrimitive.double, f[i], 0.01) }
+            val wants = UiDraw.wants(shapes, f[0], UiPieces.num(p["width"]) ?: 100.0, high)
+            val wanted = c.getValue("wants").jsonArray.map { it.jsonObject }
+            assertEquals(name, wanted.size, wants.size)
+            wanted.forEachIndexed { i, w ->
+                assertEquals(name, w.getValue("text").jsonPrimitive.content, wants[i].text); assertEquals(name, w.getValue("tone").jsonPrimitive.content, wants[i].tone)
+                assertEquals(name, w.getValue("x").jsonPrimitive.double, wants[i].x, 0.01); assertEquals(name, w.getValue("y").jsonPrimitive.double, wants[i].y, 0.01)
+                val room = (w["room"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.double
+                if (room == null) assertNull(name, wants[i].room) else assertEquals(name, room, wants[i].room!!, 0.01)
+            }
+            val got = UiDraw.place(wants, f[1], f[2], scale) { t, size -> t.length * 0.56 * size * scale }
+            val placed = c.getValue("placed").jsonArray.map { it.jsonObject }
+            assertEquals(name, placed.map { it.getValue("text").jsonPrimitive.content }, got.placed.map { it.text })
+            placed.forEachIndexed { i, w ->
+                assertEquals(name, w.getValue("size").jsonPrimitive.int, got.placed[i].size); assertEquals(name, w.getValue("tone").jsonPrimitive.content, got.placed[i].tone)
+                assertEquals(name, w.getValue("x").jsonPrimitive.double, got.placed[i].x, 0.01); assertEquals(name, w.getValue("y").jsonPrimitive.double, got.placed[i].y, 0.01)
+            }
+            assertEquals(name, (c.getValue("key") as JsonArray).map { it.jsonPrimitive.content }, got.key)
+            // The rules themselves, whatever the case: nothing under 11, nothing outside the drawing, no label on another.
+            assertTrue(name, got.placed.all { it.size >= 11 })
+            for (a in got.placed.indices) for (b in 0 until a) {
+                val wa = got.placed[a].text.length * 0.56 * got.placed[a].size * scale; val wb = got.placed[b].text.length * 0.56 * got.placed[b].size * scale
+                val apart = Math.abs(got.placed[a].x - got.placed[b].x) >= (wa + wb) / 2 || Math.abs(got.placed[a].y - got.placed[b].y) >= 14 * scale * 0.9
+                assertTrue("$name: ${got.placed[a].text} lies on ${got.placed[b].text}", apart || got.placed[a].text.length <= 2)
+            }
+        }
+    }
+
+    @Test fun `a share is cut straight from its side and a curve goes through its points`() {
+        val s = UiDraw.shapes(Json.parseToJsonElement("""{"shapes":[{"shape":"circle","x":50,"y":30,"r":10,"share":0.25,"side":"right"},{"shape":"rect","x":0,"y":0,"w":40,"h":20,"share":0.5}]}""").jsonObject, emptyMap())
+        assertEquals(listOf(55.0, 20.0, 5.0, 20.0), UiDraw.shareBox(s[0]).second.toList()); assertEquals(listOf(0.0, 10.0, 40.0, 10.0), UiDraw.shareBox(s[1]).second.toList())
+        val curve = UiDraw.curve(listOf(0.0 to 0.0, 10.0 to 10.0, 20.0 to 0.0), closed = false)
+        assertEquals(2, curve.size); assertEquals(10.0, curve[0][4], 0.0); assertEquals(10.0, curve[0][5], 0.0); assertEquals(20.0, curve[1][4], 0.0)
+        assertEquals(3, UiDraw.curve(listOf(0.0 to 0.0, 10.0 to 10.0, 20.0 to 0.0), closed = true).size)
+    }
+
+    @Test fun `columns beside the first keep their width and the rest goes under the row`() {
+        // Room for all of them: nothing more goes under.
+        assertEquals(listOf(4), UiPieces.tableRoom(listOf(4), listOf(120.0, 60.0, 126.0, 80.0, 300.0), listOf(false, false, true, false, false), 388.0, 96.0))
+        // Large type: the widest column without a mark goes under, the one with the bar stays.
+        assertEquals(listOf(3, 4), UiPieces.tableRoom(listOf(4), listOf(150.0, 78.0, 150.0, 102.0, 300.0), listOf(false, false, true, false, false), 388.0, 124.0))
+        // Never the first column, and it ends when nothing is left to move.
+        assertEquals(listOf(1), UiPieces.tableRoom(emptyList(), listOf(100.0, 900.0), listOf(false, false), 388.0, 96.0))
+    }
+}

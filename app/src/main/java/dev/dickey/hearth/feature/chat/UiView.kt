@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -71,11 +73,11 @@ fun UiView(b: UiBlock) {
 
 /** [b] on a card of Home: the same drawing without frames of its own, as plain text, with nothing to tap. */
 @Composable
-fun UiStill(b: UiBlock) = androidx.compose.runtime.CompositionLocalProvider(LocalStill provides true) { UiNodeView(b.root, UiCtx("still", emptyList(), emptyList(), b.index)) }
+fun UiStill(b: UiBlock) = androidx.compose.runtime.CompositionLocalProvider(LocalStill provides true) { UiLiveScope(b) { UiNodeView(b.root, UiCtx("still", emptyList(), emptyList(), b.index)) } }
 
 /** A frame of its own around a figure; on a card of Home the card is the frame. */
 @Composable
-private fun Modifier.figure(vertical: Int = 16): Modifier = if (LocalStill.current) this else groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = vertical.dp)
+internal fun Modifier.figure(vertical: Int = 16): Modifier = if (LocalStill.current) this else groupPart(first = true, last = true).padding(horizontal = 16.dp, vertical = vertical.dp)
 
 @Composable
 private fun UiViewBody(b: UiBlock) {
@@ -83,7 +85,7 @@ private fun UiViewBody(b: UiBlock) {
     val formIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "form") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     val choiceIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "choices") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index))
+        UiLiveScope(b) { UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index)) }
         if (b.partial) androidx.compose.material3.Text("Part of this layout could not be drawn", style = HearthType.caption, color = Hearth.colors.textMuted)
     }
 }
@@ -111,8 +113,22 @@ private fun UiNode.tone(c: HearthColors): Color = when (s("level")) { "success" 
 @Composable
 private fun UiNodeView(n: UiNode, x: UiCtx) {
     val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
+    val live = LocalUiLive.current   // the block's values as they are now: words that follow a value are filled from here
     when (n.type) {
-        "stack" -> if (n.b("row")) UiWrap(columns = 0) {
+        "slider" -> SliderPart(n)
+        "pick" -> PickPart(n)
+        "toggle" -> TogglePart(n)
+        "timer" -> TimerPart(n)
+        "draw" -> DrawPart(n)
+        "lanes" -> LanesPart(n)
+        // A row of nothing but figures: short ones share a line, a long one gets its own; any other row wraps as it always did.
+        "stack" -> if (n.b("row") && n.kids.size >= 2 && n.kids.all { it.type == "stat" }) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Short figures share a line where their words fit whole; long ones get a line each.
+            val figures = n.kids.map { k -> val v = live.figure(k.s("value").orEmpty()); Triple(k.s("label").orEmpty().length.coerceAtMost(16), (if (UiPieces.money(k.s("unit"))) UiPieces.withUnit(v, k.s("unit")) else v + (k.s("unit")?.takeIf { u -> !UiPieces.unitUnder(u) }?.let { u -> " $u" } ?: "")).length.coerceAtLeast(k.s("unit")?.takeIf(UiPieces::unitUnder)?.length?.div(2) ?: 0), k.b("big")) }
+            val rows = UiPieces.statRows(figures, maxWidth.value.toDouble(), LocalDensity.current.fontScale.toDouble())
+            var at = 0
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows.forEach { row -> val first = at; at += row.size; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEachIndexed { i, need -> Box(Modifier.weight(need.toFloat())) { UiNodeView(n.kids[first + i], x) } } } } }
+        } else if (n.b("row")) UiWrap(columns = if (n.kids.size >= 2 && n.kids.all { it.type == "stat" || (it.type == "meter" && it.s("shape") == "ring") }) 2 else 0) {
             n.kids.forEach { k -> Box { UiNodeView(k, x) } }
         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.kids.forEach { UiNodeView(it, x) } }
         "grid" -> UiWrap(columns = 2) {
@@ -142,20 +158,26 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { n.tabs.getOrNull(at)?.second?.forEach { UiNodeView(it, x) } }
             }
         }
-        "text" -> if (LocalStill.current) StillText(n.s("text").orEmpty().trim(), HearthType.body) else { val blocks = remember(n) { Markdown.parse(n.s("text").orEmpty()) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
+        "text" -> if (LocalStill.current) StillText(live.fill(n.s("text").orEmpty()).trim(), HearthType.body) else { val words = live.fill(n.s("text").orEmpty()); val blocks = remember(words) { Markdown.parse(words) }; Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { blocks.forEachIndexed { i, b -> BlockView(b, 2000 + i) } } }
         "stat" -> Column(Modifier.fillMaxWidth().figure(12)) {
             T(n.s("label").orEmpty(), HearthType.body, c.textSecondary)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                T(n.s("value").orEmpty(), HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text)
-                n.s("unit")?.let { T(it, HearthType.body, c.textSecondary) }
+            // A money sign is written in front of the figure ("$33.98"); any other unit follows it, quieter. The figure is never
+            // broken: a unit that does not fit beside it, or that is a note, goes under it.
+            val money = UiPieces.money(n.s("unit")); val value = live.figure(n.s("value").orEmpty())
+            val unit = if (money) null else n.s("unit")?.takeIf { it.trim() !in value }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                T(if (money) UiPieces.withUnit(value, n.s("unit")) else value, HearthType.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(if (n.b("big")) 40f else 22f, androidx.compose.ui.unit.TextUnitType.Sp), fontWeight = FontWeight.Bold), if (n.s("level") != null) n.tone(c) else c.text, Modifier.alignByBaseline(), maxLines = 1)
+                if (unit != null && !UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary, Modifier.alignByBaseline())
             }
+            if (unit != null && UiPieces.unitUnder(unit)) T(unit, HearthType.body, c.textSecondary)
             n.s("delta")?.let { d -> T((when (n.s("trend")) { "up" -> "↑ "; "down" -> "↓ "; else -> "" }) + d, HearthType.caption, c.textMuted) }
         }
         "meter" -> {
-            val lo = n.n("min") ?: 0.0; val hi = n.n("max") ?: 100.0; val v = n.n("value") ?: 0.0
+            val lo = n.n("min") ?: 0.0; val hi = n.n("max") ?: 100.0; val v = n.n("value") ?: UiPieces.value(n.p["value"], live.vars) ?: 0.0
             val f = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).coerceIn(0.0, 1.0).toFloat()
             val col = if (n.s("level") != null) n.tone(c) else c.accentText
-            val text = Blocks18.plain(v) + (n.s("unit") ?: "")
+            val figure = if (n.n("value") != null) Blocks18.plain(v) else UiPieces.number(v)   // a worked-out value is rounded as every other one
+            val text = if (UiPieces.money(n.s("unit"))) UiPieces.withUnit(figure, n.s("unit")) else figure + (n.s("unit") ?: "")
             Column(Modifier.fillMaxWidth().figure(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (n.s("shape") == "ring") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MeterRing(f, col, text, Modifier.size(64.dp)); n.s("label")?.let { T(it, HearthType.title) }
@@ -177,7 +199,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
                 Box(Modifier.padding(vertical = 8.dp).width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(tone))
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     T(head, HearthType.label, c.text)
-                    T(n.s("text").orEmpty(), HearthType.body, c.textSecondary)
+                    T(live.fill(n.s("text").orEmpty()), HearthType.body, c.textSecondary)
                 }
             }
         }
@@ -185,22 +207,23 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
             n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).groupPart(first = true, last = true).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
         }
         "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            @Composable fun row(o: JsonObject, bold: Boolean) = KvRow(
-                (o["label"] as? JsonPrimitive)?.content.orEmpty(), (o["value"] as? JsonPrimitive)?.content.orEmpty(),
-                HearthType.rowTitle, HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), if (bold) c.text else c.textSecondary)
+            @Composable fun row(o: JsonObject, bold: Boolean) = Marked(o) { m -> KvRow(
+                (o["label"] as? JsonPrimitive)?.content.orEmpty(), live.figure((o["value"] as? JsonPrimitive)?.content.orEmpty()),
+                HearthType.rowTitle, HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), if (bold) c.text else c.textSecondary, modifier = m) }
             n.arr("items")?.forEach { (it as? JsonObject)?.let { o -> row(o, false) } }
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
         }
-        "list" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // A list that is ticked, opened or carries marks has its own drawing; any other list is drawn as it always was.
+        "list" -> if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
-                val (t, d) = if (it is JsonObject) (it["text"] as? JsonPrimitive)?.content.orEmpty() to (it["detail"] as? JsonPrimitive)?.content else (it as? JsonPrimitive)?.content.orEmpty() to null
+                val (t, d) = if (it is JsonObject) live.fill((it["text"] as? JsonPrimitive)?.content.orEmpty()) to (it["detail"] as? JsonPrimitive)?.content?.let(live::fill) else live.fill((it as? JsonPrimitive)?.content.orEmpty()) to null
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
             }
         }
         "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
         "image" -> PictureView(MdBlock.Picture(n.s("alt").orEmpty(), Markdown.safePath(n.s("src").orEmpty()).orEmpty()))
-        "chart" -> Ui18.chartOf(n)?.let { Titled(n) { ChartView(it, 3000 + x.index) } }
-        "table" -> Ui18.tableOf(n)?.let { Titled(n) { TableView(it, 3100 + x.index) } }
+        "chart" -> Ui18.chartOf(n, live.vars)?.let { Titled(n) { ChartView(it, 3000 + x.index) } }
+        "table" -> Titled(n) { UiTablePart(n, 3100 + x.index) }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
         "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
@@ -333,15 +356,15 @@ private fun UiChoices(n: UiNode, id: String) {
 
 
 /**
- * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under 2 x 140 dp);
+ * Wraps children onto rows, 8 dp apart. [columns] > 0: that many equal columns (one column when the width is under that many times [least] dp);
  * 0: children keep their own width (at least 140 dp) and wrap. Plain measuring, no intrinsics and no subcomposition of its own, so it
  * is safe around tables and charts (1.12.1's FlowRow asked them for intrinsic sizes and they cannot answer: the app crashed).
  */
 @Composable
-private fun UiWrap(columns: Int, content: @Composable () -> Unit) {
+private fun UiWrap(columns: Int, least: Int = 140, content: @Composable () -> Unit) {
     Layout(content, Modifier.fillMaxWidth(), object : MeasurePolicy {
         override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-            val gap = 8.dp.roundToPx(); val minW = 140.dp.roundToPx()
+            val gap = 8.dp.roundToPx(); val minW = least.dp.roundToPx()
             val full = if (constraints.hasBoundedWidth) constraints.maxWidth else minW * 2 + gap
             val cols = if (columns > 0 && full >= columns * minW + (columns - 1) * gap) columns else 1
             val placed = ArrayList<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()

@@ -30,7 +30,7 @@ class RepoHygieneTest {
     /** The words of the app are American. Left out: what the server sends ("cancelled"), a page's route, a key that is refused. */
     @Test fun `visible text is spelled the American way`() {
         val british = Regex("""(?i)\b\w*(colour|favour|behaviour|centre|cancell(ed|ing)|(organ|recogn|summar|personal|custom|optim|normal|synchron|author|apolog|priorit|categor|real|final|minim|maxim|initial)is(e|ed|es|ing|ation)\b|analyse|licence|dialogue|catalogue|labell|travell|neighbour|labour|honour|judgement|artefact|fulfil\b|grey|tyre)\w*""")
-        val known = setOf("cancelled", "colour", "licences")
+        val known = setOf("cancelled", "colour", "licences", "grey")   // "grey": a color name a reply may send, read beside "gray"
         val said = Regex(""""([^"\\]*+(?:\\.[^"\\]*+)*+)"""")
         val bad = src.flatMap { f -> f.readLines().filter { l -> l.trim().let { !it.startsWith("*") && !it.startsWith("//") && !it.startsWith("/*") } }
             .flatMap { l -> (if (f.extension == "kt") said.findAll(l.substringBefore(" // ")).map { it.groupValues[1] }.toList() else listOf(l)).filter { it !in known }.mapNotNull { british.find(it)?.value } }.map { "${f.name}: $it" } }

@@ -155,7 +155,8 @@ pub fn hello(seq: u64, id: &str, client_version: &str) -> String {
         "hello",
         None,
         &json!({"clientVersion": client_version,
-                "capabilities": {"protocolVersions": [1], "reducedData": false, "wantsThinkingDeltas": true}}),
+                "capabilities": {"protocolVersions": [1], "reducedData": false, "wantsThinkingDeltas": true,
+                                 "features": [crate::rich_ui::trim::FEATURE]}}),
     )
 }
 

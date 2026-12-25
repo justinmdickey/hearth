@@ -309,8 +309,11 @@ pub fn number(s: &str) -> Option<f64> {
     }
 }
 
-/// A chart value with its unit: "16 GB", "34%".
+/// A chart value with its unit: "16 GB", "34%", and a money sign in front: "$1,450".
 pub fn with_unit(v: f64, unit: &str) -> String {
+    if crate::rich_pieces::money(unit) {
+        return crate::rich_pieces::with_unit(&rich_calc::format(v), unit);
+    }
     let close = unit.is_empty() || (unit.chars().count() == 1 && !unit.starts_with(char::is_alphabetic));
     format!("{}{}{unit}", rich_calc::format(v), if close { "" } else { " " })
 }
@@ -937,6 +940,32 @@ pub fn sources(src: &str) -> Option<Vec<Source>> {
 
 pub fn steps(info: &str, src: &str) -> Option<Steps> {
     let title = title(info)?;
+    // Written as a JSON object with items (the shape of a list part) instead of numbered lines: the same steps.
+    if src.trim_start().starts_with('{') {
+        let o: serde_json::Value = serde_json::from_str(src).ok()?;
+        let word = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_str).map(str::trim).map(str::to_owned);
+        let head = title.or_else(|| word(o.get("title")).filter(|t| !t.is_empty()));
+        if head.as_ref().is_some_and(|t| t.chars().count() > 80) {
+            return None;
+        }
+        let steps = o
+            .get("items")?
+            .as_array()?
+            .iter()
+            .map(|i| {
+                let t = word(Some(i)).or_else(|| word(i.get("text")))?;
+                let d = word(i.get("detail")).filter(|d| !d.is_empty());
+                Some((
+                    within(&t, 1, 80)?.to_owned(),
+                    match d {
+                        Some(d) => Some(within(&d, 0, 300)?.to_owned()),
+                        None => None,
+                    },
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return (2..=20).contains(&steps.len()).then_some(Steps { title: head, steps });
+    }
     let steps = body(src)
         .enumerate()
         .map(|(i, l)| {

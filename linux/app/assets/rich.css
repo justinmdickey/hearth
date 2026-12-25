@@ -40,6 +40,9 @@ button.sort:hover { color: {{text}}; }
 button.sort.on { color: {{accent_text}}; }
 .cell { padding: 9px 12px; }
 .cell-line { background: {{hairline}}; min-height: 1px; }
+.th-cell { padding: 10px 12px; font-size: 13px; font-weight: 700; color: {{text2}}; }
+.cell-under { padding: 0 12px 9px 12px; }
+.timer { font-size: 30px; font-weight: 600; }
 
 .tick { min-width: 20px; min-height: 20px; padding: 0; border-radius: 999px; border: 2px solid {{track}}; background: transparent; box-shadow: none; -gtk-icon-size: 13px; color: transparent; }
 .tick:hover { border-color: {{accent}}; }

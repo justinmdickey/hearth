@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::rich_blocks::{self as blocks, Audio, Board, BoardRow, BoardStatus, Chart, ChartKind, Choices, Device, Field, Form, MapCard, Series, Source, Timeline, Weather};
 use crate::rich_json;
+use crate::rich_pieces::{self as pieces, Obj, Vars};
 
 /// The trimming pass and the limits, the same on the server and the phone.
 #[path = "rich_trim.rs"]
@@ -95,7 +96,7 @@ impl Node {
     pub fn n(&self, k: &str) -> Option<f64> {
         self.props.get(k).and_then(double)
     }
-    fn arr(&self, k: &str) -> Option<&Vec<Value>> {
+    pub fn arr(&self, k: &str) -> Option<&Vec<Value>> {
         self.props.get(k)?.as_array()
     }
     /// The words of an array, skipping what is not a word.
@@ -180,6 +181,11 @@ impl Node {
     }
 
     pub fn chart(&self) -> Option<Chart> {
+        self.chart_live(&Vars::new())
+    }
+
+    /// The chart, where a value of a series may be a formula over the block's values.
+    pub fn chart_live(&self, vars: &Vars) -> Option<Chart> {
         let kind = match self.s("kind")?.as_str() {
             "bar" => ChartKind::Bar,
             "line" => ChartKind::Line,
@@ -187,7 +193,8 @@ impl Node {
         };
         let labels = self.arr("labels")?.iter().map(content).collect::<Option<Vec<_>>>()?;
         let one = |v: &Value| {
-            let values: Vec<Option<f64>> = v.get("values")?.as_array()?.iter().map(double).collect();
+            // Written as words it is a formula, and one that cannot be worked out spoils the chart.
+            let values = v.get("values")?.as_array()?.iter().map(|x| if x.is_string() { pieces::value(Some(x), vars).map(Some) } else { Some(double(x)) }).collect::<Option<Vec<Option<f64>>>>()?;
             (values.len() == labels.len()).then(|| Series { name: v.get("name").and_then(content).unwrap_or_default(), values })
         };
         let series = self.arr("series")?.iter().map(one).collect::<Option<Vec<_>>>()?;
@@ -203,14 +210,36 @@ impl Node {
     }
 
     pub fn table(&self) -> Option<Grid> {
+        self.table_live(&Vars::new())
+    }
+
+    /// The table. A cell may be an object (its words under `text`, with a mark beside them:
+    /// [`Node::cells`]); words that follow a value are filled from `vars`.
+    pub fn table_live(&self, vars: &Vars) -> Option<Grid> {
         let words = |v: &[Value]| v.iter().map(content).collect::<Option<Vec<_>>>();
+        let cell = |c: &Value| match c.as_object() {
+            Some(o) => Some(pieces::at(o, "text").filter(|t| !t.is_null()).and_then(content).unwrap_or_default()),
+            None => content(c),
+        };
         let columns = words(self.arr("columns")?)?;
-        let rows = self.arr("rows")?.iter().map(|r| words(r.as_array()?)).collect::<Option<Vec<_>>>()?;
+        let rows = self.arr("rows")?.iter().map(|r| r.as_array()?.iter().map(|c| cell(c).map(|t| pieces::fill(&t, vars))).collect::<Option<Vec<_>>>()).collect::<Option<Vec<_>>>()?;
         if !(1..=8).contains(&columns.len()) || rows.len() > 60 || rows.iter().any(|r| r.len() != columns.len()) {
             return None;
         }
         let right = (0..columns.len()).map(|c| !rows.is_empty() && rows.iter().all(|r| blocks::number(&r[c]).is_some())).collect();
         Some(Grid { columns, rows, right })
+    }
+
+    /// The marks of a table's cells, row by row (`None`: a cell of words only). `None` when no cell carries one.
+    pub fn cells(&self) -> Option<Vec<Vec<Option<Obj>>>> {
+        let mark = |c: &Value| c.as_object().filter(|o| pieces::MARKS.iter().chain(&["tone"]).any(|k| o.contains_key(*k))).cloned();
+        let rows: Vec<Vec<Option<Obj>>> = self.arr("rows")?.iter().map(|r| Some(r.as_array()?.iter().map(mark).collect())).collect::<Option<_>>()?;
+        rows.iter().any(|r| r.iter().any(Option::is_some)).then_some(rows)
+    }
+
+    /// The items of a list or of pairs that are objects, in order (`None` where one is plain words).
+    pub fn marks(&self) -> Vec<Option<Obj>> {
+        self.arr("items").into_iter().flatten().map(|v| v.as_object().cloned()).collect()
     }
 
     pub fn choices(&self) -> Option<Choices> {
@@ -296,7 +325,8 @@ pub fn reading(info: &str, src: &str) -> Reading {
     if !tree.is_object() {
         return no("it is neither text nor an object");
     }
-    let (trimmed, mut trims) = trim::trim(&tree);
+    // A formula's forgotten closing brace is put back first.
+    let (trimmed, mut trims) = trim::trim(&pieces::braces(&tree));
     let written = info.trim();
     let title = trim::cut(written, trim::TITLE);
     if title != written {
@@ -305,7 +335,8 @@ pub fn reading(info: &str, src: &str) -> Reading {
     let Some(trimmed) = trimmed else {
         return Reading { ui: Err("nothing in it can be drawn".into()), trims, broken: Vec::new() };
     };
-    let mut b = Builder { count: 0, missing: Vec::new(), broken: Vec::new() };
+    // The block's values as first shown, for every formula in it.
+    let mut b = Builder { count: 0, missing: Vec::new(), broken: Vec::new(), ctx: pieces::Ctx::of(&trimmed) };
     let ui = build(&title, &trimmed, &mut b);
     Reading { ui, trims, broken: b.broken }
 }
@@ -321,7 +352,10 @@ fn build(title: &str, tree: &Value, b: &mut Builder) -> Result<Ui, String> {
 }
 
 const CONTAINERS: &[&str] = &["stack", "grid", "card", "section", "tabs"];
-const LEAVES: &[&str] = &["text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board"];
+const LEAVES: &[&str] = &[
+    "text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "slider", "pick", "toggle", "timer",
+    "draw", "lanes",
+];
 
 struct Builder {
     count: usize,
@@ -329,6 +363,7 @@ struct Builder {
     missing: Vec<String>,
     /// The same parts by type only, as `type:broken`.
     broken: Vec<String>,
+    ctx: pieces::Ctx,
 }
 
 /// "3 cells", "1 cell".
@@ -382,6 +417,12 @@ fn needs(n: &Node) -> String {
         "button" => "it has no label",
         "form" => "it needs fields, and only fields, texts and buttons",
         "field" => "it needs a name, a label and a kind, and has to be in a form",
+        "slider" => "it needs a name that a formula uses, and a lowest value below its highest",
+        "pick" => "it needs a name that a formula uses, and 2 to 8 options",
+        "toggle" => "it needs a label, and a name that a formula uses",
+        "timer" => "it needs a length between 1 second and 24 hours",
+        "draw" => "none of its shapes could be read",
+        "lanes" => "it needs 2 to 31 labels, and rows whose items lie on them",
         _ => "something in it could not be read",
     }
     .to_owned()
@@ -448,6 +489,14 @@ impl Builder {
         Ok(out)
     }
 
+    /// A cell of a table that is more than words: its words are short, its mark is sound, and it has one of the two.
+    fn cell(&self, c: &Value) -> bool {
+        let Some(o) = c.as_object() else { return pieces::formulas(Some(c), &self.ctx).is_ok() };
+        let words = pieces::at(o, "text").filter(|t| !t.is_null());
+        let short = words.is_none_or(|t| t.as_str().is_some_and(|t| (1..=80).contains(&t.trim().encode_utf16().count())));
+        short && pieces::mark(o, &self.ctx).is_ok() && (o.contains_key("text") || pieces::MARKS.iter().any(|k| o.contains_key(*k)))
+    }
+
     /// `Err` is a node that breaks a rule.
     fn node(&mut self, v: &Value, depth: usize, in_form: bool) -> Read<Node> {
         self.count += 1;
@@ -462,8 +511,11 @@ impl Builder {
         if v.is_string() {
             return Ok(Node::leaf("text", Map::from_iter([("text".to_owned(), v.clone())])));
         }
-        let o = v.as_object().ok_or("it is neither text nor an object")?;
-        plain_colours(o)?;
+        let written = v.as_object().ok_or("it is neither text nor an object")?;
+        plain_colours(written)?;
+        // Other spellings of the newer parts, under their own names.
+        let normal = pieces::norm_part(written);
+        let o = &normal;
         let kind = o.get("type").and_then(content).ok_or("it does not say what it is")?;
         let kind = match kind.as_str() {
             "metric" => "stat",
@@ -475,6 +527,7 @@ impl Builder {
         }
         let mut n = Node::leaf(kind, o.clone());
         let has = |k: &str| o.get(k).and_then(content).is_some_and(|t| !t.is_empty());
+        let formulas = |k: &str| pieces::formulas(o.get(k), &self.ctx).is_ok();
         let items = |k: &str, least: usize, most: usize| o.get(k).and_then(Value::as_array).filter(|a| (least..=most).contains(&a.len()));
         let ok = match kind {
             "stack" | "grid" | "card" | "section" => {
@@ -488,16 +541,25 @@ impl Builder {
                 n.tabs = self.tabs(o, depth, in_form)?;
                 true
             }
-            "text" => has("text"),
-            "stat" => has("label") && has("value"),
-            "meter" => n.n("value").is_some(),
-            "notice" => has("text") && n.level().is_some(),
-            "tags" | "list" => items("items", 1, 40).is_some(),
-            "pairs" => items("items", 1, 40).is_some_and(|a| a.iter().all(|p| p.get("label").is_some() && p.get("value").is_some())),
+            "slider" | "pick" | "toggle" | "timer" | "draw" | "lanes" => match pieces::check(kind, o, &self.ctx, &mut self.broken) {
+                Ok(Some(props)) => {
+                    n.props = props;
+                    true
+                }
+                _ => false,
+            },
+            "text" => has("text") && formulas("text"),
+            "stat" => has("label") && has("value") && pieces::name(o, false, &self.ctx).is_ok() && formulas("value"),
+            "meter" => pieces::name(o, false, &self.ctx).is_ok() && o.contains_key("value") && (n.n("value").is_some() || pieces::value(pieces::at(o, "value"), &self.ctx.vars).is_some()),
+            "notice" => has("text") && n.level().is_some() && formulas("text"),
+            "tags" => items("items", 1, 40).is_some(),
+            "list" => items("items", 1, 40).is_some_and(|a| a.iter().all(|i| i.as_object().is_none_or(|i| pieces::mark(i, &self.ctx).is_ok()))),
+            "pairs" => items("items", 1, 40)
+                .is_some_and(|a| a.iter().all(|p| p.as_object().is_some_and(|p| p.contains_key("label") && p.contains_key("value") && pieces::mark(p, &self.ctx).is_ok() && pieces::formulas(pieces::at(p, "value"), &self.ctx).is_ok()))),
             "sources" => items("items", 1, 8).is_some() && n.sources().is_some(),
             "image" => has("alt") && n.s("src").is_some_and(|s| s.starts_with("files/") && blocks::safe_path(&s).is_some() && blocks::is_picture(&s)),
-            "chart" => n.chart().is_some(),
-            "table" => n.table().is_some(),
+            "chart" => n.chart_live(&self.ctx.vars).is_some(),
+            "table" => n.table().is_some() && n.arr("rows").into_iter().flatten().flat_map(|r| r.as_array().into_iter().flatten()).all(|c| self.cell(c)),
             "timeline" => items("events", 2, 20).is_some() && n.timeline().is_some(),
             "board" => n.board().is_some(),
             "map" => n.map().is_some(),
