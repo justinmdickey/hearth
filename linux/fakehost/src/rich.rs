@@ -323,12 +323,10 @@ fn garden(w: u32, h: u32) -> Vec<u8> {
 /// The reply about moments, which is written for noon on June 1, 2026: moved so that this is now.
 fn from_now(text: &str) -> String {
     let now = crate::connectors::now();
-    [("2026-06-13", 12 * 86_400), ("2026-06-01T14:14:30Z", 8070), ("2026-06-01T12:09:42Z", 582), ("2026-06-01T11:55:00Z", -300)]
-        .iter()
-        .fold(text.to_owned(), |t, (written, after)| {
-            let at = crate::inbox::iso(now + after * 1000);
-            t.replace(written, if written.len() == 10 { &at[..10] } else { &at })
-        })
+    [("2026-06-13", 12 * 86_400), ("2026-06-01T14:14:30Z", 8070), ("2026-06-01T12:09:42Z", 582), ("2026-06-01T11:55:00Z", -300)].iter().fold(text.to_owned(), |t, (written, after)| {
+        let at = crate::inbox::iso(now + after * 1000);
+        t.replace(written, if written.len() == 10 { &at[..10] } else { &at })
+    })
 }
 
 /// The replies of `chat-pieces`, by name.

@@ -184,7 +184,9 @@ fn gather(v: &Value, out: &mut Vec<String>, depth: usize) {
             // A figure that counts down is the moment it counts to.
             t if t.is_empty() && *k == "value" => o.get("until").and_then(Value::as_str).and_then(crate::rich_time::words).unwrap_or_default(),
             t => t,
-        }).filter(|t| !t.is_empty()).collect();
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
     if !own.is_empty() {
         out.push(own.join(" · "));
     }
