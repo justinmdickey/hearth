@@ -721,7 +721,7 @@ Found by driving the real daemon from the real PWA against a real model — ever
 Fenced blocks in assistant messages (three or more backticks or tildes; closed; a block inside a longer fence is plain text). A block that breaks its rules shows as ordinary code. Full rules: the server contract. Blocks: `choices`, `form`, `map`, `weather`, `audio`, `device`, `details`, `diff`, `timeline`, `compare`, `steps`, `sources`, `chart [bar|line] [stacked]`, `calc` (more functions).
 
 - Block id: `<entryId>:<n>`, n = index among blocks of the same name in that message.
-- The app sends to the model only on a choices tap (the label as the next user message) or a form submit (readable lines plus a final fenced `json` object with `"hearth":"form"`, `id`, `title`, `values`). The user bubble hides that json fence.
+- The app sends to the model only on a choices tap (the label as the next user message) or a form submit (readable lines plus a final fenced `json` object with `"hearth":"form"`, `id`, `title`, `values`). The user bubble hides that json fence. Orders, changes and settings that a `ui` layout asks for go the same way: see "Answered in place".
 - `sources`: one line each, `Title | https://link or files/path | optional note`, 1 to 12 lines. Tap opens the link or saves the file.
 - `audio` fetches `GET /api/files/<path>`. `device` uses `GET /api/devices/<entity>` and `POST /api/devices/<entity>/action` with `{"action","data","session"}`.
 - No block scrolls sideways. Narrow tables become stacked rows; code, diffs and chips wrap.
@@ -1250,7 +1250,7 @@ older block draws exactly as before. Version 2 adds:
 - **Values and formulas.** `slider` (`name`, `min`, `max`, optional `step`, `value`, `unit`, `label`), `pick` (`name`, 2 to 8
   `options`, `value`) and `toggle` (`name`, `label`) set a named value. Any shown text may carry `{formula}` over those names
   (`+ - * / %`, brackets, the functions of the `calc` block such as `round min max abs floor ceil sqrt pow`); a `stat` or `meter` with a `name` gives its own value a
-  name. A formula that cannot be worked out is shown as a dash. A control whose name no formula uses is a broken part.
+  name. A formula that cannot be worked out is shown as a dash. A control whose name neither a formula nor a button uses is a broken part.
 - **`draw`**: `width`, `height`, up to 60 `shapes` (`rect`, `circle`, `line`, `path`, `label`; `tone` instead of a colour;
   `fill`; `share` with `side` fills part of a rect or circle; `label` on a shape), `caption`, `alt`. The app places the
   labels: never under 11 px, never on each other; one without room is numbered and written out under the drawing. A shape
@@ -1305,6 +1305,38 @@ other cells under it behind their headings; a column of marks stays); the ticks 
 sign or a short unit, and the words of a unit are said once above the plot; bars of several series stand upright only
 when every label fits under its group uncut, otherwise they lie down, one row a label, with the label written in full;
 in a plain table a column's share of the width counts its padding, so a short first column keeps room for its word.
+
+### Answered in place
+
+A reply can ask for more than a tap on an option. What the person does stays on the device until they press the button;
+nothing is sent before that. The answer is their own next message: lines anybody can read, a blank line, and the same as one
+line of JSON in a `json` fence, which the chat does not show. The reply reads its answer back from that message, so it shows
+what was chosen after a restart and on every other device. What was changed and not sent is kept on the device.
+
+- **`list`** takes `arrange` (the person puts the items in order: dragged by a grip, or with Move up and Move down) and `edit`
+  (the words can be changed, items removed and added; at most 40). **`pairs`** takes `edit` (the values can be typed over).
+  **`table`** takes `edit`: `true` for every column but the first, or the headings of the columns, `["Cost"]`. A cell with a
+  mark or a formula is only read. A last row or `total` whose figures are the sum of those above is added up again while the
+  person types; one that was no such sum becomes a dash. In a preview, and in an app from before this, they are plain lists and tables.
+- **More than one `choices`** in a layout: a tap picks, and one button under the layout sends them all. A single one is sent by its tap, as before.
+- **`button`** beside a `slider`, `pick` or `toggle`: `label` and `send` may name the values as `{name}` (a pick is the words of its
+  option, a toggle is yes or no), and the values the words do not name follow as `- Label: value`. A value that only a button names is in use.
+
+| What | Its lines | `id` | `values` |
+| --- | --- | --- | --- |
+| an order | `Order of Saturday:`, then `1. Market` ... | the block, `/`, the part's `id` or its type and place (`list0`) | `items`, and `was`: where each stood, from 1; 0 is a new one |
+| a changed list | `Changes to Packing:`, `- Bag → Warm bag`, `- Removed: Lamp`, `- Added: Rope`; when some also moved, a blank line and `Order:` with all of them | the same | the same |
+| a changed table or pairs | `Changes to Budget:`, `- Rent, Cost: $900 → $950`, and the new total | the same (`table0`, `pairs0`) | `changes`: `row`, `n`, `column`, `c`, `from`, `to`; `n` and `c` count from 1 |
+| several choices | the title of the layout or `Answers:`, then `- When? June` | the block, `/choices` | the option, or a list of them for `multi`, by the `id` of the question |
+| a button with values | its `send` | the block, `/set` | each value by its name: a number, the words of an option, `true` or `false` |
+
+The fence holds `{"hearth":"form","id":...,"title":...,"values":{...}}`, so a server that reads the answer of a form reads these too.
+
+What needs nothing from the reply: a series of a chart is hidden and shown again by its name in the legend (never the last one; the scale
+follows), a chart tells the values where it is touched, a table is sorted by its headings, and one with 12 rows or more has
+a field that filters its rows. Sliders, picks, toggles, ticks, uncovered answers and countdowns stay as they were left after a restart, on that device.
+
+Both apps keep `ui-answers.json`: which part can be changed, what is sent, and that reading it back gives the same.
 
 ## Home layout
 
