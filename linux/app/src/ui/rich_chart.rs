@@ -231,9 +231,15 @@ fn draw_upright(pen: &Pen, c: &Chart, pick: Option<usize>) {
     let widest = c.labels.iter().map(|l| pen.on.width_of(l, SMALL)).fold(0.0, f32::max).min(110.0);
     let apart = if n > 1 { p.at(c, 1) - p.at(c, 0) } else { p.w };
     let every = ((widest + 10.0) / apart).ceil().max(1.0) as usize;
+    let mut end = f32::MIN;
     for i in (0..n).step_by(every) {
         let (x, half) = (p.at(c, i), pen.on.width_of(&c.labels[i], SMALL).min(110.0) / 2.0);
+        // At an edge a label is moved in; one that would then touch the one before is left out.
         let x = x.min(pen.w - half).max(half);
+        if x - half < end {
+            continue;
+        }
+        end = x + half + 4.0;
         let color = if pick.is_some_and(|k| k != i) { &pen.c.muted } else { &pen.c.text2 };
         pen.text(&c.labels[i], x, p.y(p.ticks[0]) + 16.0, SMALL, false, At::Middle, Some((apart * every as f32 - 4.0).clamp(20.0, 110.0)), color);
     }

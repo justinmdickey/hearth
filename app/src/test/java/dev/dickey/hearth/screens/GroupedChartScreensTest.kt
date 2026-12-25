@@ -66,6 +66,6 @@ class GroupedChartScreensTest {
         rule.onNodeWithText("Heating").assertExists()
         rule.onNodeWithText("Cooling").assertExists()
         rule.onNodeWithText("Hot water").assertExists()
-        rule.onNodeWithText("35 kWh").assertExists()   // the top of the scale, in the chart's unit
+        rule.onNodeWithText("40 kWh").assertExists()   // the top of the scale, in the chart's unit
     }
 }
