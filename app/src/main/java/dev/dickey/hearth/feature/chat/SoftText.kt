@@ -59,11 +59,11 @@ fun MarkdownText(text: String, streaming: Boolean) {
     val soft = rememberSoft(text, streaming, plain = false)
     if (soft == null) {
         val blocks = remember(text) { Markdown.parse(text) }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEachIndexed { idx, b -> key(idx) { BlockView(b, idx) } } }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEachIndexed { idx, b -> key(idx) { FindBlock(idx) { BlockView(b, idx) } } } }
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        soft.blocks.forEachIndexed { idx, b -> key(idx, b.block::class) { SoftBlockView(b, idx) } }
+        soft.blocks.forEachIndexed { idx, b -> key(idx, b.block::class) { FindBlock(idx) { SoftBlockView(b, idx) } } }
     }
 }
 

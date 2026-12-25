@@ -161,6 +161,8 @@ Entry ids are durable cursors — stable across pi restarts and client restarts.
 
 **Algorithm (daemon):** keep a per-session ring buffer keyed by entry id. On `attach { since }`, serve from the buffer when it covers `since`; otherwise call pi's `get_entries { since }`; if pi answers `success:false` (unrecognised id), call `get_entries` with no cursor and set `replacedHistory: true`.
 
+**Find in chat** needs nothing of its own from the server: the apps search on the device. A phone that holds only a part of a long chat asks once for all of it (`pi.command` with `get_entries` and no cursor, one page) when the search is opened, and does not say "No matches" before that is there. The matching is tested in both apps against `docs/fixtures/find-in-chat.json`.
+
 ### Synthesized `entry_appended` (the cursor would otherwise never move)
 
 **pi 0.84.3 does not emit `entry_appended` during a turn.** A 90-frame capture of a real session (`web/test/fixtures/pi-session.jsonl`) contains zero of them; entries only ever arrive by asking `get_entries`. Taken literally that breaks the algorithm above: a client's `lastEntryId` stays `null` for the life of the session, so every reconnect is a full-history `replacedHistory` rebuild.

@@ -48,8 +48,9 @@ pub(super) fn buttons(main: &gtk::Button, other: &gtk::Button) -> gtk::Box {
 /// What a row of the menu does.
 type Press = Box<dyn Fn(&Rc<App>)>;
 
-/// Fills `at` with the menu of `chat`. `close` closes what it is in.
-fn fill(app: &Rc<App>, at: &gtk::Box, chat: &ChatSummary, close: &Rc<dyn Fn()>) {
+/// Fills `at` with the menu of `chat`. `close` closes what it is in. `open`: it is the menu of the
+/// chat on the page, whose words can be searched.
+fn fill(app: &Rc<App>, at: &gtk::Box, chat: &ChatSummary, close: &Rc<dyn Fn()>, open: bool) {
     clear(at);
     let inside = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     let on = |b: &gtk::Button, f: Press| {
@@ -71,6 +72,21 @@ fn fill(app: &Rc<App>, at: &gtk::Box, chat: &ChatSummary, close: &Rc<dyn Fn()>) 
     let delete = menu_row("Delete", Some("trash"));
     let (c, done, here) = (chat.clone(), close.clone(), at.downgrade());
     on(&delete, Box::new(move |app| here.upgrade().iter().for_each(|at| ask_delete(app, at, &c, &done))));
+    if open {
+        let find = menu_row("Find in chat", Some("search"));
+        find.set_tooltip_text(Some("Ctrl+F"));
+        let done = close.clone();
+        on(
+            &find,
+            Box::new(move |app| {
+                done();
+                // The menu gives the keyboard back when it is gone.
+                let pane = app.shell.pane.clone();
+                glib::idle_add_local_once(move || pane.find.begin(&pane));
+            }),
+        );
+        inside.append(&find);
+    }
     [&pin, &rename, &delete].into_iter().for_each(|b| inside.append(b));
     at.append(&inside);
     pin.grab_focus();
@@ -141,14 +157,14 @@ impl App {
     }
 
     /// The menu of a chat, or nothing for one that has none.
-    pub fn chat_menu(self: &Rc<Self>, id: &str) -> Option<gtk::Popover> {
+    pub fn chat_menu(self: &Rc<Self>, id: &str, open: bool) -> Option<gtk::Popover> {
         let chat = self.known_chat(id)?;
         let at = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(180).build();
         let pop = gtk::Popover::builder().child(&scaled(&at)).has_arrow(false).build();
         pop.add_css_class("picker");
         let weak = pop.downgrade();
         let close: Rc<dyn Fn()> = Rc::new(move || weak.upgrade().iter().for_each(|p| p.popdown()));
-        fill(self, &at, &chat, &close);
+        fill(self, &at, &chat, &close, open);
         Some(pop)
     }
 
@@ -157,7 +173,7 @@ impl App {
         self.shell.pane.title_button.set_create_popup_func(move |b| {
             let pop = weak.upgrade().and_then(|app| {
                 let id = app.session.borrow().as_ref().and_then(|s| s.open_id.clone())?;
-                app.chat_menu(&id)
+                app.chat_menu(&id, true)
             });
             b.set_popover(pop.as_ref());
         });
@@ -170,7 +186,7 @@ impl App {
     /// Opens the menu of the chat in row `index` of the side list, at `x`, `y` in the list.
     pub(super) fn row_menu(self: &Rc<Self>, id: &str, x: f64, y: f64) -> Option<gtk::Popover> {
         let (list, body) = (self.shell.list_widget(), &self.shell.side_body);
-        let pop = self.chat_menu(id)?;
+        let pop = self.chat_menu(id, false)?;
         let at = list.compute_point(body, &gtk::graphene::Point::new(x as f32, y as f32))?;
         // Not on the row: the list is drawn anew whenever something happens.
         pop.set_parent(body);

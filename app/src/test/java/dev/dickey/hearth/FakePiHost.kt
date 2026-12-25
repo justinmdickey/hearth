@@ -344,6 +344,7 @@ class FakePiHost(val token: String = "test-token") {
                     val answer: () -> Unit = { reply(webSocket, id, buildJsonObject { put("response", buildJsonObject { put("id", cmd?.str("id")); put("type", "response"); put("command", cmd?.str("type")); put("success", true)
                         if (cmd?.str("type") == "get_session_stats") put("data", buildJsonObject { put("contextUsage", contextUsage); statsExtra.forEach { (k, v) -> put(k, v) } })
                         if (cmd?.str("type") == "compact") compactData?.let { put("data", it) }
+                        if (cmd?.str("type") == "get_entries") put("data", buildJsonObject { put("entries", JsonArray(synchronized(entries) { entries[sid].orEmpty().toList() })) })
                         if (cmd?.str("type") == "clear_queue") clearData?.let { put("data", it) }
                         if (cmd?.str("type") == "abort") abortData?.let { put("data", it) }
                     }) }) }

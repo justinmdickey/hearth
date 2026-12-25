@@ -106,11 +106,11 @@ fun SheetItem(icon: ImageVector?, label: String, onClick: () -> Unit, destructiv
 
 /** Pin / Rename / Delete for one chat, with its profile and model underneath its name. Delete asks first, in this sheet, wherever it was opened. */
 @Composable
-fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) =
-    HSheet(onDismiss) { ChatActionsContent(chat, detail, onPin, onRename, onDelete, onDismiss, onMakeProject, onProject) }
+fun ChatActionsSheet(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null, onFind: (() -> Unit)? = null) =
+    HSheet(onDismiss) { ChatActionsContent(chat, detail, onPin, onRename, onDelete, onDismiss, onMakeProject, onProject, onFind) }
 
 @Composable
-fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null) {
+fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit, onMakeProject: (() -> Unit)? = null, onProject: (() -> Unit)? = null, onFind: (() -> Unit)? = null) {
     val c = Hearth.colors
     var asking by androidx.compose.runtime.saveable.rememberSaveable(chat.id) { mutableStateOf(false) }
     if (asking) { dev.dickey.hearth.ui.components.AskStep(dev.dickey.hearth.ui.components.Ask("Delete this chat?", chat.title, DELETE_CHAT_NOTE, "Delete"), onDelete, onDismiss); return }
@@ -119,6 +119,8 @@ fun ChatActionsContent(chat: ChatSummary, detail: String?, onPin: () -> Unit, on
         if (detail != null) Text(detail, style = HearthType.caption, color = c.textMuted, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
         Group(Modifier.padding(horizontal = GROUP_SIDE).padding(top = 8.dp)) {
             if (onProject != null) SheetItem(HIcons.Folder, "Project page", onProject)
+            // Only in the chat itself: a list has no words of it to look in.
+            if (onFind != null) SheetItem(HIcons.Search, "Find in chat", onFind)
             SheetItem(HIcons.Pin, if (chat.pinned) "Unpin" else "Pin", onPin)
             SheetItem(HIcons.Edit, "Rename…", onRename)
             // 1.29: only a plain chat can become a project.

@@ -275,7 +275,7 @@ pub(super) async fn walk(app: &Rc<App>, dir: &str) {
     app.new_chat();
     until("a new chat is open", || app.shell.pane.pick.says().is_some()).await;
     let id = app.session.borrow().as_ref().and_then(|s| s.open_id.clone()).unwrap_or_default();
-    if app.chat_menu(&id).is_some() || app.shell.pane.title_button.can_target() {
+    if app.chat_menu(&id, true).is_some() || app.shell.pane.title_button.can_target() {
         fail("an empty chat has no menu");
     }
     app.open_chat("chat-lens", true);

@@ -933,6 +933,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         if (id.isNotEmpty() && me != null && meta != known) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { container.transcripts.saveMeta(id, meta) }
     }
     var titleSheet by remember { mutableStateOf(false) }
+    var finding by androidx.compose.runtime.saveable.rememberSaveable(id) { mutableStateOf(false) }
     // The new chat's project, on a chip over the message box until the first message goes.
     val starting by vm.starting.collectAsState()
     val cameFrom by container.cameFrom.collectAsState()
@@ -959,6 +960,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onRename = { titleSheet = false; renaming = true },
         onDelete = { titleSheet = false; container.deleteChat(id, me.title, reopen = true) },
         onDismiss = { titleSheet = false },
+        onFind = { titleSheet = false; finding = true },
         onProject = projectNow?.let { pr -> { titleSheet = false; shell.go("project/${pr.id}") } },
         onMakeProject = if (projectsNow.available && me.projectId == null && me.kind == dev.dickey.hearth.data.ChatKind.Chat) ({ titleSheet = false; shell.makeProject(id) }) else null,
     )
@@ -1009,6 +1011,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
         onLiveCards = { cardsHere?.profile?.let { shell.go(dev.dickey.hearth.feature.live.liveRoute(it)) } },
     ) }
     val actions = ChatActions(
+        find = if (finding && id.isNotEmpty()) FindUi(chat.older, vm.controller::loadOlder, { finding = false }) else null,
         cards = cards,
         canUndoHome = { ch -> if (ch.project != null) container.pages.inUse(ch, pages) && served.features.projectCards && served.byId(ch.project)?.archived != true else home.custom && home.profile == ch.profile && home.rev == ch.rev },
         onUndoHome = { ch -> if (ch.project != null) undoPage(ch) else container.layout.back(ch.previous, done = { container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(dev.dickey.hearth.feature.home.LayoutLogic.AS_BEFORE)) }) { line -> container.snacks.tryEmit(dev.dickey.hearth.feature.shell.Snack(line)) } },

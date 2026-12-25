@@ -206,6 +206,11 @@ impl AnswerRow {
         self.inner.borrow().is_moving()
     }
 
+    /// The widget of its block number `n`.
+    pub fn block(&self, n: usize) -> Option<gtk::Widget> {
+        self.inner.borrow().widgets.get(n).cloned()
+    }
+
     /// Its frames end here, whatever is still to come in (dev walk).
     pub fn drop_frames(&self) {
         self.inner.borrow_mut().turn += 1;

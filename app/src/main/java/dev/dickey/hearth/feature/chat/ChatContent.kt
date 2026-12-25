@@ -178,6 +178,8 @@ class ChatActions(
     val connectorsNote: String? = null,
     /** Who wrote each answer, by its key, in a chat where Claude and own models take turns. Empty: nothing is said. */
     val authors: Map<String, AnswerAuthor> = emptyMap(),
+    /** Find in chat is open: its bar stands in place of the header. */
+    val find: FindUi? = null,
 )
 
 /** The model of one answer as it is shown under it. */
@@ -230,6 +232,12 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
     }
     val split = partRows.size
+    // The search looks into the folded parts too.
+    val finding = remember { FindState() }
+    if (a.find == null) { if (finding.open) finding.end() } else finding.open = true
+    val inParts = remember(parts, chat.historyTitles, a.find != null) {
+        if (a.find == null || parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, ChatLogic.rows(Transcript(), null, emptySet(), parts, titles = chat.historyTitles).filterIsInstance<Row.Earlier>().map { it.key }.toSet(), parts, titles = chat.historyTitles)
+    }
     val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions, a.cards?.cards) {
         partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { (it !is Row.LiveCard || a.cards != null && !dev.dickey.hearth.feature.live.ChatCardsLogic.replaced(it.made, a.cards.cards)) && it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
@@ -240,7 +248,15 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = -1
     Column(Modifier.fillMaxSize()) {
-        ChatHeader(a.header.copy(running = chat.transcript.running && !stale))
+        if (a.find == null) ChatHeader(a.header.copy(running = chat.transcript.running && !stale))
+        else {
+            androidx.activity.compose.BackHandler(onBack = a.find.onClose)
+            LaunchedEffect(chat.attached) { if (chat.attached) a.find.onLook() }
+            // The earlier parts come by themselves when the chat opens; when they do not, that is said.
+            var waited by remember { mutableStateOf(false) }
+            LaunchedEffect(parts.isEmpty()) { waited = false; delay(10_000); waited = true }
+            FindBar(finding, a.find, WholeChat.older(a.find.older, chat, parts = if (a.head == null) null else parts.size, online = connection == null, waited))
+        }
         if (a.saved != null) dev.dickey.hearth.feature.shell.SavedCopyBar(a.saved, a.onReconnect) else OfflineBar(connection, a.onReconnect)
         if (chat.waiting) WaitingBanner()
         val list = rememberLazyListState()
@@ -253,7 +269,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         // The person is scrolling: it follows on only if they stay at the end (or within a line of it, while text grows under their finger).
         fun theirs() = list.isScrollInProgress && !following
         val near = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
-        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it } }
+        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it && !finding.holds } }
         val spaces = remember { dev.dickey.hearth.feature.live.CardSpaces(list) { pinned } }
         var openCard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
         a.cards?.let { cards -> cards.cards[openCard]?.let { dev.dickey.hearth.feature.live.ChatCardSheet(it, cards, atEnd = !list.canScrollForward) { openCard = null } } }
@@ -264,6 +280,12 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         LaunchedEffect(rows.size, tail > 0, chat.attached) {
             if (rows.isEmpty()) return@LaunchedEffect
             if (!opened && (chat.attached || chat.transcript.items.isNotEmpty())) { val at = ChatLogic.openIndex(rows); list.scrollToItem(at); if (at == rows.size - 1) toBottom(); opened = true }
+        }
+        if (a.find != null) {
+            FindIn(finding, remember(inParts, rows, split) { inParts + rows.drop(split) }, keys, list, live = remember(a.cards) { { t -> a.cards?.let { dev.dickey.hearth.feature.live.ChatCardsLogic.shown(t, it.cards) } ?: t } },
+                fold = { key -> inParts.take(inParts.indexOfFirst { it.key == key }.coerceAtLeast(0)).lastOrNull { it is Row.Earlier }?.key }, onOpenFold = { expanded = expanded + it }, onHold = { pinned = false; opened = true })
+            // Closed at the end of the chat, it follows on from there.
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (!pinned && Glide.left(list) <= near) pinned = true } }
         }
         // Show in chat: land on the message that made the item, tinted for a moment, and stay there.
         val focusEnv = dev.dickey.hearth.reply.LocalReplyEnv.current
@@ -316,7 +338,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
             items(rows.size, key = { keys[it] }) { i ->
                 if (a.head != null && i == split) a.head.invoke()
                 Box(Modifier.alpha(if (i < freshIndex) 0.55f else 1f).then(if (tinted == keys[i]) Modifier.background(c.accentMuted, RoundedCornerShape(12.dp)) else Modifier)) {
-                when (val r = rows[i]) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalFindRow provides if (a.find == null) null else finding.row(keys[i])) { when (val r = rows[i]) {
                     is Row.Away -> AwayDivider()
                     is Row.Fresh -> FreshDivider(r.time)
                     is Row.Earlier -> EarlierRow(r.title, r.open) { expanded = if (r.key in expanded) expanded - r.key else expanded + r.key }
@@ -340,7 +362,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                         is StepItem -> {}
                         is CompactItem -> CompactMarker(it)
                     }
-                }
+                } }
                 }
             }
             if (a.head != null && split == rows.size) item(key = "chat-head") { a.head.invoke() }

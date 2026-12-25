@@ -25,7 +25,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text as M3Text
+import dev.dickey.hearth.feature.chat.FindText as M3Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -397,6 +397,7 @@ fun DetailsView(b: DetailsBlock, index: Int) {
     val c = Hearth.colors
     var open by remember { mutableStateOf(false) }
     val blocks = remember(b.body) { Markdown.parse(b.body, inDetails = true) }
+    FindOpens({ FindWords.inDetails(b.body) }) { open = true }
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             T(b.summary, HearthType.rowTitle, modifier = Modifier.weight(1f))
@@ -492,6 +493,7 @@ fun StepsView(b: StepsBlock) {
     var at by remember(id) { mutableIntStateOf(env.blocks.get("steps:$id")?.toIntOrNull() ?: 0) }   // b.steps.size = done
     fun go(n: Int) { at = n; env.blocks.put("steps:$id", n.toString()) }
     val n = b.steps.size; val done = at >= n
+    b.steps.forEachIndexed { i, (t, more) -> if (i != at) FindOpens({ listOfNotNull(t, more) }) { at = i } }
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         b.title?.let { T(it, HearthType.caption, c.textSecondary) }
         if (done) {

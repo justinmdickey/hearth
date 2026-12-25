@@ -140,6 +140,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         }
         "section" -> {
             var open by rememberSaveable(x.blockId, n.s("title")) { mutableStateOf(!n.b("collapsed")) }
+            FindOpens({ FindWords.inLayout(n.kids, live.vars) }) { open = true }
             Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (open) "Close" else "Open") { open = !open }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     T(n.s("title").orEmpty(), HearthType.rowTitle.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f)); dev.dickey.hearth.ui.components.FoldMark(open)
@@ -149,6 +150,7 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         }
         "tabs" -> {
             var at by rememberSaveable(x.blockId, n.tabs.firstOrNull()?.first) { mutableIntStateOf(0) }
+            n.tabs.forEachIndexed { i, (_, all) -> if (i != at) FindOpens({ FindWords.inLayout(all, live.vars) }) { at = i } }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     n.tabs.forEachIndexed { i, (t, _) ->

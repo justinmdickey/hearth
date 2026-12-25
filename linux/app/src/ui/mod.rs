@@ -28,6 +28,7 @@ pub(crate) mod devshot;
 mod dictate;
 mod diff_view;
 mod files;
+mod find;
 mod group;
 mod handoff;
 mod home;
@@ -577,9 +578,15 @@ fn shortcuts(app: &Rc<App>) {
             gdk::Key::z if ctrl && (app2.undo_put_away() || app2.undo_delete() || app2.undo_forget() || app2.undo_chat_delete()) => {}
             gdk::Key::q if ctrl => app2.window.close(),
             gdk::Key::d if ctrl && app2.shell.pane.input.is_mapped() => app2.shell.pane.dictate.toggle(&app2.shell.pane),
+            gdk::Key::f | gdk::Key::F if ctrl && app2.in_chat_view() && !app2.in_popover() => app2.shell.pane.find.begin(&app2.shell.pane),
+            gdk::Key::g | gdk::Key::G if ctrl && app2.in_chat_view() && !app2.in_popover() => {
+                app2.shell.pane.find.next(&app2.shell.pane, !mods.contains(gdk::ModifierType::SHIFT_MASK));
+            }
+            gdk::Key::Escape if app2.shell.pane.find.has_focus() => app2.shell.pane.find.close(&app2.shell.pane),
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.slash.key(&app2.shell.pane, key) => {}
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.dictate.escape(&app2.shell.pane) => {}
             gdk::Key::Escape if !app2.in_popover() && app2.shell.pane.redo.escape(&app2.shell.pane) => {}
+            gdk::Key::Escape if !app2.in_popover() && app2.in_chat_view() && !app2.shell.searching() && app2.shell.pane.find.is_open() => app2.shell.pane.find.close(&app2.shell.pane),
             gdk::Key::Escape => match app2.escape() {
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Files) && app2.shell.files.leave_item() => {}
                 Esc::Leave if !app2.in_popover() && app2.shows(&View::Brain) && app2.shell.brain.leave() => {}
@@ -799,6 +806,7 @@ impl App {
                 app.files_link(&state);
                 app.lists_link(&state);
                 app.lives_link();
+                app.shell.pane.find.online(&app.shell.pane, state.is_online());
                 match state {
                     LinkState::Online(_) => {
                         if let Some(s) = app.session.borrow_mut().as_mut() {

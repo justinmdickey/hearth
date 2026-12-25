@@ -8,6 +8,7 @@
 //! - [`chat`]: one open chat: attach, catch up, send, Stop, approvals
 //! - [`cache`]: the saved copy of a chat on disk
 //! - [`chat_list`]: the list's sections, little times and marks
+//! - [`find`]: finding words inside one chat
 //! - [`draft`]: what happens to the message box when a message comes back
 //! - [`markdown`]: assistant text cut into blocks the screen draws natively
 //! - [`rich`] and the other `rich_*`: cards, charts, forms and layouts inside a reply
@@ -38,6 +39,7 @@ pub mod dictation;
 pub mod doc;
 pub mod draft;
 pub mod files;
+pub mod find;
 pub mod hub;
 pub mod ids;
 pub mod inbox;

@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gtk::glib;
 use gtk::prelude::*;
 use hearth_core::api::ApiError;
+use hearth_core::hub::Hub;
 use hearth_core::parts::{Handoff, Parts, BUSY, WAITS};
 use hearth_core::transcript::{Block, ItemRef, Transcript};
 
@@ -35,6 +36,8 @@ pub struct PartsView {
     open: RefCell<String>,
     /// The chat has more than the part it runs in.
     any: Cell<bool>,
+    /// Where an earlier part is read.
+    hub: RefCell<Option<Hub>>,
 }
 
 fn column(spacing: i32) -> gtk::Box {
@@ -67,12 +70,64 @@ impl PartsView {
         root.append(&folds);
         root.append(&card);
         root.set_visible(false);
-        PartsView { root, folds, card, known: RefCell::default(), shown: RefCell::default(), said: Cell::default(), open: RefCell::default(), any: Cell::default() }
+        PartsView { root, folds, card, known: RefCell::default(), shown: RefCell::default(), said: Cell::default(), open: RefCell::default(), any: Cell::default(), hub: RefCell::default() }
     }
 
     /// Whether this chat goes on from an earlier part.
     pub fn any(&self) -> bool {
         self.any.get()
+    }
+
+    /// The sessions of the earlier parts, oldest first; `None` while they are not known.
+    pub fn earlier(&self, chat: &str) -> Option<Vec<String>> {
+        let known = !self.any.get() || self.known.borrow().contains_key(chat);
+        known.then(|| self.shown.borrow().0.iter().map(|(session, _)| session.clone()).collect())
+    }
+
+    /// What was said in one of them; `None` when it cannot be read.
+    pub async fn read(&self, session: &str) -> Option<Vec<ItemRef>> {
+        let (hub, session) = (self.hub.borrow().clone()?, session.to_owned());
+        rt::net(async move { hub.read(&session).await }).await.map(|entries| Transcript::from_entries(entries).shared_items())
+    }
+
+    /// The row `key` of an earlier part, when it is built.
+    pub fn row(&self, session: &str, key: &str) -> Option<gtk::Widget> {
+        let inside = self.inside(session).filter(|w| w.is_visible())?;
+        let mut page = inside.first_child();
+        while let Some(p) = page {
+            let mut row = p.first_child();
+            while let Some(r) = row {
+                if r.widget_name() == key {
+                    return Some(r);
+                }
+                row = r.next_sibling();
+            }
+            page = p.next_sibling();
+        }
+        None
+    }
+
+    /// The box with what was said in an earlier part.
+    fn inside(&self, session: &str) -> Option<gtk::Widget> {
+        let at = self.shown.borrow().0.iter().position(|(s, _)| s == session)?;
+        self.folds.observe_children().item(at as u32).and_downcast::<gtk::Widget>()?.last_child()
+    }
+
+    /// One step towards a row that is not built: opens its part, then what came before in it.
+    /// False when there is nothing more to open.
+    pub fn show_more(&self, session: &str) -> bool {
+        let Some(inside) = self.inside(session) else { return false };
+        let head = || inside.prev_sibling().and_downcast::<gtk::Button>();
+        match inside.first_child() {
+            _ if !inside.is_visible() => head().iter().for_each(|b| b.emit_clicked()),
+            Some(w) if w.has_css_class("waiting") => {}
+            Some(w) => match w.downcast_ref::<gtk::Button>() {
+                Some(more) => more.emit_clicked(),
+                None => return false,
+            },
+            None => {}
+        }
+        true
     }
 
     pub fn clear(&self) {
@@ -174,6 +229,7 @@ impl App {
     pub(super) fn read_parts(self: &Rc<Self>, chat: &str, session: &str, switches: i64) {
         let view = &self.shell.pane.parts;
         view.any.set(switches > 0 || view.known.borrow().contains_key(chat));
+        view.hub.replace(self.session.borrow().as_ref().map(|s| s.hub.clone()));
         self.draw_parts(chat, session);
         if switches == 0 && session == chat {
             return;

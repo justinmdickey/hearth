@@ -20,6 +20,8 @@ mod day;
 mod dictate;
 mod edges;
 mod files;
+#[path = "devshot/find.rs"]
+mod find_walk;
 mod first;
 mod handoff;
 mod inbox;
@@ -1390,6 +1392,7 @@ pub fn start(app: &Rc<App>) -> bool {
             "dictate" => dictate::walk(app, dir).await,
             "side" => side::walk(app, dir).await,
             "inbox" => inbox::alone(app, dir).await,
+            "find" => find_walk::walk(app, dir).await,
             "handoff" => handoff::walk(app, dir).await,
             "profiles" => profiles::walk(app, dir).await,
             "listed" => listed::walk(app, dir).await,

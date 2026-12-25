@@ -90,6 +90,11 @@ impl Whole {
     }
 }
 
+/// The words of a drawing that is picked as one.
+pub fn drawn_words(w: &gtk::Widget) -> Option<String> {
+    w.downcast_ref::<Whole>().map(|w| w.imp().text.borrow().clone())
+}
+
 /// One piece of text on the page.
 struct Part {
     widget: gtk::Widget,
@@ -698,7 +703,8 @@ fn paint(w: &gtk::Widget, on: Option<()>, r: &Range<usize>) {
         whole.queue_draw();
     }
     let Some(l) = w.downcast_ref::<gtk::Label>() else { return };
-    let list = pango::AttrList::new();
+    // What a search marked stays marked.
+    let list = super::find::marks_of(l);
     if on.is_some() {
         let c = colors().accent;
         let part = |v: f32| (v * 65535.0) as u16;

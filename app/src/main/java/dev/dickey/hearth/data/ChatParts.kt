@@ -46,7 +46,7 @@ class ChatParts(
         return TimelinePage(ids.map { sid ->
             val fresh = try { read(sid).also { cache?.save(sid, it.takeLast(600)) } } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
             val entries = fresh ?: cache?.load(sid).orEmpty()
-            Topic(sid, null, HandoffLogic.earlierTitle(s, sid) + if (fresh == null && entries.isEmpty()) " · couldn\u2019t be loaded" else "", entries = entries)
+            Topic(sid, null, HandoffLogic.earlierTitle(s, sid) + if (fresh == null && entries.isEmpty()) " · " + dev.dickey.hearth.feature.chat.WholeChat.NOT_LOADED else "", entries = entries)
         }, null)
     }
 }

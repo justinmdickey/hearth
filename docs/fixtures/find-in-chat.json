@@ -1,0 +1,108 @@
+{
+  "about": "Find in chat, the same on the phone (FindLogic.kt, FindWords.kt) and the desktop (find.rs). In 'marks', what is found stands in ⟦⟧. Rows go from the oldest to the newest; the newest match is number 1 and Up goes to older ones. A step is what is done, then the line that is shown and the place it is at (row, piece, which match in the piece).",
+  "marks": [
+    {"name": "case", "query": "garden", "text": "Garden, the GARDEN and gardens", "marked": "⟦Garden⟧, the ⟦GARDEN⟧ and ⟦garden⟧s"},
+    {"name": "accents in the text", "query": "creme brulee", "text": "A crème brûlée, or Crème Brûlée", "marked": "A ⟦crème brûlée⟧, or ⟦Crème Brûlée⟧"},
+    {"name": "accents in the query", "query": "Café", "text": "The cafe and the café", "marked": "The ⟦cafe⟧ and the ⟦café⟧"},
+    {"name": "an accent written as a mark of its own", "query": "cafe", "text": "cafe\u0301 au lait", "marked": "⟦cafe\u0301⟧ au lait"},
+    {"name": "letters that are two", "query": "strasse", "text": "Straße 5", "marked": "⟦Straße⟧ 5"},
+    {"name": "half of a letter that is two is that letter", "query": "s", "text": "ß", "marked": "⟦ß⟧"},
+    {"name": "letters without a plain form of their own", "query": "lodz oresund", "text": "Łódź Øresund", "marked": "⟦Łódź Øresund⟧"},
+    {"name": "Greek", "query": "καλημερα", "text": "Καλημέρα", "marked": "⟦Καλημέρα⟧"},
+    {"name": "Cyrillic", "query": "елка", "text": "Ёлка", "marked": "⟦Ёлка⟧"},
+    {"name": "curly and straight quotes", "query": "don't", "text": "Don’t", "marked": "⟦Don’t⟧"},
+    {"name": "dashes", "query": "9-11", "text": "9–11", "marked": "⟦9–11⟧"},
+    {"name": "a line break is a space", "query": "two lines", "text": "two\nlines", "marked": "⟦two\nlines⟧"},
+    {"name": "spaces around the query do not count", "query": "  oats ", "text": "oats", "marked": "⟦oats⟧"},
+    {"name": "matches do not overlap", "query": "aa", "text": "aaaaa", "marked": "⟦aa⟧⟦aa⟧a"},
+    {"name": "a symbol beyond the first plane", "query": "oats", "text": "🌾🌾 oats 🌾", "marked": "🌾🌾 ⟦oats⟧ 🌾"},
+    {"name": "other scripts are left as they are", "query": "가", "text": "각 가", "marked": "각 ⟦가⟧"},
+    {"name": "signs are only signs", "query": "a.c", "text": "abc a.c", "marked": "abc ⟦a.c⟧"},
+    {"name": "nothing asked", "query": "   ", "text": "a   b", "marked": "a   b"}
+  ],
+  "walks": [
+    {"name": "a saved copy says so when nothing is found", "query": "oak", "steps": [
+      {"do": "rows", "rows": [["a", ["An elm"]]], "more": "saved", "line": "No matches in the saved copy", "at": null},
+      {"do": "rows", "rows": [["a", ["An oak"]]], "more": "saved", "line": "1 of 1", "at": ["a", 0, 0]}
+    ]},
+    {
+      "name": "starts at the newest, goes up, and comes around",
+      "query": "oats",
+      "steps": [
+        {"do": "rows", "rows": [["u1", ["Buy oats"]], ["a1", ["Oats and more oats", "Milk"]], ["a2", ["Rice", "Oats"]]], "line": "1 of 4", "at": ["a2", 1, 0]},
+        {"do": "up", "line": "2 of 4", "at": ["a1", 0, 1]},
+        {"do": "up", "line": "3 of 4", "at": ["a1", 0, 0]},
+        {"do": "up", "line": "4 of 4", "at": ["u1", 0, 0]},
+        {"do": "up", "line": "1 of 4", "at": ["a2", 1, 0]},
+        {"do": "down", "line": "4 of 4", "at": ["u1", 0, 0]}
+      ]
+    },
+    {
+      "name": "older messages come in above and the place stays",
+      "query": "oats",
+      "steps": [
+        {"do": "rows", "rows": [["a5", ["Oats"]], ["a6", ["Oats"]]], "more": "searching", "line": "1 of 2 · Searching older messages…", "at": ["a6", 0, 0]},
+        {"do": "up", "more": "searching", "line": "2 of 2 · Searching older messages…", "at": ["a5", 0, 0]},
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a5", ["Oats"]], ["a6", ["Oats"]]], "line": "2 of 3", "at": ["a5", 0, 0]},
+        {"do": "up", "line": "3 of 3", "at": ["a1", 0, 0]}
+      ]
+    },
+    {
+      "name": "an answer that is being written does not move the place",
+      "query": "oats",
+      "steps": [
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a2", ["Some"]]], "line": "1 of 1", "at": ["a1", 0, 0]},
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a2", ["Some oats"]]], "line": "2 of 2", "at": ["a1", 0, 0]},
+        {"do": "down", "line": "1 of 2", "at": ["a2", 0, 0]},
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a2", ["Some oats and oats"]]], "line": "2 of 3", "at": ["a2", 0, 0]}
+      ]
+    },
+    {
+      "name": "the message it was at is gone",
+      "query": "oats",
+      "steps": [
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a2", ["Oats"]], ["a3", ["Oats"]]], "line": "1 of 3", "at": ["a3", 0, 0]},
+        {"do": "up", "line": "2 of 3", "at": ["a2", 0, 0]},
+        {"do": "rows", "rows": [["a1", ["Oats"]], ["a3", ["Oats"]]], "line": "2 of 2", "at": ["a1", 0, 0]}
+      ]
+    },
+    {
+      "name": "nothing is said to be missing before everything was looked at",
+      "query": "oats",
+      "steps": [
+        {"do": "rows", "rows": [["a5", ["Rice"]]], "more": "searching", "line": "Searching older messages…", "at": null},
+        {"do": "up", "more": "searching", "line": "Searching older messages…", "at": null},
+        {"do": "rows", "rows": [["a5", ["Rice"]]], "more": "failed", "line": "Older messages couldn’t be loaded", "at": null},
+        {"do": "rows", "rows": [["a1", ["Rye"]], ["a5", ["Rice"]]], "line": "No matches", "at": null},
+        {"do": "rows", "rows": [["a1", ["Rye"]], ["a5", ["Rice, oats"]]], "more": "failed", "line": "1 of 1 · Older messages couldn’t be loaded", "at": ["a5", 0, 0]}
+      ]
+    },
+    {
+      "name": "no words, no line",
+      "query": " ",
+      "steps": [{"do": "rows", "rows": [["a1", ["Oats"]]], "more": "searching", "line": "", "at": null}]
+    }
+  ],
+  "drawn": [
+    {"name": "the same words twice", "query": "oats", "pieces": ["Oats", "Milk", "Oats"], "at": [2, 0], "drawn": ["Oats", "Milk", "Oats"], "found": [2, "⟦Oats⟧"]},
+    {"name": "a heading in capitals with a sign", "query": "total", "pieces": ["Item", "Total"], "at": [1, 0], "drawn": ["ITEM", "TOTAL ↑"], "found": [1, "⟦TOTAL⟧ ↑"]},
+    {"name": "the second one in a line", "query": "oats", "pieces": ["Oats and oats"], "at": [0, 1], "drawn": ["Copy", "Oats and oats"], "found": [1, "Oats and ⟦oats⟧"]},
+    {"name": "not drawn as text", "query": "oats", "pieces": ["Oats"], "at": [0, 0], "drawn": ["Rice"], "found": null},
+    {"name": "a chart after a table with the same words", "query": "oats", "pieces": ["Crop", "Oats", "Rye", "Oats", "Rye"], "at": [3, 0], "drawn": ["Crop", "Oats", "Rye"], "found": null},
+    {"name": "a chart after a line with its word in it", "query": "oats", "pieces": ["Buy oats today", "Oats"], "at": [1, 0], "drawn": ["Buy oats today"], "found": null},
+    {"name": "in something closed", "query": "oats", "pieces": ["Oats", "Milk", "Oats"], "at": [0, 0], "drawn": ["Milk", "Oats"], "found": null},
+    {"name": "after something closed", "query": "oats", "pieces": ["Oats", "Milk", "Oats"], "at": [2, 0], "drawn": ["Milk", "Oats"], "found": [1, "⟦Oats⟧"]}
+  ],
+  "words": [
+    {"name": "plain text", "answer": "Buy **oats** and `rye`.\n\n## For the week\n\n- One\n- Two\n\n> Quoted", "words": ["Buy oats and rye.", "For the week", "One", "Two", "Quoted"]},
+    {"name": "a link is its words", "answer": "See [the list](https://example.com/hidden).", "words": ["See the list."]},
+    {"name": "a table", "answer": "| Item | Price |\n|---|---|\n| Oats | 3 |\n| Rye | 4 |", "words": ["Item", "Price", "Oats", "3", "Rye", "4"]},
+    {"name": "code", "answer": "```python\nprint(1)\n```", "words": ["print(1)"]},
+    {"name": "a checklist", "answer": "- [ ] Oats\n- [x] Rye", "words": ["Oats", "Rye"]},
+    {"name": "a layout", "answer": "```ui\n{\"type\":\"stack\",\"children\":[{\"type\":\"card\",\"title\":\"Garden\",\"children\":[{\"type\":\"stat\",\"label\":\"Beds\",\"value\":\"6\",\"unit\":\"m²\",\"delta\":\"one more\"},{\"type\":\"pairs\",\"items\":[{\"label\":\"Soil\",\"value\":\"Clay\"}]}]},{\"type\":\"list\",\"items\":[\"Water\",{\"text\":\"Weed\",\"detail\":\"By hand\"}]},{\"type\":\"tags\",\"items\":[\"spring\"]},{\"type\":\"table\",\"columns\":[\"Bed\",\"Plant\"],\"rows\":[[\"1\",\"Beans\"]]},{\"type\":\"notice\",\"level\":\"info\",\"title\":\"Frost\",\"text\":\"Cover it\"}]}\n```", "words": ["Garden", "Beds", "6", "m²", "one more", "Soil", "Clay", "Water", "Weed", "By hand", "spring", "Bed", "Plant", "1", "Beans", "Frost", "Cover it"]},
+    {"name": "folded parts are searched too, they open when a match is in them", "answer": "```details More\nHidden words\n```", "words": ["More", "Hidden words"]},
+    {"name": "values that a person sets, lanes and a drawing", "answer": "```ui\n{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"beds\",\"label\":\"Beds\",\"min\":1,\"max\":9,\"value\":4},{\"type\":\"text\",\"text\":\"Plants: {beds * 2}\"},{\"type\":\"lanes\",\"title\":\"Plan\",\"labels\":[\"Mon\",\"Tue\"],\"rows\":[{\"label\":\"Shed\",\"items\":[{\"from\":0,\"to\":1,\"label\":\"Paint\"}]}]},{\"type\":\"draw\",\"width\":100,\"height\":60,\"caption\":\"The plot\",\"shapes\":[{\"shape\":\"label\",\"x\":10,\"y\":10,\"text\":\"Gate\"}]}]}\n```", "words": ["Beds", "Plants: 8", "Plan", "Mon", "Tue", "Shed", "Paint", "The plot", "Gate"]},
+    {"name": "what is kept back until it is tapped is not given away", "answer": "```ui\n{\"type\":\"list\",\"reveal\":true,\"items\":[{\"text\":\"Capital of France\",\"detail\":\"Paris\"}]}\n```", "words": ["Capital of France"]},
+    {"name": "a chart", "answer": "```ui\n{\"type\":\"chart\",\"title\":\"Rain\",\"kind\":\"bar\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Rainfall\",\"values\":[1,2]}],\"unit\":\"mm\"}\n```", "words": ["Rain", "Mon", "Tue", "Rainfall"]}
+  ]
+}

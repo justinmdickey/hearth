@@ -169,7 +169,7 @@ fun LinkText(
     text: AnnotatedString, style: androidx.compose.ui.text.TextStyle, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier,
     textAlign: androidx.compose.ui.text.style.TextAlign? = null, onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
 ) {
-    if (!text.hasLinkAnnotations(0, text.length)) { Text(text, style = style, color = color, modifier = modifier, textAlign = textAlign, onTextLayout = onTextLayout); return }
+    if (!text.hasLinkAnnotations(0, text.length)) { FindText(text, style = style, color = color, modifier = modifier, textAlign = textAlign, onTextLayout = onTextLayout); return }
     val c = Hearth.colors
     val clip = LocalClipboardManager.current
     val uri = linkHandler()
@@ -194,7 +194,7 @@ fun LinkText(
         propagateMinConstraints = true,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides uri) {
-            Text(text, style = style, color = color, textAlign = textAlign, onTextLayout = { layout[0] = it; onTextLayout(it) })
+            FindText(text, style = style, color = color, textAlign = textAlign, onTextLayout = { layout[0] = it; onTextLayout(it) })
         }
         DropdownMenu(held != null, { held = null }, containerColor = c.raised) {
             val url = held.orEmpty(); val chat = Links.chat(url) != null

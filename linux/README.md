@@ -95,6 +95,19 @@ window when that is narrow.
 | Left, Right on its edge | Narrower, wider |
 | Ctrl+wheel, + and −, 0 on a diagram | Larger, smaller, its own size; drag to move |
 
+## Find in chat
+
+Ctrl+F, or "Find in chat" in the menu under the chat's name. The bar stands in the place of the name. It
+looks through all of the chat (`core/src/find.rs`, the same as the phone's, on
+`docs/fixtures/find-in-chat.json`), from the newest match up. Searching all chats is Ctrl+K.
+
+| Key | Does |
+|---|---|
+| Ctrl+F | Opens it, or goes back to its field |
+| Enter, Ctrl+G | The match before (older) |
+| Shift+Enter, Ctrl+Shift+G | The one after (newer) |
+| Escape | Closes it; the page stays where it is |
+
 ## Files on a message
 The + offers Photo and File; files can also be dropped on the chat or pasted. They go up in parts
 while the message is written and go on after a break; a message waits for its files. A file is

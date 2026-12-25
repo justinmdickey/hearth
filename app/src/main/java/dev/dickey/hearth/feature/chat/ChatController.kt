@@ -75,6 +75,8 @@ data class ChatState(
     val runSince: Long? = null,
     /** What the server last said the run is doing (Claude Code's `run_status`); null when it has not said. */
     val runStatus: RunStatus? = null,
+    /** Whether the oldest messages are here too: a long chat opens with the newest ones (see [ChatController.loadOlder]). */
+    val older: FindLogic.Older = FindLogic.Older.Done,
 ) {
     /** True while the transcript on screen is only the saved copy: nothing in it is known to be current. */
     val stale get() = !attached
@@ -199,7 +201,9 @@ class ChatController(
     fun prime() {
         entries = ArrayList(cache.load(sessionId))
         // A saved copy is shown as it was left: whether its last run went on is not known until the server says.
-        if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries, settle = false), savedAt = cache.savedAt(sessionId)) }
+        if (entries.isNotEmpty()) _state.update { it.copy(transcript = TranscriptReducer.fromEntries(entries, settle = false), savedAt = cache.savedAt(sessionId),
+            // The copy keeps the newest entries only: one that is full may have lost its beginning.
+            older = if (entries.size >= KEPT) FindLogic.Older.Failed else FindLogic.Older.Done) }
         showKept()
     }
 
@@ -429,9 +433,43 @@ class ChatController(
         // Everything that arrived in this delta, while the chat was closed, is "while you were away".
         val oldKeys = before.items.map { it.key }.toSet()
         val away = if (!replaced && before.items.isNotEmpty()) t.items.firstOrNull { it.key !in oldKeys && it !is UserItem }?.key else null
-        _state.update { it.copy(transcript = t, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, runSince = since0, runStatus = if (running) it.runStatus else null) }
+        _state.update { it.copy(transcript = t, older = if (replaced) FindLogic.Older.Done else it.older, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, runSince = since0, runStatus = if (running) it.runStatus else null) }
         if (!running) stopAsked = false
         syncApprovals(data.arr("pendingUi"))
+    }
+
+    /** The messages before the ones this phone kept, read once and put above them. Nothing on screen changes its place for it. */
+    fun loadOlder() {
+        // Here already, or on its way.
+        if (_state.value.older != FindLogic.Older.Failed) return
+        _state.update { it.copy(older = FindLogic.Older.Searching) }
+        scope.launch {
+            var ok = false
+            try {
+                val data = withAttach { client.request("pi.command", sessionId) { put("command", buildJsonObject { put("id", "entries-${System.nanoTime()}"); put("type", "get_entries") }) } }
+                val all = data.obj("response")?.obj("data")?.arr("entries")?.mapNotNull { it as? JsonObject }
+                val first = synchronized(entriesLock) { entries.firstOrNull()?.str("id") }
+                val n = if (all == null || first == null) -1 else all.indexOfFirst { it.str("id") == first }
+                if (n >= 0) {
+                    val before = all!!.take(n)
+                    val old = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { TranscriptReducer.fromEntries(before, settle = false) }
+                    gate.withLock {
+                        // The history was replaced meanwhile: then all of it came.
+                        if (synchronized(entriesLock) { entries.firstOrNull()?.str("id") } != first) { ok = _state.value.older == FindLogic.Older.Done; return@withLock }
+                        val kept = synchronized(entriesLock) { ArrayList(entries) }
+                        val st = _state.value
+                        val whole = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { WholeChat.join(old, kept, st.transcript) }
+                        synchronized(entriesLock) { entries.addAll(0, before) }
+                        _state.update { now ->
+                            // What the person did meanwhile (sent, stopped) is in the transcript of now.
+                            val t = if (now.transcript === st.transcript) whole else WholeChat.join(old, kept, now.transcript)
+                            now.copy(transcript = t, liveMarks = WholeChat.marks(now.liveMarks, now.transcript.items, t.items))
+                        }
+                        ok = true
+                    }
+                }
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e } finally { _state.update { it.copy(older = if (ok) FindLogic.Older.Done else FindLogic.Older.Failed) } }
+        }
     }
 
     private suspend fun onFrame(f: Frame) {
@@ -587,7 +625,7 @@ class ChatController(
     fun persist() {
         unsaved = 0; savedClock = System.currentTimeMillis()
         // One after the other, each with what is there when its turn comes: an older copy never lands on a newer one.
-        val copy = synchronized(saveLock) { synchronized(entriesLock) { entries.takeLast(600) }.also { cache.save(sessionId, it) } }
+        val copy = synchronized(saveLock) { synchronized(entriesLock) { entries.takeLast(KEPT) }.also { cache.save(sessionId, it) } }
         if (copy.isNotEmpty()) _state.update { it.copy(savedAt = savedClock) }
     }
 
@@ -897,4 +935,6 @@ object RunClock {
 /** The phone could not write the message down: it stays where it is and nothing is sent on trust. */
 const val SAVE_FAILED = "Couldn\u2019t save the message"
 private const val SAVE_EVERY = 20
+/** So many of the newest entries of a chat are kept on the phone. */
+internal const val KEPT = 600
 private const val SAVE_AFTER_MS = 30_000L

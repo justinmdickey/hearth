@@ -42,6 +42,10 @@ async fn main() {
     if std::env::var("HEARTH_FAKE_PIECES").is_ok_and(|v| !v.is_empty()) {
         host.add_pieces_chat();
     }
+    // `HEARTH_FAKE_FIND=120`: a chat with that many messages, some of them about garlic, to search in.
+    if let Some(n) = std::env::var("HEARTH_FAKE_FIND").ok().and_then(|n| n.parse().ok()) {
+        host.add_garden_chat(n);
+    }
     // `HEARTH_FAKE_PARTS=1`: a chat that changes engine keeps its earlier part and gets a handoff.
     if std::env::var("HEARTH_FAKE_PARTS").is_ok_and(|v| !v.is_empty()) {
         host.split_chats();

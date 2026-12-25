@@ -282,7 +282,7 @@ internal fun ListPart(n: UiNode) {
 internal fun UiWords(text: String, style: TextStyle, color: Color) {
     val c = Hearth.colors
     val shown = remember(text, c) { spansToAnnotated(Markdown.inline(text).map { it.copy(link = null) }, c) }
-    androidx.compose.material3.Text(shown, style = style, color = color)
+    FindText(shown, style = style, color = color)
 }
 
 // ---------- a table that is never cut off ----------

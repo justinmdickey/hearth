@@ -191,6 +191,8 @@ pub struct ChatPane {
     title: gtk::Label,
     pub title_button: gtk::MenuButton,
     title_arrow: gtk::Image,
+    /// Find in chat: its bar takes the place of the title.
+    pub find: super::find::Find,
     pub scroller: gtk::ScrolledWindow,
     page: gtk::Box,
     /// What an empty chat shows with a layout, in the place of the conversation.
@@ -336,16 +338,20 @@ impl ChatPane {
         let title_arrow = icons::image("chevron-down");
         title_arrow.add_css_class("pill-arrow");
         title_line.append(&title_arrow);
-        let title_button = gtk::MenuButton::builder().child(&title_line).tooltip_text("Pin, rename or delete").valign(gtk::Align::Center).build();
+        let title_button = gtk::MenuButton::builder().child(&title_line).tooltip_text("Find, pin, rename or delete").valign(gtk::Align::Center).build();
         title_button.add_css_class("title-button");
-        let header = adw::HeaderBar::builder().title_widget(&title_button).build();
-        header.pack_start(&menu_button);
+        let (before, after) = (gtk::Box::builder().spacing(6).build(), gtk::Box::new(gtk::Orientation::Horizontal, 0));
+        let find = super::find::Find::new(&title_button, [&before, &after]);
+        let header = adw::HeaderBar::builder().title_widget(&find.root).build();
+        header.pack_start(&before);
+        before.append(&menu_button);
         let back_button = icons::button("back", "Back to the project");
         back_button.set_visible(false);
-        header.pack_start(&back_button);
+        before.append(&back_button);
         let make_button = icons::button("folder", "Make this a project");
         make_button.set_visible(false);
-        header.pack_end(&make_button);
+        header.pack_end(&after);
+        after.append(&make_button);
 
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_top(12).margin_bottom(18).margin_start(20).margin_end(20).build();
         page.set_valign(gtk::Align::Start);
@@ -511,6 +517,7 @@ impl ChatPane {
             title,
             title_button,
             title_arrow,
+            find,
             scroller,
             parts,
             home,
@@ -603,6 +610,7 @@ impl ChatPane {
         });
         pane.composer.set_visible(false);
         pane.steps.wire(&pane);
+        super::find::Find::wire(&pane);
 
         // The box: Enter sends, Shift+Enter is a new line.
         let keys = gtk::EventControllerKey::new();
@@ -758,7 +766,7 @@ impl ChatPane {
             let Some(pane) = weak.upgrade() else { return };
             // Before the button goes, and the keyboard with it.
             pane.input.grab_focus();
-            pane.set_follow(true);
+            pane.to_the_end();
             pane.to_end();
         });
         // Follow the newest line unless the person moved up. Only a move UP to somewhere above the
@@ -768,12 +776,16 @@ impl ChatPane {
         let last = Cell::new(0.0f64);
         adj.connect_value_changed(move |a| {
             let Some(pane) = weak.upgrade() else { return };
+            pane.find.paint_soon(&pane);
             // The size of the interface is changing: these moves are not the person's.
             if pane.place.borrow().is_some() {
                 last.set(a.value());
                 return;
             }
             let at_end = a.value() + a.page_size() >= a.upper() - 48.0;
+            if at_end && a.value() > last.get() + 0.5 {
+                pane.find.let_go();
+            }
             if at_end {
                 pane.set_follow(true);
             } else if a.value() < last.get() - 0.5 {
@@ -1021,6 +1033,56 @@ impl ChatPane {
         (a.value() - was).abs() >= 0.5
     }
 
+    // ---- for Find in chat ----
+
+    /// The rows that can be searched, oldest first, also those that are not built.
+    pub fn all_rows(&self) -> Vec<RowSpec> {
+        let Some(view) = self.view.borrow().clone() else { return Vec::new() };
+        let mut all = page_rows(&view);
+        all.extend(view.outbox.iter().cloned().map(RowSpec::Out));
+        all.extend(view.queued_elsewhere.iter().cloned().map(RowSpec::Queued));
+        all
+    }
+
+    /// The rows that are built.
+    pub fn built_rows(&self) -> Vec<(RowSpec, gtk::Box)> {
+        self.rows.borrow().iter().map(|r| (r.spec.clone(), r.holder.clone())).collect()
+    }
+
+    /// Builds the row number `at` of [`Self::all_rows`]. What is read then stays no longer.
+    pub fn build_row(self: &Rc<Self>, at: usize) {
+        if at < self.hidden.get() {
+            self.build_from(at.saturating_sub(MORE));
+            self.anchor.take();
+        }
+    }
+
+    /// The widget of the block number `n` of an answer.
+    pub fn block_at(&self, holder: &gtk::Box, n: usize) -> Option<gtk::Widget> {
+        self.rows.borrow().iter().find(|r| r.holder == *holder)?.answer.as_ref()?.block(n)
+    }
+
+    /// Puts the point `into` (a part of the height) of `w` at `at` from the top of the page.
+    pub fn bring(self: &Rc<Self>, w: &gtk::Widget, into: f32, at: f32) {
+        self.keep_at(Place { label: w.downgrade(), into, at });
+    }
+
+    /// The page stays where it is, whatever comes at its end.
+    pub fn stay(&self) {
+        self.follow.set(false);
+        self.latest_button.set_visible(!self.is_at_end());
+    }
+
+    pub fn is_at_end(&self) -> bool {
+        let a = self.scroller.vadjustment();
+        a.value() + a.page_size() >= a.upper() - 48.0
+    }
+
+    /// The page goes along with its end again, when that is what is seen.
+    pub fn follow_again(&self) {
+        self.set_follow(self.is_at_end());
+    }
+
     /// Goes to a message of the chat that was just opened, now or when the chat is here, and
     /// marks it for a moment. One that is not in it changes nothing.
     pub fn go_to(self: &Rc<Self>, message: &str) {
@@ -1260,6 +1322,7 @@ impl ChatPane {
         if let Some(old) = self.chat.borrow_mut().take() {
             old.close();
         }
+        self.find.end(self);
         self.clear_rows();
         self.parts.clear();
         self.aim.take();
@@ -1678,7 +1741,7 @@ impl ChatPane {
         self.set_text("");
         self.draw_strip();
         self.keep_now(false);
-        self.set_follow(true);
+        self.to_the_end();
     }
 
     /// Sends what a button in an answer says, as the person's message. False when it could not go.
@@ -1689,7 +1752,7 @@ impl ChatPane {
             return false;
         }
         self.own_notice.replace(None);
-        self.set_follow(true);
+        self.to_the_end();
         self.draw_status();
         true
     }
@@ -2115,12 +2178,14 @@ impl ChatPane {
 
     /// Whether the page goes along with what comes at its end; while it does not, a button leads there.
     fn set_follow(&self, on: bool) {
-        self.follow.set(on);
+        // Not away from a match that was gone to.
+        self.follow.set(on && !self.find.holds());
         self.latest_button.set_visible(!on);
     }
 
     /// The page goes on at its end.
     pub fn to_the_end(&self) {
+        self.find.let_go();
         self.set_follow(true);
     }
 
@@ -2557,6 +2622,7 @@ impl ChatPane {
         }
         self.meters.draw(self);
         self.count_time();
+        self.find.look(self);
     }
 
     /// The line above the box says how long the run goes on, each second while one does.

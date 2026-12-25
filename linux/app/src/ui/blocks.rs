@@ -183,7 +183,7 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
     page.set_hexpand(true);
     let rows = work::rows(items, work::Now { running: false, waiting: false, saved: true });
     for (n, r) in rows.iter().enumerate() {
-        let w = match r {
+        let w: gtk::Widget = match r {
             work::Row::Work(w) => plain_label(&w.line(), "step").upcast(),
             work::Row::Item(i) => match &i.block {
                 Block::User { .. } => said(env, i, None),
@@ -203,6 +203,10 @@ pub fn still(env: &Rc<Env>, items: &[ItemRef]) -> gtk::Widget {
                 Block::LiveCard(_) => continue,
             },
         };
+        // Find in chat goes to it by its key.
+        if let work::Row::Item(i) = r {
+            w.set_widget_name(&i.key);
+        }
         page.append(&w);
     }
     page.upcast()

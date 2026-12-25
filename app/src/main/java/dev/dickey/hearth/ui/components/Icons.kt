@@ -41,6 +41,7 @@ object HIcons {
     val Stop = line("stop", filled = listOf("M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"))
     val Close = line("close", "M6 6l12 12", "M18 6L6 18")
     val Chevron = line("chevron", "M9 5l7 7-7 7")
+    val ChevronUp = line("chevron-up", "M5 15l7-7 7 7")
     val ChevronDown = line("chevron-down", "M5 9l7 7 7-7")
     val Check = line("check", "M5 12.5l4.5 4.5L19 7.5", stroke = 2.2f)
     val Trash = line("trash", "M5 7h14", "M10 7V5h4v2", "M7 7l1 12h8l1-12")

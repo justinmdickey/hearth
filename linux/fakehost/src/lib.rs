@@ -743,6 +743,30 @@ impl FakeHost {
         }
     }
 
+    /// A chat about a garden: "garlic" is in its first message, and near its end in words, a
+    /// table, a fold, a chart and steps.
+    pub fn add_garden_chat(&self, entries: usize) {
+        let mut g = self.inner.lock().unwrap();
+        g.sessions.insert("chat-garden".to_owned(), Sess { title: "The garden".to_owned(), profile: "personal".to_owned(), status: "idle".to_owned(), ..Sess::default() });
+        g.order.push("chat-garden".to_owned());
+        g.add_entry("chat-garden", "user", "Is GÄRLIC easy to grow?", None);
+        g.add_entry("chat-garden", "assistant", "Yes. Plant it in the fall and leave it alone until summer.", Some("stop"));
+        for n in 1..entries / 2 {
+            g.add_entry("chat-garden", "user", &format!("Question {n}: what comes next?"), None);
+            g.add_entry("chat-garden", "assistant", &format!("Answer {n}. Water the beds in the morning, look for weeds, and write down what you planted where."), Some("stop"));
+        }
+        let plan = "Here is the plan for the beds.\n\n| Bed | Crop | Water |\n|---|---|---|\n| North | Garlic | Weekly |\n| South | Beans | Daily |\n\n\
+            Put the *garlic* in before the first frost.\n\n```details The tools\nA garlic planter and a rake.\n```\n\n\
+            ```chart bar\nunit: kg\n| Crop | Harvest |\n|---|---|\n| Garlic | 4 |\n| Beans | 7 |\n```\n\n\
+            ```steps Planting\n1. Loosen the soil | A hand deep\n2. Press the garlic in | The tip up\n3. Cover it | With straw\n```\n\nThat is all.";
+        g.add_entry("chat-garden", "user", "Make a plan", None);
+        g.add_entry("chat-garden", "assistant", plan, Some("stop"));
+        for n in 1..4 {
+            g.add_entry("chat-garden", "user", &format!("And then, number {n}?"), None);
+            g.add_entry("chat-garden", "assistant", "Water the beds in the morning.\n\nLook for weeds.\n\nWrite down what you planted where.", Some("stop"));
+        }
+    }
+
     /// `n` copies of the long chat, as chats of their own (`chat-many-0` and on).
     pub fn copy_long_chat(&self, n: usize) {
         let mut g = self.inner.lock().unwrap();
