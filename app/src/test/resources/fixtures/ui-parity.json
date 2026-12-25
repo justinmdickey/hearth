@@ -5191,6 +5191,1868 @@
      }
     ]
    }
+  },
+  {
+   "name": "fit: a tone behind the last column colors that row's last cell",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Day\",\"Hours\",\"Over\"],\"rows\":[[\"Mon\",6.5,\"-1\"],[\"Tue\",7,\"-0.5\",\"bad\"],[\"Thu\",8,0.5,\"good\"],[\"Fri\",9,\"\",\"Warning\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Day",
+       "Hours",
+       "Over"
+      ],
+      "rows": [
+       [
+        "Mon",
+        6.5,
+        "-1"
+       ],
+       [
+        "Tue",
+        7,
+        "-0.5",
+        "bad"
+       ],
+       [
+        "Thu",
+        8,
+        0.5,
+        "good"
+       ],
+       [
+        "Fri",
+        9,
+        "",
+        "Warning"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Day",
+      "Hours",
+      "Over"
+     ],
+     "rows": [
+      [
+       "Mon",
+       6.5,
+       "-1"
+      ],
+      [
+       "Tue",
+       7,
+       {
+        "text": "-0.5",
+        "tone": "bad"
+       }
+      ],
+      [
+       "Thu",
+       8,
+       {
+        "text": "0.5",
+        "tone": "good"
+       }
+      ],
+      [
+       "Fri",
+       {
+        "text": "9",
+        "tone": "warn"
+       },
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: marks behind the last column by key, in words, and as an object",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Plan\",\"Verdict\"],\"rows\":[[\"Basic\",\"Out\",\"icon\",\"cross\",\"tone\",\"red\"],[\"Plus\",\"Best\",\"cross\",\"bad\"],[\"Max\",\"Fine\",{\"tone\":\"success\"}],[\"Mini\",\"Slow\",\"icon=warning tone=warn\"],[\"Half\",\"Half\",\"bar\",50],[\"Last\",{\"text\":\"Own\",\"tone\":\"info\"},\"good\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Plan",
+       "Verdict"
+      ],
+      "rows": [
+       [
+        "Basic",
+        "Out",
+        "icon",
+        "cross",
+        "tone",
+        "red"
+       ],
+       [
+        "Plus",
+        "Best",
+        "cross",
+        "bad"
+       ],
+       [
+        "Max",
+        "Fine",
+        {
+         "tone": "success"
+        }
+       ],
+       [
+        "Mini",
+        "Slow",
+        "icon=warning tone=warn"
+       ],
+       [
+        "Half",
+        "Half",
+        "bar",
+        50
+       ],
+       [
+        "Last",
+        {
+         "text": "Own",
+         "tone": "info"
+        },
+        "good"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Plan",
+      "Verdict"
+     ],
+     "rows": [
+      [
+       "Basic",
+       {
+        "text": "Out",
+        "icon": "cross",
+        "tone": "bad"
+       }
+      ],
+      [
+       "Plus",
+       {
+        "text": "Best",
+        "icon": "cross",
+        "tone": "bad"
+       }
+      ],
+      [
+       "Max",
+       {
+        "text": "Fine",
+        "tone": "good"
+       }
+      ],
+      [
+       "Mini",
+       {
+        "text": "Slow",
+        "icon": "warn",
+        "tone": "warn"
+       }
+      ],
+      [
+       "Half",
+       {
+        "text": "Half",
+        "bar": 50
+       }
+      ],
+      [
+       "Last",
+       {
+        "text": "Own",
+        "tone": "info"
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: a value behind the last column keeps a column without a heading",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Hours\",\"Rate\"],\"rows\":[[\"5\",\"$30\",\"$488\"],[\"20\",\"$30\",\"$1,950\"]]},{\"type\":\"table\",\"columns\":[\"Model\",\"Price\"],\"rows\":[[\"A\",\"$10\",{\"text\":\"Best value\",\"tone\":\"good\"}],[\"B\",\"$20\"]]},{\"type\":\"table\",\"columns\":[\"Plan\",\"Price\"],\"rows\":[[\"A\",\"$10\",\"good\"],[\"B\",\"$20\",\"late\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,table,table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Hours",
+       "Rate"
+      ],
+      "rows": [
+       [
+        "5",
+        "$30",
+        "$488"
+       ],
+       [
+        "20",
+        "$30",
+        "$1,950"
+       ]
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       "Model",
+       "Price"
+      ],
+      "rows": [
+       [
+        "A",
+        "$10",
+        {
+         "text": "Best value",
+         "tone": "good"
+        }
+       ],
+       [
+        "B",
+        "$20"
+       ]
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       "Plan",
+       "Price"
+      ],
+      "rows": [
+       [
+        "A",
+        "$10",
+        "good"
+       ],
+       [
+        "B",
+        "$20",
+        "late"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Hours",
+      "Rate",
+      ""
+     ],
+     "rows": [
+      [
+       "5",
+       "$30",
+       "$488"
+      ],
+      [
+       "20",
+       "$30",
+       "$1,950"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "Model",
+      "Price",
+      ""
+     ],
+     "rows": [
+      [
+       "A",
+       "$10",
+       {
+        "text": "Best value",
+        "tone": "good"
+       }
+      ],
+      [
+       "B",
+       "$20",
+       ""
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "Plan",
+      "Price",
+      ""
+     ],
+     "rows": [
+      [
+       "A",
+       "$10",
+       "good"
+      ],
+      [
+       "B",
+       "$20",
+       "late"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: blanks behind the last column go, and so does the bare word text",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"When\",\"Note\"],\"rows\":[[\"Jan\",\"Calm\",\"\"],[\"Feb\",\"Busy\",null,\" \"],[\"Mar\",\"Wet\"]]},{\"type\":\"table\",\"columns\":[\"When\",\"Note\"],\"rows\":[[\"Jan\",\"Calm\",\"text\"],[\"Feb\",\"Busy\",\"text\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "When",
+       "Note"
+      ],
+      "rows": [
+       [
+        "Jan",
+        "Calm",
+        ""
+       ],
+       [
+        "Feb",
+        "Busy",
+        null,
+        " "
+       ],
+       [
+        "Mar",
+        "Wet"
+       ]
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       "When",
+       "Note"
+      ],
+      "rows": [
+       [
+        "Jan",
+        "Calm",
+        "text"
+       ],
+       [
+        "Feb",
+        "Busy",
+        "text"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "When",
+      "Note"
+     ],
+     "rows": [
+      [
+       "Jan",
+       "Calm"
+      ],
+      [
+       "Feb",
+       "Busy"
+      ],
+      [
+       "Mar",
+       "Wet"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "When",
+      "Note"
+     ],
+     "rows": [
+      [
+       "Jan",
+       "Calm"
+      ],
+      [
+       "Feb",
+       "Busy"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: tones in the last column too are words, not marks",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Noise\",\"Low\"],\"rows\":[[\"Fan\",\"bad\",\"good\"],[\"Pump\",\"warn\",\"good\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Noise",
+       "Low"
+      ],
+      "rows": [
+       [
+        "Fan",
+        "bad",
+        "good"
+       ],
+       [
+        "Pump",
+        "warn",
+        "good"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Noise",
+      "Low",
+      ""
+     ],
+     "rows": [
+      [
+       "Fan",
+       "bad",
+       "good"
+      ],
+      [
+       "Pump",
+       "warn",
+       "good"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: a color behind the last column is a value",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Fruit\"],\"rows\":[[\"Apple\",\"red\"],[\"Lime\",\"green\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Fruit"
+      ],
+      "rows": [
+       [
+        "Apple",
+        "red"
+       ],
+       [
+        "Lime",
+        "green"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Fruit",
+      ""
+     ],
+     "rows": [
+      [
+       "Apple",
+       "red"
+      ],
+      [
+       "Lime",
+       "green"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: a short row is filled up",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Factor\",\"A\",\"B\"],\"rows\":[[\"x\",\"\",\"yes\"],[\"z\",\"yes\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Factor",
+       "A",
+       "B"
+      ],
+      "rows": [
+       [
+        "x",
+        "",
+        "yes"
+       ],
+       [
+        "z",
+        "yes"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Factor",
+      "A",
+      "B"
+     ],
+     "rows": [
+      [
+       "x",
+       "",
+       "yes"
+      ],
+      [
+       "z",
+       "yes",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: when every row is short by the same the last heading names what is left",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Sign\",\"Replace\",\"Repair\"],\"rows\":[[\"Rust\",{\"text\":\"Do it\",\"icon\":\"check\"}],[\"Noise\",\"Fix it\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Sign",
+       "Replace",
+       "Repair"
+      ],
+      "rows": [
+       [
+        "Rust",
+        {
+         "text": "Do it",
+         "icon": "check"
+        }
+       ],
+       [
+        "Noise",
+        "Fix it"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Sign",
+      "Replace / Repair"
+     ],
+     "rows": [
+      [
+       "Rust",
+       {
+        "text": "Do it",
+        "icon": "check"
+       }
+      ],
+      [
+       "Noise",
+       "Fix it"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: a cell written as a list is its words and their mark",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"Clue\",\"Wet\"],\"rows\":[[\"Leaves\",[\"Soft\",\"cross\",\"bad\"]],[\"Rent\",[\"$1,450\",\"bar\",35]],[\"Both\",[\"one\",2,\"three\"]]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "Clue",
+       "Wet"
+      ],
+      "rows": [
+       [
+        "Leaves",
+        [
+         "Soft",
+         "cross",
+         "bad"
+        ]
+       ],
+       [
+        "Rent",
+        [
+         "$1,450",
+         "bar",
+         35
+        ]
+       ],
+       [
+        "Both",
+        [
+         "one",
+         2,
+         "three"
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Clue",
+      "Wet"
+     ],
+     "rows": [
+      [
+       "Leaves",
+       {
+        "text": "Soft",
+        "icon": "cross",
+        "tone": "bad"
+       }
+      ],
+      [
+       "Rent",
+       {
+        "text": "$1,450",
+        "bar": 35
+       }
+      ],
+      [
+       "Both",
+       "one, 2, three"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: more than eight cells cannot be drawn: words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"A\",\"B\"],\"rows\":[[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(A · B\n\n1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9),text(After)]",
+   "trims": [],
+   "broken": [
+    "table:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "A",
+       "B"
+      ],
+      "rows": [
+       [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "A",
+      "B"
+     ],
+     "rows": [
+      [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6",
+       "7",
+       "8",
+       "9"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: a row that is no list, and a heading that is no text, stay as they are",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"A\",\"B\"],\"rows\":[[\"1\",\"2\",\"3\"],\"x\"]},{\"type\":\"table\",\"columns\":[1,\"B\"],\"rows\":[[\"1\",\"2\",\"3\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(A · B\n\n1 · 2 · 3\n\nx),text(1 · B\n\n1 · 2 · 3),text(After)]",
+   "trims": [],
+   "broken": [
+    "table:broken",
+    "table:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "table",
+      "columns": [
+       "A",
+       "B"
+      ],
+      "rows": [
+       [
+        "1",
+        "2",
+        "3"
+       ],
+       "x"
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       1,
+       "B"
+      ],
+      "rows": [
+       [
+        "1",
+        "2",
+        "3"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "A",
+      "B"
+     ],
+     "rows": [
+      [
+       "1",
+       "2",
+       "3"
+      ],
+      "x"
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      1,
+      "B"
+     ],
+     "rows": [
+      [
+       "1",
+       "2",
+       "3"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: more than 60 rows are cut, a value too many is not",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"table\",\"columns\":[\"N\",\"Half\"],\"rows\":[[0,0,\"x0\"],[1,0.5,\"x1\"],[2,1,\"x2\"],[3,1.5,\"x3\"],[4,2,\"x4\"],[5,2.5,\"x5\"],[6,3,\"x6\"],[7,3.5,\"x7\"],[8,4,\"x8\"],[9,4.5,\"x9\"],[10,5,\"x10\"],[11,5.5,\"x11\"],[12,6,\"x12\"],[13,6.5,\"x13\"],[14,7,\"x14\"],[15,7.5,\"x15\"],[16,8,\"x16\"],[17,8.5,\"x17\"],[18,9,\"x18\"],[19,9.5,\"x19\"],[20,10,\"x20\"],[21,10.5,\"x21\"],[22,11,\"x22\"],[23,11.5,\"x23\"],[24,12,\"x24\"],[25,12.5,\"x25\"],[26,13,\"x26\"],[27,13.5,\"x27\"],[28,14,\"x28\"],[29,14.5,\"x29\"],[30,15,\"x30\"],[31,15.5,\"x31\"],[32,16,\"x32\"],[33,16.5,\"x33\"],[34,17,\"x34\"],[35,17.5,\"x35\"],[36,18,\"x36\"],[37,18.5,\"x37\"],[38,19,\"x38\"],[39,19.5,\"x39\"],[40,20,\"x40\"],[41,20.5,\"x41\"],[42,21,\"x42\"],[43,21.5,\"x43\"],[44,22,\"x44\"],[45,22.5,\"x45\"],[46,23,\"x46\"],[47,23.5,\"x47\"],[48,24,\"x48\"],[49,24.5,\"x49\"],[50,25,\"x50\"],[51,25.5,\"x51\"],[52,26,\"x52\"],[53,26.5,\"x53\"],[54,27,\"x54\"],[55,27.5,\"x55\"],[56,28,\"x56\"],[57,28.5,\"x57\"],[58,29,\"x58\"],[59,29.5,\"x59\"],[60,30,\"x60\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [
+    "table:count"
+   ],
+   "broken": [],
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "N",
+      "Half",
+      ""
+     ],
+     "rows": [
+      [
+       0,
+       0,
+       "x0"
+      ],
+      [
+       1,
+       0.5,
+       "x1"
+      ],
+      [
+       2,
+       1,
+       "x2"
+      ],
+      [
+       3,
+       1.5,
+       "x3"
+      ],
+      [
+       4,
+       2,
+       "x4"
+      ],
+      [
+       5,
+       2.5,
+       "x5"
+      ],
+      [
+       6,
+       3,
+       "x6"
+      ],
+      [
+       7,
+       3.5,
+       "x7"
+      ],
+      [
+       8,
+       4,
+       "x8"
+      ],
+      [
+       9,
+       4.5,
+       "x9"
+      ],
+      [
+       10,
+       5,
+       "x10"
+      ],
+      [
+       11,
+       5.5,
+       "x11"
+      ],
+      [
+       12,
+       6,
+       "x12"
+      ],
+      [
+       13,
+       6.5,
+       "x13"
+      ],
+      [
+       14,
+       7,
+       "x14"
+      ],
+      [
+       15,
+       7.5,
+       "x15"
+      ],
+      [
+       16,
+       8,
+       "x16"
+      ],
+      [
+       17,
+       8.5,
+       "x17"
+      ],
+      [
+       18,
+       9,
+       "x18"
+      ],
+      [
+       19,
+       9.5,
+       "x19"
+      ],
+      [
+       20,
+       10,
+       "x20"
+      ],
+      [
+       21,
+       10.5,
+       "x21"
+      ],
+      [
+       22,
+       11,
+       "x22"
+      ],
+      [
+       23,
+       11.5,
+       "x23"
+      ],
+      [
+       24,
+       12,
+       "x24"
+      ],
+      [
+       25,
+       12.5,
+       "x25"
+      ],
+      [
+       26,
+       13,
+       "x26"
+      ],
+      [
+       27,
+       13.5,
+       "x27"
+      ],
+      [
+       28,
+       14,
+       "x28"
+      ],
+      [
+       29,
+       14.5,
+       "x29"
+      ],
+      [
+       30,
+       15,
+       "x30"
+      ],
+      [
+       31,
+       15.5,
+       "x31"
+      ],
+      [
+       32,
+       16,
+       "x32"
+      ],
+      [
+       33,
+       16.5,
+       "x33"
+      ],
+      [
+       34,
+       17,
+       "x34"
+      ],
+      [
+       35,
+       17.5,
+       "x35"
+      ],
+      [
+       36,
+       18,
+       "x36"
+      ],
+      [
+       37,
+       18.5,
+       "x37"
+      ],
+      [
+       38,
+       19,
+       "x38"
+      ],
+      [
+       39,
+       19.5,
+       "x39"
+      ],
+      [
+       40,
+       20,
+       "x40"
+      ],
+      [
+       41,
+       20.5,
+       "x41"
+      ],
+      [
+       42,
+       21,
+       "x42"
+      ],
+      [
+       43,
+       21.5,
+       "x43"
+      ],
+      [
+       44,
+       22,
+       "x44"
+      ],
+      [
+       45,
+       22.5,
+       "x45"
+      ],
+      [
+       46,
+       23,
+       "x46"
+      ],
+      [
+       47,
+       23.5,
+       "x47"
+      ],
+      [
+       48,
+       24,
+       "x48"
+      ],
+      [
+       49,
+       24.5,
+       "x49"
+      ],
+      [
+       50,
+       25,
+       "x50"
+      ],
+      [
+       51,
+       25.5,
+       "x51"
+      ],
+      [
+       52,
+       26,
+       "x52"
+      ],
+      [
+       53,
+       26.5,
+       "x53"
+      ],
+      [
+       54,
+       27,
+       "x54"
+      ],
+      [
+       55,
+       27.5,
+       "x55"
+      ],
+      [
+       56,
+       28,
+       "x56"
+      ],
+      [
+       57,
+       28.5,
+       "x57"
+      ],
+      [
+       58,
+       29,
+       "x58"
+      ],
+      [
+       59,
+       29.5,
+       "x59"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: rows keyed by name, whatever their case",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"header\":[\"Cloud\",\"Ridge\",\"Basic\"],\"rows\":[{\"label\":\"Price\",\"cloud\":\"$899\",\"ridge\":1150,\"basic\":\"$420\"},{\"Label\":\"Firm\",\"Cloud\":4,\"Ridge\":true,\"Basic\":\"6\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "header": [
+       "Cloud",
+       "Ridge",
+       "Basic"
+      ],
+      "rows": [
+       {
+        "label": "Price",
+        "cloud": "$899",
+        "ridge": 1150,
+        "basic": "$420"
+       },
+       {
+        "Label": "Firm",
+        "Cloud": 4,
+        "Ridge": true,
+        "Basic": "6"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Cloud",
+      "Ridge",
+      "Basic"
+     ],
+     "rows": [
+      [
+       "Price",
+       "$899",
+       "1150",
+       "$420"
+      ],
+      [
+       "Firm",
+       "4",
+       "yes",
+       "6"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: the first name is the heading of the labels",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"columns\":[\"Aspect\",\"Tea\",\"Coffee\"],\"rows\":[{\"Aspect\":\"Caffeine\",\"Tea\":\"low\",\"Coffee\":\"high\"},{\"feature\":\"Price\",\"tea\":\"$3\",\"coffee\":\"$4\"}]},{\"type\":\"compare\",\"columns\":[\"Size\",\"Tea\",\"Coffee\"],\"rows\":[{\"size\":\"Small\",\"tea\":\"$3\",\"coffee\":\"$4\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "columns": [
+       "Aspect",
+       "Tea",
+       "Coffee"
+      ],
+      "rows": [
+       {
+        "Aspect": "Caffeine",
+        "Tea": "low",
+        "Coffee": "high"
+       },
+       {
+        "feature": "Price",
+        "tea": "$3",
+        "coffee": "$4"
+       }
+      ]
+     },
+     {
+      "type": "compare",
+      "columns": [
+       "Size",
+       "Tea",
+       "Coffee"
+      ],
+      "rows": [
+       {
+        "size": "Small",
+        "tea": "$3",
+        "coffee": "$4"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "Aspect",
+      "Tea",
+      "Coffee"
+     ],
+     "rows": [
+      [
+       "Caffeine",
+       "low",
+       "high"
+      ],
+      [
+       "Price",
+       "$3",
+       "$4"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "Size",
+      "Tea",
+      "Coffee"
+     ],
+     "rows": [
+      [
+       "Small",
+       "$3",
+       "$4"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: names that stand only in the rows or in the title",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"note\":\"Both need a rinse.\",\"rows\":[{\"Label\":\"Smell\",\"Vinegar\":\"strong\",\"Citric\":\"none\"},{\"Label\":\"Cost\",\"Vinegar\":\"low\",\"Citric\":\"low\"}]},{\"type\":\"compare\",\"title\":\"Extender vs Mesh\",\"rows\":[\"Cost | $50 | $150\",\"Setup | plug in | plug in each\",\"Pick: Mesh\"]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stack[table,text(Both need a rinse.)],stack[table,notice],text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "note": "Both need a rinse.",
+      "rows": [
+       {
+        "Label": "Smell",
+        "Vinegar": "strong",
+        "Citric": "none"
+       },
+       {
+        "Label": "Cost",
+        "Vinegar": "low",
+        "Citric": "low"
+       }
+      ]
+     },
+     {
+      "type": "compare",
+      "title": "Extender vs Mesh",
+      "rows": [
+       "Cost | $50 | $150",
+       "Setup | plug in | plug in each",
+       "Pick: Mesh"
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stack",
+     "children": [
+      {
+       "type": "table",
+       "columns": [
+        "",
+        "Citric",
+        "Vinegar"
+       ],
+       "rows": [
+        [
+         "Smell",
+         "none",
+         "strong"
+        ],
+        [
+         "Cost",
+         "low",
+         "low"
+        ]
+       ]
+      },
+      {
+       "type": "text",
+       "text": "Both need a rinse."
+      }
+     ]
+    },
+    {
+     "type": "stack",
+     "children": [
+      {
+       "type": "table",
+       "title": "Extender vs Mesh",
+       "columns": [
+        "",
+        "Extender",
+        "Mesh"
+       ],
+       "rows": [
+        [
+         "Cost",
+         "$50",
+         "$150"
+        ],
+        [
+         "Setup",
+         "plug in",
+         "plug in each"
+        ]
+       ]
+      },
+      {
+       "type": "notice",
+       "level": "success",
+       "title": "Pick",
+       "text": "Mesh"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: value and value2, names that only begin alike, a note in a row",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"header\":\"Leasing vs. Buying\",\"rows\":[{\"label\":\"Cost\",\"value\":\"high\",\"value2\":\"low\"},{\"label\":\"Own\",\"value\":\"no\",\"value2\":\"yes\"}]},{\"type\":\"compare\",\"options\":[\"Leasing\",\"Buying\"],\"rows\":[{\"Label\":\"Upfront\",\"Lease\":\"low\",\"Buy\":\"high\",\"note\":\"plus fees\"},{\"Label\":\"Monthly\",\"Lease\":\"low\",\"Buy\":\"high\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "header": "Leasing vs. Buying",
+      "rows": [
+       {
+        "label": "Cost",
+        "value": "high",
+        "value2": "low"
+       },
+       {
+        "label": "Own",
+        "value": "no",
+        "value2": "yes"
+       }
+      ]
+     },
+     {
+      "type": "compare",
+      "options": [
+       "Leasing",
+       "Buying"
+      ],
+      "rows": [
+       {
+        "Label": "Upfront",
+        "Lease": "low",
+        "Buy": "high",
+        "note": "plus fees"
+       },
+       {
+        "Label": "Monthly",
+        "Lease": "low",
+        "Buy": "high"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Leasing",
+      "Buying"
+     ],
+     "rows": [
+      [
+       "Cost",
+       "high",
+       "low"
+      ],
+      [
+       "Own",
+       "no",
+       "yes"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Leasing",
+      "Buying",
+      ""
+     ],
+     "rows": [
+      [
+       "Upfront",
+       "low",
+       "high",
+       "plus fees"
+      ],
+      [
+       "Monthly",
+       "low",
+       "high",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: one value for all sides, and a pick",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"A\":\"Fruit\",\"B\":\"Vegetable\",\"Pick\":\"Fruit\",\"rows\":[{\"text\":\"Botany\",\"value\":\"yes, a berry\",\"icon\":\"check\",\"tone\":\"good\"},{\"text\":\"Cooking\",\"value\":\"no\",\"icon\":\"cross\",\"tone\":\"bad\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[stack[table,notice],text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "A": "Fruit",
+      "B": "Vegetable",
+      "Pick": "Fruit",
+      "rows": [
+       {
+        "text": "Botany",
+        "value": "yes, a berry",
+        "icon": "check",
+        "tone": "good"
+       },
+       {
+        "text": "Cooking",
+        "value": "no",
+        "icon": "cross",
+        "tone": "bad"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "stack",
+     "children": [
+      {
+       "type": "table",
+       "columns": [
+        "",
+        "Fruit / Vegetable"
+       ],
+       "rows": [
+        [
+         "Botany",
+         {
+          "icon": "check",
+          "tone": "good",
+          "text": "yes, a berry"
+         }
+        ],
+        [
+         "Cooking",
+         {
+          "icon": "cross",
+          "tone": "bad",
+          "text": "no"
+         }
+        ]
+       ]
+      },
+      {
+       "type": "notice",
+       "level": "success",
+       "title": "Pick",
+       "text": "Fruit"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: a row short of a value does not say whose it is",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"left\":\"Fruit\",\"right\":\"Vegetable\",\"rows\":[[\"Seeds\",\"yes\",\"no\"],[\"In law\",\"a vegetable\"]]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "left": "Fruit",
+      "right": "Vegetable",
+      "rows": [
+       [
+        "Seeds",
+        "yes",
+        "no"
+       ],
+       [
+        "In law",
+        "a vegetable"
+       ]
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Fruit",
+      "Vegetable"
+     ],
+     "rows": [
+      [
+       "Seeds",
+       "yes",
+       "no"
+      ],
+      [
+       "In law: a vegetable",
+       "",
+       ""
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: a mark behind the values, a mark on the row, a list cell",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"a\":\"Tea\",\"b\":\"Coffee\",\"rows\":[[\"Price\",\"$3\",\"$4\",\"good\"],[\"Taste\",\"mild\",\"strong\"]]},{\"type\":\"compare\",\"a\":\"Tea\",\"b\":\"Coffee\",\"rows\":[{\"label\":\"Price\",\"a\":\"$3\",\"b\":[\"$4\",\"bad\"],\"tone\":\"good\"}]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[table,table,text(After)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "a": "Tea",
+      "b": "Coffee",
+      "rows": [
+       [
+        "Price",
+        "$3",
+        "$4",
+        "good"
+       ],
+       [
+        "Taste",
+        "mild",
+        "strong"
+       ]
+      ]
+     },
+     {
+      "type": "compare",
+      "a": "Tea",
+      "b": "Coffee",
+      "rows": [
+       {
+        "label": "Price",
+        "a": "$3",
+        "b": [
+         "$4",
+         "bad"
+        ],
+        "tone": "good"
+       }
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Tea",
+      "Coffee"
+     ],
+     "rows": [
+      [
+       "Price",
+       "$3",
+       {
+        "text": "$4",
+        "tone": "good"
+       }
+      ],
+      [
+       "Taste",
+       "mild",
+       "strong"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "",
+      "Tea",
+      "Coffee"
+     ],
+     "rows": [
+      [
+       {
+        "text": "Price",
+        "tone": "good"
+       },
+       "$3",
+       {
+        "text": "$4",
+        "tone": "bad"
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "fit: compare: rows of both kinds, and rows of plain words, are words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"compare\",\"a\":\"Tea\",\"b\":\"Coffee\",\"rows\":[{\"label\":\"Price\",\"a\":\"$3\",\"b\":\"$4\"},{\"label\":\"Best\",\"value\":\"Tea\"}]},{\"type\":\"compare\",\"a\":\"Tea\",\"b\":\"Coffee\",\"rows\":[\"Price\",\"$3\",\"$4\"]},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[text(Price\n\nBest · Tea),text(Price · $3 · $4),text(After)]",
+   "trims": [],
+   "broken": [
+    "unknown:broken",
+    "unknown:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "compare",
+      "a": "Tea",
+      "b": "Coffee",
+      "rows": [
+       {
+        "label": "Price",
+        "a": "$3",
+        "b": "$4"
+       },
+       {
+        "label": "Best",
+        "value": "Tea"
+       }
+      ]
+     },
+     {
+      "type": "compare",
+      "a": "Tea",
+      "b": "Coffee",
+      "rows": [
+       "Price",
+       "$3",
+       "$4"
+      ]
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   },
+   "read": [
+    {
+     "type": "compare",
+     "a": "Tea",
+     "b": "Coffee",
+     "rows": [
+      {
+       "label": "Price",
+       "a": "$3",
+       "b": "$4"
+      },
+      {
+       "label": "Best",
+       "value": "Tea"
+      }
+     ]
+    },
+    {
+     "type": "compare",
+     "a": "Tea",
+     "b": "Coffee",
+     "rows": [
+      "Price",
+      "$3",
+      "$4"
+     ]
+    }
+   ]
   }
  ],
  "fallbacks": [
@@ -5349,6 +7211,69 @@
     ]
    },
    "text": "Outer\n\nInner"
+  }
+ ],
+ "loose": [
+  {
+   "body": "{\"type\":\"chart\",\"values\":[{round(5 * 30 * 0.75, 0)},{ hours * rate }],\"unit\":\"$\"}",
+   "tree": {
+    "type": "chart",
+    "values": [
+     "{round(5 * 30 * 0.75, 0)}",
+     "{ hours * rate }"
+    ],
+    "unit": "$"
+   }
+  },
+  {
+   "body": "{\"rows\":[[{text:\"4.6\",icon:\"star\"},{\"text\":\"firm\",\"icon\":\"cross\",tone\":\"bad\"}]]}",
+   "tree": {
+    "rows": [
+     [
+      {
+       "text": "4.6",
+       "icon": "star"
+      },
+      {
+       "text": "firm",
+       "icon": "cross",
+       "tone": "bad"
+      }
+     ]
+    ]
+   }
+  },
+  {
+   "body": "{\"text\":\"a {b: c}, d: \\\"{x}\\\"\",value:{rate / 12},\"n\":[1,-2.5,true,null]}",
+   "tree": {
+    "text": "a {b: c}, d: \"{x}\"",
+    "value": "{rate / 12}",
+    "n": [
+     1,
+     -2.5,
+     true,
+     null
+    ]
+   }
+  },
+  {
+   "body": "{\"a\":[{}],b:{\"c\":1}}",
+   "tree": {
+    "a": [
+     {}
+    ],
+    "b": {
+     "c": 1
+    }
+   }
+  },
+  {
+   "body": "{\"a\":\"never closed, b:1}",
+   "tree": null
+  },
+  {
+   "body": "{\"a\":[{\"b\":{x\"y}}]}",
+   "tree": null
   }
  ]
 }

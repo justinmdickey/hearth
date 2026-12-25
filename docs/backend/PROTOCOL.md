@@ -1341,19 +1341,24 @@ asked for that. Present when `features.widgets: 1`; without it nothing below is 
 ```json
 { "type": "card", "id": "disk", "title": "Disk",
   "ui": { "type": "stack", "children": [ { "type": "meter", "label": "Used", "value": 41, "unit": "%" }, { "type": "text", "text": "Updated 2:05 PM" } ] },
-  "live": { "id": "wgt_0123456789abcdef", "state": "ok", "at": 1798052700000, "triedAt": 1798052700000, "error": null, "every": 300 } }
+  "live": { "id": "wgt_0123456789abcdef", "state": "ok", "at": 1798052700000, "triedAt": 1798052700000, "error": null, "reason": null, "every": 300 } }
 ```
 
 - `ui` is always a whole ordinary card. An app that knows `live` draws `children[0]` and its own line, as long as `ui` is a stack of exactly two.
 - `state`: `ok`; `stale` (the newest try failed, or there was none for too long: the values are the last good ones); `off` (the person switched it
   off); `removed` (no longer kept: draw `ui` as it is). `at` is when the values were true, `triedAt` the newest try, both in ms. `error` is one sentence to show.
+- `reason` is the same for a program: `waiting` (read again any moment) and `look` (read again when its chat is open), which are no failures; `failed`;
+  `late` (not read for too long); `archived` (its project); `deleted` (its chat or project, or the card itself when `removed`); `unavailable` (switched off
+  on this server); `off_person`; `off_server` (newer cards took its place); `replaced` (the
+  assistant made it again in the same turn). Null while `ok`. The app goes by it, and by the sentence when a server does not
+  send it or the word is new.
 - New values keep the `rev` of the layout. `layout.changed` is sent for them only while somebody looks; otherwise a source is read at most
   every 15 minutes, without an event.
 - When the server has them switched off, or is older, `live` is only the id and is ignored.
 
 All calls are under `/api/profiles/:id/widgets`. A no is `{error, message, what}` with `what` = `feature`, `profile` or `widget`.
 
-- `GET` → `{widgets: [{id, place, source, fields, every, span, approved, on, state, at, triedAt, error, nextAt, createdAt}]}`. `place` is
+- `GET` → `{widgets: [{id, place, source, fields, every, span, approved, on, state, at, triedAt, error, reason, nextAt, createdAt}]}`. `place` is
   `{type: "home", card, title}`, `{type: "project", project, name, card, title}` (see "Cards on a project's page"),
   `{type: "chat", chat, name, card, title}` with the chat's title as `name` (see "Live cards in a chat"), or null for one that is kept only for Undo. `source` is `{type: "command", script}`, `{type: "device", entity}` or
   `{type: "hearth", fact, project?}` with `fact` one of `inbox reminder project_checks project_changes project_release`.
@@ -1429,17 +1434,18 @@ The answer has an ordinary `ui` block whose root names the card. An app that doe
 - `GET /api/chats/:id/cards` → `{profile, chatId, cards: [{id, title, createdAt, ui, live, keep: {home, page}}]}`. Reading it counts as looking. `ui` and
   `live` are those of "Live cards". `keep` says where the card may be kept.
 - `POST /api/chats/:id/cards/look` `{}` → `{ok, forMs: 120000}`: somebody looks.
-- `POST /api/chats/:id/cards/:wid/keep` `{place: "home" | "page"}` → `{place, card, rev, previous}`, or 202 `{asking: true, place}` when a person has to
-  allow it first: the approval appears in the chat. A 409 has a sentence to show. What is kept is a copy; the card in the chat stays.
+- `POST /api/chats/:id/cards/:wid/keep` `{place: "home" | "page"}` → `{place, projectId, card, rev, previous}`, or 202 `{asking: true, place, projectId}` when a person has to
+  allow it first: the approval appears in the chat. A 409 has a sentence to show. `projectId` is the project whose page it is on, null for
+  Home. What is kept is a copy; the card in the chat stays.
 - Undo of a kept card is the `restore` of the layout or of the project's page, with `previous`.
 - Event `chat.card` `{profile, chatId, card}`: one was made, switched or deleted (`live.state: "removed"`), or has new values. New values come only while
   somebody looks. It may arrive before the answer that has the block.
-- Event `chat.kept` `{profile, chatId, card, place, ok, rev, previous, message}`: how it ended after a 202. It goes to every app of the person.
+- Event `chat.kept` `{profile, chatId, card, place, projectId, ok, rev, previous, message}`: how it ended after a 202. It goes to every app of the person.
 - The tool's result has `details: {kind: "live_card", profile, chatId, id, title}`.
 - Refresh, the switch and Delete are those of "Live cards", under the profile of the chat.
-- When there are too many, newer cards switch older ones off: `off` with an `error`. Without an `error` the person switched it off.
-- `stale` with "It is being read again now." or "It is read again when its chat is open." is not a failure. With "This chat is deleted." or "This project
-  is archived." nothing reads it.
+- When there are too many, newer cards switch older ones off: `off_server`, with an `error`. `off_person`, or no `error`, is the person's own switch.
+- `stale` with "It is being read again now." or "It is read again when its chat is open." is not a failure (`waiting`, `look`). With "This chat is deleted."
+  or "This project is archived." nothing reads it (`deleted`, `archived`).
 
 What the app holds itself to:
 
@@ -1452,6 +1458,7 @@ What the app holds itself to:
 - `look` when the chat comes on screen and once a minute while it is there, never from the background or for a chat that something covers. After more than
   two minutes without one the cards are read again.
 - When no answer of the same turn has the block, the card of the tool's result is drawn under that step, once, after the turn has ended.
+  It is left out when a later card of the turn has the same title (case and spaces aside), or its `reason` is `replaced`: it was made again.
 - Copy takes the values that are shown, with "As of" and their time, and without the id. An older version of an answer keeps the values of then.
 - Only the app that asked to keep a card says how that ended. After a 202 it says "Needs your approval in this chat", except at the end of the chat, where
   the approval comes in sight by itself.

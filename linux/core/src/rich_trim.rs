@@ -320,7 +320,8 @@ impl Trim {
                 }
             }
         }
-        if kind == "table" && fewer {
+        // Only when columns were cut: a row that is longer than an uncut heading is read by the reader, not cut here.
+        if kind == "table" && v.get(COLUMNS).and_then(Value::as_array).map(Vec::len) > o.get(COLUMNS).and_then(Value::as_array).map(Vec::len) {
             if let Some(n) = o.get(COLUMNS).and_then(Value::as_array).map(Vec::len) {
                 for r in o.get_mut("rows").and_then(Value::as_array_mut).into_iter().flatten() {
                     if let Value::Array(cells) = r {

@@ -4,6 +4,7 @@
 //! that comes out differently fails the second. Invented data only.
 
 use hearth_core::rich_ui::{self, trim, Node};
+use hearth_core::{rich_json, rich_pieces};
 use serde_json::Value;
 
 const SHARED: &str = include_str!("../../../app/src/test/resources/fixtures/ui-parity.json");
@@ -64,6 +65,15 @@ fn every_shared_case_is_read_as_the_server_reads_it() {
         if c.get("info").is_some() && r.ui.as_ref().ok().and_then(|u| u.title.clone()) != c["title"].as_str().map(str::to_owned) {
             wrong.push(format!("{name}: title"));
         }
+        // The parts under their own names, in full: what stands in which column is the same in every app.
+        if let Some(want) = c.get("read") {
+            let tree = trim::trim(&serde_json::from_str(body).unwrap()).0.unwrap();
+            let kids = tree["children"].as_array().unwrap();
+            let read: Vec<Value> = kids[..kids.len() - 1].iter().map(|k| Value::Object(rich_pieces::norm_part(k.as_object().unwrap()))).collect();
+            if Value::Array(read.clone()) != *want {
+                wrong.push(format!("{name}: read\n  want {want}\n  got  {}", Value::Array(read)));
+            }
+        }
         if let Some(want) = c.get("trimmed") {
             let tree: Value = serde_json::from_str(body).unwrap();
             if trim::trim(&tree).0.as_ref() != Some(want) {
@@ -72,6 +82,14 @@ fn every_shared_case_is_read_as_the_server_reads_it() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn quotes_left_out_around_keys_and_formulas() {
+    for l in shared()["loose"].as_array().unwrap() {
+        let body = l["body"].as_str().unwrap();
+        assert_eq!(rich_json::parse(body).unwrap_or_default(), l["tree"], "{body}");
+    }
 }
 
 #[test]

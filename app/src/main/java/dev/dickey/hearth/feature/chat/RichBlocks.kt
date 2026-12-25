@@ -545,7 +545,8 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
 private fun lyingBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
     val c = Hearth.colors
     val still = LocalStill.current
-    val raw = maxOf(b.series.flatMap { it.values.toList() }.filter { !it.isNaN() }.maxOfOrNull { abs(it) } ?: 0.0, abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
+    val pile = b.stacked && b.series.size > 1                       // the parts of a label stand one behind the other
+    val raw = maxOf(UiPieces.barsMost(b.series.map { it.values.toList() }, pile), abs(b.ref?.value ?: 0.0))   // the scale includes the reference so bars read against it
     val top = if (raw > 0) raw else 1.0
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tm = androidx.compose.ui.text.rememberTextMeasurer()
@@ -563,7 +564,7 @@ private fun lyingBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPick
             b.labels.forEachIndexed { r, label ->
                 val dim = pick != null && pick != r
                 val labelColor = if (dim) c.textMuted else c.textSecondary
-                @Composable fun bars(m: Modifier) = Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                @Composable fun bars(m: Modifier) = if (pile) Pile(b.series.map { it.values[r] }, top, colors, dim, m) else Column(m, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     b.series.forEachIndexed { si, s ->
                         val v = s.values[r]
                         if (v.isNaN()) Spacer(Modifier.height(8.dp))   // a gap: no bar
@@ -584,6 +585,22 @@ private fun lyingBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPick
                     }
                 }
             }
+        }
+    }
+}
+
+/** The parts of one label of a stacked chart in one bar, on the scale all labels share: a part is never invisible, and a thin gap parts it from the next. */
+@Composable
+private fun Pile(values: List<Double>, top: Double, colors: List<Color>, dim: Boolean, modifier: Modifier) {
+    val c = Hearth.colors
+    Canvas(modifier.fillMaxWidth().height(10.dp)) {
+        var x = 0f
+        values.forEachIndexed { i, v ->
+            if (v.isNaN()) return@forEachIndexed   // a gap: no part
+            val w = (abs(v) / top * size.width).toFloat().coerceIn(1.dp.toPx(), size.width)
+            val gap = if (w > 4.dp.toPx()) 2.dp.toPx() else 0f
+            drawRoundRect((if (v < 0) c.error else colors[i % colors.size]).copy(alpha = if (dim) 0.4f else 1f), Offset(x, 0f), androidx.compose.ui.geometry.Size(w - gap, size.height), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            x += w
         }
     }
 }

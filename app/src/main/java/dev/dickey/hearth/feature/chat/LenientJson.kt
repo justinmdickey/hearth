@@ -9,10 +9,46 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * A forgiving JSON reader for what a model writes by hand. Mends the usual slips: smart quotes, single quotes, unquoted keys,
  * a missing colon after a key (`"file" "x"`), a colon written inside the key's quotes (`"file:"x"`), trailing commas and missing commas.
- * Returns null when it still cannot make sense of the text.
+ * When that does not read, quotes left out around keys and formulas are put in ([quoted]). Returns null when it still cannot make sense of the text.
  */
 object LenientJson {
-    fun parse(src: String): JsonElement? = try { Reader(src).root() } catch (_: Exception) { null }
+    fun parse(src: String): JsonElement? = read(src) ?: quoted(src)?.let(::read)
+
+    private fun read(src: String): JsonElement? = try { Reader(src).root() } catch (_: Exception) { null }
+
+    private val bareKey = Regex("([A-Za-z_][A-Za-z0-9_-]*)\"?[ \\t\\r\\n]*:")
+    private val bareFormula = Regex("\\{[^{}\"':]*[A-Za-z0-9][^{}\"':]*\\}")
+
+    /**
+     * Text that is JSON but for quotes left out: a key without them (`{text:"4.6"}`), a key without the first one
+     * (`,tone":"bad"`), and a value that is a bare formula (`[{round(5 * 30, 0)}]`). Null: nothing of that kind is in
+     * it. Only for text the reader does not understand, so what reads without it reads as before. The server and the
+     * desktop app have the same step; the shared cases are in `ui-parity.json` under `loose`.
+     */
+    internal fun quoted(src: String): String? {
+        val out = StringBuilder(); var last = ' '; var i = 0; var changed = false
+        while (i < src.length) {
+            val ch = src[i]
+            if (ch == '"') {
+                var j = i + 1
+                while (j < src.length && src[j] != '"') j += if (src[j] == '\\') 2 else 1
+                val end = minOf(j + 1, src.length)
+                out.append(src, i, end); i = end; last = '"'; continue
+            }
+            val rest = src.substring(i, minOf(i + 402, src.length))
+            if (last == '{' || last == ',') {
+                val m = bareKey.matchAt(rest, 0)
+                if (m != null) { out.append('"').append(m.groupValues[1]).append("\":"); i += m.value.length; last = ':'; changed = true; continue }
+            }
+            if (ch == '{' && (last == '[' || last == ',' || last == ':')) {
+                val m = bareFormula.matchAt(rest, 0)
+                if (m != null) { out.append(JsonPrimitive(m.value).toString()); i += m.value.length; last = '"'; changed = true; continue }
+            }
+            out.append(ch); i++
+            if (ch !in " \t\r\n") last = ch
+        }
+        return if (changed) out.toString() else null
+    }
 
     private class Fail : Exception()
     private fun fail(): Nothing = throw Fail()

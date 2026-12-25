@@ -53,8 +53,8 @@ object ChatCardsLogic {
         return ChatCard(c.id, c.title, c.ui, inner, c.live, o.obj("keep")?.bool("home") == true, o.obj("keep")?.bool("page") == true)
     }
 
-    /** The words under it. In a chat nothing but the server's sentence tells that its project is archived. */
-    fun line(l: Live, now: Long, connected: Boolean): LiveLine = LiveLogic.line(l, now, connected, rests = l.error == "This project is archived.")
+    /** The words under it. In a chat only the server tells that its project is archived. */
+    fun line(l: Live, now: Long, connected: Boolean): LiveLine = LiveLogic.line(l, now, connected, rests = l.reason == LiveReason.Archived)
 
     /** `details` of the tool's result. */
     fun made(details: JsonObject?): MadeCard? {
@@ -82,7 +82,8 @@ object ChatCardsLogic {
 
     /**
      * The cards the assistant made and forgot to put into its answer, by the step that made them: each once, at its last step. A turn
-     * that still goes on ([going], or a saved copy that ends before the answer) may yet do it.
+     * that still goes on ([going], or a saved copy that ends before the answer) may yet do it. One that was made again later in the
+     * turn, under the same title, was not forgotten.
      */
     fun loose(items: List<ChatItem>, going: Boolean, stale: Boolean): Map<String, MadeCard> {
         if (items.none { it is StepItem && it.card != null }) return emptyMap()
@@ -96,12 +97,19 @@ object ChatCardsLogic {
             val unfinished = b == items.size && (going || stale && turn.lastOrNull() !is AssistantItem)
             if (made.isNotEmpty() && !unfinished) {
                 val pasted = turn.filterIsInstance<AssistantItem>().flatMapTo(HashSet()) { ids(it.text) }
-                made.associateBy { it.second.id }.values.forEach { (step, card) -> if (card.id !in pasted) out[step] = card }
+                made.associateBy { it.second.id }.values.let { all -> all.forEachIndexed { n, (step, card) -> if (card.id !in pasted && all.drop(n + 1).none { same(it.second.title, card.title) }) out[step] = card } }
             }
             a = b
         }
         return out
     }
+
+    private val SPACES = Regex("\\s+")
+    private fun same(a: String, b: String): Boolean = plain(a).let { it.isNotEmpty() && it == plain(b) }
+    private fun plain(title: String) = title.trim().replace(SPACES, " ").lowercase()
+
+    /** The server knows more than the title: it was made again with the same source. Then it is not drawn as a forgotten one. */
+    fun replaced(made: MadeCard, cards: Map<String, ChatCard>): Boolean = cards[made.id]?.live?.reason == LiveReason.Replaced
 
     /** "As of Dec 25, 2026, 2:05 PM", the server's own words. */
     fun asOf(at: Long, zone: ZoneId = ZoneId.systemDefault()): String =

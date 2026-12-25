@@ -14,8 +14,11 @@ import kotlinx.serialization.json.JsonPrimitive
 /** [Stale]: the newest try failed, the values are the last good ones. */
 enum class LiveState { Ok, Stale, Off }
 
-/** How fresh the values of a live card are. [at] = when they were true, in ms. */
-data class Live(val id: String, val state: LiveState, val at: Long?, val error: String?)
+/** Why a card is in its state. [Replaced]: the assistant made it again in the same turn. [Other]: something that is said in the server's own sentence, a failure or not. */
+enum class LiveReason { Waiting, Look, Archived, Deleted, OffPerson, OffServer, Replaced, Other }
+
+/** How fresh the values of a live card are. [at] = when they were true, in ms. [reason]: null while it is fine. */
+data class Live(val id: String, val state: LiveState, val at: Long?, val error: String?, val reason: LiveReason? = LiveLogic.reason(null, state, error))
 
 /** The line under a live card. [warns]: the values may not be true any more. */
 data class LiveLine(val words: String, val warns: Boolean)
@@ -48,34 +51,52 @@ object LiveLogic {
     /** Null for a state this app does not know: the card then shows what the server wrote. */
     fun live(o: JsonObject?): Live? {
         val state = when (o?.str("state")) { "ok" -> LiveState.Ok; "stale" -> LiveState.Stale; "off" -> LiveState.Off; else -> return null }
-        return Live(o.str("id")?.takeIf { it.isNotEmpty() } ?: return null, state, o.long("at"), o.str("error")?.let(ApprovalText::visible)?.trim()?.takeIf { it.isNotEmpty() })
+        val error = o.str("error")?.let(ApprovalText::visible)?.trim()?.takeIf { it.isNotEmpty() }
+        return Live(o.str("id")?.takeIf { it.isNotEmpty() } ?: return null, state, o.long("at"), error, reason(o.str("reason"), state, error))
+    }
+
+    /** The server's [code] for it. An older server sends none, and a later one may have new words: then its sentence tells, which never changes. */
+    internal fun reason(code: String?, state: LiveState, error: String?): LiveReason? = when {
+        state == LiveState.Ok -> null
+        state == LiveState.Off -> when (code) { "off_person" -> LiveReason.OffPerson; "off_server" -> LiveReason.OffServer; "replaced" -> LiveReason.Replaced; else -> if (error == null) LiveReason.OffPerson else LiveReason.OffServer }
+        else -> when (code) {
+            "waiting" -> LiveReason.Waiting; "look" -> LiveReason.Look; "archived" -> LiveReason.Archived; "deleted" -> LiveReason.Deleted
+            "failed", "late", "unavailable" -> LiveReason.Other
+            else -> when {
+                error == null -> LiveReason.Other
+                error.startsWith("It is being read again") -> LiveReason.Waiting
+                error.startsWith("It is read again") -> LiveReason.Look
+                error == "This project is archived." -> LiveReason.Archived
+                error == "This chat is deleted." -> LiveReason.Deleted
+                else -> LiveReason.Other
+            }
+        }
     }
 
     /** [now] is this phone's clock: the age is right for a kept copy too. [rests]: its project is archived, and nothing reads it. */
     fun line(l: Live, now: Long, connected: Boolean, rests: Boolean = false): LiveLine {
         // Switched off by the server, not by the person: it says why. Where nothing is read anyway, that is no news.
-        if (l.state == LiveState.Off) return LiveLine(listOfNotNull("Switched off", l.error.takeIf { !rests }?.let(::first)).joinToString(" \u00b7 "), false)
+        if (l.state == LiveState.Off) return LiveLine(listOfNotNull("Switched off", l.error.takeIf { !rests && l.reason != LiveReason.OffPerson }?.let(::first)).joinToString(" \u00b7 "), false)
         val age = l.at?.let { ProjectLogic.span((now - it).coerceAtLeast(0)) }.let { if (it == null) "Not read yet" else if (it == "just now") "Updated just now" else "Updated $it ago" }
         if (rests) return LiveLine("Archived \u00b7 $age", false)
         if (!connected) return LiveLine("Not connected \u00b7 $age", true)
         if (l.state == LiveState.Ok) return LiveLine(age, false)
-        when (waits(l)) {
-            Waits.Read -> return LiveLine(if (l.at == null || age == "Updated just now") REFRESHING else "$age \u00b7 $REFRESHING", false)
-            Waits.Look -> return LiveLine(age, false)
-            null -> {}
+        when (l.reason) {
+            LiveReason.Waiting -> return LiveLine(if (l.at == null || age == "Updated just now") REFRESHING else "$age \u00b7 $REFRESHING", false)
+            LiveReason.Look -> return LiveLine(age, false)
+            else -> {}
         }
         return LiveLine("$age \u00b7 ${l.error?.trimEnd('.') ?: "Not up to date"}", true)
     }
 
-    private enum class Waits { Read, Look }
-    /** Old values that nothing went wrong with: nobody had the chat open. The server says it only in these words. */
-    private fun waits(l: Live): Waits? = when { l.state != LiveState.Stale || l.error == null -> null; l.error.startsWith("It is being read again") -> Waits.Read; l.error.startsWith("It is read again") -> Waits.Look; else -> null }
+    /** Old values that nothing went wrong with: nobody had the chat open. */
+    private fun waits(l: Live): Boolean = l.reason == LiveReason.Waiting || l.reason == LiveReason.Look
     private fun first(s: String) = s.substringBefore(". ").trimEnd('.')
 
     /** What the server says about it, whole, where there is room for it. Null: nothing the line does not say already. */
-    fun why(l: Live): String? = if (l.state == LiveState.Ok || waits(l) != null) null else l.error
+    fun why(l: Live): String? = if (l.state == LiveState.Ok || waits(l)) null else l.error
     /** Its project was archived or its chat deleted: nothing reads it, and nobody can ask for that. */
-    fun rests(l: Live): Boolean = l.state == LiveState.Stale && l.error.orEmpty().let { it == "This project is archived." || it == "This chat is deleted." }
+    fun rests(l: Live): Boolean = l.reason == LiveReason.Archived || l.reason == LiveReason.Deleted
 
     /** Both in one line. Where it does not fit, it breaks between the two. */
     fun signed(words: String, by: String): String = "$words\u00a0\u00b7 " + by.replace(' ', '\u00a0')

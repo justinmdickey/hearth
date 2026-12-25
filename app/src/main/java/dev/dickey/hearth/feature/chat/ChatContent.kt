@@ -230,8 +230,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         if (parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, expanded, parts, titles = chat.historyTitles).filter { it !is Row.Fresh && it !is Row.Away && it !is Row.MoreEarlier }
     }
     val split = partRows.size
-    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions, a.cards != null) {
-        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { (a.cards != null || it !is Row.LiveCard) && it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
+    val rows = remember(chat.transcript, expanded, chat.approvals, chat.liveMarks, composer.outbox, stale, partRows, a.questions, a.cards?.cards) {
+        partRows + ChatLogic.rows(chat.transcript, null, expanded, emptyList(), AgainLogic.approvals(chat.approvals, chat.transcript.rewinds), null, chat.liveMarks, stale = stale, questions = a.questions).filter { (it !is Row.LiveCard || a.cards != null && !dev.dickey.hearth.feature.live.ChatCardsLogic.replaced(it.made, a.cards.cards)) && it !is Row.Fresh && it !is Row.Away && it !is Row.Earlier && it !is Row.MoreEarlier } +
             composer.outbox.mapIndexed { n, t -> Row.Queued(1000 + n, t) }
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.

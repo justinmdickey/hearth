@@ -353,6 +353,49 @@ async fn the_same_words_twice_are_not_taken_for_one_message_after_a_restart() {
     assert_eq!(host.prompts_run().len(), 3);
 }
 
+// The same, but the first is stored before the app is back: the chat it opens has it already.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_words_twice_stay_two_messages_when_the_first_was_stored_while_the_app_was_gone() {
+    let host = FakeHost::start().await;
+    host.set_chunk_ms(20);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(&dir);
+    let session = host.session_of("chat-week");
+    {
+        let link = link_to(&host, TOKEN);
+        let hub = hub(&link, &host, &cache);
+        let chat = hub.open(&session, "chat-week");
+        let mut view = chat.view();
+        until(&mut view, "attached", |v| v.source == Source::Server).await;
+        chat.send("Start something long");
+        until(&mut view, "a run", |v| v.running && v.outbox.is_empty()).await;
+        chat.send("Again");
+        until(&mut view, "the first to wait behind the run", |v| v.outbox.len() == 1 && v.outbox[0].state == OutState::Waiting).await;
+        host.set_silent_prompts(true);
+        chat.send("Again");
+        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried)).await;
+        link.shutdown();
+    }
+    host.set_silent_prompts(false);
+    host.set_chunk_ms(1);
+    {
+        // Somebody else's app sees the first one stored and answered.
+        let other = tempfile::tempdir().unwrap();
+        let link = link_to(&host, TOKEN);
+        let hub = hub(&link, &host, &cache_in(&other));
+        let chat = hub.open(&session, "chat-week");
+        until(&mut chat.view(), "the first to be stored", |v| !v.running && count(v, "U:Again") == 1).await;
+        link.shutdown();
+    }
+
+    let link = link_to(&host, TOKEN);
+    let hub = hub(&link, &host, &cache);
+    let chat = hub.open(&session, "chat-week");
+    let v = until(&mut chat.view(), "the second to show as not sent", |v| v.source == Source::Server && v.outbox.iter().any(|o| o.state == OutState::NotSent)).await;
+    assert_eq!((count(&v, "U:Again"), v.outbox.len()), (1, 1));
+    assert_eq!(host.prompts_run().len(), 2, "not sent again by guess");
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }

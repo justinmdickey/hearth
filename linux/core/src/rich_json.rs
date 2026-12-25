@@ -4,7 +4,77 @@
 
 use serde_json::{Map, Number, Value};
 
+/// When the text does not read, quotes left out around keys and formulas are put in ([`quoted`]).
 pub fn parse(src: &str) -> Option<Value> {
+    read(src).or_else(|| quoted(src).as_deref().and_then(read))
+}
+
+/// Text that is JSON but for quotes left out: a key without them (`{text:"4.6"}`), a key without the first one
+/// (`,tone":"bad"`), and a value that is a bare formula (`[{round(5 * 30, 0)}]`). `None`: nothing of that kind is in it.
+/// Only for text the reader does not understand, so what reads without it reads as before. The server and the phone have
+/// the same step; the shared cases are in `ui-parity.json` under `loose`.
+fn quoted(src: &str) -> Option<String> {
+    let (mut out, mut last, mut i, mut changed) = (String::new(), ' ', 0, false);
+    while let Some(ch) = src[i..].chars().next() {
+        let rest = &src[i..];
+        if ch == '"' {
+            let mut chars = rest.char_indices().skip(1);
+            let mut end = rest.len();
+            while let Some((at, c)) = chars.next() {
+                match c {
+                    '\\' => drop(chars.next()),
+                    '"' => {
+                        end = at + 1;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            out.push_str(&rest[..end]);
+            (i, last) = (i + end, '"');
+            continue;
+        }
+        if last == '{' || last == ',' {
+            if let Some((key, len)) = bare_key(rest) {
+                out.push_str(&format!("\"{key}\":"));
+                (i, last, changed) = (i + len, ':', true);
+                continue;
+            }
+        }
+        if ch == '{' && matches!(last, '[' | ',' | ':') {
+            if let Some(formula) = bare_formula(rest) {
+                out.push_str(&Value::from(formula).to_string());
+                (i, last, changed) = (i + formula.len(), '"', true);
+                continue;
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+        if !matches!(ch, ' ' | '\t' | '\r' | '\n') {
+            last = ch;
+        }
+    }
+    changed.then_some(out)
+}
+
+/// `text:` or `text":` at the start: the key, and how much of the text it takes with its colon.
+fn bare_key(s: &str) -> Option<(&str, usize)> {
+    let len = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).filter(|n| *n > 0)?;
+    if s.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+        return None;
+    }
+    let after = s[len..].strip_prefix('"').unwrap_or(&s[len..]).trim_start_matches([' ', '\t', '\r', '\n']);
+    after.strip_prefix(':').map(|rest| (&s[..len], s.len() - rest.len()))
+}
+
+/// `{round(5 * 30, 0)}` at the start: braces with no quote, colon or other brace between them.
+fn bare_formula(s: &str) -> Option<&str> {
+    let end = s[1..].find(['{', '}', '"', '\'', ':'])? + 1;
+    let inner = &s[1..end];
+    (s[end..].starts_with('}') && end < 402 && inner.contains(|c: char| c.is_ascii_alphanumeric())).then(|| &s[..=end])
+}
+
+fn read(src: &str) -> Option<Value> {
     let s = src
         .chars()
         .map(|c| match c {

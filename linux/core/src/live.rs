@@ -41,6 +41,50 @@ impl State {
     }
 }
 
+/// Why a card is in its state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// Nothing failed, it is read again any moment.
+    Waiting,
+    /// Nothing failed, it is read again when somebody opens its chat.
+    Look,
+    Archived,
+    Deleted,
+    OffPerson,
+    OffServer,
+    /// The assistant made it again in the same turn.
+    Replaced,
+    /// Something that is said in the server's own sentence.
+    Other,
+}
+
+impl Reason {
+    /// The server's `code` for it. An older server sends none, and a later one may have new words:
+    /// then its sentence tells, which never changes.
+    fn of(code: Option<&str>, state: State, error: Option<&str>) -> Option<Reason> {
+        Some(match (state, code) {
+            (State::Ok, _) => return None,
+            (State::Off, Some("off_person")) => Reason::OffPerson,
+            (State::Off, Some("off_server")) => Reason::OffServer,
+            (State::Off, Some("replaced")) => Reason::Replaced,
+            (State::Off, _) if error.is_none() => Reason::OffPerson,
+            (State::Off, _) => Reason::OffServer,
+            (State::Stale, Some("waiting")) => Reason::Waiting,
+            (State::Stale, Some("look")) => Reason::Look,
+            (State::Stale, Some("archived")) => Reason::Archived,
+            (State::Stale, Some("deleted")) => Reason::Deleted,
+            (State::Stale, Some("failed" | "late" | "unavailable")) => Reason::Other,
+            (State::Stale, _) => match error {
+                Some("This project is archived.") => Reason::Archived,
+                Some("This chat is deleted.") => Reason::Deleted,
+                Some(e) if e.starts_with("It is being read again") => Reason::Waiting,
+                Some(e) if e.starts_with("It is read again") => Reason::Look,
+                _ => Reason::Other,
+            },
+        })
+    }
+}
+
 /// How fresh the values of a live card are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
@@ -49,6 +93,8 @@ pub struct Live {
     /// When the values were true, in ms.
     pub at: Option<i64>,
     pub error: Option<String>,
+    /// `None` while it is fine.
+    pub reason: Option<Reason>,
 }
 
 /// The line under a live card. `warns`: the values may not be true any more.
@@ -56,18 +102,6 @@ pub struct Live {
 pub struct Line {
     pub words: String,
     pub warns: bool,
-}
-
-const CHAT_GONE: &str = "This chat is deleted.";
-pub(crate) const ARCHIVED: &str = "This project is archived.";
-
-/// Nothing failed, it only waits to be read: at once (`true`), or when somebody opens its chat.
-fn waits(error: &str) -> Option<bool> {
-    match error {
-        "It is being read again now." => Some(true),
-        "It is read again when its chat is open." => Some(false),
-        _ => None,
-    }
 }
 
 /// The first sentence, without its period.
@@ -80,7 +114,9 @@ impl Live {
     pub fn from_json(v: &Value) -> Option<Live> {
         let id = v.str_at("id").filter(|i| !i.is_empty())?;
         let error = v.str_at("error").map(crate::approval::visible).map(|e| e.trim().to_owned()).filter(|e| !e.is_empty());
-        Some(Live { id: id.to_owned(), state: State::of(v.str_at("state"))?, at: v.i64_at("at"), error })
+        let state = State::of(v.str_at("state"))?;
+        let reason = Reason::of(v.str_at("reason"), state, error.as_deref());
+        Some(Live { id: id.to_owned(), state, at: v.i64_at("at"), error, reason })
     }
 
     fn age(&self, now: i64) -> String {
@@ -102,19 +138,19 @@ impl Live {
 
     /// Nothing can read it again: its chat is deleted, or its project archived.
     pub fn rests(&self) -> bool {
-        self.state != State::Off && self.error.as_deref().is_some_and(|e| e == CHAT_GONE || e == ARCHIVED)
+        matches!(self.reason, Some(Reason::Archived | Reason::Deleted))
     }
 
     /// The whole sentence about what is wrong, where there is room for it.
     pub fn why(&self) -> Option<&str> {
-        self.error.as_deref().filter(|e| self.state != State::Ok && waits(e).is_none())
+        self.error.as_deref().filter(|_| !matches!(self.reason, None | Some(Reason::Waiting | Reason::Look)))
     }
 
     /// `now` is this device's clock: the age is right for a kept copy too.
     pub fn line(&self, now: i64, connected: bool) -> Line {
         if self.state == State::Off {
             // The person did it, or the server says why it did.
-            let why = self.error.as_deref().map(|e| format!(" · {}", first(e)));
+            let why = self.error.as_deref().filter(|_| self.reason != Some(Reason::OffPerson)).map(|e| format!(" · {}", first(e)));
             return Line { words: format!("Switched off{}", why.unwrap_or_default()), warns: false };
         }
         let age = self.age(now);
@@ -124,14 +160,11 @@ impl Live {
         if self.state == State::Ok {
             return Line { words: age, warns: false };
         }
-        if let Some(soon) = self.error.as_deref().and_then(waits) {
-            let words = match (self.at, soon) {
-                (Some(_), true) if age == "Updated just now" => REFRESHING.to_owned(),
-                (Some(_), true) => format!("{age} · {REFRESHING}"),
-                (None, true) => REFRESHING.to_owned(),
-                (_, false) => age,
-            };
-            return Line { words, warns: false };
+        match self.reason {
+            Some(Reason::Waiting) if self.at.is_none() || age == "Updated just now" => return Line { words: REFRESHING.to_owned(), warns: false },
+            Some(Reason::Waiting) => return Line { words: format!("{age} · {REFRESHING}"), warns: false },
+            Some(Reason::Look) => return Line { words: age, warns: false },
+            _ => {}
         }
         let why = self.error.as_deref().map_or("Not up to date", |e| e.trim_end_matches('.'));
         Line { words: format!("{age} · {why}"), warns: true }

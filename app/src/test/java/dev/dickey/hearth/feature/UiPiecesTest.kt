@@ -28,7 +28,7 @@ import java.io.File
 
 /** The newer parts of the `ui` block (issue #38): values and the words that follow them, drawings, tables, timers. Invented data only. */
 class UiPiecesTest {
-    private val replies = listOf("workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls")
+    private val replies = listOf("workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits")
     private fun reply(name: String) = javaClass.classLoader!!.getResource("fixtures/ui-pieces/$name.md")!!.readText()
     private fun ui(md: String): UiBlock = Markdown.parse(md).filterIsInstance<UiBlock>().single()
     private fun doc(name: String) = Json.parseToJsonElement((File("../docs/fixtures/$name").takeIf { it.exists() } ?: File("docs/fixtures/$name")).readText()).jsonObject
@@ -69,6 +69,13 @@ class UiPiecesTest {
         val set = UiPieces.vars(root, mapOf("km" to 20.0, "hills" to 1.0))
         assertEquals(132.0, set.getValue("mins"), 0.0)
         assertEquals("1 L", UiPieces.fill("{round(mins / 20 * 0.15, 1)} L", set))
+    }
+
+    @Test fun `the parts of a pile add up to its length, bars side by side do not`() {
+        val series = listOf(listOf(40.0, 120.0, Double.NaN), listOf(60.0, -90.0, 30.0))
+        assertEquals(210.0, UiPieces.barsMost(series, piled = true), 0.0)
+        assertEquals(120.0, UiPieces.barsMost(series, piled = false), 0.0)
+        assertEquals(0.0, UiPieces.barsMost(listOf(listOf(Double.NaN)), piled = true), 0.0)
     }
 
     @Test fun `a part that breaks a rule is its words and the rest stays`() {

@@ -1,7 +1,9 @@
 package dev.dickey.hearth.feature
 
+import dev.dickey.hearth.feature.chat.LenientJson
 import dev.dickey.hearth.feature.chat.Ui18
 import dev.dickey.hearth.feature.chat.UiNode
+import dev.dickey.hearth.feature.chat.UiPieces
 import dev.dickey.hearth.feature.chat.UiTrim
 import dev.dickey.hearth.net.HJson
 import kotlinx.serialization.json.JsonArray
@@ -61,9 +63,22 @@ class UiParityTest {
             if (r.trims.sorted() != c.words("trims")) wrong += "$name: trims ${r.trims.sorted()} want ${c.words("trims")}"
             if (r.broken.sorted() != c.words("broken")) wrong += "$name: broken ${r.broken.sorted()} want ${c.words("broken")}"
             if ("info" in c && r.block?.title != c.text("title")) wrong += "$name: title"
+            // The parts under their own names, in full: what stands in which column is the same in every app.
+            c["read"]?.let { want ->
+                val kids = UiTrim.trim(HJson.parseToJsonElement(c.text("body")!!)).tree!!.jsonObject.getValue("children").jsonArray.dropLast(1)
+                val read = JsonArray(kids.map { UiPieces.normPart(it.jsonObject) })
+                if (!same(read, want)) wrong += "$name: read\n  want ${want.toString().take(700)}\n  got  ${read.toString().take(700)}"
+            }
             c["trimmed"]?.let { want -> if (!same(UiTrim.trim(HJson.parseToJsonElement(c.text("body")!!)).tree, want)) wrong += "$name: the trimmed tree differs" }
         }
         assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    @Test fun `quotes left out around keys and formulas`() {
+        for (l in shared.getValue("loose").jsonArray.map { it.jsonObject }) {
+            val got = LenientJson.parse(l.text("body")!!)
+            assertTrue("${l.text("body")}: $got", same(got ?: JsonNull, l.getValue("tree")))
+        }
     }
 
     @Test fun `the words of a part that cannot be drawn`() {

@@ -212,7 +212,8 @@ object UiTrim {
                 o = replaced(o, "series", JsonArray(series.map { s -> val vals = (s as? JsonObject)?.get("values"); if (s is JsonObject && vals is JsonArray && fewer && vals.size > n) replaced(s, "values", JsonArray(vals.subList(0, n))) else s }))
             }
             val columns = o["columns"]; val rows = o["rows"]
-            if (kind == "table" && columns is JsonArray && rows is JsonArray && fewer) {
+            if (kind == "table" && columns is JsonArray && rows is JsonArray && columns.size < ((v["columns"] as? JsonArray)?.size ?: 0)) {
+                // Only when columns were cut: a row that is longer than an uncut heading is read by the reader, not cut here.
                 val n = columns.size
                 o = replaced(o, "rows", JsonArray(rows.map { r -> if (r is JsonArray && r.size > n) JsonArray(r.subList(0, n)) else r }))
             }

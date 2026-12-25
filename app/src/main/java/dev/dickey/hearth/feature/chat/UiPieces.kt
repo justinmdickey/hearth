@@ -347,43 +347,246 @@ object UiPieces {
     private val leadingNumber = Regex("^\\s*\\d+(\\.\\d+)?")
     private val noFill = Regex("^(none|transparent)$", RegexOption.IGNORE_CASE)
 
-    private val pickLine = Regex("^pick:\\s*", RegexOption.IGNORE_CASE)
-    private val compareSides = listOf(listOf("left", "a", "A"), listOf("right", "b", "B"))
+    // What may stand behind the last column of a table row and still be a mark: a tone by its own name, or an icon that is plainly a mark.
+    private val tailTones = tones + listOf("success", "warning", "error", "danger", "neutral", "primary", "secondary")
+    private val tailIcons = mapOf("check" to "check", "tick" to "check", "cross" to "cross")
+    private val tailPairs = Regex("^\\s*(?:(?:tone|icon)\\s*[=:]\\s*[A-Za-z_-]+[\\s,;]*)+$")
+    private val tailCuts = Regex("[\\s,;=:]+")
+    private fun blank(c: JsonElement?): Boolean = c == null || c is JsonNull || str(c)?.isBlank() == true
+    /** A written value in words, as the server writes it: text, a number or yes/no. */
+    private fun said(c: JsonElement): String = str(c)?.trim() ?: num(c)?.let(::plain) ?: (c as? JsonPrimitive)?.content ?: ""
+
     /**
-     * `compare` written as a part: the table it means. Two or more names (left and right, a and b, or columns) and rows
-     * of a label with one value a name become a table with the labels in the first column; written as lines of words
-     * ("A | B", then "label | a | b", perhaps "Pick: A") the same. With other children it is those children one under
-     * the other. Anything else is left as it is.
+     * Cells that are no values but a mark for the row: "good", "cross", "tone","good", "bar",35, "icon=check tone=good" or
+     * { tone }. The mark (empty when there is nothing to it: blanks, or the word "text", the name of the key). Null: one of them is a value.
+     */
+    private fun tailMark(cells: List<JsonElement>): Map<String, JsonElement>? {
+        val out = LinkedHashMap<String, JsonElement>()
+        fun set(k: String, v: JsonElement) { if (k !in out) out[k] = v }
+        val words = cells.flatMap { c -> val s = str(c); if (s != null && tailPairs.matches(s)) s.split(tailCuts).filter { it.isNotEmpty() }.map(::J) else listOf(c) }
+        var i = -1
+        while (++i < words.size) {
+            val c = words[i]
+            if (blank(c)) continue
+            if (c is JsonObject) {
+                if (c.isEmpty() || c.keys.any { it != "tone" && it != "icon" }) return null
+                c.forEach { (k, v) -> set(k, v) }
+                continue
+            }
+            val w = str(c)?.trim()?.lowercase() ?: return null
+            val next = words.getOrNull(i + 1)
+            val told = str(next)?.trim()?.lowercase().orEmpty()
+            val part = num(next)
+            when {
+                w == "tone" && (told in tailTones || told in colorTones) -> { set("tone", J(toneWord(J(told)) ?: "plain")); i++ }
+                w == "icon" && (told in icons || told in iconAliases) -> { set("icon", J(if (told in icons) told else iconAliases.getValue(told))); i++ }
+                (w == "bar" || w == "ring") && part != null && part >= 0 && part <= 100 -> { set(w, next!!); i++ }
+                w in tailTones -> set("tone", J(toneWord(J(w)) ?: "plain"))
+                w in tailIcons -> set("icon", J(tailIcons.getValue(w)))
+                w != "text" -> return null
+            }
+        }
+        return out
+    }
+
+    /** A cell with a mark beside its words; what it carries already stays. */
+    private fun markCell(c: JsonElement, mark: Map<String, JsonElement>): JsonElement {
+        if (mark.isEmpty()) return c
+        val o = LinkedHashMap<String, JsonElement>()
+        if (c is JsonObject) o.putAll(c) else if (!blank(c)) o["text"] = J(said(c))
+        if ((str(o["text"])?.length ?: 0) > 80) return c
+        if (c !is JsonObject && blank(c) && listOf("icon", "bar", "ring").none { it in mark }) return c
+        mark.forEach { (k, v) -> if (k !in o) o[k] = v }
+        return JsonObject(o)
+    }
+
+    /** The cells of a table under their own names: one written as a list of one is that one, and one that is the text of such an object ("{\"text\": ...}") is the object. The same list back when nothing was read that way. */
+    private fun tableCells(rows: List<JsonElement>): List<JsonElement> {
+        fun inner(c: JsonElement): JsonElement { var x = c; while (x is JsonArray && x.size == 1) x = x[0]; return if (x is JsonArray) c else x }
+        fun one(c: JsonElement): JsonElement {
+            val s = (c as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return inner(c)
+            if (!s.trimStart().startsWith("{") && !s.trimStart().startsWith("[")) return c
+            val x = runCatching { inner(Json.parseToJsonElement(s)) }.getOrNull()
+            return if (x is JsonObject && (x["text"] as? JsonPrimitive)?.isString == true) x else c
+        }
+        if (rows.none { r -> r is JsonArray && r.any { it is JsonObject || one(it) !== it } }) return rows
+        return rows.map { r -> if (r is JsonArray) JsonArray(r.map { c -> one(c).let { x -> if (x is JsonObject) cellOf(x) else x } }) else r }
+    }
+
+    /**
+     * The columns and rows of a table made to fit each other, so that a row with a cell too many or too few does not cost
+     * the whole table, and no value is lost or put under a heading it does not belong to. Null: they fit, or nothing can be done.
+     *  1. A cell written as a list ("Soft","cross","bad") is its words and their mark, or its words with commas between.
+     *  2. Blank cells beyond the last column go. When all that is left there is marks, each colors the last filled cell of its row.
+     *  3. Otherwise they are values: they keep a column of their own without a heading (up to 8 columns).
+     *  4. Short rows are filled up with blanks. When every row (two or more) is short by the same, the last heading they
+     *     reach names all the columns left ("Replace / Repair"): which of them a value belongs to is not known.
+     */
+    private fun squareTable(columns: JsonElement?, rowsRaw: List<JsonElement>): Pair<List<String>, List<List<JsonElement>>>? {
+        val named = (columns as? JsonArray)?.map { str(it) ?: return null } ?: return null
+        val n = named.size
+        if (n !in 1..8 || rowsRaw.isEmpty() || rowsRaw.any { it !is JsonArray || it.isEmpty() }) return null
+        var lists = false
+        var rows: List<List<JsonElement>> = rowsRaw.map { r -> (r as JsonArray).map { c ->
+            if (c !is JsonArray || c.size < 2 || c.any { str(it) == null && num(it) == null }) return@map c
+            lists = true
+            val mark = if (blank(c[0])) null else tailMark(c.drop(1))
+            if (mark != null) markCell(c[0], mark) else J(c.filter { !blank(it) }.joinToString(", ") { said(it) })
+        } }
+        if (rows.all { it.size == n }) return if (lists) named to rows else null
+        rows = rows.map { r -> var e = r.size; while (e > n && blank(r[e - 1])) e--; r.take(e) }
+        var heads = named
+        val long = rows.filter { it.size > n }
+        if (long.isNotEmpty()) {
+            val marks = rows.map { tailMark(it.drop(n)) }
+            // Tones in the last column too: then these are the words of a table about good and bad, not marks.
+            val spoken = n > 1 && long.all { r -> str(r[n - 1])?.trim()?.lowercase()?.let { it in tailTones } == true }
+            if (!spoken && marks.all { it != null }) {
+                rows = rows.mapIndexed { i, r ->
+                    val cells = r.take(n).toMutableList()
+                    var at = cells.size - 1
+                    while (at > 0 && blank(cells[at])) at--
+                    cells[at] = markCell(cells[at], marks[i].orEmpty())
+                    cells
+                }
+            } else {
+                val wide = rows.maxOf { it.size }
+                if (wide > 8) return null
+                heads = heads + List(wide - n) { "" }
+            }
+        }
+        val len = rows[0].size
+        if (long.isEmpty() && rows.size > 1 && len > 1 && len < n && rows.all { it.size == len }) {
+            val joined = heads.drop(len - 1).filter { it.isNotBlank() }.joinToString(" / ")
+            if (joined.length <= 60) return (heads.take(len - 1) + joined) to rows
+        }
+        return heads to rows.map { r -> r + List(heads.size - r.size) { J("") } }
+    }
+
+    private val pickLine = Regex("^pick:\\s*", RegexOption.IGNORE_CASE)
+    private val pickRow = Regex("^\\s*pick:", RegexOption.IGNORE_CASE)
+    private val versusWord = Regex("\\s+vs\\.?\\s+", RegexOption.IGNORE_CASE)
+    private val saidKey = Regex("^(value ?\\d?|vs)$", RegexOption.IGNORE_CASE)
+    private val compareSides = listOf(listOf("left", "a", "A"), listOf("right", "b", "B"))
+    // What the keys of a compare row may be called besides the names of the sides.
+    private val compareLabels = listOf("label", "name", "title", "aspect", "feature")
+    private val compareNotes = listOf("note", "detail", "comment")
+    private val compareOther = compareLabels + compareNotes + listOf("text", "type", "id", "values", "value", "icon", "tone", "color")
+    /**
+     * `compare` written as a part: the table it means. Two or more names (left and right, a and b, or columns) and rows of
+     * a label with one value a name become a table with the labels in the first column. A row may be a list, a line with
+     * bars between, or an object keyed by side or by name ({ label, left, right }, { label, "Tea": .., "Coffee": .. },
+     * { label, values }); names that stand nowhere else are the keys of the rows. A row with one value for all sides
+     * ({ text, value }) stands under all the names. Also written as lines of words ("A | B", then "label | a | b", perhaps
+     * "Pick: A"). With other children it is those children one under the other. Anything else is left as it is.
      */
     private fun compare(raw: JsonObject): JsonObject {
         fun word(v: JsonElement?): String? = str(v)?.trim()?.takeIf { it.isNotEmpty() } ?: num(v)?.let(::plain)
         fun first(o: JsonObject, keys: List<String>): JsonElement? = keys.firstNotNullOfOrNull { o[it] }
-        fun table(title: String?, head: List<String>, rows: List<List<JsonElement>>): JsonObject = JsonObject(LinkedHashMap<String, JsonElement>().also {
+        fun low(s: String) = s.trim().lowercase()
+        fun part(vararg p: Pair<String, JsonElement>) = JsonObject(linkedMapOf(*p))
+        val title = word(first(raw, listOf("title", "name")))
+        fun table(head: List<String>, rows: List<List<JsonElement>>): JsonObject = JsonObject(LinkedHashMap<String, JsonElement>().also {
             it["type"] = J("table"); if (title != null) it["title"] = J(title)
             it["columns"] = JsonArray(head.map(::J)); it["rows"] = JsonArray(rows.map(::JsonArray))
         })
-        val title = word(first(raw, listOf("title", "name")))
+        fun notice(pick: String) = part("type" to J("notice"), "level" to J("success"), "title" to J("Pick"), "text" to J(pick))
+        val written = first(raw, listOf("rows", "items"))
+        fun isPick(r: JsonElement) = str(r)?.let { pickRow.containsMatchIn(it) } == true
+        val rowsRaw = if (written is JsonArray) JsonArray(written.filter { !isPick(it) }) else written
+        val picked = word(first(raw, listOf("pick", "Pick"))) ?: (written as? JsonArray)?.firstOrNull(::isPick)?.let { str(it) }?.replace(pickRow, "")?.trim()?.takeIf { it.isNotEmpty() }
+        val note = word(first(raw, listOf("note", "Note")))
+        /** The table with what is said beside it: the pick, and a note. */
+        fun told(t: JsonObject): JsonObject {
+            val more = listOfNotNull(picked?.let(::notice), note?.let { part("type" to J("text"), "text" to J(it)) })
+            return if (more.isEmpty()) t else part("type" to J("stack"), "children" to JsonArray(listOf(t) + more))
+        }
         // Names or a row written as one line with bars between ("A | B | C") are those cells.
         fun bars(v: JsonElement?): JsonElement? = str(v)?.takeIf { it.contains('|') }?.let { l -> JsonArray(l.split("|").map { J(it.trim()) }) } ?: v
-        val cols = bars(first(raw, listOf("columns", "names", "options", "headers")))
-        val names = if (cols is JsonArray) cols.map { word(it) ?: "" } else compareSides.map { word(first(raw, it)) ?: "" }
-        val rowsRaw = first(raw, listOf("rows", "items"))
-        if (rowsRaw is JsonArray && names.size in 2..7) {
-            val rows = ArrayList<List<JsonElement>>()
-            for (r0 in rowsRaw) {
-                val r = bars(r0)
-                val label: JsonElement?; val vals: List<JsonElement?>?
-                when (r) {
-                    is JsonArray -> { label = r.firstOrNull(); vals = r.drop(1) }
-                    is JsonObject -> { label = first(r, listOf("label", "name", "title", "aspect", "feature")); vals = (r["values"] as? JsonArray)?.toList() ?: compareSides.map { first(r, it) } }
-                    else -> { label = null; vals = null }
-                }
-                val l = word(label)
-                if (vals == null || l == null) { rows.clear(); break }
-                rows += listOf(J(l)) + vals.map { x -> if (x is JsonObject) x else J(word(x) ?: "") }
+        // Names may also be one line with "vs" between.
+        fun versus(v: JsonElement?): JsonElement? { val l = bars(v); val cut = (str(l) ?: return l).split(versusWord).map { it.trim() }; return if (cut.size > 1 && cut.all { it.isNotEmpty() }) JsonArray(cut.map(::J)) else l }
+        val cols = versus(first(raw, listOf("columns", "names", "options", "headers", "header")))
+        if (rowsRaw is JsonArray && rowsRaw.isNotEmpty()) {
+            var names = if (cols is JsonArray) cols.map { word(it) ?: "" } else compareSides.map { word(first(raw, it)) ?: "" }
+            var keyed = false
+            fun rowKeys(r: JsonObject): List<String> = r.keys.filter { low(it) !in compareOther }.sorted()
+            if (names.all { it.isEmpty() }) {
+                // Nobody named the sides: they are the keys every row has, or the title says them ("Tea vs Coffee").
+                val keys = if (rowsRaw.all { it is JsonObject }) rowKeys(rowsRaw[0] as JsonObject) else emptyList()
+                if (keys.size >= 2 && keys.none { k -> compareSides.any { k in it } } && rowsRaw.all { rowKeys(it as JsonObject) == keys }) { names = keys.map { it.trim() }; keyed = true }
+                else (title?.let { versus(J(it)) } as? JsonArray)?.let { t -> names = t.map { str(it).orEmpty() } }
             }
-            val head = if (rows.isNotEmpty() && rows[0].size == names.size) names else listOf("") + names
-            if (rows.isNotEmpty() && head.drop(1).all { it.isNotEmpty() } && rows.all { it.size == head.size }) return table(title, head, rows)
+            if (names.size in 2..7) {
+                val rows = ArrayList<List<JsonElement>>()
+                var ones = 0; var objects = 0
+                fun at(r: JsonObject, name: String): String? { val l = low(name); return if (l.isEmpty()) null else r.keys.sorted().firstOrNull { low(it) == l } }
+                fun labelOf(r: JsonObject): String? = compareLabels.firstOrNull { it in r } ?: compareLabels.firstNotNullOfOrNull { at(r, it) } ?: (if (names.size > 2) at(r, names[0]) else null) ?: at(r, "text")
+                // The first of three or more names is the heading of the labels when a row has its label under it.
+                val headed = names.size > 2 && rowsRaw.any { r -> r is JsonObject && at(r, names[0]).let { it != null && it == labelOf(r) } }
+                for (r0 in rowsRaw) {
+                    val r = bars(r0)
+                    var label: JsonElement? = null; var vals: List<JsonElement?>? = null
+                    val own = LinkedHashMap<String, JsonElement>()
+                    if (r is JsonArray) { label = r.firstOrNull(); vals = r.drop(1) }
+                    else if (r is JsonObject) {
+                        objects++
+                        val labelKey = labelOf(r)
+                        label = labelKey?.let { r[it] }
+                        val keysOf = (if (headed) names.drop(1) else names).map { at(r, it) }
+                        val named = keysOf.any { it != null && it != labelKey }
+                        val vs = r["values"]
+                        val said = r.keys.filter { saidKey.matches(it) }.sorted()
+                        when {
+                            vs is JsonArray -> vals = vs.toList()
+                            compareSides.any { first(r, it) != null } -> vals = compareSides.map { first(r, it) }
+                            named -> vals = keysOf.map { k -> k?.let { r[it] } }
+                            said.size == names.size -> vals = said.map { r[it] }
+                            said.size == 1 -> {
+                                ones++
+                                val v = r.getValue(said[0])
+                                vals = listOf(if (v is JsonObject) v else JsonObject(LinkedHashMap<String, JsonElement>().also { m ->
+                                    r.forEach { (k, x) -> if (k != labelKey && k != said[0] && k !in compareNotes) m[k] = x }
+                                    m["text"] = J(word(v) ?: "")
+                                }))
+                            }
+                            else -> {
+                                // Keys that begin like the names ("Lease" for "Leasing") are the names, when each finds one of its own.
+                                val keys = rowKeys(r).filter { it != labelKey }
+                                val like = names.map { n -> keys.filter { low(it).take(3) == low(n).take(3) } }
+                                if (low(names[0]).length >= 3 && keys.size == names.size && like.all { it.size == 1 } && like.map { it[0] }.toSet().size == names.size) vals = like.map { r[it[0]] }
+                            }
+                        }
+                        val aside = word(first(r, compareNotes))
+                        if (vals != null && aside != null) vals = vals + J(aside)
+                        // A mark on the whole row stands with its label.
+                        if (said.size != 1) listOf("icon", "tone", "color").forEach { k -> r[k]?.takeIf { str(it) != null }?.let { own[k] = it } }
+                    }
+                    val l = word(label)
+                    if (vals == null || l == null) { rows.clear(); break }
+                    val lead = if (own.isEmpty()) J(l) else JsonObject(LinkedHashMap<String, JsonElement>().also { it["text"] = J(l); it.putAll(own) })
+                    rows += listOf(lead) + vals.map { x -> if (x is JsonObject || (x is JsonArray && x.isNotEmpty())) x else bool(x)?.let { J(if (it) "yes" else "no") } ?: J(word(x) ?: "") }
+                }
+                if (rows.isNotEmpty() && ones > 0 && names.all { it.isNotEmpty() } && names.joinToString(" / ").length <= 60) {
+                    // One value for all sides: it stands under all the names. A mix of both kinds of rows cannot be told apart.
+                    val head = listOf("", names.joinToString(" / "))
+                    val fit = squareTable(JsonArray(head.map(::J)), tableCells(rows.map(::JsonArray))) ?: (head to rows)
+                    if (ones == rowsRaw.size) return told(table(fit.first, fit.second))
+                } else if (rows.isNotEmpty() && ones == 0) {
+                    // Columns written with a name for the labels in front ("", "A", "B") name one cell more than the values.
+                    val wide = rows[0].size
+                    val head = if (!keyed && wide == names.size && (objects == 0 || cols is JsonArray)) names else listOf("") + names
+                    // A single row with fewer values than sides does not say whose they are: they stand with its label ("In law: a vegetable").
+                    val even = rows.size > 1 && rows.all { it.size == wide }
+                    val full = if (even) rows else rows.map { r ->
+                        if (r.size < 2 || r.size >= head.size || r.any { str(it) == null }) return@map r
+                        val s = listOf(str(r[0]).orEmpty(), r.drop(1).mapNotNull { str(it) }.filter { it.isNotEmpty() }.joinToString(", ")).filter { it.isNotEmpty() }.joinToString(": ")
+                        if (s.length <= 80) listOf(J(s)) + head.drop(1).map { J("") } else r
+                    }
+                    val fit = if (full.all { it.size == head.size }) head to full
+                        else if (even || full.all { it.size >= head.size }) squareTable(JsonArray(head.map(::J)), tableCells(full.map(::JsonArray))) else null
+                    if (head.drop(1).all { it.isNotEmpty() } && fit != null) return told(table(fit.first, fit.second))
+                }
+            }
         }
         val kids = (raw["children"] as? JsonArray).orEmpty()
         val lineWords = str(raw["text"]) ?: kids.takeIf { k -> k.isNotEmpty() && k.all { str(it) != null || (it is JsonObject && str(it["type"]) == "text" && str(it["text"]) != null) } }
@@ -394,10 +597,9 @@ object UiPieces {
             val cells = ls.filter { !pickLine.containsMatchIn(it) }.map { l -> l.split("|").map { it.trim() } }
             val head = cells.firstOrNull()
             if (head != null && head.size in 2..7 && cells.size >= 2 && cells.drop(1).all { it.size == head.size + 1 }) {
-                val t = table(title, listOf("") + head, cells.drop(1).map { r -> r.map(::J) })
-                if (pick.isNullOrEmpty()) return t
-                val notice = JsonObject(linkedMapOf("type" to J("notice"), "level" to J("success"), "title" to J("Pick"), "text" to J(pick)))
-                return JsonObject(linkedMapOf("type" to J("stack"), "children" to JsonArray(listOf(t, notice))))
+                val t = table(listOf("") + head, cells.drop(1).map { r -> r.map(::J) })
+                if (pick.isNullOrEmpty()) return told(t)
+                return part("type" to J("stack"), "children" to JsonArray(listOf(t, notice(pick))))
             }
         }
         if (kids.isNotEmpty()) return JsonObject(linkedMapOf("type" to J("stack"), "children" to JsonArray(kids)))
@@ -440,16 +642,13 @@ object UiPieces {
         }
         if (t == "table") {
             val rows = raw["rows"] as? JsonArray ?: return raw
-            // A cell written as a list of one is that one, and a cell that is the text of such an object ("{\"text\": ...}") is the object.
-            fun inner(c: JsonElement): JsonElement { var x = c; while (x is JsonArray && x.size == 1) x = x[0]; return if (x is JsonArray) c else x }
-            fun one(c: JsonElement): JsonElement {
-                val s = (c as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return inner(c)
-                if (!s.trimStart().startsWith("{") && !s.trimStart().startsWith("[")) return c
-                val x = runCatching { inner(Json.parseToJsonElement(s)) }.getOrNull()
-                return if (x is JsonObject && (x["text"] as? JsonPrimitive)?.isString == true) x else c
-            }
-            if (rows.none { r -> r is JsonArray && r.any { it is JsonObject || one(it) !== it } }) return raw
-            return JsonObject(LinkedHashMap(raw).also { it["rows"] = JsonArray(rows.map { r -> if (r is JsonArray) JsonArray(r.map { c -> one(c).let { x -> if (x is JsonObject) cellOf(x) else x } }) else r }) })
+            val read = tableCells(rows)
+            val fit = squareTable(raw["columns"], read)
+            if (fit == null && read === rows) return raw
+            return JsonObject(LinkedHashMap(raw).also {
+                if (fit != null) it["columns"] = JsonArray(fit.first.map(::J))
+                it["rows"] = JsonArray(fit?.second?.map(::JsonArray) ?: read)
+            })
         }
         // A chart whose kind says "stacked" is a stacked bar chart.
         if (t == "chart" && str(raw["kind"])?.contains("stacked", ignoreCase = true) == true && raw["kind"] is JsonPrimitive) return JsonObject(typed().also { it["kind"] = J("bar"); it["stacked"] = JsonPrimitive(true) })
@@ -801,6 +1000,12 @@ object UiPieces {
         val left = named.indices.filter { it !in under }
         if (left.count { named[it] } >= 2 || left.any { it > 0 && marked.getOrElse(it) { false } }) return under
         return named.indices.drop(1)
+    }
+
+    /** The longest bar of a chart, for its scale: the longest pile when the series stand one behind the other ([piled]), else the largest value. A missing value counts as nothing. */
+    fun barsMost(series: List<List<Double>>, piled: Boolean): Double {
+        val labels = (0 until (series.maxOfOrNull { it.size } ?: 0)).map { r -> series.mapNotNull { s -> s.getOrNull(r)?.takeIf { !it.isNaN() }?.let(::abs) } }
+        return labels.maxOfOrNull { if (piled) it.sum() else it.maxOrNull() ?: 0.0 } ?: 0.0
     }
 
     /**

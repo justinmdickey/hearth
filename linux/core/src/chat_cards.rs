@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::json::JsonExt;
 use crate::layout::Section;
-use crate::live::{Line, Live, ARCHIVED};
+use crate::live::{Line, Live, Reason};
 use crate::rich::{self, Block as Rich};
 use crate::rich_ui::Ui;
 use crate::transcript::{Block, ItemRef};
@@ -72,10 +72,15 @@ impl Card {
         Some(Card { id, title, ui: *ui, source, live, home: may("home"), page: may("page") })
     }
 
-    /// The words under it. In a chat nothing but the server's sentence tells that its project is
-    /// archived.
+    /// It was made again in the same turn, so it is not drawn as a forgotten one. The server knows
+    /// more than the title: the same source under another one.
+    pub fn replaced(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.reason == Some(Reason::Replaced))
+    }
+
+    /// The words under it. In a chat only the server tells that its project is archived.
     pub fn line(&self, now: i64, connected: bool) -> Option<Line> {
-        self.live.as_ref().map(|l| if l.error.as_deref() == Some(ARCHIVED) { l.at_rest(now) } else { l.line(now, connected) })
+        self.live.as_ref().map(|l| if l.reason == Some(Reason::Archived) { l.at_rest(now) } else { l.line(now, connected) })
     }
 }
 
@@ -108,11 +113,11 @@ impl Cards {
 }
 
 /// What became of keeping a card: it is there, or the person is asked first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kept {
     Asking,
-    /// `rev` and `previous` of the layout or the page, for Undo.
-    There(Option<(i64, i64)>),
+    /// `rev` and `previous` of the layout or the page, for Undo, and whose page it is.
+    There(Option<(i64, i64)>, Option<String>),
 }
 
 impl Kept {
@@ -120,7 +125,7 @@ impl Kept {
         if v.bool_at("asking") == Some(true) {
             return Kept::Asking;
         }
-        Kept::There(v.i64_at("rev").zip(v.i64_at("previous")))
+        Kept::There(v.i64_at("rev").zip(v.i64_at("previous")), v.str_at("projectId").map(str::to_owned))
     }
 }
 
@@ -154,7 +159,8 @@ pub fn ids(text: &str) -> Vec<String> {
 
 /// `items` without the live cards that were made, and those of them that no answer of their turn
 /// has: each once, at its last step, with how many of the items stand before it. A turn that still
-/// goes on, or a saved copy that ends before the answer, may yet have it.
+/// goes on, or a saved copy that ends before the answer, may yet have it. One that was made again
+/// later in the turn, under the same title, was not forgotten.
 pub(crate) fn loose(items: &[ItemRef], now: Now) -> (Cow<'_, [ItemRef]>, Vec<(usize, ItemRef)>) {
     let is_card = |i: &ItemRef| matches!(i.block, Block::LiveCard(_));
     if !items.iter().any(is_card) {
@@ -169,12 +175,15 @@ pub(crate) fn loose(items: &[ItemRef], now: Now) -> (Cow<'_, [ItemRef]>, Vec<(us
         let answered = turn.iter().rfind(|i| !is_card(i)).is_some_and(|i| matches!(i.block, Block::Text { .. }));
         let open = b == items.len() && (now.running || now.waiting || now.saved && !answered);
         let mut had: HashSet<String> = turn.iter().filter_map(|i| if let Block::Text { text, .. } = &i.block { Some(ids(text)) } else { None }).flatten().collect();
-        let mut cards = Vec::new();
+        let (mut cards, mut later) = (Vec::new(), HashSet::new());
+        let mut seen = HashSet::new();
         let before = kept.len();
         kept.extend(turn.iter().filter(|i| !is_card(i)).cloned());
         for (n, i) in turn.iter().enumerate().rev() {
             if let Block::LiveCard(made) = &i.block {
-                if !open && had.insert(made.id.clone()) {
+                let title = made.title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+                let again = seen.insert(made.id.clone()) && !title.is_empty() && !later.insert(title);
+                if !open && had.insert(made.id.clone()) && !again {
                     cards.push((before + turn[..n].iter().filter(|i| !is_card(i)).count(), i.clone()));
                 }
             }
@@ -275,7 +284,7 @@ mod tests {
         for l in f.arr_at("lines") {
             let words = l.str_at("words").unwrap();
             let mut card = f["states"]["old"].clone();
-            for k in ["state", "at", "error"] {
+            for k in ["state", "at", "error", "reason"] {
                 card["live"][k] = l[k].clone();
             }
             let card = Card::from_json(&card).unwrap();
@@ -316,8 +325,11 @@ mod tests {
         item(key, Block::User { text: "Show my disk".to_owned(), images: Vec::new(), files: Vec::new() })
     }
     fn step(n: u32, id: &str) -> [ItemRef; 2] {
+        titled(n, id, if id == FERN { "Fern" } else { "Disk use" })
+    }
+    fn titled(n: u32, id: &str, title: &str) -> [ItemRef; 2] {
         let step = Step { call_id: n.to_string(), name: "live_card".to_owned(), args: Value::Null, state: StepState::Done, result: String::new(), at: (None, None) };
-        [item(&format!("s{n}"), Block::Step(step)), item(&format!("live:{n}"), Block::LiveCard(Made { id: id.to_owned(), title: "Disk use".to_owned() }))]
+        [item(&format!("s{n}"), Block::Step(step)), item(&format!("live:{n}"), Block::LiveCard(Made { id: id.to_owned(), title: title.to_owned() }))]
     }
     fn says(key: &str, text: &str) -> ItemRef {
         item(key, Block::Text { text: text.to_owned(), ending: Ending::End })
@@ -343,11 +355,27 @@ mod tests {
     }
 
     #[test]
+    fn a_card_made_again_in_the_same_turn_is_not_a_forgotten_one() {
+        let done = Now::default();
+        let (u, forgot, pasted) = ([user("u")], [says("a", &answer("forgot"))], [says("a", &answer("one"))]);
+        assert_eq!(drawn(&[&u, &titled(1, FERN, " disk  USE"), &step(2, DISK), &pasted], done), ["u", "work", "a"], "the later one is in the answer");
+        assert_eq!(drawn(&[&u, &titled(1, FERN, "Disk use"), &step(2, DISK), &forgot], done), ["u", "work", "live:2", "a"], "and one of two that were both forgotten is drawn");
+        assert_eq!(drawn(&[&u, &step(1, FERN), &step(2, DISK), &pasted], done), ["u", "work", "live:1", "a"], "another one has no successor");
+        assert_eq!(drawn(&[&u, &step(1, DISK), &titled(2, FERN, "Disk use"), &pasted], done), ["u", "work", "live:2", "a"], "an earlier one is none either");
+        assert_eq!(drawn(&[&u, &titled(1, FERN, ""), &titled(2, DISK, ""), &pasted], done), ["u", "work", "live:1", "a"], "no title says nothing");
+        assert_eq!(drawn(&[&u, &titled(1, FERN, "Disk use"), &forgot, &[user("v")], &step(2, DISK), &pasted], done), ["u", "work", "live:1", "a", "v", "work", "a"], "made in another turn");
+        let mut old = fixture()["states"]["old"].clone();
+        (old["live"]["state"], old["live"]["reason"]) = (json!("off"), json!("replaced"));
+        assert!(Card::from_json(&old).unwrap().replaced() && !cards().all[DISK].replaced());
+    }
+
+    #[test]
     fn the_tools_result_names_the_card_and_what_keeping_it_came_to() {
         let f = fixture();
         assert_eq!(made(&f["details"]), Some(Made { id: DISK.to_owned(), title: "Disk use".to_owned() }));
         assert_eq!(made(&json!({"kind": "page", "id": "x"})), None);
-        assert_eq!(Kept::from_json(&f["kept"]), Kept::There(Some((5, 4))));
+        assert_eq!(Kept::from_json(&f["kept"]), Kept::There(Some((5, 4)), None));
+        assert_eq!(Kept::from_json(&json!({"place": "page", "projectId": "prj_1", "rev": 5, "previous": 4})), Kept::There(Some((5, 4)), Some("prj_1".to_owned())));
         assert_eq!(Kept::from_json(&f["asking"]), Kept::Asking);
         let mut t = crate::transcript::Transcript::from_entries(vec![json!({"type": "message", "id": "e", "message": {"role": "toolResult", "toolCallId": "a", "isError": false, "content": [], "details": f["details"]}})]);
         assert!(t.items().iter().any(|i| matches!(&i.block, Block::LiveCard(m) if m.id == DISK)));

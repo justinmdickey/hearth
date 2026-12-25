@@ -1027,10 +1027,229 @@ fn map_list(o: &mut Obj, k: &str, f: impl Fn(&Value) -> Value) {
     }
 }
 
+/// What may stand behind the last column of a table row and still be a mark: a tone by its own name ...
+fn tail_tone(w: &str) -> bool {
+    TONES.contains(&w) || ["success", "warning", "error", "danger", "neutral", "primary", "secondary"].contains(&w)
+}
+
+/// ... or an icon that is plainly a mark.
+fn tail_icon(w: &str) -> Option<&'static str> {
+    match w {
+        "check" | "tick" => Some("check"),
+        "cross" => Some("cross"),
+        _ => None,
+    }
+}
+
+fn blank(c: &Value) -> bool {
+    c.is_null() || c.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+/// A written value in words, as the server writes it: text, a number or yes/no.
+fn said(c: &Value) -> String {
+    match c {
+        Value::String(s) => s.trim().to_owned(),
+        Value::Bool(b) => b.to_string(),
+        other => num(Some(other)).map(plain).unwrap_or_default(),
+    }
+}
+
+/// "icon=check tone=good" as its words; `None`: the text is something else.
+fn tail_pairs(s: &str) -> Option<Vec<Value>> {
+    let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || ",;=:".contains(c)).filter(|w| !w.is_empty()).collect();
+    let keys = words.len() >= 2 && words.len() % 2 == 0 && words.chunks(2).all(|p| (p[0] == "tone" || p[0] == "icon") && p[1].chars().all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-'));
+    (keys && s.matches(['=', ':']).count() == words.len() / 2).then(|| words.into_iter().map(Value::from).collect())
+}
+
+/// Cells that are no values but a mark for the row: "good", "cross", "tone","good", "bar",35, "icon=check tone=good" or
+/// { tone }. The mark (empty when there is nothing to it: blanks, or the word "text", the name of the key).
+/// `None`: one of them is a value.
+fn tail_mark(cells: &[Value]) -> Option<Obj> {
+    let mut out = Obj::new();
+    let mut set = |k: &str, v: Value| {
+        if !out.contains_key(k) {
+            out.insert(k.to_owned(), v);
+        }
+    };
+    let words: Vec<Value> = cells.iter().flat_map(|c| c.as_str().and_then(tail_pairs).unwrap_or_else(|| vec![c.clone()])).collect();
+    let mut i = 0;
+    while i < words.len() {
+        let c = &words[i];
+        let next = words.get(i + 1);
+        i += 1;
+        if blank(c) {
+            continue;
+        }
+        if let Some(o) = c.as_object() {
+            if o.is_empty() || o.keys().any(|k| k != "tone" && k != "icon") {
+                return None;
+            }
+            o.iter().for_each(|(k, v)| set(k, v.clone()));
+            continue;
+        }
+        let w = c.as_str()?.trim().to_lowercase();
+        let told = next.and_then(Value::as_str).map(|n| n.trim().to_lowercase()).unwrap_or_default();
+        let tone = |w: &str| Value::from(tone_word(Some(&w.into())).unwrap_or("plain"));
+        if w == "tone" && (tail_tone(&told) || lookup(COLOR_TONES, &told).is_some()) {
+            set("tone", tone(&told));
+            i += 1;
+        } else if let Some(icon) = icon_name(&told).filter(|_| w == "icon") {
+            set("icon", icon.into());
+            i += 1;
+        } else if let Some(part) = next.filter(|n| (w == "bar" || w == "ring") && num(Some(n)).is_some_and(|v| (0.0..=100.0).contains(&v))) {
+            set(&w, part.clone());
+            i += 1;
+        } else if tail_tone(&w) {
+            set("tone", tone(&w));
+        } else if let Some(icon) = tail_icon(&w) {
+            set("icon", icon.into());
+        } else if w != "text" {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// A cell with a mark beside its words; what it carries already stays.
+fn mark_cell(c: &Value, mark: &Obj) -> Value {
+    if mark.is_empty() || (blank(c) && !["icon", "bar", "ring"].iter().any(|k| mark.contains_key(*k))) {
+        return c.clone();
+    }
+    let mut o = c.as_object().cloned().unwrap_or_default();
+    if !c.is_object() && !blank(c) {
+        o.insert("text".to_owned(), said(c).into());
+    }
+    if text_of(at(&o, "text")).is_some_and(|t| crate::approval::length(t) > 80) {
+        return c.clone();
+    }
+    for (k, v) in mark {
+        if !o.contains_key(k) {
+            o.insert(k.clone(), v.clone());
+        }
+    }
+    Value::Object(o)
+}
+
+/// The cells of a table under their own names: one written as a list of one is that one, and one that is the text of
+/// such an object ("{\"text\": ...}") is the object. `None`: nothing was read that way.
+fn table_cells(rows: &[Value]) -> Option<Vec<Value>> {
+    fn inner(c: &Value) -> &Value {
+        let mut x = c;
+        while let Some([only]) = x.as_array().map(Vec::as_slice) {
+            x = only;
+        }
+        if x.is_array() {
+            c
+        } else {
+            x
+        }
+    }
+    fn one(c: &Value) -> Value {
+        let Some(s) = c.as_str() else { return inner(c).clone() };
+        if !s.trim_start().starts_with(['{', '[']) {
+            return c.clone();
+        }
+        match serde_json::from_str::<Value>(s) {
+            Ok(x) if inner(&x).as_object().is_some_and(|o| at(o, "text").is_some_and(Value::is_string)) => inner(&x).clone(),
+            _ => c.clone(),
+        }
+    }
+    if !rows.iter().any(|r| r.as_array().is_some_and(|r| r.iter().any(|c| c.is_object() || one(c) != *c))) {
+        return None;
+    }
+    let read = |r: &Value| match r {
+        Value::Array(cells) => Value::Array(cells.iter().map(one).map(|c| c.as_object().map_or_else(|| c.clone(), |c| Value::Object(cell_of(c)))).collect()),
+        other => other.clone(),
+    };
+    Some(rows.iter().map(read).collect())
+}
+
+type Cells = Vec<Vec<Value>>;
+
+/// The columns and rows of a table made to fit each other, so that a row with a cell too many or too few does not cost
+/// the whole table, and no value is lost or put under a heading it does not belong to. `None`: they fit, or nothing can
+/// be done.
+///  1. A cell written as a list ("Soft","cross","bad") is its words and their mark, or its words with commas between.
+///  2. Blank cells beyond the last column go. When all that is left there is marks, each colors the last filled cell of its row.
+///  3. Otherwise they are values: they keep a column of their own without a heading (up to 8 columns).
+///  4. Short rows are filled up with blanks. When every row (two or more) is short by the same, the last heading they
+///     reach names all the columns left ("Replace / Repair"): which of them a value belongs to is not known.
+fn square_table(mut heads: Vec<String>, rows_raw: &[Value]) -> Option<(Vec<String>, Cells)> {
+    let n = heads.len();
+    if !(1..=8).contains(&n) || rows_raw.is_empty() {
+        return None;
+    }
+    let mut lists = false;
+    let mut rows: Cells = Vec::new();
+    for r in rows_raw {
+        let cells = r.as_array().filter(|r| !r.is_empty())?;
+        rows.push(
+            cells
+                .iter()
+                .map(|c| {
+                    let Some(l) = c.as_array().filter(|l| l.len() >= 2 && l.iter().all(|x| x.is_string() || num(Some(x)).is_some())) else { return c.clone() };
+                    lists = true;
+                    match if blank(&l[0]) { None } else { tail_mark(&l[1..]) } {
+                        Some(mark) => mark_cell(&l[0], &mark),
+                        None => l.iter().filter(|x| !blank(x)).map(said).collect::<Vec<_>>().join(", ").into(),
+                    }
+                })
+                .collect(),
+        );
+    }
+    if rows.iter().all(|r| r.len() == n) {
+        return lists.then_some((heads, rows));
+    }
+    for r in &mut rows {
+        while r.len() > n && r.last().is_some_and(blank) {
+            r.pop();
+        }
+    }
+    let long = rows.iter().any(|r| r.len() > n);
+    if long {
+        let marks: Option<Vec<Obj>> = rows.iter().map(|r| tail_mark(r.get(n..).unwrap_or_default())).collect();
+        // Tones in the last column too: then these are the words of a table about good and bad, not marks.
+        let spoken = n > 1 && rows.iter().filter(|r| r.len() > n).all(|r| r[n - 1].as_str().is_some_and(|c| tail_tone(&c.trim().to_lowercase())));
+        if let Some(marks) = marks.filter(|_| !spoken) {
+            for (r, mark) in rows.iter_mut().zip(&marks) {
+                r.truncate(n);
+                let last = r.iter().rposition(|c| !blank(c)).unwrap_or(0);
+                r[last] = mark_cell(&r[last], mark);
+            }
+        } else {
+            let wide = rows.iter().map(Vec::len).max().unwrap_or(n);
+            if wide > 8 {
+                return None;
+            }
+            heads.resize(wide, String::new());
+        }
+    }
+    let len = rows[0].len();
+    if !long && rows.len() > 1 && len > 1 && len < n && rows.iter().all(|r| r.len() == len) {
+        let joined = heads[len - 1..].iter().filter(|h| !h.trim().is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+        if crate::approval::length(&joined) <= 60 {
+            heads.truncate(len - 1);
+            heads.push(joined);
+            return Some((heads, rows));
+        }
+    }
+    for r in &mut rows {
+        r.resize(heads.len(), "".into());
+    }
+    Some((heads, rows))
+}
+
+/// What the keys of a compare row may be called besides the names of the sides.
+const COMPARE_LABELS: &[&str] = &["label", "name", "title", "aspect", "feature"];
+const COMPARE_NOTES: &[&str] = &["note", "detail", "comment"];
+const COMPARE_OTHER: &[&str] = &["text", "type", "id", "values", "value", "icon", "tone", "color"];
+
 /// `compare` written as a part: the table it means. Two or more names (left and right, a and b, or columns) and rows of
-/// a label with one value a name become a table with the labels in the first column; written as lines of words
-/// ("A | B", then "label | a | b", perhaps "Pick: A") the same. With other children it is those children one under the
-/// other. `None`: left as it is.
+/// a label with one value a name become a table with the labels in the first column. A row may be a list, a line with
+/// bars between, or an object keyed by side or by name ({ label, left, right }, { label, "Tea": .., "Coffee": .. },
+/// { label, values }); names that stand nowhere else are the keys of the rows. A row with one value for all sides
+/// ({ text, value }) stands under all the names. Also written as lines of words ("A | B", then "label | a | b", perhaps
+/// "Pick: A"). With other children it is those children one under the other. `None`: left as it is.
 fn compare(raw: &Obj) -> Option<Obj> {
     const SIDES: [&[&str]; 2] = [&["left", "a", "A"], &["right", "b", "B"]];
     fn word(v: Option<&Value>) -> Option<String> {
@@ -1039,7 +1258,10 @@ fn compare(raw: &Obj) -> Option<Obj> {
     fn first<'a>(o: &'a Obj, keys: &[&str]) -> Option<&'a Value> {
         keys.iter().find_map(|k| o.get(*k))
     }
-    fn table(title: Option<&String>, head: Vec<String>, rows: Vec<Vec<Value>>) -> Obj {
+    fn low(s: &str) -> String {
+        s.trim().to_lowercase()
+    }
+    fn table(title: Option<&String>, head: Vec<String>, rows: Cells) -> Obj {
         let mut o = Obj::new();
         o.insert("type".to_owned(), "table".into());
         if let Some(t) = title {
@@ -1055,47 +1277,206 @@ fn compare(raw: &Obj) -> Option<Obj> {
         o.insert("children".to_owned(), children.into());
         o
     }
-    let title = word(first(raw, &["title", "name"]));
-    // Names or a row written as one line with bars between ("A | B | C") are those cells.
-    fn bars(v: &Value) -> std::borrow::Cow<'_, Value> {
-        match v.as_str().filter(|l| l.contains('|')) {
-            Some(l) => std::borrow::Cow::Owned(Value::Array(l.split('|').map(|c| Value::String(c.trim().to_owned())).collect())),
-            None => std::borrow::Cow::Borrowed(v),
+    fn notice(pick: String) -> Value {
+        serde_json::json!({ "type": "notice", "level": "success", "title": "Pick", "text": pick })
+    }
+    fn split(l: &str) -> Vec<Value> {
+        l.split('|').map(|c| Value::String(c.trim().to_owned())).collect()
+    }
+    /// "Tea vs. Coffee" as its names: the word stands alone, with or without a period.
+    fn versus(l: &str) -> Option<Vec<String>> {
+        let mut names = vec![Vec::new()];
+        for w in l.split_whitespace() {
+            if w.eq_ignore_ascii_case("vs") || w.eq_ignore_ascii_case("vs.") {
+                names.push(Vec::new());
+            } else {
+                names.last_mut()?.push(w);
+            }
+        }
+        (names.len() > 1 && names.iter().all(|n| !n.is_empty())).then(|| names.iter().map(|n| n.join(" ")).collect())
+    }
+    /// Names written as a list, or as one line with bars or "vs" between.
+    fn listed(v: &Value) -> Option<Vec<String>> {
+        match v {
+            Value::Array(a) => Some(a.iter().map(|c| word(Some(c)).unwrap_or_default()).collect()),
+            Value::String(l) if l.contains('|') => Some(l.split('|').map(|c| c.trim().to_owned()).collect()),
+            Value::String(l) => versus(l),
+            _ => None,
         }
     }
-    let cols = first(raw, &["columns", "names", "options", "headers"]).map(bars);
-    let names: Vec<String> = match cols.as_deref().and_then(Value::as_array) {
-        Some(cols) => cols.iter().map(|c| word(Some(c)).unwrap_or_default()).collect(),
-        None => SIDES.iter().map(|k| word(first(raw, k)).unwrap_or_default()).collect(),
+    let title = word(first(raw, &["title", "name"]));
+    // A row that says "Pick: A" is no row.
+    fn pick_row(r: &Value) -> Option<&str> {
+        let l = r.as_str()?.trim_start();
+        l.get(..5).filter(|h| h.eq_ignore_ascii_case("pick:")).map(|_| &l[5..])
+    }
+    let written = first(raw, &["rows", "items"]).and_then(Value::as_array);
+    let rows_raw: Vec<Value> = written.into_iter().flatten().filter(|r| pick_row(r).is_none()).cloned().collect();
+    let picked = word(first(raw, &["pick", "Pick"])).or_else(|| written?.iter().find_map(pick_row).map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()));
+    let note = word(first(raw, &["note", "Note"]));
+    // The table with what is said beside it: the pick, and a note.
+    let told = |t: Obj| {
+        let mut all = vec![Value::Object(t)];
+        all.extend(picked.clone().map(notice));
+        all.extend(note.as_ref().map(|n| serde_json::json!({ "type": "text", "text": n })));
+        match all.pop() {
+            Some(Value::Object(t)) if all.is_empty() => t,
+            last => {
+                all.extend(last);
+                stack(all)
+            }
+        }
     };
-    if let Some(rows_raw) = first(raw, &["rows", "items"]).and_then(Value::as_array).filter(|_| (2..=7).contains(&names.len())) {
-        let rows: Option<Vec<Vec<Value>>> = rows_raw
-            .iter()
-            .map(|r0| {
-                let r = bars(r0);
-                let (label, vals): (Option<&Value>, Vec<Option<&Value>>) = match &*r {
-                    Value::Array(a) => (a.first(), a.iter().skip(1).map(Some).collect()),
-                    Value::Object(o) => (
-                        first(o, &["label", "name", "title", "aspect", "feature"]),
-                        match at(o, "values").and_then(Value::as_array) {
-                            Some(vs) => vs.iter().map(Some).collect(),
-                            None => SIDES.iter().map(|k| first(o, k)).collect(),
-                        },
-                    ),
+    if !rows_raw.is_empty() {
+        let cols = first(raw, &["columns", "names", "options", "headers", "header"]).and_then(listed);
+        let listed_names = cols.is_some();
+        let mut names = cols.unwrap_or_else(|| SIDES.iter().map(|k| word(first(raw, k)).unwrap_or_default()).collect());
+        let mut keyed = false;
+        let row_keys = |r: &Obj| -> Vec<String> { r.keys().filter(|k| ![COMPARE_LABELS, COMPARE_NOTES, COMPARE_OTHER].iter().any(|l| l.contains(&low(k).as_str()))).cloned().collect() };
+        if names.iter().all(String::is_empty) {
+            // Nobody named the sides: they are the keys every row has, or the title says them ("Tea vs Coffee").
+            let keys = rows_raw.iter().map(|r| r.as_object().map(&row_keys)).collect::<Option<Vec<_>>>().and_then(|all| all.iter().all(|k| *k == all[0]).then(|| all[0].clone()));
+            if let Some(keys) = keys.filter(|k| k.len() >= 2 && !k.iter().any(|k| SIDES.iter().any(|s| s.contains(&k.as_str())))) {
+                names = keys.iter().map(|k| k.trim().to_owned()).collect();
+                keyed = true;
+            } else if let Some(t) = title.as_ref().and_then(|t| listed(&Value::String(t.clone()))) {
+                names = t;
+            }
+        }
+        if (2..=7).contains(&names.len()) {
+            let (mut ones, mut objects) = (0, 0);
+            let find = |r: &Obj, name: &str| r.keys().find(|k| !name.trim().is_empty() && low(k) == low(name)).cloned();
+            let label_of = |r: &Obj| {
+                COMPARE_LABELS
+                    .iter()
+                    .find(|k| r.contains_key(**k))
+                    .map(|k| (*k).to_owned())
+                    .or_else(|| COMPARE_LABELS.iter().find_map(|k| find(r, k)))
+                    .or_else(|| if names.len() > 2 { find(r, &names[0]) } else { None })
+                    .or_else(|| find(r, "text"))
+            };
+            // The first of three or more names is the heading of the labels when a row has its label under it.
+            let headed = names.len() > 2 && rows_raw.iter().filter_map(Value::as_object).any(|r| find(r, &names[0]).is_some_and(|k| Some(k) == label_of(r)));
+            let mut read = |r0: &Value| -> Option<Vec<Value>> {
+                let mut own = Obj::new();
+                let (label, vals): (Option<Value>, Vec<Option<Value>>) = match r0 {
+                    Value::Array(a) => (a.first().cloned(), a.iter().skip(1).cloned().map(Some).collect()),
+                    Value::String(l) if l.contains('|') => {
+                        let cells = split(l);
+                        (cells.first().cloned(), cells.into_iter().skip(1).map(Some).collect())
+                    }
+                    Value::Object(r) => {
+                        objects += 1;
+                        let label_key = label_of(r);
+                        let keys_of: Vec<Option<String>> = names.iter().skip(usize::from(headed)).map(|n| find(r, n)).collect();
+                        let said: Vec<&String> = r
+                            .keys()
+                            .filter(|k| {
+                                let k = k.to_ascii_lowercase();
+                                k == "vs" || k.strip_prefix("value").map(|d| d.strip_prefix(' ').unwrap_or(d)).is_some_and(|d| d.is_empty() || (d.len() == 1 && d.as_bytes()[0].is_ascii_digit()))
+                            })
+                            .collect();
+                        let mut vals: Vec<Option<Value>> = if let Some(vs) = at(r, "values").and_then(Value::as_array) {
+                            vs.iter().cloned().map(Some).collect()
+                        } else if SIDES.iter().any(|k| first(r, k).is_some()) {
+                            SIDES.iter().map(|k| first(r, k).cloned()).collect()
+                        } else if keys_of.iter().any(|k| k.is_some() && *k != label_key) {
+                            keys_of.iter().map(|k| k.as_ref().and_then(|k| r.get(k)).cloned()).collect()
+                        } else if said.len() == names.len() {
+                            said.iter().map(|k| r.get(*k).cloned()).collect()
+                        } else if let [only] = said[..] {
+                            ones += 1;
+                            let v = r.get(only);
+                            vec![Some(if v.is_some_and(Value::is_object) {
+                                v.cloned()?
+                            } else {
+                                let mut m: Obj = r.iter().filter(|(k, _)| Some(*k) != label_key.as_ref() && *k != only && !COMPARE_NOTES.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+                                m.insert("text".to_owned(), word(v).unwrap_or_default().into());
+                                Value::Object(m)
+                            })]
+                        } else {
+                            // Keys that begin like the names ("Lease" for "Leasing") are the names, when each finds one of its own.
+                            let start = |s: &str| low(s).chars().take(3).collect::<String>();
+                            let keys: Vec<String> = row_keys(r).into_iter().filter(|k| Some(k) != label_key.as_ref()).collect();
+                            let like: Vec<Vec<&String>> = names.iter().map(|n| keys.iter().filter(|k| start(k) == start(n)).collect()).collect();
+                            let mut each: Vec<&String> = like.iter().filter(|l| l.len() == 1).map(|l| l[0]).collect();
+                            let found = each.iter().map(|k| r.get(*k).cloned()).collect();
+                            each.sort();
+                            each.dedup();
+                            if low(&names[0]).chars().count() < 3 || keys.len() != names.len() || each.len() != names.len() {
+                                return None;
+                            }
+                            found
+                        };
+                        if let Some(aside) = word(first(r, COMPARE_NOTES)) {
+                            vals.push(Some(aside.into()));
+                        }
+                        // A mark on the whole row stands with its label.
+                        if said.len() != 1 {
+                            own.extend(["icon", "tone", "color"].iter().filter_map(|k| r.get(*k).filter(|v| v.is_string()).map(|v| ((*k).to_owned(), v.clone()))));
+                        }
+                        (label_key.and_then(|k| r.get(&k).cloned()), vals)
+                    }
                     _ => return None,
                 };
-                let mut row = vec![Value::String(word(label)?)];
+                let mut lead = Value::String(word(label.as_ref())?);
+                if !own.is_empty() {
+                    own.insert("text".to_owned(), lead);
+                    lead = Value::Object(own);
+                }
+                let mut row = vec![lead];
                 row.extend(vals.into_iter().map(|x| match x {
-                    Some(o @ Value::Object(_)) => o.clone(),
-                    other => Value::String(word(other).unwrap_or_default()),
+                    Some(o @ Value::Object(_)) => o,
+                    Some(Value::Array(a)) if !a.is_empty() => Value::Array(a),
+                    Some(Value::Bool(b)) => if b { "yes" } else { "no" }.into(),
+                    other => Value::String(word(other.as_ref()).unwrap_or_default()),
                 }));
                 Some(row)
-            })
-            .collect();
-        if let Some(rows) = rows.filter(|r| !r.is_empty()) {
-            let head: Vec<String> = if rows[0].len() == names.len() { names.clone() } else { std::iter::once(String::new()).chain(names.iter().cloned()).collect() };
-            if head.iter().skip(1).all(|n| !n.is_empty()) && rows.iter().all(|r| r.len() == head.len()) {
-                return Some(table(title.as_ref(), head, rows));
+            };
+            let rows: Cells = rows_raw.iter().map(&mut read).collect::<Option<_>>().unwrap_or_default();
+            let named = |head: &[String]| head.iter().skip(1).all(|n| !n.is_empty());
+            let square = |head: Vec<String>, rows: &Cells| {
+                let rows: Vec<Value> = rows.iter().cloned().map(Value::Array).collect();
+                square_table(head, table_cells(&rows).as_deref().unwrap_or(&rows))
+            };
+            let joined = names.join(" / ");
+            if !rows.is_empty() && ones > 0 && names.iter().all(|n| !n.is_empty()) && crate::approval::length(&joined) <= 60 {
+                // One value for all sides: it stands under all the names. A mix of both kinds of rows cannot be told apart.
+                if ones == rows_raw.len() {
+                    let head = vec![String::new(), joined];
+                    let (head, rows) = square(head.clone(), &rows).unwrap_or((head, rows));
+                    return Some(told(table(title.as_ref(), head, rows)));
+                }
+            } else if !rows.is_empty() && ones == 0 {
+                // Columns written with a name for the labels in front ("", "A", "B") name one cell more than the values.
+                let wide = rows[0].len();
+                let head: Vec<String> = if !keyed && wide == names.len() && (objects == 0 || listed_names) { names.clone() } else { std::iter::once(String::new()).chain(names.iter().cloned()).collect() };
+                // A single row with fewer values than sides does not say whose they are: they stand with its label ("In law: a vegetable").
+                let even = rows.len() > 1 && rows.iter().all(|r| r.len() == wide);
+                let gather = |r: Vec<Value>| {
+                    if r.len() < 2 || r.len() >= head.len() || !r.iter().all(Value::is_string) {
+                        return r;
+                    }
+                    let vals = r[1..].iter().filter_map(Value::as_str).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
+                    let all = [r[0].as_str().unwrap_or_default(), &vals].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(": ");
+                    if crate::approval::length(&all) > 80 {
+                        return r;
+                    }
+                    let mut row = vec![Value::from(""); head.len()];
+                    row[0] = all.into();
+                    row
+                };
+                let full: Cells = if even { rows } else { rows.into_iter().map(gather).collect() };
+                let fit = if full.iter().all(|r| r.len() == head.len()) {
+                    Some((head.clone(), full))
+                } else if even || full.iter().all(|r| r.len() >= head.len()) {
+                    square(head.clone(), &full)
+                } else {
+                    None
+                };
+                if let Some((heads, rows)) = fit.filter(|_| named(&head)) {
+                    return Some(told(table(title.as_ref(), heads, rows)));
+                }
             }
         }
     }
@@ -1117,15 +1498,8 @@ fn compare(raw: &Obj) -> Option<Obj> {
             let head_row = std::iter::once(String::new()).chain(head.iter().map(|h| (*h).to_owned())).collect();
             let t = table(title.as_ref(), head_row, cells[1..].iter().map(|r| r.iter().map(|c| Value::String((*c).to_owned())).collect()).collect());
             return Some(match pick.filter(|p| !p.is_empty()) {
-                None => t,
-                Some(p) => {
-                    let mut n = Obj::new();
-                    for (k, v) in [("type", "notice"), ("level", "success"), ("title", "Pick")] {
-                        n.insert(k.to_owned(), v.into());
-                    }
-                    n.insert("text".to_owned(), p.into());
-                    stack(vec![Value::Object(t), Value::Object(n)])
-                }
+                None => told(t),
+                Some(p) => stack(vec![Value::Object(t), notice(p)]),
             });
         }
     }
@@ -1208,37 +1582,18 @@ pub fn norm_part(raw: &Obj) -> Obj {
     }
     if t == "table" {
         let Some(rows) = at(raw, "rows").and_then(Value::as_array) else { return raw.clone() };
-        // A cell written as a list of one is that one, and a cell that is the text of such an object
-        // ("{\"text\": ...}") is the object.
-        fn inner(c: &Value) -> &Value {
-            let mut x = c;
-            while let Some([only]) = x.as_array().map(Vec::as_slice) {
-                x = only;
-            }
-            if x.is_array() {
-                c
-            } else {
-                x
-            }
-        }
-        fn one(c: &Value) -> Value {
-            let Some(s) = c.as_str() else { return inner(c).clone() };
-            if !s.trim_start().starts_with(['{', '[']) {
-                return c.clone();
-            }
-            match serde_json::from_str::<Value>(s) {
-                Ok(x) if inner(&x).as_object().is_some_and(|o| at(o, "text").is_some_and(Value::is_string)) => inner(&x).clone(),
-                _ => c.clone(),
-            }
-        }
-        if !rows.iter().any(|r| r.as_array().is_some_and(|r| r.iter().any(|c| c.is_object() || one(c) != *c))) {
-            return raw.clone();
-        }
+        let read = table_cells(rows);
+        let heads = at(raw, "columns").and_then(Value::as_array).and_then(|c| c.iter().map(|c| c.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>());
+        let fit = heads.and_then(|h| square_table(h, read.as_deref().unwrap_or(rows)));
         let mut o = raw.clone();
-        map_list(&mut o, "rows", |r| match r {
-            Value::Array(cells) => Value::Array(cells.iter().map(one).map(|c| c.as_object().map_or_else(|| c.clone(), |c| Value::Object(cell_of(c)))).collect()),
-            other => other.clone(),
-        });
+        match (fit, read) {
+            (Some((heads, rows)), _) => {
+                o.insert("columns".to_owned(), heads.into());
+                o.insert("rows".to_owned(), rows.into_iter().map(Value::Array).collect::<Vec<_>>().into());
+            }
+            (None, Some(rows)) => drop(o.insert("rows".to_owned(), rows.into())),
+            (None, None) => {}
+        }
         return o;
     }
     // A chart whose kind says "stacked" is a stacked bar chart.

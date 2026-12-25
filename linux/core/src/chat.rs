@@ -810,8 +810,18 @@ impl Task {
 
     /// The person's messages that were just stored leave the outbox; one that had been handed
     /// back leaves the box again.
-    fn arrived(&mut self, texts: Vec<String>) {
+    ///
+    /// `asked`: they came with an attach. What went out without an answer then waits for
+    /// [`check_tried`](Self::check_tried), which knows how many with the same words were on their
+    /// way before it; taking it for the first one that is stored would lose it.
+    fn arrived(&mut self, texts: Vec<String>, asked: bool) {
         for text in texts {
+            let on_its_way = |o: &Outgoing| matches!(o.state, OutState::Sending | OutState::Sent | OutState::Waiting);
+            let unsure = |o: &Outgoing| o.state == OutState::Offline && self.tried.contains_key(&o.id);
+            let mut same = self.outbox.iter().filter(|o| o.text == text);
+            if asked && !same.clone().any(on_its_way) && same.any(unsure) {
+                continue;
+            }
             // One that never left this machine cannot be the one that was stored.
             let tried = &self.tried;
             if let Some(i) = self.outbox.iter().position(|o| o.text == text && o.state != OutState::NotSent && (o.state != OutState::Offline || tried.contains_key(&o.id))) {
@@ -971,7 +981,7 @@ impl Task {
         match push {
             Push::Event { session, event } if session == self.chat => {
                 let effect = self.transcript.apply_event(&event);
-                self.arrived(effect.user_texts);
+                self.arrived(effect.user_texts, false);
                 match event.str_at("type") {
                     Some("run_status") if self.transcript.running() => {
                         self.keep_time();
@@ -1217,7 +1227,7 @@ impl Task {
                     self.meter.missed();
                 }
                 self.ask_stats();
-                self.arrived(effect.user_texts);
+                self.arrived(effect.user_texts, true);
                 // Opened in the middle of a run: it began with the person's last message.
                 if self.transcript.running() && !self.transcript.compacting() && self.now.since.is_none() {
                     self.now.since = self.transcript.last_user_at().map(|at| at.min(now_ms()));

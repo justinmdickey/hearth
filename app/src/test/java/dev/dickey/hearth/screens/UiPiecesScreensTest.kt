@@ -123,6 +123,13 @@ class UiPiecesScreensTest {
         assertTrue(rule.onAllNodesWithContentDescription("96 of 100").fetchSemanticsNodes().isNotEmpty())
     }
 
+    @Test fun `a tone behind the last column, sides read by name and piles on one scale`() {
+        show(reply("fits"))
+        has("Fern 2"); has("1.9 kg"); has("Pitch time"); has("15 min"); has("Coast"); has("$120 · $90 · $110")
+        // The tone is the color of a cell, never a word in it, and nothing fell apart into its words.
+        hasNot("good"); hasNot("warn"); hasNot("bad"); hasNot("Part of this layout could not be drawn")
+    }
+
     @Test fun `a table that fits is drawn as it always was`() {
         show(block("""{"type":"table","columns":["Planet","Moons"],"rows":[["Earth","1"],["Mars","2"]]}"""))
         has("PLANET"); has("Mars"); hasNot("Moons: 2")
@@ -157,4 +164,5 @@ class UiPiecesScreensTest {
     @Test fun `pictures of the planets`() = pictures("planets")
     @Test fun `pictures of the heat pump`() = pictures("heatpump")
     @Test fun `pictures of the controls`() = pictures("controls")
+    @Test fun `pictures of the tents`() = pictures("fits")
 }

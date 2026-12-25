@@ -18,6 +18,7 @@ const REPLIES: &[(&str, &str)] = &[
     ("planets", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/planets.md")),
     ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
     ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
+    ("fits", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/fits.md")),
 ];
 
 /// The body of the `ui` block of a reply.

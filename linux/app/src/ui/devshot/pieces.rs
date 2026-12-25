@@ -5,7 +5,7 @@ use super::rich::{all, button, card};
 use super::sizes::out_of_reach;
 use super::*;
 
-const NAMES: [&str; 9] = ["workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls"];
+const NAMES: [&str; 10] = ["workout", "budget", "garden", "tip", "vacuums", "running", "planets", "heatpump", "controls", "fits"];
 
 pub async fn walk(app: Rc<App>, dir: String) {
     let Some((server, token)) = app.dev.clone() else { fail("HEARTH_DEV_SERVER is not set") };
@@ -36,6 +36,21 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail(&format!("outside the window: {}", out.join("; ")));
     }
     println!("check ok: every reply is drawn inside the window");
+
+    // ---- a tone behind the last column is a color, sides are read by name, piles share one scale ----
+    let fits = of("fits");
+    for t in ["1.9 kg", "Pitch time", "15 min"] {
+        if !has_text(&fits, t) {
+            fail(&format!("the tents miss {t:?}"));
+        }
+    }
+    if all::<gtk::Label>(&fits).iter().any(|l| ["good", "warn", "bad"].contains(&l.text().as_str())) {
+        fail("a tone is shown as a word");
+    }
+    if !all::<gtk::Label>(&fits).iter().any(|l| l.text() == "1.9 kg" && l.has_css_class("good-text")) {
+        fail("the tone of a row does not color its last cell");
+    }
+    println!("check ok: extra cells, named sides and piles are read");
 
     // ---- a rate picked: the three figures follow ----
     let tip = of("tip");

@@ -131,6 +131,10 @@ impl Held {
         if let (Some(l), Some(title)) = (i.title.get(), card.map(|c| c.title.as_str()).filter(|t| !t.is_empty())) {
             l.set_label(title);
         }
+        // Under the work that made it, only one that was forgotten.
+        if what.written.is_err() {
+            self.set_visible(!card.is_some_and(rules::Card::replaced));
+        }
         let gone = ui.is_none() && cards.loaded;
         if i.drawn.borrow().as_ref() != ui || i.content.borrow().is_none() && (ui.is_some() || gone) {
             if let Some(old) = i.content.take() {
@@ -510,9 +514,9 @@ impl App {
                         None => app.say_at_bottom(rules::ASKING, false),
                     }
                 }
-                Ok(Kept::There(revs)) => {
+                Ok(Kept::There(revs, project)) => {
                     all.borrow_mut().remove(&key);
-                    app.say_kept(back, revs);
+                    app.say_kept(back, revs, project);
                 }
                 Err(e) => {
                     if !had {
@@ -545,17 +549,19 @@ impl App {
         };
         let Some(k) = k else { return };
         if frame.bool_at("ok") == Some(true) {
-            return self.say_kept(k, frame.i64_at("rev").zip(frame.i64_at("previous")));
+            return self.say_kept(k, frame.i64_at("rev").zip(frame.i64_at("previous")), frame.str_at("projectId").map(str::to_owned));
         }
         let why = of("message");
         self.say_at_bottom(if why.is_empty() { rules::NOT_KEPT } else { why.trim_end_matches('.') }, false);
     }
 
-    fn say_kept(self: &Rc<Self>, k: Keeping, revs: Option<(i64, i64)>) {
+    fn say_kept(self: &Rc<Self>, k: Keeping, revs: Option<(i64, i64)>, project: Option<String>) {
+        // The server knows whose page it is; an older one leaves it to where the chat was when it was asked.
+        let project = project.or(k.project).filter(|_| k.page);
         // Without its project the page cannot be told from another one.
-        let revs = revs.filter(|_| !k.page || k.project.is_some());
+        let revs = revs.filter(|_| !k.page || project.is_some());
         self.say_at_bottom(if k.page { rules::KEPT_PAGE } else { rules::KEPT_HOME }, revs.is_some());
-        self.chat_cards.undo.replace(revs.map(|(rev, previous)| Back { profile: k.profile, project: k.project, rev, previous }));
+        self.chat_cards.undo.replace(revs.map(|(rev, previous)| Back { profile: k.profile, project, rev, previous }));
     }
 
     /// Another line stands at the bottom: its Undo is not this one.

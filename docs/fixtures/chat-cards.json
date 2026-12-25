@@ -913,6 +913,105 @@
    "warns": false,
    "why": null,
    "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "Other words.",
+   "reason": "waiting",
+   "connected": true,
+   "words": "Updated 5 min ago · Updating…",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "Other words.",
+   "reason": "look",
+   "connected": true,
+   "words": "Updated 5 min ago",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "Other words.",
+   "reason": "archived",
+   "connected": true,
+   "words": "Archived · Updated 5 min ago",
+   "warns": false,
+   "why": "Other words.",
+   "rests": true
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "Other words.",
+   "reason": "deleted",
+   "connected": true,
+   "words": "Updated 5 min ago · Other words",
+   "warns": true,
+   "why": "Other words.",
+   "rests": true
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "It has not been read for a while.",
+   "reason": "late",
+   "connected": true,
+   "words": "Updated 5 min ago · It has not been read for a while",
+   "warns": true,
+   "why": "It has not been read for a while.",
+   "rests": false
+  },
+  {
+   "state": "stale",
+   "at": 1798226100000,
+   "error": "This project is archived.",
+   "reason": "a_later_word",
+   "connected": true,
+   "words": "Archived · Updated 5 min ago",
+   "warns": false,
+   "why": "This project is archived.",
+   "rests": true
+  },
+  {
+   "state": "off",
+   "at": 1798226100000,
+   "error": null,
+   "reason": "off_person",
+   "connected": true,
+   "words": "Switched off",
+   "warns": false,
+   "why": null,
+   "rests": false
+  },
+  {
+   "state": "off",
+   "at": 1798226100000,
+   "error": "Other words. And more.",
+   "reason": "off_server",
+   "connected": true,
+   "words": "Switched off · Other words",
+   "warns": false,
+   "why": "Other words. And more.",
+   "rests": false
+  },
+  {
+   "state": "off",
+   "at": 1798226100000,
+   "error": "Newer live cards took its place. Switch it on to go on.",
+   "reason": "replaced",
+   "connected": true,
+   "words": "Switched off · Newer live cards took its place",
+   "warns": false,
+   "why": "Newer live cards took its place. Switch it on to go on.",
+   "rests": false
   }
  ],
  "zone": "America/New_York",
@@ -923,13 +1022,15 @@
  },
  "kept": {
   "place": "home",
+  "projectId": null,
   "card": "disk-use",
   "rev": 5,
   "previous": 4
  },
  "asking": {
   "asking": true,
-  "place": "home"
+  "place": "home",
+  "projectId": null
  },
  "refused": {
   "error": "conflict",
@@ -1006,6 +1107,7 @@
    "chatId": "42",
    "card": "wgt_0000000000000001",
    "place": "home",
+   "projectId": null,
    "ok": true,
    "rev": 5,
    "previous": 4,
@@ -1017,6 +1119,7 @@
    "chatId": "42",
    "card": "wgt_0000000000000001",
    "place": "home",
+   "projectId": null,
    "ok": false,
    "rev": null,
    "previous": null,

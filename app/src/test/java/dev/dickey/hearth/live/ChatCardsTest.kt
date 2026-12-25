@@ -49,6 +49,8 @@ import dev.dickey.hearth.feature.live.ChatCardMenu
 import dev.dickey.hearth.feature.live.ChatCardsLogic
 import dev.dickey.hearth.feature.live.ChatCardsUi
 import dev.dickey.hearth.feature.live.LiveLogic
+import dev.dickey.hearth.feature.live.LiveReason
+import dev.dickey.hearth.feature.live.LiveState
 import dev.dickey.hearth.feature.live.MadeCard
 import dev.dickey.hearth.model.ServerFeatures
 import dev.dickey.hearth.net.Frame
@@ -139,7 +141,7 @@ class ChatCardsTest {
         val open = answer("one").substringBefore("\n```\n"); assertEquals("not finished", open, ChatCardsLogic.shown(open, cards(), zone))
     }
 
-    private fun step(n: Int, id: String? = DISK) = StepItem("t:$n", StepKind.Tool, "live_card", status = StepStatus.Done, card = id?.let { MadeCard(it, "Disk use") })
+    private fun step(n: Int, id: String? = DISK, title: String = if (id == FERN) "Fern" else "Disk use") = StepItem("t:$n", StepKind.Tool, "live_card", status = StepStatus.Done, card = id?.let { MadeCard(it, title) })
     private fun loose(vararg items: ChatItem, running: Boolean = false, stale: Boolean = false) =
         ChatLogic.rows(Transcript(items = items.toList(), running = running), null, stale = stale).filterIsInstance<Row.LiveCard>().map { it.made.id to it.key }
 
@@ -152,6 +154,19 @@ class ChatCardsTest {
         assertEquals("it may still come", 0, loose(u, step(1), running = true).size); assertEquals(0, loose(u, step(1), stale = true).size); assertEquals(1, loose(u, step(1), forgot, stale = true).size)
         assertEquals(2, loose(u, step(1), step(2, FERN), forgot).size)
         val rows = ChatLogic.rows(Transcript(items = listOf(u, step(1), forgot)), null); assertEquals(rows.indexOfFirst { it is Row.Working } + 1, rows.indexOfFirst { it is Row.LiveCard })
+    }
+
+    @Test fun `a card made again in the same turn is not a forgotten one`() {
+        val u = UserItem("u:1", "Show my disk"); val forgot = AssistantItem("a:1", answer("forgot"), stop = "stop"); val pasted = AssistantItem("a:1", answer("one"), stop = "stop")
+        assertEquals("the later one is in the answer", 0, loose(u, step(1, FERN, " disk  USE"), step(2), pasted).size)
+        assertEquals("one of two that were both forgotten", listOf(DISK to "live:$DISK:t:2"), loose(u, step(1, FERN, "Disk use"), step(2), forgot))
+        assertEquals("another one has no successor", listOf(FERN to "live:$FERN:t:1"), loose(u, step(1, FERN), step(2), pasted))
+        assertEquals("an earlier one is none", listOf(FERN to "live:$FERN:t:2"), loose(u, step(1), step(2, FERN, "Disk use"), pasted))
+        assertEquals("no title says nothing", 1, loose(u, step(1, FERN, ""), step(2, DISK, ""), pasted).size)
+        assertEquals("made in another turn", 1, loose(u, step(1, FERN, "Disk use"), forgot, UserItem("u:2", "And?"), step(2), AssistantItem("a:2", answer("one"), stop = "stop")).size)
+        val old = state("old")!!; val off = old.copy(live = old.live!!.copy(reason = LiveReason.Replaced))
+        assertTrue(ChatCardsLogic.replaced(MadeCard(DISK, "x"), mapOf(DISK to off))); assertFalse(ChatCardsLogic.replaced(MadeCard(DISK, "x"), mapOf(DISK to old))); assertFalse(ChatCardsLogic.replaced(MadeCard(DISK, "x"), emptyMap()))
+        assertEquals(LiveReason.Replaced, LiveLogic.reason("replaced", LiveState.Off, "x"))
     }
 
     @Test fun `a short note with a card in it is never folded away among the steps`() {
@@ -227,6 +242,9 @@ class ChatCardsTest {
         assertEquals(listOf(KeptSaid("Kept on Home", LayoutChange("personal", 5, 4, "")), KeptSaid("Kept on this project\u2019s page", LayoutChange("personal", 5, 4, "", "prj_1")), KeptSaid("Kept on this project\u2019s page"),
             KeptSaid("Home has this card already"), KeptSaid(LayoutRepository.OFFLINE)), said.toList())
         event("kept"); kotlinx.coroutines.delay(100); assertEquals("nobody here asked", 5, said.size)
+        // The server says whose page it is, also where the app did not know.
+        server.no = null; server.kept = JsonObject(f.obj("kept")!! + mapOf("place" to JsonPrimitive("page"), "projectId" to JsonPrimitive("prj_2"))); keep(page = true)
+        assertEquals(KeptSaid("Kept on this project\u2019s page", LayoutChange("personal", 5, 4, "", "prj_2")), said.last())
     }
 
     @Test fun `a card that needs an approval says so, and then how it ended`() = runBlocking {

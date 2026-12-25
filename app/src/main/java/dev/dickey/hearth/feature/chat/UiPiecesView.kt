@@ -306,7 +306,7 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
     val wide = tableWidths(t, marks, LocalDensity.current.fontScale)
     fun RowScope.cell(k: Int, i: Int): Modifier = if (k == 0) Modifier.weight(1f) else Modifier.width(wide[i].dp)
     // As in every table of the app: headings in capitals, a column of numbers set to the right.
-    val right = t.header.indices.map { i -> i > 0 && (t.right.getOrNull(i) == true || t.rows.all { r -> words(r.getOrNull(i)).let { it.isEmpty() || Markdown.number(it) != null } }) && marks?.none { it.getOrNull(i) != null } != false }
+    val right = t.header.indices.map { i -> i > 0 && (t.right.getOrNull(i) == true || t.rows.all { r -> words(r.getOrNull(i)).let { it.isEmpty() || Markdown.number(it) != null } }) && marks?.none { it.getOrNull(i)?.hasMark() == true } != false }
     val end = androidx.compose.ui.text.style.TextAlign.End
     Column(Modifier.fillMaxWidth()) {
         // A grid of one column has no heading row: its other columns stand under each row behind their headings.
@@ -320,7 +320,8 @@ internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: L
                     cols.forEachIndexed { k, i ->
                         val m = marks?.getOrNull(r)?.getOrNull(i); val text = words(row.getOrNull(i))
                         Marked(m, cell(k, i).padding(horizontal = 8.dp), fill = false) { mod ->
-                            if (text.isNotEmpty() || m == null) T(text, HearthType.rowTitle, c.text, mod, align = if (right[i]) end else null)
+                            // A tone without a mark of its own is the color of the words.
+                            if (text.isNotEmpty() || m == null) T(text, HearthType.rowTitle, if (m == null || m.hasMark()) c.text else toneColor(UiPieces.str(m["tone"]), c), mod, align = if (right[i]) end else null)
                             else Spacer(Modifier.width(0.dp))
                         }
                     }
@@ -346,7 +347,7 @@ internal fun UiTablePart(n: UiNode, index: Int) {
         val fits = UiPieces.tableFits(lens, heads, first, maxWidth.value.toDouble(), 8 * scale)
         if (marks == null && (first.isEmpty() || !fits)) TableView(t, index)
         else {
-            val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i) != null } == true }
+            val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i)?.hasMark() == true } == true }
             val room = UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale)
             UiTable(t, marks, UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked))
         }

@@ -303,6 +303,12 @@ pub async fn walk(app: Rc<App>, dir: String) {
         fail("once, and over the answer");
     }
     shot(&app, &dir, "chatcard-loose").await;
+    // The server says that it was made again: then it was not forgotten.
+    let look = || json!({"type": "stat", "label": "Open", "value": 3});
+    app.chat_card_pushed(&reading("chat-week", "wgt_old", "Checks", look(), json!({"state": "off", "reason": "replaced", "error": "Newer live cards took its place. Switch it on to go on."})));
+    until("it is gone", || label(&page, "Checks").is_none()).await;
+    app.chat_card_pushed(&reading("chat-week", "wgt_old", "Checks", look(), json!({})));
+    until("a person switched it on again", || label(&page, "Checks").is_some()).await;
     println!("walk done");
     app.end_session();
     std::process::exit(0);

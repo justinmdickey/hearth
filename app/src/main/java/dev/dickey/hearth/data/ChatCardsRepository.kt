@@ -129,7 +129,9 @@ class ChatCardsRepository(
     }
     private fun kept(k: Keeping, page: Boolean, o: JsonObject) {
         val rev = o.long("rev"); val previous = o.long("previous")
-        val back = if (rev == null || previous == null || k.profile == null || page && k.project == null) null else LayoutChange(k.profile, rev, previous, "", if (page) k.project else null)
+        // The server knows whose page it is; an older one leaves it to where the chat was when it was asked.
+        val project = if (page) o.str("projectId") ?: k.project else null
+        val back = if (rev == null || previous == null || k.profile == null || page && project == null) null else LayoutChange(k.profile, rev, previous, "", project)
         say(KeptSaid(if (page) ChatCardsLogic.KEPT_PAGE else ChatCardsLogic.KEPT_HOME, back))
     }
 }

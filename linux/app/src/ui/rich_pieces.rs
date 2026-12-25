@@ -225,6 +225,23 @@ pub fn mark(m: &Obj, vars: &Vars) -> Option<gtk::Widget> {
     Some(c.upcast())
 }
 
+/// The color of words said in a tone; plain words keep their own.
+fn tone_class(tone: &str) -> Option<&'static str> {
+    Some(match tone {
+        "muted" => "muted",
+        "accent" => "accent-text",
+        "good" => "good-text",
+        "warn" => "warning-text",
+        "bad" => "error-text",
+        "info" => "info-text",
+        _ => return None,
+    })
+}
+
+fn has_mark(m: &Obj) -> bool {
+    pieces::MARKS.iter().any(|k| m.contains_key(*k))
+}
+
 fn only_icon(m: &Obj) -> bool {
     m.contains_key("icon") && !["bar", "ring", "dots"].iter().any(|k| m.contains_key(*k))
 }
@@ -602,7 +619,7 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
     }
     let mark_at = |r: usize, c: usize| marks.as_ref().and_then(|m| m.get(r)).and_then(|m| m.get(c)).and_then(Option::as_ref);
     let wide: Vec<f64> = (0..cols).map(|c| g.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0, |t| len(t).min(28)) as f64 * 8.0 + pieces::mark_room(mark_at(r, c))).fold(heads[c] as f64 * 8.0, f64::max) + 24.0).collect();
-    let marked: Vec<bool> = (0..cols).map(|c| (0..g.rows.len()).any(|r| mark_at(r, c).is_some())).collect();
+    let marked: Vec<bool> = (0..cols).map(|c| (0..g.rows.len()).any(|r| mark_at(r, c).is_some_and(has_mark))).collect();
     let named: Vec<bool> = g.columns.iter().map(|h| !h.trim().is_empty()).collect();
     let under = pieces::table_alone(&pieces::table_room(&first, &wide, &marked, width, 96.0), &named, &marked);
     let shown: Vec<usize> = (0..cols).filter(|c| !under.contains(c)).collect();
@@ -640,6 +657,10 @@ pub fn table(live: &Live, n: &Node, width: i32) -> Option<gtk::Widget> {
                     l.add_css_class("nums");
                 }
                 l.set_valign(gtk::Align::Center);
+                // A tone without a mark of its own is the color of the words.
+                if let Some(class) = mark_at(r, *c).filter(|m| !has_mark(m)).and_then(|m| tone_class(&s(m, "tone")?)) {
+                    l.add_css_class(class);
+                }
                 cell.append(&l);
             }
             if let Some(m) = m {

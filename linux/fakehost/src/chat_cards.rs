@@ -119,10 +119,11 @@ pub(crate) async fn keep(State((st, wake)): State<AppState>, headers: HeaderMap,
             let (rev, previous) = g.layouts.add(&profile, doc);
             layouts::tell(&g, &profile);
             tell(&g, &id, of);
-            Json(json!({"place": "home", "card": "kept", "rev": rev, "previous": previous})).into_response()
+            Json(json!({"place": "home", "projectId": null, "card": "kept", "rev": rev, "previous": previous})).into_response()
         }
         Some("page") => {
             let Some(project) = g.sessions[&id].project.clone() else { return conflict("This chat has no project page to keep it on.") };
+            let of_page = project.clone();
             let rid = format!("keep-{of}-{}", g.tick());
             ask_request(&mut g, &id, json!({"type": "extension_ui_request", "id": rid, "method": "confirm", "title": "Hearth wants to: keep a live card", "message": format!("Keep “{title}” on this project’s page"), "timeout": 300_000}));
             let st = st.clone();
@@ -135,7 +136,7 @@ pub(crate) async fn keep(State((st, wake)): State<AppState>, headers: HeaderMap,
                     waiting.await;
                 };
                 let mut g = st.lock().unwrap();
-                let mut said = json!({"v": 1, "type": "chat.kept", "profile": g.sessions[&id].profile, "chatId": id, "card": of, "place": "page", "ok": yes, "rev": null, "previous": null, "message": "The card was not kept, because it was not approved."});
+                let mut said = json!({"v": 1, "type": "chat.kept", "profile": g.sessions[&id].profile, "chatId": id, "card": of, "place": "page", "projectId": project, "ok": yes, "rev": null, "previous": null, "message": "The card was not kept, because it was not approved."});
                 if yes {
                     let copy = g.widgets.copy(of);
                     let live = json!({"type": "card", "id": "kept", "title": title, "ui": {"type": "text", "text": "This card shows live values."}, "live": copy});
@@ -145,7 +146,7 @@ pub(crate) async fn keep(State((st, wake)): State<AppState>, headers: HeaderMap,
                 }
                 g.push_all(said);
             });
-            (StatusCode::ACCEPTED, Json(json!({"asking": true, "place": "page"}))).into_response()
+            (StatusCode::ACCEPTED, Json(json!({"asking": true, "place": "page", "projectId": of_page}))).into_response()
         }
         _ => (StatusCode::BAD_REQUEST, Json(json!({"error": "bad_request", "message": "place is home or page"}))).into_response(),
     }

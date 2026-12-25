@@ -321,7 +321,7 @@ fn garden(w: u32, h: u32) -> Vec<u8> {
 }
 
 /// The replies of `chat-pieces`, by name.
-pub const PIECES: [(&str, &str); 9] = [
+pub const PIECES: [(&str, &str); 10] = [
     ("workout", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/workout.md")),
     ("budget", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/budget.md")),
     ("garden", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/garden.md")),
@@ -331,4 +331,5 @@ pub const PIECES: [(&str, &str); 9] = [
     ("planets", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/planets.md")),
     ("heatpump", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/heatpump.md")),
     ("controls", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/controls.md")),
+    ("fits", include_str!("../../../app/src/test/resources/fixtures/ui-pieces/fits.md")),
 ];

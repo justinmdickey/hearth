@@ -1825,7 +1825,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
         tokio::time::sleep(Duration::from_millis(chunk_ms)).await;
     }
-    let next = {
+    {
         let mut g = st.lock().unwrap();
         let stop = if stopped { "aborted" } else { "stop" };
         g.event(&sid, json!({"type":"message_end","message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}}));
@@ -1897,14 +1897,11 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         }
         let s = g.sessions.get_mut(&sid).unwrap();
         if s.queue.is_empty() {
-            None
-        } else {
-            Some(s.queue.remove(0))
+            return;
         }
-    };
-    // A waiting message goes on as the next turn, once.
-    if let Some((id, text)) = next {
-        let mut g = st.lock().unwrap();
+        // A waiting message goes on as the next turn, once. In one step with leaving the queue:
+        // who asks in between must find it in one of the two places.
+        let (id, text) = s.queue.remove(0);
         queue_update(&g, &sid);
         let files = g.sessions.get_mut(&sid).and_then(|s| s.queued_files.remove(&id)).unwrap_or_default();
         let images = g.sessions.get_mut(&sid).and_then(|s| s.queued_images.remove(&id)).unwrap_or_default();
