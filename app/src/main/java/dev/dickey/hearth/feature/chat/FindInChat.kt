@@ -113,9 +113,8 @@ internal class FindRow(val state: FindState, private val key: String) {
 
 internal val LocalFindRow = compositionLocalOf<FindRow?> { null }
 
-/** The search of one chat while it is on screen. */
-internal class FindState {
-    var open by mutableStateOf(false)
+/** One search of a chat, from opening the bar to closing it: the next one starts anew. */
+internal class FindState(val open: Boolean = true) {
     var query by mutableStateOf(FindLogic.Query(""))
     var found by mutableStateOf(FindLogic.Found())
     /** The query [found] is for. */
@@ -132,7 +131,6 @@ internal class FindState {
     val holds get() = open && found.current != null
     fun row(key: String): FindRow = rows.getOrPut(key) { FindRow(this, key) }
     fun step(up: Boolean) { found = if (up) found.up() else found.down(); go++ }
-    fun end() { open = false; query = FindLogic.Query(""); of = query; found = FindLogic.Found(); words = emptyMap(); kept = false; rows.values.forEach { it.clear() }; rows.clear() }
 }
 
 private val ROOM = 56.dp

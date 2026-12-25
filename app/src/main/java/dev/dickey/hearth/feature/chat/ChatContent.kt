@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -233,8 +234,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     }
     val split = partRows.size
     // The search looks into the folded parts too.
-    val finding = remember { FindState() }
-    if (a.find == null) { if (finding.open) finding.end() } else finding.open = true
+    val finding = remember(a.find != null) { FindState(open = a.find != null) }
+    val search by rememberUpdatedState(finding)
     val inParts = remember(parts, chat.historyTitles, a.find != null) {
         if (a.find == null || parts.isEmpty()) emptyList() else ChatLogic.rows(Transcript(), null, ChatLogic.rows(Transcript(), null, emptySet(), parts, titles = chat.historyTitles).filterIsInstance<Row.Earlier>().map { it.key }.toSet(), parts, titles = chat.historyTitles)
     }
@@ -269,7 +270,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
         // The person is scrolling: it follows on only if they stay at the end (or within a line of it, while text grows under their finger).
         fun theirs() = list.isScrollInProgress && !following
         val near = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
-        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it && !finding.holds } }
+        LaunchedEffect(list) { snapshotFlow { if (theirs()) Glide.left(list) <= near else null }.collect { if (it != null) pinned = it && !search.holds } }
         val spaces = remember { dev.dickey.hearth.feature.live.CardSpaces(list) { pinned } }
         var openCard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
         a.cards?.let { cards -> cards.cards[openCard]?.let { dev.dickey.hearth.feature.live.ChatCardSheet(it, cards, atEnd = !list.canScrollForward) { openCard = null } } }

@@ -326,7 +326,8 @@ async fn the_same_words_twice_are_not_taken_for_one_message_after_a_restart() {
         until(&mut view, "the first to wait behind the run", |v| v.outbox.len() == 1 && v.outbox[0].state == OutState::Waiting).await;
         host.set_silent_prompts(true);
         chat.send("Again");
-        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried)).await;
+        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried && k.ahead == 1)).await;
+        eventually("the second to reach the server", || host.swallowed_prompts() == 1).await;
         let kept = cache.load_queue(&host.url(), &session);
         assert_eq!(kept.iter().map(|k| (k.text.as_str(), k.tried, k.ahead)).collect::<Vec<_>>(), vec![("Again", true, 1)], "it knows one with the same words was on its way before it");
         // Killed: no close, no save.
@@ -374,7 +375,9 @@ async fn the_same_words_twice_stay_two_messages_when_the_first_was_stored_while_
         until(&mut view, "the first to wait behind the run", |v| v.outbox.len() == 1 && v.outbox[0].state == OutState::Waiting).await;
         host.set_silent_prompts(true);
         chat.send("Again");
-        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried)).await;
+        // The first can still be on disk for a moment, as gone out: it is the second that counts.
+        eventually("the second to be on disk as gone out", || cache.load_queue(&host.url(), &session).iter().any(|k| k.tried && k.ahead == 1)).await;
+        eventually("the second to reach the server", || host.swallowed_prompts() == 1).await;
         link.shutdown();
     }
     host.set_silent_prompts(false);
