@@ -486,8 +486,19 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
         } else {
             val all = (b.series.flatMap { it.values.toList() }.filter { !it.isNaN() } + listOfNotNull(b.ref?.value)).ifEmpty { listOf(0.0) }
             val lo = minOf(0.0, all.min()); val hi = all.max().let { if (it == lo) lo + 1 else it }
+            // The scale says what its top and bottom mean, as beside the bars: a flat line cannot be read without it.
+            val (tick, once) = UiPieces.axisUnit(b.unit)
+            val topLabel = chartValue(hi, tick); val botLabel = chartValue(lo, tick)
+            val tm = androidx.compose.ui.text.rememberTextMeasurer()
+            val axisW = with(androidx.compose.ui.platform.LocalDensity.current) { maxOf(tm.measure(topLabel, HearthType.caption, maxLines = 1, softWrap = false).size.width, tm.measure(botLabel, HearthType.caption, maxLines = 1, softWrap = false).size.width).toDp() } + 6.dp
+            if (once.isNotEmpty()) Text(once, style = HearthType.caption, color = c.textMuted)
+            Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.width(axisW).height(160.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
+                Text(topLabel, style = HearthType.caption, color = c.textMuted, maxLines = 1, softWrap = false)
+                Text(botLabel, style = HearthType.caption, color = c.textMuted, maxLines = 1, softWrap = false)
+            }
             Canvas(
-                Modifier.fillMaxWidth().height(160.dp).then(if (still) Modifier else Modifier.pointerInput(b) {
+                Modifier.weight(1f).height(160.dp).then(if (still) Modifier else Modifier.pointerInput(b) {
                     detectTapGestures { p ->
                         val n = b.labels.size; val w = size.width - 24.dp.toPx()
                         val i = if (n <= 1) 0 else (((p.x - 12.dp.toPx()) / w) * (n - 1)).let { Math.round(it).toInt().coerceIn(0, n - 1) }
@@ -516,7 +527,8 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                 }
                 if (pick != null && pick < b.labels.size) drawLine(c.track, Offset(x(pick), padY), Offset(x(pick), padY + h), 1.dp.toPx())
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            }
+            Row(Modifier.fillMaxWidth().padding(start = axisW), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(b.labels.first(), style = HearthType.caption, color = c.textMuted); if (b.labels.size > 1) Text(b.labels.last(), style = HearthType.caption, color = c.textMuted)
             }
             if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
