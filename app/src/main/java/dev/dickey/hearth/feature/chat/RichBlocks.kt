@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +75,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -205,18 +208,15 @@ private fun Modifier.tapUnless(still: Boolean, label: String, onTap: () -> Unit)
 fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     val c = Hearth.colors
     val still = LocalStill.current
-    val (sortState, setSort) = rememberUi(stateKey(index, "sort"), "")
-    val sortCol = sortState.substringBefore(':', "").toIntOrNull()
-    val asc = sortState.substringAfter(':', "") == "asc"
     val said = remember(b) { b.rows.map { r -> r.map { it.joinToString("") { s -> s.text } } } }
     // The rows in the order they are drawn, by their place in the table.
-    val order = remember(b, sortState) { if (sortCol == null || sortCol >= b.header.size) b.rows.indices.toList() else TableLogic.order(said.map { it.getOrElse(sortCol) { "" } }, asc) }
+    val shown = rememberTableOrder(index, said); val order = shown.rows; val sortCol = shown.col
     val rows = order.map { b.rows[it] }
     val bars = remember(b, lengths) { if (lengths && !still) TableLogic.bars(b.header.map { h -> h.joinToString("") { it.text } }, said) else null }
     val tm = androidx.compose.ui.text.rememberTextMeasurer()
     val number = if (bars == null) androidx.compose.ui.unit.IntSize.Zero else said.map { tm.measure(it.getOrElse(bars.col) { "" }, HearthType.rowTitle, maxLines = 1, softWrap = false).size }.maxBy { it.width }
     val cols = b.header.size
-    fun len(col: Int) = max(b.header[col].sumOf { it.text.length }, rows.maxOfOrNull { r -> r.getOrNull(col)?.sumOf { it.text.length } ?: 0 } ?: 0).coerceIn(4, 28)
+    fun len(col: Int) = max(b.header[col].sumOf { it.text.length }, b.rows.maxOfOrNull { r -> r.getOrNull(col)?.sumOf { it.text.length } ?: 0 } ?: 0).coerceIn(4, 28)
     val weights = (0 until cols).map { len(it) }
     val scroll = false
     // A column stands left or right as one, its heading too ([TableLogic.rights]).
@@ -224,6 +224,8 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     // A column without a heading holds what a row had too much: most of its cells are empty and say nothing.
     val named = b.header.map { h -> h.any { it.text.isNotBlank() } }
     fun sortBy(i: Int) = "Sort by " + if (named[i]) b.header[i].joinToString("") { it.text } else "column ${i + 1}"
+    Column(Modifier.fillMaxWidth()) {
+    TableFilter(shown, b.rows.size)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
     val stacked = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp)
@@ -232,9 +234,9 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             b.header.forEachIndexed { i, h ->
                 if (!named[i]) return@forEachIndexed
-                val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
+                val mark = shown.mark(i)
                 Text(h.joinToString("") { it.text } + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
-                    modifier = Modifier.heightIn(min = if (still) 0.dp else 40.dp).tapUnless(still, sortBy(i)) { setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" }) }.padding(horizontal = 8.dp, vertical = 12.dp))
+                    modifier = Modifier.heightIn(min = if (still) 0.dp else 40.dp).tapUnless(still, sortBy(i)) { shown.sort(i) }.padding(horizontal = 8.dp, vertical = 12.dp))
             }
         }
         rows.forEach { r ->
@@ -258,14 +260,12 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
             fun cellMod(i: Int) = if (scroll) Modifier.width((weights[i] * 9 + 16).dp) else Modifier.weight(weights[i] * 8f + 16f)
             Row(Modifier.fillMaxWidth()) {
                 b.header.forEachIndexed { i, h ->
-                    val mark = if (sortCol == i) (if (asc) " ↑" else " ↓") else ""
+                    val mark = shown.mark(i)
                     Text(
                         h.joinToString("") { it.text }.uppercase() + mark, style = HearthType.captionHeading, color = if (sortCol == i) c.accentText else c.textMuted,
                         textAlign = aligns[i],
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = cellMod(i).tapUnless(still, sortBy(i)) {
-                            setSort(when { sortCol != i -> "$i:asc"; asc -> "$i:desc"; else -> "" })
-                        }.heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = cellMod(i).tapUnless(still, sortBy(i)) { shown.sort(i) }.heightIn(min = 40.dp).padding(horizontal = 8.dp, vertical = 12.dp),
                     )
                 }
             }
@@ -284,6 +284,46 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
         }
     }
     }
+    }
+}
+
+/** Which rows of a table are drawn, in what order: sorted by [col], and only those that match what was [typed]. */
+internal class TableOrder(val rows: List<Int>, val col: Int?, private val up: Boolean, val typed: String, private val setSort: (String) -> Unit, val type: (String) -> Unit) {
+    fun mark(i: Int): String = if (col != i) "" else if (up) " ↑" else " ↓"
+    /** A tap on a heading: up, down, and as it was. */
+    fun sort(i: Int) = setSort(when { col != i -> "$i:asc"; up -> "$i:desc"; else -> "" })
+}
+
+@Composable
+internal fun rememberTableOrder(index: Int, said: List<List<String>>): TableOrder {
+    val (sort, setSort) = rememberUi(stateKey(index, "sort"), ""); val (typed, type) = rememberUi(stateKey(index, "filter"), "")
+    val col = sort.substringBefore(':', "").toIntOrNull()?.takeIf { it < (said.firstOrNull()?.size ?: 0) }; val up = sort.endsWith(":asc")
+    val rows = remember(said, sort, typed) {
+        val all = if (col == null) said.indices.toList() else TableLogic.order(said.map { it.getOrElse(col) { "" } }, up)
+        if (typed.isBlank()) all else TableLogic.matching(said, typed).toSet().let { on -> all.filter { it in on } }
+    }
+    // A match of "Find in chat" in a row that is filtered away brings all rows back.
+    if (rows.size < said.size) FindOpens({ said.indices.filter { it !in rows }.flatMap { said[it] } }) { type("") }
+    return TableOrder(rows, col, up, typed, setSort, type)
+}
+
+/** A long table has a field over it that leaves only the rows with these words. How many are left stands beside it, in room that is always there. */
+@Composable
+internal fun TableFilter(o: TableOrder, all: Int) {
+    if (all < TableLogic.FILTER_FROM || LocalStill.current) return
+    val c = Hearth.colors; val shape = RoundedCornerShape(10.dp)
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(c.raised).border(1.dp, c.track, shape).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HIcon(HIcons.Search, null, c.textMuted, 18.dp)
+            androidx.compose.foundation.text.BasicTextField(
+                o.typed, o.type, Modifier.weight(1f).semantics { contentDescription = "Filter the table" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (o.typed.isEmpty()) androidx.compose.material3.Text("Filter", style = HearthType.rowTitle, color = c.textMuted); inner() } },
+            )
+            if (o.typed.isEmpty()) Spacer(Modifier.width(4.dp)) else IconTap(HIcons.Close, "Clear the filter", c.textSecondary, { o.type("") })
+        }
+        androidx.compose.material3.Text(if (o.typed.isBlank()) "$all rows" else "${o.rows.size} of $all", style = HearthType.caption, color = c.textSecondary, modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+    }
+    if (o.rows.isEmpty()) androidx.compose.material3.Text("No row has that", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
 }
 
 /**
@@ -488,27 +528,32 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
     val still = LocalStill.current
     val (picked, setPicked) = rememberUi(stateKey(index, "pick"), "")
     val pick = picked.toIntOrNull()
-    val colors = seriesColors()
+    val all = seriesColors()
+    val (gone, setGone) = rememberUi(stateKey(index, "hide"), "")
     // One whole and its parts: one full-width bar, each part named once.
     if (b.kind == ChartKind.Bar && b.stacked && b.labels.size == 1 && b.series.size > 1) { ShareBar(b); return }
+    val hidden = gone.split(',').mapNotNull { it.toIntOrNull() }.filter { it in b.series.indices }.toSet()
+    // Only what is shown is drawn, on a scale of its own; every line keeps its color.
+    val v = remember(b, hidden) { if (hidden.isEmpty()) b else b.copy(series = b.series.filterIndexed { i, _ -> i !in hidden }) }
+    val colors = b.series.indices.filter { it !in hidden }.map { all[it % all.size] }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (b.series.size > 1) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            b.series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); Text(s.name, style = HearthType.caption, color = c.textSecondary) } }
+        if (b.series.size > 1) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(if (still) 12.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(if (still) 4.dp else 0.dp)) {
+            b.series.forEachIndexed { i, s -> val on = i !in hidden; Row(if (still) Modifier else Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).toggleable(on, role = Role.Checkbox) { setGone(ChartAxis.hide(hidden, i, b.series.size).sorted().joinToString(",")) }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(if (still) 8.dp else 10.dp).clip(CircleShape).then(if (on) Modifier.background(all[i % all.size]) else Modifier.border(1.5.dp, c.textMuted, CircleShape))); Text(s.name, style = HearthType.caption, color = if (on) c.textSecondary else c.textMuted) } }
         }
         if (b.kind == ChartKind.Bar && !b.stacked && b.series.size > 1) {
             // Upright only when every label fits under its group; otherwise lying down, each label written in full.
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (barsUpright(b, maxWidth.value.toDouble())) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) { groupedBars(b, colors, pick, setPicked) }
-                else lyingBars(b, colors, pick, setPicked)
+                if (barsUpright(b, maxWidth.value.toDouble())) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) { groupedBars(v, colors, pick, setPicked) }
+                else lyingBars(v, colors, pick, setPicked)
             }
         } else if (b.kind == ChartKind.Bar) {
-            lyingBars(b, colors, pick, setPicked)
+            lyingBars(v, colors, pick, setPicked)
         } else {
             val n = b.labels.size
             fun part(i: Int) = if (n <= 1) 0.5f else i / (n - 1f)
-            Plot(b, pick, setPicked, inset = 6.dp, part = ::part, nearest = { f -> Math.round(f * (n - 1)).coerceIn(0, n - 1) }) { x, y, bottom ->
+            Plot(v, colors, pick, setPicked, inset = 6.dp, part = ::part, nearest = { f -> Math.round(f * (n - 1)).coerceIn(0, n - 1) }) { x, y, bottom ->
                 if (pick != null && pick < n) drawLine(c.textMuted, Offset(x(part(pick)), y(bottom.last())), Offset(x(part(pick)), y(bottom.first())), 1.dp.toPx())
-                b.series.forEachIndexed { si, s ->
+                v.series.forEachIndexed { si, s ->
                     val col = colors[si % colors.size]
                     val path = Path()
                     s.values.forEachIndexed { i, v -> if (v.isNaN()) Unit else if (i == 0 || s.values[i - 1].isNaN()) path.moveTo(x(part(i)), y(v)) else path.lineTo(x(part(i)), y(v)) }
@@ -516,7 +561,6 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
                     s.values.forEachIndexed { i, v -> if (!v.isNaN() && (pick == i || ChartAxis.dot(s.values, i))) drawCircle(col, if (pick == i) 5.dp.toPx() else 3.dp.toPx(), Offset(x(part(i)), y(v))) }
                 }
             }
-            if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
         }
         b.ref?.let { rf ->
             // One quiet line under the chart names the reference: "— limit 32 GB" (or "— Reference 32 GB" without a label).
@@ -535,7 +579,7 @@ private val PLOT_PAD = 8.dp
  */
 @Composable
 private fun Plot(
-    b: MdBlock.Chart, pick: Int?, setPicked: (String) -> Unit, inset: Dp, part: (Int) -> Float, nearest: (Float) -> Int,
+    b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit, inset: Dp, part: (Int) -> Float, nearest: (Float) -> Int,
     draw: androidx.compose.ui.graphics.drawscope.DrawScope.(x: (Float) -> Float, y: (Double) -> Float, scale: List<Double>) -> Unit,
 ) {
     val c = Hearth.colors
@@ -557,12 +601,16 @@ private fun Plot(
                     p.forEachIndexed { i, t -> t.place(room.maxWidth - 10.dp.roundToPx() - t.width, (PLOT_PAD.toPx() + PLOT.toPx() * (1 - i / (p.size - 1f)) - t.height / 2f).toInt()) }
                 }
             }
+            Box(Modifier.weight(1f)) {
             Canvas(
-                Modifier.weight(1f).height(PLOT + PLOT_PAD * 2).semantics { contentDescription = spoken }.then(if (still) Modifier else Modifier.pointerInput(b, pick) {
+                Modifier.fillMaxWidth().height(PLOT + PLOT_PAD * 2).semantics { contentDescription = spoken }.then(if (still) Modifier else Modifier.pointerInput(b, pick) {
                     detectTapGestures { p ->
                         val i = nearest((p.x - inset.toPx()) / (size.width - 6.dp.toPx() - 2 * inset.toPx()))
                         setPicked(if (pick == i) "" else i.toString())
                     }
+                }.pointerInput(b) {
+                    // A finger that moves along the chart reads one value after the other.
+                    detectHorizontalDragGestures { e, _ -> e.consume(); setPicked(nearest((e.position.x - inset.toPx()) / (size.width - 6.dp.toPx() - 2 * inset.toPx())).toString()) }
                 }),
             ) {
                 val w = size.width - 6.dp.toPx(); val lo = scale.first(); val hi = scale.last()
@@ -575,6 +623,8 @@ private fun Plot(
                     var dx = 0f
                     while (dx < w) { drawLine(c.textMuted, Offset(dx, yr), Offset(minOf(dx + 6.dp.toPx(), w), yr), 1.dp.toPx()); dx += 11.dp.toPx() }
                 }
+            }
+            if (pick != null && pick < b.labels.size && !still) ChartTag(b, colors, pick, inset, part(pick), Modifier.matchParentSize())
             }
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -590,6 +640,30 @@ private fun Plot(
                 Text(b.labels[i], style = HearthType.caption, color = if (pick != null && pick != i) c.textMuted else c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
                     modifier = quiet.offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }.widthIn(max = with(density) { ceil(widths[i]).toDp() + 1.dp }))
             }
+        }
+    }
+}
+
+/** What stands at the picked label, on the plot itself beside that place: nothing under the chart moves when it appears. */
+@Composable
+private fun ChartTag(b: MdBlock.Chart, colors: List<Color>, pick: Int, inset: Dp, at: Float, modifier: Modifier) {
+    val c = Hearth.colors; val shape = RoundedCornerShape(8.dp)
+    androidx.compose.ui.layout.Layout({
+        Column(Modifier.clip(shape).background(c.raised).border(1.dp, c.track, shape).padding(horizontal = 10.dp, vertical = 6.dp).semantics(mergeDescendants = true) { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            androidx.compose.material3.Text(b.labels[pick], style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            b.series.forEachIndexed { i, s ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (b.series.size > 1) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); androidx.compose.material3.Text(s.name, style = HearthType.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
+                    androidx.compose.material3.Text(if (s.values[pick].isNaN()) "–" else chartValue(s.values[pick], b.unit), style = HearthType.label, color = c.text, maxLines = 1)
+                }
+            }
+        }
+    }, modifier) { all, room ->
+        val gap = 10.dp.roundToPx(); val p = all.single().measure(androidx.compose.ui.unit.Constraints(maxWidth = room.maxWidth * 3 / 4))
+        val x = inset.toPx() + (room.maxWidth - 6.dp.toPx() - 2 * inset.toPx()) * at
+        layout(room.maxWidth, room.maxHeight) {
+            val right = x.toInt() + gap; val left = x.toInt() - gap - p.width
+            p.place(if (right + p.width <= room.maxWidth) right else if (left >= 0) left else (room.maxWidth - p.width).coerceIn(0, maxOf(0, right)), PLOT_PAD.roundToPx())
         }
     }
 }
@@ -673,7 +747,7 @@ private fun barsUpright(b: MdBlock.Chart, width: Double): Boolean {
 private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPicked: (String) -> Unit) {
     val c = Hearth.colors
     val n = b.labels.size
-    Plot(b, pick, setPicked, inset = 0.dp, part = { (it + 0.5f) / n }, nearest = { f -> (f * n).toInt().coerceIn(0, n - 1) }) { x, y, _ ->
+    Plot(b, colors, pick, setPicked, inset = 0.dp, part = { (it + 0.5f) / n }, nearest = { f -> (f * n).toInt().coerceIn(0, n - 1) }) { x, y, _ ->
         val groupW = (x(1f) - x(0f)) / n
         val gap = 3.dp.toPx()
         val barW = minOf(groupW * 0.7f / b.series.size, 20.dp.toPx())
@@ -688,7 +762,6 @@ private fun groupedBars(b: MdBlock.Chart, colors: List<Color>, pick: Int?, setPi
             }
         }
     }
-    if (pick != null && pick < b.labels.size) Text(b.labels[pick] + ": " + b.series.joinToString(" · ") { chartValue(it.values[pick], b.unit) }, style = HearthType.label, color = c.text)
 }
 
 // ---------- card ----------

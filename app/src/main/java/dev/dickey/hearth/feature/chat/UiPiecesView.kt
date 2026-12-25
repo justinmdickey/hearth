@@ -86,10 +86,16 @@ import kotlin.math.sin
  */
 
 /** The values of one block as they are now, and where what the person set is kept. */
-internal class UiLive(val vars: Map<String, Double> = emptyMap(), val key: String = "", val state: MutableMap<String, String>? = null) {
+internal class UiLive(val vars: Map<String, Double> = emptyMap(), private val key: String = "", private val state: MutableMap<String, String>? = null, private val kept: (String) -> String? = { null }, private val keep: (String, String?) -> Unit = { _, _ -> }) {
+    /** What the person did to a part of this block. Kept with the block, so that it is still so after a restart. */
+    fun get(part: String): String? = (state?.get("$key:$part") ?: kept(part))?.ifEmpty { null }
+    fun put(part: String, value: String?) { state?.put("$key:$part", value.orEmpty()); keep(part, value) }
+    fun with(vars: Map<String, Double>) = UiLive(vars, key, state, kept, keep)
+    /** Where every setter stands: a slider or a switch by its value, a pick by the place of its option. */
+    fun at(setters: List<UiSetter>): Map<String, Double> = setters.associate { s -> s.name to (get((if (s.type == "pick") "i:" else "v:") + s.name)?.toDoubleOrNull() ?: s.first) }
     fun fill(s: String): String = UiPieces.fill(s, vars)
     fun figure(s: String): String = UiPieces.figure(s, vars)
-    fun set(name: String, v: Double) { state?.put("$key:v:$name", v.toString()) }
+    fun set(name: String, v: Double) = put("v:$name", v.toString())
 }
 
 internal val LocalUiLive = compositionLocalOf { UiLive() }
@@ -99,12 +105,16 @@ internal val LocalUiLive = compositionLocalOf { UiLive() }
 internal fun UiLiveScope(b: UiBlock, content: @Composable () -> Unit) {
     val env = LocalReplyEnv.current
     val key = LocalMsg.current.key + "#" + b.index + "ui"
+    val id = blockId(b.index)
     val names = remember(b) { UiPieces.vars(b.root.p).keys.toList() }
-    if (names.isEmpty()) { content(); return }
+    val setters = remember(b) { UiAnswers.setters(b.root) }
+    // Where a value was not touched here, it stands where it stood when it was sent: from another device, or before.
+    val sent = if (setters.isEmpty()) emptyMap() else UiAnswers.find(env.userAfter(LocalMsg.current.key), "$id/set")?.let { UiAnswers.readSet(setters, it) }.orEmpty()
+    fun was(part: String): String? = sent[part.substringAfter(':')]?.let { at -> val s = setters.firstOrNull { it.name == part.substringAfter(':') }; if (part.startsWith("i:")) at.toInt().toString() else if (part.startsWith("v:")) (if (s?.type == "pick") s.numbers.getOrNull(at.toInt()) else at)?.toString() else null }
+    val first = UiLive(emptyMap(), key, env.state, { env.blocks.get("ui:$id:$it") ?: was(it) }, { part, v -> env.blocks.put("ui:$id:$part", v) })
     val set = HashMap<String, Double>()
-    for (n in names) env.state["$key:v:$n"]?.toDoubleOrNull()?.let { set[n] = it }
-    val vars = UiPieces.vars(b.root.p, set)
-    CompositionLocalProvider(LocalUiLive provides UiLive(vars, key, env.state), content = content)
+    for (n in names) first.get("v:$n")?.toDoubleOrNull()?.let { set[n] = it }
+    CompositionLocalProvider(LocalUiLive provides first.with(if (names.isEmpty()) emptyMap() else UiPieces.vars(b.root.p, set)), content = content)
 }
 
 internal fun toneColor(t: String?, c: HearthColors, plain: Color = c.text): Color = when (t) {
@@ -135,7 +145,7 @@ internal fun IconMark(name: String, tint: Color, size: Dp = scaled(18)) {
     }
 }
 
-private fun JsonObject.hasMark() = "bar" in this || "ring" in this || "dots" in this || "spark" in this || "icon" in this
+internal fun JsonObject.hasMark() = "bar" in this || "ring" in this || "dots" in this || "spark" in this || "icon" in this
 
 /** The mark of a list item, a pair or a table cell: a small bar, a ring, dots or an icon. It says in words what it shows. */
 @Composable
@@ -248,13 +258,13 @@ internal fun PickPart(n: UiNode) {
     val c = Hearth.colors; val live = LocalUiLive.current
     val name = n.s("name").orEmpty(); val opts = n.arr("options") ?: JsonArray(emptyList())
     val first = maxOf(0, opts.indexOfFirst { it == n.p["value"] })
-    val at = live.state?.get("${live.key}:i:$name")?.toIntOrNull()?.takeIf { it in opts.indices } ?: first
+    val at = live.get("i:$name")?.toIntOrNull()?.takeIf { it in opts.indices } ?: first
     fun words(i: Int): String = UiPieces.num(opts[i])?.let { UiPieces.withUnit(UiPieces.number(it), n.s("unit")) } ?: UiPieces.str(opts[i]).orEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         n.s("label")?.let { T(it, HearthType.body, c.textSecondary) }
         if (LocalStill.current) T(words(at), HearthType.title)
         else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            opts.indices.forEach { i -> PickChip(words(i), i == at, { live.state?.put("${live.key}:i:$name", i.toString()); live.set(name, UiPieces.option(opts[i], i)) }) }
+            opts.indices.forEach { i -> PickChip(words(i), i == at, { live.put("i:$name", i.toString()); live.set(name, UiPieces.option(opts[i], i)) }) }
         }
     }
 }
@@ -275,12 +285,11 @@ internal fun TogglePart(n: UiNode) {
 internal fun TimerPart(n: UiNode) {
     val c = Hearth.colors; val live = LocalUiLive.current
     val total = (n.n("seconds") ?: 0.0).toInt()
-    val key = live.key.ifEmpty { LocalMsg.current.key + "#ui" } + ":t:" + n.p.toString().hashCode()
-    val store = live.state ?: LocalReplyEnv.current.state
-    val state = store[key]
+    val key = "t:" + n.p.toString().hashCode()
+    val state = live.get(key)
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val runs = UiPieces.timerRuns(state, total, now)
-    LaunchedEffect(state) { while (UiPieces.timerRuns(store[key], total, System.currentTimeMillis())) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }; now = System.currentTimeMillis() }
+    LaunchedEffect(state) { while (UiPieces.timerRuns(live.get(key), total, System.currentTimeMillis())) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }; now = System.currentTimeMillis() }
     val left = UiPieces.timerLeft(state, total, now)
     Row(Modifier.fillMaxWidth().figure(12), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
@@ -289,8 +298,8 @@ internal fun TimerPart(n: UiNode) {
             if (left == 0) T("Done", HearthType.caption, c.textSecondary)
         }
         if (!LocalStill.current) {
-            PillButton(if (runs) "Pause" else "Start", { val t = System.currentTimeMillis(); now = t; store[key] = UiPieces.timerTap(store[key], total, t) })
-            PillButton("Reset", { store.remove(key); now = System.currentTimeMillis() }, enabled = state != null, quiet = true)
+            PillButton(if (runs) "Pause" else "Start", { val t = System.currentTimeMillis(); now = t; live.put(key, UiPieces.timerTap(live.get(key), total, t)) })
+            PillButton("Reset", { live.put(key, null); now = System.currentTimeMillis() }, enabled = state != null, quiet = true)
         }
     }
 }
@@ -300,8 +309,7 @@ internal fun TimerPart(n: UiNode) {
 @Composable
 internal fun ListPart(n: UiNode) {
     val c = Hearth.colors; val live = LocalUiLive.current; val still = LocalStill.current
-    val store = live.state ?: LocalReplyEnv.current.state
-    val base = live.key.ifEmpty { LocalMsg.current.key + "#ui" } + ":l:" + n.p.toString().hashCode()
+    val base = "l:" + n.p.toString().hashCode()
     val check = n.b("check"); val reveal = n.b("reveal")
     val bare = UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(if (bare) 6.dp else 4.dp)) {
@@ -309,10 +317,10 @@ internal fun ListPart(n: UiNode) {
             val o = it as? JsonObject
             val t = live.fill(if (o != null) UiPieces.str(o["text"]).orEmpty() else (it as? JsonPrimitive)?.content.orEmpty())
             val d = o?.let { x -> UiPieces.str(x["detail"]) }?.let(live::fill)
-            val on = store["$base:$i"] == "1"
+            val on = live.get("$base:$i") == "1"
             val icon = o != null && "icon" in o && "bar" !in o && "ring" !in o && "dots" !in o && "spark" !in o
             val tap = (check || (reveal && d != null)) && !still
-            val row = if (tap) Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = if (check) Role.Checkbox else Role.Button) { v -> if (v) store["$base:$i"] = "1" else store.remove("$base:$i") } else Modifier.fillMaxWidth()
+            val row = if (tap) Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = if (check) Role.Checkbox else Role.Button) { v -> live.put("$base:$i", if (v) "1" else null) } else Modifier.fillMaxWidth()
             Row(row, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = if (tap) Alignment.CenterVertically else Alignment.Top) {
                 when {
                     check -> Box(Modifier.size(scaled(18)).clip(RoundedCornerShape(5.dp)).background(if (on) c.accent else Color.Transparent).border(1.5.dp, if (on) c.accent else c.textMuted, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) { if (on) IconMark("check", c.onAccent, scaled(14)) }
@@ -342,31 +350,35 @@ internal fun UiWords(text: String, style: TextStyle, color: Color) {
 
 /** The grid with marks in its cells; a column of long words is written under each row with its heading in front. */
 @Composable
-private fun tableWidths(t: MdBlock.Table, marks: List<List<JsonObject?>>?, scale: Float): List<Float> = t.header.indices.map { col ->
+private fun tableWidths(t: MdBlock.Table, marks: List<List<JsonObject?>>?, scale: Float, sorted: Int? = null): List<Float> = t.header.indices.map { col ->
     fun words(spans: List<Span>?) = spans.orEmpty().joinToString("") { it.text }
-    var cell = words(t.header[col]).length * 9.5f * scale
+    var cell = (words(t.header[col]).length + if (col == sorted) 2 else 0) * 9.5f * scale   // a sorted column has an arrow behind its heading
     t.rows.forEachIndexed { r, row -> cell = maxOf(cell, words(row.getOrNull(col)).length.coerceAtMost(28) * 9.5f * scale + UiPieces.markRoom(marks?.getOrNull(r)?.getOrNull(col))) }
     cell + 16f
 }
 
 @Composable
-internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: List<Int>) {
-    val c = Hearth.colors
+internal fun UiTable(t: MdBlock.Table, marks: List<List<JsonObject?>>?, under: List<Int>, index: Int) {
+    val c = Hearth.colors; val still = LocalStill.current
     fun words(spans: List<Span>?) = spans.orEmpty().joinToString("") { it.text }
     val cols = t.header.indices.filter { it !in under }
+    val said = remember(t) { t.rows.map { r -> r.map { words(it) } } }
+    val order = rememberTableOrder(index, said)
     // The first column takes what the others leave and may wrap; every other column is as wide as its longest
     // words (and its mark), so a number is never broken and a heading never cut short.
-    val wide = tableWidths(t, marks, LocalDensity.current.fontScale)
+    val wide = tableWidths(t, marks, LocalDensity.current.fontScale, order.col)
     fun RowScope.cell(k: Int, i: Int): Modifier = if (k == 0) Modifier.weight(1f) else Modifier.width(wide[i].dp)
     // As in every table of the app: headings in capitals, a column of numbers set to the right.
     val right = t.header.indices.map { i -> i > 0 && t.right.getOrNull(i) == true && marks?.none { it.getOrNull(i)?.hasMark() == true } != false }
     val end = androidx.compose.ui.text.style.TextAlign.End
     Column(Modifier.fillMaxWidth()) {
+        TableFilter(order, said.size)
         // A grid of one column has no heading row: its other columns stand under each row behind their headings.
         if (cols.size > 1) Row(Modifier.fillMaxWidth()) {
-            cols.forEachIndexed { k, i -> T(words(t.header[i]).uppercase(), HearthType.captionHeading, c.textMuted, cell(k, i).padding(horizontal = 8.dp, vertical = 12.dp), maxLines = 1, align = if (right[i]) end else null) }
+            cols.forEachIndexed { k, i -> T(words(t.header[i]).uppercase() + order.mark(i), HearthType.captionHeading, if (order.col == i) c.accentText else c.textMuted, cell(k, i).then(if (still) Modifier else Modifier.clickable(onClickLabel = "Sort by " + words(t.header[i]).ifBlank { "column ${i + 1}" }) { order.sort(i) }).padding(horizontal = 8.dp, vertical = 12.dp), maxLines = 1, align = if (right[i]) end else null) }
         }
-        t.rows.forEachIndexed { r, row ->
+        order.rows.forEach { r ->
+            val row = t.rows[r]
             HorizontalDivider(color = c.hairline)
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -402,7 +414,7 @@ internal fun UiTablePart(n: UiNode, index: Int) {
         else {
             val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i)?.hasMark() == true } == true }
             val room = UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale)
-            UiTable(t, marks, UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked))
+            UiTable(t, marks, UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked), index)
         }
     }
 }

@@ -87,7 +87,11 @@ private fun UiViewBody(b: UiBlock) {
     val formIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "form") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     val choiceIds = remember(b) { val l = ArrayList<UiNode>(); fun w(n: UiNode) { if (n.type == "choices") l += n; n.kids.forEach(::w); n.tabs.forEach { it.second.forEach(::w) } }; w(b.root); l }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        UiLiveScope(b) { UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index)) }
+        UiLiveScope(b) {
+            val together = if (choiceIds.size > 1) rememberTogether(b.root, id) else null
+            if (together == null) UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index, b.root))
+            else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { UiNodeView(b.root, UiCtx(id, formIds, choiceIds, b.index, b.root, together)); together.Send() }
+        }
         if (b.partial) androidx.compose.material3.Text("Part of this layout could not be drawn", style = HearthType.caption, color = Hearth.colors.textMuted)
     }
 }
@@ -104,7 +108,7 @@ fun UiFailedView(b: UiFailed) {
     }
 }
 
-private class UiCtx(val blockId: String, val forms: List<UiNode>, val choices: List<UiNode>, val index: Int) {
+private class UiCtx(val blockId: String, val forms: List<UiNode>, val choices: List<UiNode>, val index: Int, val root: UiNode? = null, val together: Together? = null) {
     fun formId(n: UiNode): String { val k = forms.indexOf(n); return if (k <= 0) blockId else "$blockId.$k" }
     fun choiceId(n: UiNode): String = blockId + "/" + (n.s("id") ?: "c${choices.indexOf(n)}")
 }
@@ -215,24 +219,24 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "tags" -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             n.arr("items")?.forEach { t -> Box(Modifier.heightIn(min = 28.dp).groupPart(first = true, last = true).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { T((t as? JsonPrimitive)?.content.orEmpty(), HearthType.body, c.textSecondary) } }
         }
-        "pairs" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        "pairs" -> Sheet(n, x) { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun row(o: JsonObject, bold: Boolean) = Marked(o) { m -> KvRow(
                 (o["label"] as? JsonPrimitive)?.content.orEmpty(), live.figure((o["value"] as? JsonPrimitive)?.content.orEmpty()),
                 HearthType.rowTitle, HearthType.rowTitle.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal), if (bold) c.text else c.textSecondary, modifier = m) }
             n.arr("items")?.forEach { (it as? JsonObject)?.let { o -> row(o, false) } }
             (n.p["total"] as? JsonObject)?.let { androidx.compose.material3.HorizontalDivider(color = c.track); row(it, true) }
-        }
+        } }
         // A list that is ticked, opened or carries marks has its own drawing; any other list is drawn as it always was.
-        "list" -> if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "spark", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        "list" -> Sheet(n, x) { if (n.b("check") || n.b("reveal") || UiPieces.listBare(n.b("ordered"), n.arr("items").orEmpty()) || n.arr("items")?.any { it is JsonObject && listOf("bar", "ring", "dots", "spark", "icon").any { k -> k in it } } == true) ListPart(n) else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             n.arr("items")?.forEachIndexed { i, it ->
                 val (t, d) = if (it is JsonObject) live.fill((it["text"] as? JsonPrimitive)?.content.orEmpty()) to (it["detail"] as? JsonPrimitive)?.content?.let(live::fill) else live.fill((it as? JsonPrimitive)?.content.orEmpty()) to null
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(if (n.b("ordered")) "${i + 1}." else "•", HearthType.rowTitle, c.textSecondary, Modifier.widthIn(min = 20.dp)); Column { if (LocalStill.current) StillText(t, HearthType.rowTitle) else T(t, HearthType.rowTitle); d?.let { if (LocalStill.current) StillText(it, HearthType.body, c.textSecondary) else T(it, HearthType.body, c.textSecondary) } } }
             }
-        }
+        } }
         "sources" -> Blocks18.sources(n.arr("items")!!.joinToString("\n") { i -> val o = i as JsonObject; listOfNotNull((o["title"] as JsonPrimitive).content.replace("|", "/"), ((o["url"] ?: o["file"]) as JsonPrimitive).content, (o["note"] as? JsonPrimitive)?.content?.replace("|", "/")).joinToString(" | ") })?.let { SourcesView(it) }
         "image" -> PictureView(MdBlock.Picture(n.s("alt").orEmpty(), Markdown.safePath(n.s("src").orEmpty()).orEmpty()))
         "chart" -> Ui18.chartOf(n, live.vars)?.let { Titled(n) { ChartView(it, 3000 + x.index) } }
-        "table" -> Titled(n) { UiTablePart(n, 3100 + x.index) }
+        "table" -> Sheet(n, x) { Titled(n) { UiTablePart(n, 3100 + x.index) } }
         "timeline" -> Ui18.timelineOf(n)?.let { TimelineView(it) }
         "board" -> Ui18.boardOf(n)?.let { BoardView(it) }
         "map" -> Ui18.mapOf(n)?.let { MapView(it) }
@@ -241,11 +245,24 @@ private fun UiNodeView(n: UiNode, x: UiCtx) {
         "device" -> Ui18.deviceOf(n)?.let { DeviceView(it) }
         "form" -> Ui18.formOf(n)?.let { FormView(it, x.formId(n)) }
         "button" -> {
-            val live = env.userAfter(msg.key).isEmpty() && !msg.streaming && !env.readOnly
-            if (n.s("send") != null || n.s("submit") == null) PillButton(n.s("label").orEmpty(), { env.send(n.s("send") ?: n.s("label").orEmpty()) }, enabled = live)
+            val on = env.userAfter(msg.key).isEmpty() && !msg.streaming && !env.readOnly
+            if (n.s("send") != null || n.s("submit") == null) {
+                // The values that were set in this layout go with it, and its words may name them.
+                val setters = remember(x.root) { x.root?.let(UiAnswers::setters).orEmpty() }; val at = live.at(setters)
+                val label = UiAnswers.filled(n.s("label").orEmpty(), setters, at, live.vars)
+                PillButton(label, { env.send(UiAnswers.pressed(n.s("send") ?: n.s("label").orEmpty(), x.blockId + "/set", label, setters, at, live.vars)) }, enabled = on)
+            }
         }
-        "choices" -> UiChoices(n, x.choiceId(n))
+        "choices" -> UiChoices(n, x.choiceId(n), x.together, UiAnswers.questionName(x.choices.indexOf(n), n))
     }
+}
+
+/** [n] as something to put in order or to change, when the reply asked for that and there is somebody to do it; else as it is read. */
+@Composable
+private fun Sheet(n: UiNode, x: UiCtx, read: @Composable () -> Unit) {
+    val vars = LocalUiLive.current.vars
+    val sheet = if (LocalStill.current || x.root == null) null else remember(n, vars) { UiSheet.of(n, vars) }
+    if (sheet == null) read() else SheetPart(n, sheet, x.blockId + "/" + UiAnswers.partName(x.root!!, n))
 }
 
 /** Text on a card of Home: bold, italic and code as in a chat. A link is only its words, a little quieter: there is nothing to tap. */
@@ -330,30 +347,58 @@ private fun MeterRing(f: Float, col: Color, text: String, modifier: Modifier) {
     }
 }
 
+/** The questions of a layout with more than one: a tap only picks, and one button sends every answer. [on]: not answered yet. */
+private class Together(val root: UiNode, val id: String, val picked: Map<String, Set<Int>>, val on: Boolean, val pick: (String, Set<Int>) -> Unit) {
+    @Composable
+    fun Send() {
+        val env = LocalReplyEnv.current; val msg = LocalMsg.current
+        val given = picked.count { it.value.isNotEmpty() }; val all = UiAnswers.questions(root).size
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            T(if (on) "$given of $all answered" else "Sent", HearthType.caption, if (on) Hearth.colors.textSecondary else Hearth.colors.textMuted, Modifier.weight(1f))
+            if (on) PillButton("Send", { env.send(UiAnswers.picks(root, "$id/choices", root.s("title").orEmpty(), picked)) }, enabled = given > 0 && !msg.streaming && !env.readOnly)
+        }
+    }
+}
+
+@Composable
+private fun rememberTogether(root: UiNode, id: String): Together {
+    val env = LocalReplyEnv.current; val live = LocalUiLive.current; val later = env.userAfter(LocalMsg.current.key)
+    val all = UiAnswers.questions(root)
+    val sent = UiAnswers.find(later, "$id/choices")?.let { UiAnswers.readPicks(root, it) }
+        // An app from before this one answered a single question with a tap.
+        ?: later.firstNotNullOfOrNull { t -> Ui18.splitChoiceAnswer(t)?.let { a -> all.indices.firstOrNull { "$id/${UiAnswers.questionName(it, all[it])}" == a.second }?.let { mapOf(UiAnswers.questionName(it, all[it]) to a.third.toSet()) } } }
+    val picked = sent ?: all.mapIndexed { i, n -> UiAnswers.questionName(i, n).let { k -> k to live.get("p:$k").orEmpty().split(',').mapNotNull { it.toIntOrNull() }.toSet() } }.toMap()
+    return Together(root, id, picked, sent == null) { k, on -> live.put("p:$k", on.sorted().joinToString(",").ifEmpty { null }) }
+}
+
 /** A choices node: tap sends the label (single) or toggles and sends (multi). Answered once the person speaks next. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UiChoices(n: UiNode, id: String) {
+private fun UiChoices(n: UiNode, id: String, together: Together?, name: String) {
     val c = Hearth.colors; val env = LocalReplyEnv.current; val msg = LocalMsg.current
     val options = n.arr("options")!!.map { (it as JsonPrimitive).content }; val multi = n.b("multi")
     val next = env.userAfter(msg.key).firstOrNull()
     val answer = next?.let { Ui18.splitChoiceAnswer(it) }
     val picked: Set<Int>? = when {
+        together != null -> if (together.on) null else together.picked[name].orEmpty()
         next == null -> null
         answer != null && answer.second == id -> answer.third.toSet()
         else -> options.indices.filter { options[it].equals(next.trim(), true) }.toSet()
     }
-    val live = next == null && !msg.streaming && !env.readOnly
-    var sel by remember { mutableStateOf(setOf<Int>()) }
+    val live = if (together != null) together.on && !msg.streaming && !env.readOnly else next == null && !msg.streaming && !env.readOnly
+    var kept by remember { mutableStateOf(setOf<Int>()) }
+    val sel = if (together != null) together.picked[name].orEmpty() else kept
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        n.s("prompt")?.let { T(it, HearthType.rowTitle) }
+        // Beside other questions a question stands nearer to its own answers than to those above it.
+        n.s("prompt")?.let { T(it, HearthType.rowTitle, modifier = Modifier.padding(top = if (together == null) 0.dp else 8.dp)) }
         options.forEachIndexed { i, o ->
             val on = if (picked != null) i in picked else i in sel
             val dim = picked != null && !on
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) c.accentMuted else c.surface).alpha(if (dim) 0.4f else 1f)
                     .clickable(enabled = live, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Choose $o") {
-                        if (multi) sel = if (i in sel) sel - i else sel + i else env.send(Ui18.choiceAnswer(id, options, setOf(i)))
+                        val next = if (i in sel) sel - i else if (multi) sel + i else setOf(i)
+                        if (together != null) together.pick(name, next) else if (multi) kept = next else env.send(Ui18.choiceAnswer(id, options, setOf(i)))
                     }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -361,7 +406,7 @@ private fun UiChoices(n: UiNode, id: String) {
                 if (on) T("✓", HearthType.rowTitle, c.accentText)
             }
         }
-        if (multi && picked == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Send", { env.send(Ui18.choiceAnswer(id, options, sel)) }, enabled = sel.isNotEmpty() && live) }
+        if (multi && picked == null && together == null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { PillButton("Send", { env.send(Ui18.choiceAnswer(id, options, sel)) }, enabled = sel.isNotEmpty() && live) }
     }
 }
 
