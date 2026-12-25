@@ -637,7 +637,16 @@ fn draw_step(ctx: &std::rc::Weak<Ctx>, holder: &gtk::Box, s: &Rc<Steps>, index: 
         line.append(&sign);
         let col = column(2);
         col.set_hexpand(true);
-        col.append(&super::rich::text(title, if i == at { &["name"] } else if i < at { &["dim"] } else { &[] }));
+        col.append(&super::rich::text(
+            title,
+            if i == at {
+                &["name"]
+            } else if i < at {
+                &["dim"]
+            } else {
+                &[]
+            },
+        ));
         if let Some(d) = detail {
             col.append(&super::rich::text(d, &[if i < at { "muted" } else { "dim" }]));
         }

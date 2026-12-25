@@ -973,10 +973,8 @@ pub fn table(ctx: &Rc<Ctx>, live: &Live, n: &Node, width: i32, key: &str) -> Opt
             }
             parts.push(Part { w: cell.upcast(), col: k as i32, sub: 0, wide: 1 });
         }
-        let below: Vec<(String, Option<gtk::Widget>)> = under
-            .iter()
-            .filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| (if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) }, mark_at(r, *c).and_then(|m| mark(m, &vars)))))
-            .collect();
+        let below: Vec<(String, Option<gtk::Widget>)> =
+            under.iter().filter_map(|c| cells.get(*c).filter(|t| !t.is_empty()).map(|t| (if g.columns[*c].trim().is_empty() { t.clone() } else { format!("{}: {t}", g.columns[*c]) }, mark_at(r, *c).and_then(|m| mark(m, &vars))))).collect();
         if !below.is_empty() {
             let col = column(2);
             col.add_css_class("cell-under");
