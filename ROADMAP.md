@@ -4,7 +4,7 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 
 ## Now
 
-- **Rich replies.** Drawings, controls that change the figures, weeks on a scale and small marks are in 1.39.0, better tables and charts in 1.40, countdowns, trend lines and quotes in 1.41. Now: fewer wrong numbers and dates. [#38](https://github.com/justinmdickey/hearth/issues/38)
+- **Rich replies.** Drawings, controls that change the figures, weeks on a scale and small marks are in 1.39.0, better tables and charts in 1.40, countdowns, trend lines and quotes in 1.41, line charts that show small changes and sturdier tables in 1.42. Now: answers that mix up names and days. [#38](https://github.com/justinmdickey/hearth/issues/38)
 
 ## Next
 
