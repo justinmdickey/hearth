@@ -253,9 +253,13 @@ object UiPieces {
         return J("{" + t.substring(m.value.length, comma) + "}")
     }
 
-    /** Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank. Without set values the text is left alone. */
+    /**
+     * Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank.
+     * Without set values braces are plain words, except a formula of numbers ("{2890 - 35}"), which is worked out all the same.
+     */
     fun fill(text: String, vars: Map<String, Double>): String {
-        if (vars.isEmpty() || !text.contains('{')) return text
+        if (!text.contains('{')) return text
+        if (vars.isEmpty()) return formula.replace(text) { m -> m.groupValues[1].takeIf { f -> f.any(Char::isDigit) }?.let { calc(it, vars) }?.let(::number) ?: m.value }
         return formula.replace(text) { m -> calc(m.groupValues[1], vars)?.let(::number) ?: "\u2014" }
     }
 

@@ -287,6 +287,12 @@ class UiPiecesTest {
         assertEquals(mapOf(2 to 1), UiDraw.owners(room, 3.9, 100.0, 60.0))
     }
 
+    @Test fun `a formula of numbers is worked out also where nothing can be set`() {
+        assertEquals("2,855 km thick", UiPieces.fill("{2890 - 35} km thick", emptyMap()))
+        assertEquals("Use {name} and {a + b} here", UiPieces.fill("Use {name} and {a + b} here", emptyMap()))
+        assertEquals("\u2014 km", UiPieces.fill("{a + 1} km", mapOf("b" to 2.0)))
+    }
+
     @Test fun `small slips that have one meaning are read as meant`() {
         fun norm(json: String) = UiPieces.normPart(Json.parseToJsonElement(json).jsonObject).toString()
         assertEquals("""{"type":"table","columns":["","Cloud","Ridge"],"rows":[["Price","899","1,150"],["Rating","4.6","4.4"]]}""", norm("""{"type":"compare","names":"Cloud | Ridge","rows":["Price | 899 | 1,150","Rating | 4.6 | 4.4"]}"""))

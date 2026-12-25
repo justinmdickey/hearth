@@ -786,16 +786,21 @@ pub fn has_formula(s: &str) -> bool {
     (0..c.len()).any(|i| c[i] == '{' && (i + 1..c.len()).find(|&j| c[j] == '{' || c[j] == '}').is_some_and(|j| c[j] == '}' && j > i + 1))
 }
 
-/// Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank. Without set values the text is left alone.
+/// Text with every `{formula}` replaced by its number. One that cannot be worked out becomes a dash, never a 0 or a blank.
+/// Without set values braces are plain words, except a formula of numbers ("{2890 - 35}"), which is worked out all the same.
 pub fn fill(text: &str, vars: &Vars) -> String {
-    if vars.is_empty() || !text.contains('{') {
+    if !text.contains('{') {
         return text.to_owned();
     }
     let c: Vec<char> = text.chars().collect();
     let (mut out, mut from) = (String::new(), 0);
     for (start, end, inner) in formulas_in(&c) {
+        let worked = if vars.is_empty() { Some(&inner).filter(|f| f.chars().any(|x| x.is_ascii_digit())).and_then(|f| calc(f, vars)).map(number) } else { Some(calc(&inner, vars).map_or_else(|| "\u{2014}".to_owned(), number)) };
         out.extend(&c[from..start]);
-        out.push_str(&calc(&inner, vars).map_or_else(|| "\u{2014}".to_owned(), number));
+        match worked {
+            Some(w) => out.push_str(&w),
+            None => out.extend(&c[start..end]),
+        }
         from = end;
     }
     out.extend(&c[from..]);

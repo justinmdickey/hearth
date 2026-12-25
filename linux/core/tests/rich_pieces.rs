@@ -410,6 +410,16 @@ fn words_outside_a_shape_do_not_name_what_lies_inside_it() {
 }
 
 #[test]
+fn a_formula_of_numbers_is_worked_out_also_where_nothing_can_be_set() {
+    let none = p::Vars::new();
+    assert_eq!(p::fill("{2890 - 35} km thick", &none), "2,855 km thick");
+    assert_eq!(p::fill("Use {name} and {a + b} here", &none), "Use {name} and {a + b} here");
+    let mut set = p::Vars::new();
+    set.insert("b".to_owned(), 2.0);
+    assert_eq!(p::fill("{a + 1} km", &set), "\u{2014} km");
+}
+
+#[test]
 fn small_slips_that_have_one_meaning_are_read_as_meant() {
     let norm = |json: &str| Value::Object(p::norm_part(&obj(json)));
     let is = |json: &str| serde_json::from_str::<Value>(json).unwrap();

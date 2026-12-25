@@ -1287,7 +1287,7 @@ children one under the other; the `steps` block written as JSON is read by the s
 written as a list of one is that one; `compare` names or rows written as one line with bars between (`"A | B"`) are those cells; `steps` used as a part is a numbered list of its `lines` (`"1. Title | detail"`, or objects with a title and a detail) under its title; a cell written as a list of one is that one, and a cell that is the text of a mark object (`"{\"text\": ...}"`) is that object; a chart whose `kind` says "stacked" is a stacked bar chart; the children of a
 `form` that have a `name` and no `type` are its fields, and `options` written as one line are split at the commas.
 
-Rules both apps keep when drawing: a money sign written behind a number in a figure, a table cell or a chart label
+Rules both apps keep when drawing: a `{formula}` made of numbers only is worked out in any words, also in a block where nothing can be set (other braces there stay plain words); a money sign written behind a number in a figure, a table cell or a chart label
 ("2,078 $") is written in front ("$2,078"), and a unit that is a money sign with words ("$ per month") puts the sign in
 front and the words behind; a heading row needs two names, so when columns of a table have gone under the rows and
 fewer than two named columns are left in the grid, the others go under as well (each row is its first cell with the
