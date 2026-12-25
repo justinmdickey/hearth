@@ -4,8 +4,8 @@ What is being worked on in Hearth, and what comes after. Each line links to its 
 
 ## Now
 
-- **Rich replies.** Drawings, controls that change the figures, weeks on a scale and small marks are in 1.39.0. Now: the instructions that make the models use them, and fewer wrong numbers. [#38](https://github.com/justinmdickey/hearth/issues/38)
-- **Live cards inside a chat**, right whenever the chat is opened again. They work on Home and on a project's page. [#47](https://github.com/justinmdickey/hearth/issues/47)
+- **Rich replies.** Drawings, controls that change the figures, weeks on a scale and small marks are in 1.39.0, better tables and charts in 1.40.0. Now: fewer wrong numbers, and nothing written after the layout that belongs in it. [#38](https://github.com/justinmdickey/hearth/issues/38)
+- **Live cards inside a chat**, right whenever the chat is opened again. The apps have them from 1.40.0; next they are tried for real. [#47](https://github.com/justinmdickey/hearth/issues/47)
 
 ## Next
 
