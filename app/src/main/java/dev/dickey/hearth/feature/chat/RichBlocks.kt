@@ -468,6 +468,8 @@ fun ChartView(b: MdBlock.Chart, index: Int) {
     val (picked, setPicked) = rememberUi(stateKey(index, "pick"), "")
     val pick = picked.toIntOrNull()
     val colors = seriesColors()
+    // One whole and its parts: one full-width bar, each part named once.
+    if (b.kind == ChartKind.Bar && b.stacked && b.labels.size == 1 && b.series.size > 1) { ShareBar(b); return }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (b.series.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             b.series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(8.dp).clip(CircleShape).background(colors[i % colors.size])); Text(s.name, style = HearthType.caption, color = c.textSecondary) } }

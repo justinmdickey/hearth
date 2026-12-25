@@ -1,0 +1,160 @@
+package dev.dickey.hearth.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.dickey.hearth.feature.chat.MarkdownText
+import dev.dickey.hearth.reply.LocalMsg
+import dev.dickey.hearth.reply.LocalReplyEnv
+import dev.dickey.hearth.reply.MsgCtx
+import dev.dickey.hearth.reply.ReplyEnv
+import dev.dickey.hearth.ui.theme.AccentChoice
+import dev.dickey.hearth.ui.theme.Hearth
+import dev.dickey.hearth.ui.theme.HearthTheme
+import dev.dickey.hearth.ui.theme.ThemeChoice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The newer parts of the `ui` block on the screen (issue #38), 420 wide, dark, light and with large type. Invented data only. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w420dp-h1800dp-xhdpi")
+class UiPiecesScreensTest {
+    @get:Rule val rule = createComposeRule()
+
+    @org.junit.Before fun fresh() { dev.dickey.hearth.feature.chat.UiGuard.resetForTest(androidx.test.core.app.ApplicationProvider.getApplicationContext()) }
+
+    private fun reply(name: String) = javaClass.classLoader!!.getResource("fixtures/ui-pieces/$name.md")!!.readText()
+    private fun block(json: String) = "```ui\n$json\n```"
+
+    private var theme by mutableStateOf(ThemeChoice.Dark)
+    private var large by mutableStateOf(false)
+    private var text by mutableStateOf("")
+
+    private fun show(md: String) {
+        text = md
+        rule.setContent {
+            HearthTheme(theme, AccentChoice.Gold) {
+                val d = LocalDensity.current
+                CompositionLocalProvider(LocalReplyEnv provides ReplyEnv(), LocalMsg provides MsgCtx("k1", "e1", false), LocalDensity provides Density(d.density, if (large) 1.3f else 1f)) {
+                    Column(Modifier.testTag("shot").width(420.dp).background(Hearth.colors.background).padding(16.dp)) { MarkdownText(text, false) }
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+    /** Every text on the screen, for the message of a failed check. */
+    private fun seen(): String = rule.onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().joinToString(" | ") { root ->
+        val out = ArrayList<String>()
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode) { if (n.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text)) n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].forEach { a -> out += a.text }; n.children.forEach(::walk) }
+        walk(root); out.joinToString(" / ")
+    }
+    private fun has(t: String) { if (rule.onAllNodesWithText(t, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) throw AssertionError("no \"$t\" on the screen: " + seen()) }
+    private fun hasNot(t: String) = assertEquals("\"$t\" is on the screen", 0, rule.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().size)
+
+    @Test fun `a week of workouts is lanes over the days, with the sessions behind tabs`() {
+        show(reply("workout"))
+        has("The week"); has("Mon"); has("Sun"); has("Strength"); has("Full A"); has("30 min"); has("off"); has("Squat"); has("3 x 8")
+        rule.onNodeWithText("Notes").performClick(); rule.waitForIdle()
+        has("Rest days: walking and stretching are fine")
+        assertTrue(rule.onAllNodesWithContentDescription("leaf").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a budget is one whole bar with each part named once, and money has its sign in front`() {
+        show(reply("budget"))
+        has("$740"); has("18% of income"); has("Rent"); has("$1,450 · 42%"); has("Shares are of the total shown, $3,460 (Income)")
+        assertTrue(rule.onAllNodesWithContentDescription("35 of 100").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a garden bed is drawn with every label readable`() {
+        show(reply("garden"))
+        assertTrue(rule.onAllNodesWithContentDescription("4x8 ft bed, north at the top").fetchSemanticsNodes().isNotEmpty())
+        has("4x8 ft bed, north at the top")
+    }
+
+    @Test fun `picking a tip moves every figure that follows it`() {
+        show(reply("tip"))
+        has("$15.55"); has("$101.95"); has("$33.98")
+        rule.onNodeWithText("20").performClick(); rule.waitForIdle()
+        has("$17.28"); has("$103.68"); has("$34.56"); hasNot("$33.98")
+    }
+
+    @Test fun `a slider, a switch, ticks, hidden answers and a timer`() {
+        show(reply("controls"))
+        has("10 km"); has("60"); has("1:30"); has("Start"); hasNot("42.2 km"); has("Tap to show")
+        rule.onNodeWithText("Hilly route (adds 10%)").performClick(); rule.waitForIdle()
+        has("66")
+        rule.onNodeWithText("7 min").performClick(); rule.waitForIdle()
+        has("77")
+        rule.onNodeWithText("How far is a marathon?").performClick(); rule.waitForIdle()
+        has("42.2 km")
+        rule.onNodeWithText("Shoes").performClick(); rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithContentDescription("check").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a wide table keeps its grid and writes the long column under each row`() {
+        show(reply("vacuums"))
+        has("MODEL"); has("RATING"); hasNot("NOTES"); has("Notes: Premium; mops, self-emptying base"); has("4.8 ★")
+        assertTrue(rule.onAllNodesWithContentDescription("96 of 100").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a table that fits is drawn as it always was`() {
+        show(block("""{"type":"table","columns":["Planet","Moons"],"rows":[["Earth","1"],["Mars","2"]]}"""))
+        has("PLANET"); has("Mars"); hasNot("Moons: 2")
+    }
+
+    @Test fun `a part that cannot be read is its words, never an empty card`() {
+        show(block("""{"type":"stack","children":[{"type":"draw","caption":"The bed from above","shapes":[{"shape":"blob","label":"Peas"}]},{"type":"slider","name":"a","label":"Amount","min":5,"max":5},{"type":"text","text":"Still here"}]}"""))
+        has("Still here"); has("Part of this layout could not be drawn")
+        assertTrue(rule.onAllNodesWithText("The bed from above", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Amount", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a drawing whose labels have no room lists them under it by number`() {
+        show(block("""{"type":"draw","width":100,"height":40,"shapes":[{"shape":"label","x":50,"y":20,"text":"first of all"},{"shape":"label","x":50,"y":20,"text":"second here"},{"shape":"label","x":50,"y":20,"text":"third here"},{"shape":"label","x":50,"y":20,"text":"fourth here"},{"shape":"label","x":50,"y":20,"text":"fifth here"},{"shape":"label","x":50,"y":20,"text":"sixth has no room"}]}"""))
+        has("1 sixth has no room")
+    }
+
+    /** The pictures in docs/screenshots/ui-pieces: an example reply dark, light and with large type. One reply a test: all of them in one run out of memory. */
+    private fun pictures(name: String) {
+        show(reply(name))
+        for ((suffix, t, big) in listOf(Triple("dark", ThemeChoice.Dark, false), Triple("light", ThemeChoice.Light, false), Triple("large", ThemeChoice.Dark, true))) {
+            theme = t; large = big; rule.waitForIdle()
+            rule.onNodeWithTag("shot").captureRoboImage("../docs/screenshots/ui-pieces/$name-$suffix.png", RoborazziOptions())
+        }
+    }
+    @Test fun `pictures of the workout`() = pictures("workout")
+    @Test fun `pictures of the budget`() = pictures("budget")
+    @Test fun `pictures of the garden`() = pictures("garden")
+    @Test fun `pictures of the tip`() = pictures("tip")
+    @Test fun `pictures of the vacuums`() = pictures("vacuums")
+    @Test fun `pictures of the running plan`() = pictures("running")
+    @Test fun `pictures of the planets`() = pictures("planets")
+    @Test fun `pictures of the heat pump`() = pictures("heatpump")
+    @Test fun `pictures of the controls`() = pictures("controls")
+}

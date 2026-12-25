@@ -1,0 +1,2005 @@
+{
+ "about": "Where the labels of a drawing go. Each case is a draw part, the width it has on the screen (avail) and the text scale; a text is taken to be 0.56 x its size x its length wide. fit is scale, width, height; wants is what each label asks for; placed and key are the outcome. The phone and the desktop app are tested against this file.",
+ "cases": [
+  {
+   "name": "garden 1, phone",
+   "part": {
+    "type": "draw",
+    "width": 100,
+    "height": 70,
+    "caption": "4x8 ft bed, north at the top",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 5,
+      "y": 10,
+      "w": 90,
+      "h": 50,
+      "tone": "muted"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 14,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "good",
+      "label": "Tomatoes ×4"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 29,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "info",
+      "label": "Lettuce ×6"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 44,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "warn",
+      "label": "Carrots"
+     },
+     {
+      "shape": "circle",
+      "x": 15,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "circle",
+      "x": 45,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "circle",
+      "x": 75,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 5,
+      "text": "N ↑ (tallest plants here)",
+      "tone": "muted"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "fit": [
+    2.96,
+    296.0,
+    207.2
+   ],
+   "wants": [
+    {
+     "x": 148.0,
+     "y": 59.2,
+     "text": "Tomatoes ×4",
+     "tone": "good",
+     "room": 232.8,
+     "under": 76.96
+    },
+    {
+     "x": 148.0,
+     "y": 103.6,
+     "text": "Lettuce ×6",
+     "tone": "info",
+     "room": 232.8,
+     "under": 121.36
+    },
+    {
+     "x": 148.0,
+     "y": 148.0,
+     "text": "Carrots",
+     "tone": "warn",
+     "room": 232.8,
+     "under": 165.76
+    },
+    {
+     "x": 148.0,
+     "y": 14.8,
+     "text": "N ↑ (tallest plants here)",
+     "tone": "muted"
+    }
+   ],
+   "placed": [
+    {
+     "x": 148.0,
+     "y": 59.2,
+     "text": "Tomatoes ×4",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 103.6,
+     "text": "Lettuce ×6",
+     "tone": "info",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 148.0,
+     "text": "Carrots",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 14.8,
+     "text": "N ↑ (tallest plants here)",
+     "tone": "muted",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "garden 1, large type",
+   "part": {
+    "type": "draw",
+    "width": 100,
+    "height": 70,
+    "caption": "4x8 ft bed, north at the top",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 5,
+      "y": 10,
+      "w": 90,
+      "h": 50,
+      "tone": "muted"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 14,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "good",
+      "label": "Tomatoes ×4"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 29,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "info",
+      "label": "Lettuce ×6"
+     },
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 44,
+      "w": 80,
+      "h": 12,
+      "fill": true,
+      "tone": "warn",
+      "label": "Carrots"
+     },
+     {
+      "shape": "circle",
+      "x": 15,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "circle",
+      "x": 45,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "circle",
+      "x": 75,
+      "y": 41,
+      "r": 2,
+      "fill": true,
+      "tone": "accent"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 5,
+      "text": "N ↑ (tallest plants here)",
+      "tone": "muted"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1.3,
+   "fit": [
+    2.96,
+    296.0,
+    207.2
+   ],
+   "wants": [
+    {
+     "x": 148.0,
+     "y": 59.2,
+     "text": "Tomatoes ×4",
+     "tone": "good",
+     "room": 232.8,
+     "under": 76.96
+    },
+    {
+     "x": 148.0,
+     "y": 103.6,
+     "text": "Lettuce ×6",
+     "tone": "info",
+     "room": 232.8,
+     "under": 121.36
+    },
+    {
+     "x": 148.0,
+     "y": 148.0,
+     "text": "Carrots",
+     "tone": "warn",
+     "room": 232.8,
+     "under": 165.76
+    },
+    {
+     "x": 148.0,
+     "y": 14.8,
+     "text": "N ↑ (tallest plants here)",
+     "tone": "muted"
+    }
+   ],
+   "placed": [
+    {
+     "x": 148.0,
+     "y": 59.2,
+     "text": "Tomatoes ×4",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 103.6,
+     "text": "Lettuce ×6",
+     "tone": "info",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 148.0,
+     "text": "Carrots",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 14.8,
+     "text": "N ↑ (tallest plants here)",
+     "tone": "muted",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "planets 1, phone",
+   "part": {
+    "type": "draw",
+    "width": 260,
+    "height": 150,
+    "alt": "Eight circles in a row from Mercury to Neptune, sized to true relative width",
+    "shapes": [
+     {
+      "shape": "circle",
+      "x": 7,
+      "y": 70,
+      "r": 1.2,
+      "tone": "muted",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 19,
+      "y": 70,
+      "r": 2.9,
+      "tone": "warn",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 33,
+      "y": 70,
+      "r": 3,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 46,
+      "y": 70,
+      "r": 1.6,
+      "tone": "bad",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 89,
+      "y": 70,
+      "r": 33.5,
+      "tone": "accent",
+      "fill": true,
+      "label": "Jupiter"
+     },
+     {
+      "shape": "circle",
+      "x": 159,
+      "y": 70,
+      "r": 28.5,
+      "tone": "warn",
+      "fill": true,
+      "label": "Saturn"
+     },
+     {
+      "shape": "circle",
+      "x": 208,
+      "y": 70,
+      "r": 12,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 240,
+      "y": 70,
+      "r": 11.5,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "label",
+      "x": 7,
+      "y": 120,
+      "text": "Mercury"
+     },
+     {
+      "shape": "label",
+      "x": 19,
+      "y": 110,
+      "text": "Venus"
+     },
+     {
+      "shape": "label",
+      "x": 33,
+      "y": 100,
+      "text": "Earth"
+     },
+     {
+      "shape": "label",
+      "x": 46,
+      "y": 118,
+      "text": "Mars"
+     },
+     {
+      "shape": "label",
+      "x": 208,
+      "y": 125,
+      "text": "Uranus"
+     },
+     {
+      "shape": "label",
+      "x": 240,
+      "y": 125,
+      "text": "Neptune"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "fit": [
+    1.138,
+    296.0,
+    170.769
+   ],
+   "wants": [
+    {
+     "x": 101.323,
+     "y": 79.692,
+     "text": "Jupiter",
+     "tone": "accent",
+     "room": 74.277,
+     "under": 117.831
+    },
+    {
+     "x": 181.015,
+     "y": 79.692,
+     "text": "Saturn",
+     "tone": "warn",
+     "room": 62.892,
+     "under": 112.138
+    },
+    {
+     "x": 7.969,
+     "y": 136.615,
+     "text": "Mercury",
+     "tone": "plain"
+    },
+    {
+     "x": 21.631,
+     "y": 125.231,
+     "text": "Venus",
+     "tone": "plain"
+    },
+    {
+     "x": 37.569,
+     "y": 113.846,
+     "text": "Earth",
+     "tone": "plain"
+    },
+    {
+     "x": 52.369,
+     "y": 134.338,
+     "text": "Mars",
+     "tone": "plain"
+    },
+    {
+     "x": 236.8,
+     "y": 142.308,
+     "text": "Uranus",
+     "tone": "plain"
+    },
+    {
+     "x": 273.231,
+     "y": 142.308,
+     "text": "Neptune",
+     "tone": "plain"
+    }
+   ],
+   "placed": [
+    {
+     "x": 101.323,
+     "y": 79.692,
+     "text": "Jupiter",
+     "tone": "accent",
+     "size": 12
+    },
+    {
+     "x": 181.015,
+     "y": 79.692,
+     "text": "Saturn",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 23.52,
+     "y": 136.615,
+     "text": "Mercury",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 21.631,
+     "y": 111.231,
+     "text": "Venus",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 37.569,
+     "y": 85.846,
+     "text": "Earth",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 52.369,
+     "y": 162.338,
+     "text": "Mars",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 236.8,
+     "y": 142.308,
+     "text": "Uranus",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 272.48,
+     "y": 156.308,
+     "text": "Neptune",
+     "tone": "plain",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "planets 1, large type",
+   "part": {
+    "type": "draw",
+    "width": 260,
+    "height": 150,
+    "alt": "Eight circles in a row from Mercury to Neptune, sized to true relative width",
+    "shapes": [
+     {
+      "shape": "circle",
+      "x": 7,
+      "y": 70,
+      "r": 1.2,
+      "tone": "muted",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 19,
+      "y": 70,
+      "r": 2.9,
+      "tone": "warn",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 33,
+      "y": 70,
+      "r": 3,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 46,
+      "y": 70,
+      "r": 1.6,
+      "tone": "bad",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 89,
+      "y": 70,
+      "r": 33.5,
+      "tone": "accent",
+      "fill": true,
+      "label": "Jupiter"
+     },
+     {
+      "shape": "circle",
+      "x": 159,
+      "y": 70,
+      "r": 28.5,
+      "tone": "warn",
+      "fill": true,
+      "label": "Saturn"
+     },
+     {
+      "shape": "circle",
+      "x": 208,
+      "y": 70,
+      "r": 12,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "circle",
+      "x": 240,
+      "y": 70,
+      "r": 11.5,
+      "tone": "info",
+      "fill": true
+     },
+     {
+      "shape": "label",
+      "x": 7,
+      "y": 120,
+      "text": "Mercury"
+     },
+     {
+      "shape": "label",
+      "x": 19,
+      "y": 110,
+      "text": "Venus"
+     },
+     {
+      "shape": "label",
+      "x": 33,
+      "y": 100,
+      "text": "Earth"
+     },
+     {
+      "shape": "label",
+      "x": 46,
+      "y": 118,
+      "text": "Mars"
+     },
+     {
+      "shape": "label",
+      "x": 208,
+      "y": 125,
+      "text": "Uranus"
+     },
+     {
+      "shape": "label",
+      "x": 240,
+      "y": 125,
+      "text": "Neptune"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1.3,
+   "fit": [
+    1.138,
+    296.0,
+    170.769
+   ],
+   "wants": [
+    {
+     "x": 101.323,
+     "y": 79.692,
+     "text": "Jupiter",
+     "tone": "accent",
+     "room": 74.277,
+     "under": 117.831
+    },
+    {
+     "x": 181.015,
+     "y": 79.692,
+     "text": "Saturn",
+     "tone": "warn",
+     "room": 62.892,
+     "under": 112.138
+    },
+    {
+     "x": 7.969,
+     "y": 136.615,
+     "text": "Mercury",
+     "tone": "plain"
+    },
+    {
+     "x": 21.631,
+     "y": 125.231,
+     "text": "Venus",
+     "tone": "plain"
+    },
+    {
+     "x": 37.569,
+     "y": 113.846,
+     "text": "Earth",
+     "tone": "plain"
+    },
+    {
+     "x": 52.369,
+     "y": 134.338,
+     "text": "Mars",
+     "tone": "plain"
+    },
+    {
+     "x": 236.8,
+     "y": 142.308,
+     "text": "Uranus",
+     "tone": "plain"
+    },
+    {
+     "x": 273.231,
+     "y": 142.308,
+     "text": "Neptune",
+     "tone": "plain"
+    }
+   ],
+   "placed": [
+    {
+     "x": 101.323,
+     "y": 79.692,
+     "text": "Jupiter",
+     "tone": "accent",
+     "size": 12
+    },
+    {
+     "x": 181.015,
+     "y": 79.692,
+     "text": "Saturn",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 30.576,
+     "y": 136.615,
+     "text": "Mercury",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 21.84,
+     "y": 107.031,
+     "text": "Venus",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 37.569,
+     "y": 77.446,
+     "text": "Earth",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 52.369,
+     "y": 116.138,
+     "text": "1",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 236.8,
+     "y": 142.308,
+     "text": "Uranus",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 265.424,
+     "y": 160.508,
+     "text": "Neptune",
+     "tone": "plain",
+     "size": 12
+    }
+   ],
+   "key": [
+    "1 Mars"
+   ]
+  },
+  {
+   "name": "heatpump 1, phone",
+   "part": {
+    "type": "draw",
+    "width": 48,
+    "height": 70,
+    "caption": "Heating mode",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "bad",
+      "fill": true,
+      "label": "Outside"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "muted",
+      "fill": true,
+      "label": "Fan"
+     },
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "good",
+      "fill": true,
+      "label": "Compressor"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "warn",
+      "fill": true,
+      "label": "Coil"
+     },
+     {
+      "shape": "line",
+      "x1": 22,
+      "y1": 18,
+      "x2": 26,
+      "y2": 18,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 35,
+      "y1": 28,
+      "x2": 35,
+      "y2": 42,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 26,
+      "y1": 52,
+      "x2": 22,
+      "y2": 52,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 13,
+      "y1": 42,
+      "x2": 13,
+      "y2": 28,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 24,
+      "y": 67,
+      "text": "heat flows IN",
+      "tone": "bad"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "fit": [
+    6.167,
+    296.0,
+    431.667
+   ],
+   "wants": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Outside",
+     "tone": "bad",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Fan",
+     "tone": "muted",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "good",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Coil",
+     "tone": "warn",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows IN",
+     "tone": "bad"
+    }
+   ],
+   "placed": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Outside",
+     "tone": "bad",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Fan",
+     "tone": "muted",
+     "size": 12
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Coil",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows IN",
+     "tone": "bad",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "heatpump 1, large type",
+   "part": {
+    "type": "draw",
+    "width": 48,
+    "height": 70,
+    "caption": "Heating mode",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "bad",
+      "fill": true,
+      "label": "Outside"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "muted",
+      "fill": true,
+      "label": "Fan"
+     },
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "good",
+      "fill": true,
+      "label": "Compressor"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "warn",
+      "fill": true,
+      "label": "Coil"
+     },
+     {
+      "shape": "line",
+      "x1": 22,
+      "y1": 18,
+      "x2": 26,
+      "y2": 18,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 35,
+      "y1": 28,
+      "x2": 35,
+      "y2": 42,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 26,
+      "y1": 52,
+      "x2": 22,
+      "y2": 52,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 13,
+      "y1": 42,
+      "x2": 13,
+      "y2": 28,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 24,
+      "y": 67,
+      "text": "heat flows IN",
+      "tone": "bad"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1.3,
+   "fit": [
+    6.167,
+    296.0,
+    431.667
+   ],
+   "wants": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Outside",
+     "tone": "bad",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Fan",
+     "tone": "muted",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "good",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Coil",
+     "tone": "warn",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows IN",
+     "tone": "bad"
+    }
+   ],
+   "placed": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Outside",
+     "tone": "bad",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Fan",
+     "tone": "muted",
+     "size": 12
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Coil",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows IN",
+     "tone": "bad",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "heatpump 2, phone",
+   "part": {
+    "type": "draw",
+    "width": 48,
+    "height": 70,
+    "caption": "Cooling mode (reversed)",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "good",
+      "fill": true,
+      "label": "Inside"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "warn",
+      "fill": true,
+      "label": "Coil"
+     },
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "muted",
+      "fill": true,
+      "label": "Compressor"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "bad",
+      "fill": true,
+      "label": "Outside"
+     },
+     {
+      "shape": "line",
+      "x1": 22,
+      "y1": 18,
+      "x2": 26,
+      "y2": 18,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 35,
+      "y1": 28,
+      "x2": 35,
+      "y2": 42,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 26,
+      "y1": 52,
+      "x2": 22,
+      "y2": 52,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 13,
+      "y1": 42,
+      "x2": 13,
+      "y2": 28,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 24,
+      "y": 67,
+      "text": "heat flows OUT",
+      "tone": "good"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1,
+   "fit": [
+    6.167,
+    296.0,
+    431.667
+   ],
+   "wants": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Inside",
+     "tone": "good",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Coil",
+     "tone": "warn",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "muted",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Outside",
+     "tone": "bad",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows OUT",
+     "tone": "good"
+    }
+   ],
+   "placed": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Inside",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Coil",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "muted",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Outside",
+     "tone": "bad",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows OUT",
+     "tone": "good",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "heatpump 2, large type",
+   "part": {
+    "type": "draw",
+    "width": 48,
+    "height": 70,
+    "caption": "Cooling mode (reversed)",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "good",
+      "fill": true,
+      "label": "Inside"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "warn",
+      "fill": true,
+      "label": "Coil"
+     },
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "muted",
+      "fill": true,
+      "label": "Compressor"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "bad",
+      "fill": true,
+      "label": "Outside"
+     },
+     {
+      "shape": "line",
+      "x1": 22,
+      "y1": 18,
+      "x2": 26,
+      "y2": 18,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 35,
+      "y1": 28,
+      "x2": 35,
+      "y2": 42,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 26,
+      "y1": 52,
+      "x2": 22,
+      "y2": 52,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 13,
+      "y1": 42,
+      "x2": 13,
+      "y2": 28,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 24,
+      "y": 67,
+      "text": "heat flows OUT",
+      "tone": "good"
+     }
+    ]
+   },
+   "avail": 296,
+   "scale": 1.3,
+   "fit": [
+    6.167,
+    296.0,
+    431.667
+   ],
+   "wants": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Inside",
+     "tone": "good",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Coil",
+     "tone": "warn",
+     "room": 107.0,
+     "under": 172.667
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "muted",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Outside",
+     "tone": "bad",
+     "room": 107.0,
+     "under": 382.333
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows OUT",
+     "tone": "good"
+    }
+   ],
+   "placed": [
+    {
+     "x": 80.167,
+     "y": 111.0,
+     "text": "Inside",
+     "tone": "good",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 111.0,
+     "text": "Coil",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 80.167,
+     "y": 320.667,
+     "text": "Compressor",
+     "tone": "muted",
+     "size": 12
+    },
+    {
+     "x": 215.833,
+     "y": 320.667,
+     "text": "Outside",
+     "tone": "bad",
+     "size": 12
+    },
+    {
+     "x": 148.0,
+     "y": 413.167,
+     "text": "heat flows OUT",
+     "tone": "good",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "heatpump 1, half a row",
+   "part": {
+    "type": "draw",
+    "width": 48,
+    "height": 70,
+    "caption": "Heating mode",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "bad",
+      "fill": true,
+      "label": "Outside"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 8,
+      "w": 18,
+      "h": 20,
+      "tone": "muted",
+      "fill": true,
+      "label": "Fan"
+     },
+     {
+      "shape": "rect",
+      "x": 4,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "good",
+      "fill": true,
+      "label": "Compressor"
+     },
+     {
+      "shape": "rect",
+      "x": 26,
+      "y": 42,
+      "w": 18,
+      "h": 20,
+      "tone": "warn",
+      "fill": true,
+      "label": "Coil"
+     },
+     {
+      "shape": "line",
+      "x1": 22,
+      "y1": 18,
+      "x2": 26,
+      "y2": 18,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 35,
+      "y1": 28,
+      "x2": 35,
+      "y2": 42,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 26,
+      "y1": 52,
+      "x2": 22,
+      "y2": 52,
+      "arrow": true
+     },
+     {
+      "shape": "line",
+      "x1": 13,
+      "y1": 42,
+      "x2": 13,
+      "y2": 28,
+      "arrow": true
+     },
+     {
+      "shape": "label",
+      "x": 24,
+      "y": 67,
+      "text": "heat flows IN",
+      "tone": "bad"
+     }
+    ]
+   },
+   "avail": 140,
+   "scale": 1,
+   "fit": [
+    2.917,
+    140.0,
+    204.167
+   ],
+   "wants": [
+    {
+     "x": 37.917,
+     "y": 52.5,
+     "text": "Outside",
+     "tone": "bad",
+     "room": 48.5,
+     "under": 81.667
+    },
+    {
+     "x": 102.083,
+     "y": 52.5,
+     "text": "Fan",
+     "tone": "muted",
+     "room": 48.5,
+     "under": 81.667
+    },
+    {
+     "x": 37.917,
+     "y": 151.667,
+     "text": "Compressor",
+     "tone": "good",
+     "room": 48.5,
+     "under": 180.833
+    },
+    {
+     "x": 102.083,
+     "y": 151.667,
+     "text": "Coil",
+     "tone": "warn",
+     "room": 48.5,
+     "under": 180.833
+    },
+    {
+     "x": 70.0,
+     "y": 195.417,
+     "text": "heat flows IN",
+     "tone": "bad"
+    }
+   ],
+   "placed": [
+    {
+     "x": 37.917,
+     "y": 52.5,
+     "text": "Outside",
+     "tone": "bad",
+     "size": 12
+    },
+    {
+     "x": 102.083,
+     "y": 52.5,
+     "text": "Fan",
+     "tone": "muted",
+     "size": 12
+    },
+    {
+     "x": 37.917,
+     "y": 189.833,
+     "text": "Compressor",
+     "tone": "good",
+     "size": 11
+    },
+    {
+     "x": 102.083,
+     "y": 151.667,
+     "text": "Coil",
+     "tone": "warn",
+     "size": 12
+    },
+    {
+     "x": 70.0,
+     "y": 167.417,
+     "text": "heat flows IN",
+     "tone": "bad",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "a label too wide for its shape goes under it",
+   "part": {
+    "type": "draw",
+    "shapes": [
+     {
+      "shape": "rect",
+      "x": 10,
+      "y": 10,
+      "w": 12,
+      "h": 12,
+      "label": "Compressor unit"
+     },
+     {
+      "shape": "circle",
+      "x": 70,
+      "y": 20,
+      "r": 14,
+      "fill": true,
+      "tone": "good",
+      "label": "Sun"
+     }
+    ]
+   },
+   "avail": 300,
+   "scale": 1,
+   "fit": [
+    3.0,
+    300.0,
+    180.0
+   ],
+   "wants": [
+    {
+     "x": 48.0,
+     "y": 48.0,
+     "text": "Compressor unit",
+     "tone": "plain",
+     "room": 32.0,
+     "under": 66.0
+    },
+    {
+     "x": 210.0,
+     "y": 60.0,
+     "text": "Sun",
+     "tone": "good",
+     "room": 82.0,
+     "under": 102.0
+    }
+   ],
+   "placed": [
+    {
+     "x": 48.0,
+     "y": 75.0,
+     "text": "Compressor unit",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 210.0,
+     "y": 60.0,
+     "text": "Sun",
+     "tone": "good",
+     "size": 12
+    }
+   ],
+   "key": []
+  },
+  {
+   "name": "labels on one spot move down, up, then get numbers",
+   "part": {
+    "type": "draw",
+    "width": 100,
+    "height": 40,
+    "shapes": [
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "first of all"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "second here"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "third here"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "fourth here"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "fifth here"
+     },
+     {
+      "shape": "label",
+      "x": 50,
+      "y": 20,
+      "text": "sixth has no room",
+      "tone": "bad"
+     }
+    ]
+   },
+   "avail": 300,
+   "scale": 1,
+   "fit": [
+    3.0,
+    300.0,
+    120.0
+   ],
+   "wants": [
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "first of all",
+     "tone": "plain"
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "second here",
+     "tone": "plain"
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "third here",
+     "tone": "plain"
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "fourth here",
+     "tone": "plain"
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "fifth here",
+     "tone": "plain"
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "sixth has no room",
+     "tone": "bad"
+    }
+   ],
+   "placed": [
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "first of all",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 150.0,
+     "y": 74.0,
+     "text": "second here",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 150.0,
+     "y": 46.0,
+     "text": "third here",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 150.0,
+     "y": 88.0,
+     "text": "fourth here",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 150.0,
+     "y": 32.0,
+     "text": "fifth here",
+     "tone": "plain",
+     "size": 12
+    },
+    {
+     "x": 150.0,
+     "y": 60.0,
+     "text": "1",
+     "tone": "plain",
+     "size": 11
+    }
+   ],
+   "key": [
+    "1 sixth has no room"
+   ]
+  },
+  {
+   "name": "a label wider than the drawing is listed under it",
+   "part": {
+    "type": "draw",
+    "width": 40,
+    "height": 40,
+    "shapes": [
+     {
+      "shape": "line",
+      "x1": 5,
+      "y1": 30,
+      "x2": 35,
+      "y2": 30,
+      "arrow": true,
+      "label": "a very long label that cannot fit across this small drawing at all"
+     },
+     {
+      "shape": "path",
+      "points": [
+       [
+        5,
+        5
+       ],
+       [
+        35,
+        5
+       ],
+       [
+        20,
+        25
+       ]
+      ],
+      "closed": true,
+      "fill": true,
+      "tone": "info",
+      "label": "sail"
+     },
+     {
+      "shape": "rect",
+      "x": 2,
+      "y": 2,
+      "w": 10,
+      "h": 36,
+      "share": 0.4,
+      "tone": "accent",
+      "label": "40%"
+     }
+    ]
+   },
+   "avail": 120,
+   "scale": 1,
+   "fit": [
+    3.0,
+    120.0,
+    120.0
+   ],
+   "wants": [
+    {
+     "x": 60.0,
+     "y": 82.0,
+     "text": "a very long label that cannot fit across this small drawing at all",
+     "tone": "plain"
+    },
+    {
+     "x": 60.0,
+     "y": 35.0,
+     "text": "sail",
+     "tone": "info"
+    },
+    {
+     "x": 21.0,
+     "y": 60.0,
+     "text": "40%",
+     "tone": "plain",
+     "room": 26.0,
+     "under": 114.0
+    }
+   ],
+   "placed": [
+    {
+     "x": 60.0,
+     "y": 82.0,
+     "text": "1",
+     "tone": "plain",
+     "size": 11
+    },
+    {
+     "x": 60.0,
+     "y": 35.0,
+     "text": "sail",
+     "tone": "info",
+     "size": 12
+    },
+    {
+     "x": 21.0,
+     "y": 60.0,
+     "text": "40%",
+     "tone": "plain",
+     "size": 12
+    }
+   ],
+   "key": [
+    "1 a very long label that cannot fit across this small drawing at all"
+   ]
+  },
+  {
+   "name": "a tall drawing is held to 1.6 times its width",
+   "part": {
+    "type": "draw",
+    "width": 20,
+    "height": 100,
+    "shapes": [
+     {
+      "shape": "circle",
+      "x": 10,
+      "y": 50,
+      "r": 8,
+      "share": 0.5,
+      "side": "right",
+      "label": "half"
+     }
+    ]
+   },
+   "avail": 300,
+   "scale": 1,
+   "fit": [
+    4.8,
+    96.0,
+    480.0
+   ],
+   "wants": [
+    {
+     "x": 48.0,
+     "y": 240.0,
+     "text": "half",
+     "tone": "plain",
+     "room": 72.8,
+     "under": 278.4
+    }
+   ],
+   "placed": [
+    {
+     "x": 48.0,
+     "y": 240.0,
+     "text": "half",
+     "tone": "plain",
+     "size": 12
+    }
+   ],
+   "key": []
+  }
+ ]
+}

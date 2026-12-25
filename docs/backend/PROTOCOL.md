@@ -60,7 +60,7 @@ A frame that fails schema validation is answered the same way it would be if it 
 ```jsonc
 → {"v":1,"seq":1,"id":"r1","type":"hello",
    "clientVersion":"0.0.1",
-   "capabilities":{"protocolVersions":[1],"reducedData":false,"wantsThinkingDeltas":true}}
+   "capabilities":{"protocolVersions":[1],"reducedData":false,"wantsThinkingDeltas":true,"features":["ui2"]}}
 
 ← {"v":1,"seq":1,"id":"r1","type":"hello.ok",
    "daemonVersion":"0.0.1","piVersion":"0.84.3",

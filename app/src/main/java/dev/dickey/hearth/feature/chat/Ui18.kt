@@ -33,12 +33,11 @@ class UiRead(val block: UiBlock?, val trims: List<String>, val broken: List<Stri
  */
 object Ui18 {
     private const val MAX_CHARS = UiTrim.CHARS; private const val MAX_NODES = UiTrim.NODES; private const val MAX_DEPTH = UiTrim.DEPTH; private const val MAX_KIDS = UiTrim.CHILDREN
-    private class Bad : Exception()
-    private fun bad(): Nothing = throw Bad()
+    private fun bad(): Nothing = throw UiPieces.Bad()
 
     private val containers = setOf("stack", "grid", "card", "section", "tabs")
     private val alias = mapOf("metric" to "stat", "gauge" to "meter", "progress" to "meter")
-    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board")
+    private val known = containers + setOf("text", "stat", "meter", "notice", "tags", "pairs", "list", "sources", "image", "chart", "table", "timeline", "map", "weather", "audio", "device", "choices", "button", "form", "field", "board", "slider", "pick", "toggle", "timer", "draw", "lanes")
     private val levels = setOf("info", "success", "warning", "error")
     private val colour = Regex("^#[0-9a-fA-F]{3,8}$")
 
@@ -57,7 +56,7 @@ object Ui18 {
             else runCatching { HJson.parseToJsonElement(body) }.getOrNull() ?: LenientJson.parse(body)
         } catch (_: Exception) { null } ?: return UiRead(null, emptyList(), emptyList())
         if (raw !is JsonObject) return UiRead(null, emptyList(), emptyList())
-        val trimmed = UiTrim.trim(raw)
+        val trimmed = UiTrim.trim(UiPieces.braces(raw))   // a formula's forgotten closing brace is put back first
         val trims = ArrayList(trimmed.trims)
         val title = info.trim().let { t -> UiTrim.cut(t, UiTrim.TITLE).also { if (it != t) trims.add(0, "layout:length") } }
         val broken = ArrayList<String>()
@@ -71,13 +70,15 @@ object Ui18 {
     private fun build(info: String, tree: JsonObject, broken: MutableList<String>): UiBlock? {
         return try {
             var count = 0
+            val x = UiPieces.Ctx.of(tree)   // the block's values as first shown, for every formula in it
             fun node(e: JsonElement, depth: Int, inForm: Boolean): UiNode {
                 if (e is JsonPrimitive && e.isString) { if (++count > MAX_NODES || depth > MAX_DEPTH + 1) bad(); return UiNode("text", JsonObject(mapOf("text" to e))) }
-                val o = e as? JsonObject ?: bad()
+                val o0 = e as? JsonObject ?: bad()
                 // Words may lie one level below the last: that is where a part that lay too deep ends up (UiTrim).
-                if (depth > MAX_DEPTH && !(depth == MAX_DEPTH + 1 && (o["type"] as? JsonPrimitive)?.content == "text")) bad()
+                if (depth > MAX_DEPTH && !(depth == MAX_DEPTH + 1 && (o0["type"] as? JsonPrimitive)?.content == "text")) bad()
                 if (++count > MAX_NODES) bad()
-                checkColours(o)
+                checkColours(o0)
+                val o = UiPieces.normPart(o0)   // other spellings of the newer parts, under their own names
                 var t = (o["type"] as? JsonPrimitive)?.content ?: bad()
                 t = alias[t] ?: t
                 if (t !in known) bad()                                                                            // unknown: its words, where it stands
@@ -86,7 +87,7 @@ object Ui18 {
                     if (a.size > max) bad()
                     val out = ArrayList<UiNode>()
                     for (c in a) {
-                        try { out += node(c, depth + 1, form) } catch (_: Bad) {
+                        try { out += node(c, depth + 1, form) } catch (_: UiPieces.Bad) {
                             broken += UiTrim.kind(c) + ":broken"
                             UiTrim.fallbackNode(c)?.let { out += UiNode("text", it) }
                         }
@@ -113,13 +114,14 @@ object Ui18 {
                             title to parts(ch, MAX_KIDS, inForm)
                         })
                     }
-                    "text" -> { req("text"); UiNode(t, o) }
-                    "stat" -> { req("label", "value"); UiNode(t, o) }
-                    "meter" -> { if (o["value"] == null || UiNode(t, o).n("value") == null) bad(); UiNode(t, o) }
-                    "notice" -> { req("level", "text"); if ((o["level"] as JsonPrimitive).content !in levels) bad(); UiNode(t, o) }
+                    "slider", "pick", "toggle", "timer", "draw", "lanes" -> UiNode(t, UiPieces.check(t, o, x, broken) ?: bad())
+                    "text" -> { req("text"); UiPieces.formulas(o["text"], x); UiNode(t, o) }
+                    "stat" -> { req("label", "value"); UiPieces.name(o, false, x); UiPieces.formulas(o["value"], x); UiNode(t, o) }
+                    "meter" -> { UiPieces.name(o, false, x); if (o["value"] == null || (UiNode(t, o).n("value") == null && UiPieces.value(o["value"], x.vars) == null)) bad(); UiNode(t, o) }
+                    "notice" -> { req("level", "text"); if ((o["level"] as JsonPrimitive).content !in levels) bad(); UiPieces.formulas(o["text"], x); UiNode(t, o) }
                     "tags" -> { items(1, 40); UiNode(t, o) }
-                    "list" -> { items(1, 40); UiNode(t, o) }
-                    "pairs" -> { items(1, 40).forEach { val po = it as? JsonObject ?: bad(); if (po["label"] == null || po["value"] == null) bad() }; UiNode(t, o) }
+                    "list" -> { items(1, 40).forEach { if (it is JsonObject) UiPieces.mark(it, x) }; UiNode(t, o) }
+                    "pairs" -> { items(1, 40).forEach { val po = it as? JsonObject ?: bad(); if (po["label"] == null || po["value"] == null) bad(); UiPieces.mark(po, x); UiPieces.formulas(po["value"], x) }; UiNode(t, o) }
                     "sources" -> {
                         val sc = Blocks18.sources(items(1, 8).joinToString("\n") { i ->
                             val so = i as? JsonObject ?: bad(); val title = (so["title"] as? JsonPrimitive)?.content ?: bad()
@@ -130,8 +132,15 @@ object Ui18 {
                         if (sc == null) bad(); UiNode(t, o)
                     }
                     "image" -> { req("src", "alt"); val s = (o["src"] as JsonPrimitive).content; if (Markdown.safePath(s) == null || !s.startsWith("files/") || s.substringAfterLast('.', "").lowercase() !in setOf("png", "jpg", "jpeg", "gif", "webp")) bad(); UiNode(t, o) }
-                    "chart" -> { if (chartOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
-                    "table" -> { if (tableOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
+                    "chart" -> { if (chartOf(UiNode(t, o), x.vars) == null) bad(); UiNode(t, o) }
+                    "table" -> {
+                        if (tableOf(UiNode(t, o)) == null) bad()
+                        (o["rows"] as JsonArray).forEach { r -> (r as JsonArray).forEach { c ->
+                            if (c is JsonObject) { val words = c["text"]; if (words != null && words !is JsonNull && ((words as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.length ?: 0) !in 1..80) bad(); UiPieces.mark(c, x); if (listOf("text", "bar", "ring", "dots", "icon").none { it in c }) bad() }
+                            UiPieces.formulas(c, x)
+                        } }
+                        UiNode(t, o)
+                    }
                     "timeline" -> { val a = o["events"] as? JsonArray ?: bad(); if (a.size !in 2..20) bad(); if (timelineOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "board" -> { val a = o["rows"] as? JsonArray ?: bad(); if (a.size !in 1..12) bad(); if (boardOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
                     "map" -> { if (mapOf(UiNode(t, o)) == null) bad(); UiNode(t, o) }
@@ -162,7 +171,7 @@ object Ui18 {
             fun walk(n: UiNode) { if (n.type == "form" && ++forms > UiTrim.FORMS) bad(); n.kids.forEach(::walk); n.tabs.forEach { it.second.forEach(::walk) } }
             walk(root)
             UiBlock(info.ifEmpty { null }, root, partial = broken.isNotEmpty())
-        } catch (_: Bad) { null } catch (_: Exception) { null }
+        } catch (_: UiPieces.Bad) { null } catch (_: Exception) { null }
     }
 
     private fun checkColours(o: JsonObject) { o.forEach { (k, v) -> if (v is JsonPrimitive && v.isString && colour.matches(v.content)) bad(); if (k == "color" || k == "colour") bad() } }
@@ -202,11 +211,12 @@ object Ui18 {
         return BoardBlock(n.s("title")?.takeIf { it.length <= 80 }, out, n.s("footer")?.takeIf { it.length <= 160 })
     }
 
-    fun chartOf(n: UiNode): MdBlock.Chart? {
+    /** A value of a series may be a formula over the block's values ([vars]). */
+    fun chartOf(n: UiNode, vars: Map<String, Double> = emptyMap()): MdBlock.Chart? {
         val kind = when (n.s("kind")) { "bar" -> ChartKind.Bar; "line" -> ChartKind.Line; else -> return null }
         val labels = n.arr("labels")?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null
         val series = n.arr("series")?.map { s ->
-            val so = s as? JsonObject ?: return null; val vals = (so["values"] as? JsonArray)?.map { v -> ((v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.let { it.doubleOrNull } ?: Double.NaN) } ?: return null
+            val so = s as? JsonObject ?: return null; val vals = (so["values"] as? JsonArray)?.map { v -> ((v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.let { if (it.isString) (UiPieces.value(it, vars) ?: return null) else it.doubleOrNull } ?: Double.NaN) } ?: return null
             if (vals.size != labels.size) return null
             ChartSeries((so["name"] as? JsonPrimitive)?.content.orEmpty(), vals)
         } ?: return null
@@ -220,12 +230,19 @@ object Ui18 {
         return MdBlock.Chart(kind, labels, series, n.s("unit").orEmpty(), n.b("stacked") && kind == ChartKind.Bar, ref)
     }
 
-    fun tableOf(n: UiNode): MdBlock.Table? {
+    /** A cell may be an object (its words under `text`, with a mark beside them: [cellsOf]); words that follow a value are filled from [vars]. */
+    fun tableOf(n: UiNode, vars: Map<String, Double> = emptyMap()): MdBlock.Table? {
         val cols = n.arr("columns")?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null
-        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: return null } ?: return null } ?: return null
+        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> UiPieces.fill(if (c is JsonObject) (c["text"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty() else (c as? JsonPrimitive)?.content ?: return null, vars) } ?: return null } ?: return null
         if (cols.isEmpty() || cols.size > 8 || rows.size > 60 || rows.any { it.size != cols.size }) return null
         fun cell(t: String) = listOf(Span(t))
         return MdBlock.Table(cols.map(::cell), rows.map { r -> r.map(::cell) }, cols.indices.map { c -> rows.any { Markdown.number(it[c]) != null } && rows.all { it[c].isEmpty() || Markdown.number(it[c]) != null } })
+    }
+
+    /** The marks of a table's cells, row by row (null: a cell of words only). Null when no cell carries one. */
+    fun cellsOf(n: UiNode): List<List<JsonObject?>>? {
+        val rows = n.arr("rows")?.map { r -> (r as? JsonArray)?.map { c -> (c as? JsonObject)?.takeIf { o -> listOf("bar", "ring", "dots", "icon", "tone").any { it in o } } } ?: return null } ?: return null
+        return rows.takeIf { rs -> rs.any { r -> r.any { it != null } } }
     }
 
     fun fieldOf(n: UiNode): FormField? {

@@ -166,6 +166,8 @@ class PiHostClient(
                         put("protocolVersions", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(1)) })
                         put("reducedData", false)
                         put("wantsThinkingDeltas", false)
+                        // What this app can draw beyond the first ui block (formulas, drawings, lanes, marks, timers): a server may only send those to an app that says so.
+                        put("features", kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive(dev.dickey.hearth.feature.chat.UiTrim.FEATURE)) })
                     })
                 }
             }

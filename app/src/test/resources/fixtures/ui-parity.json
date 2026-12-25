@@ -1,7 +1,7 @@
 {
  "about": "One set of cases that the server, the phone app and the desktop app read alike. The same file, byte for byte, in all three. Each has a test that fails when its own limits differ from `spec` or when a case comes out differently. `trims` and `broken` are sorted. `outline` is null when the block is refused, and then `reason` says why.",
  "spec": {
-  "version": 1,
+  "version": 2,
   "chars": 12000,
   "title": 80,
   "nodes": 80,
@@ -158,6 +158,10 @@
     [
      "rows[][]",
      80
+    ],
+    [
+     "rows[][].text",
+     80
     ]
    ],
    "timeline": [
@@ -231,6 +235,74 @@
      "placeholder",
      60
     ]
+   ],
+   "slider": [
+    [
+     "label",
+     60
+    ],
+    [
+     "unit",
+     40
+    ]
+   ],
+   "pick": [
+    [
+     "label",
+     60
+    ],
+    [
+     "unit",
+     40
+    ]
+   ],
+   "toggle": [
+    [
+     "label",
+     60
+    ]
+   ],
+   "timer": [
+    [
+     "label",
+     60
+    ]
+   ],
+   "draw": [
+    [
+     "caption",
+     120
+    ],
+    [
+     "alt",
+     200
+    ],
+    [
+     "shapes[].text",
+     60
+    ],
+    [
+     "shapes[].label",
+     60
+    ]
+   ],
+   "lanes": [
+    [
+     "title",
+     80
+    ],
+    [
+     "labels[]",
+     20
+    ],
+    [
+     "rows[].label",
+     30
+    ],
+    [
+     "rows[].items[].label",
+     40
+    ]
    ]
   },
   "lists": {
@@ -289,6 +361,28 @@
      "rows",
      12
     ]
+   ],
+   "pick": [
+    [
+     "options",
+     8
+    ]
+   ],
+   "draw": [
+    [
+     "shapes",
+     60
+    ]
+   ],
+   "lanes": [
+    [
+     "labels",
+     31
+    ],
+    [
+     "rows",
+     12
+    ]
    ]
   },
   "fallbackWords": [
@@ -314,7 +408,8 @@
    "total",
    "children",
    "tabs",
-   "content"
+   "content",
+   "shapes"
   ]
  },
  "cases": [
@@ -3786,6 +3881,958 @@
    "broken": [
     "stat:broken"
    ]
+  },
+  {
+   "name": "pieces: a slider, a pick and a toggle with words that follow",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"rate\",\"label\":\"Rate\",\"min\":3,\"max\":10,\"value\":6.5,\"step\":0.125,\"unit\":\"%\"},{\"type\":\"pick\",\"name\":\"years\",\"label\":\"Years\",\"options\":[15,30],\"value\":30},{\"type\":\"toggle\",\"name\":\"tax\",\"label\":\"Include tax\"},{\"type\":\"stat\",\"name\":\"payment\",\"label\":\"Monthly\",\"value\":\"{round(320000 * (rate / 1200) / (1 - (1 + rate / 1200) ^ (-years * 12)), 2)}\",\"unit\":\"$\"},{\"type\":\"text\",\"text\":\"In all: {payment * years * 12}, tax {tax}\"}]}",
+   "outline": "stack[slider,pick,toggle,stat,text(In all: {payment * years * 12}, tax {tax})]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "rate",
+      "label": "Rate",
+      "min": 3,
+      "max": 10,
+      "value": 6.5,
+      "step": 0.125,
+      "unit": "%"
+     },
+     {
+      "type": "pick",
+      "name": "years",
+      "label": "Years",
+      "options": [
+       15,
+       30
+      ],
+      "value": 30
+     },
+     {
+      "type": "toggle",
+      "name": "tax",
+      "label": "Include tax"
+     },
+     {
+      "type": "stat",
+      "name": "payment",
+      "label": "Monthly",
+      "value": "{round(320000 * (rate / 1200) / (1 - (1 + rate / 1200) ^ (-years * 12)), 2)}",
+      "unit": "$"
+     },
+     {
+      "type": "text",
+      "text": "In all: {payment * years * 12}, tax {tax}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a formula that cannot be worked out leaves that part as words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"rate\",\"min\":1,\"max\":9},{\"type\":\"stat\",\"label\":\"Monthly\",\"value\":\"{rate * months}\"},{\"type\":\"text\",\"text\":\"Rate {rate}\"}]}",
+   "outline": "stack[slider,text(Monthly · {rate * months}),text(Rate {rate})]",
+   "trims": [],
+   "broken": [
+    "stat:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "rate",
+      "min": 1,
+      "max": 9
+     },
+     {
+      "type": "stat",
+      "label": "Monthly",
+      "value": "{rate * months}"
+     },
+     {
+      "type": "text",
+      "text": "Rate {rate}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: braces with nothing to set are plain words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Use {name} here\"}]}",
+   "outline": "stack[text(Use {name} here)]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Use {name} here"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: other names for a control",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"range\",\"name\":\"loan amount\",\"min\":0,\"max\":10,\"start\":4},{\"type\":\"select\",\"name\":\"tip\",\"choices\":[\"15%\",\"18%\",\"20%\"],\"default\":\"18%\"},{\"type\":\"switch\",\"name\":\"round_up\",\"label\":\"Round up\",\"on\":true},{\"type\":\"text\",\"text\":\"{loan_amount} {tip} {round_up}\"}]}",
+   "outline": "stack[slider,pick,toggle,text({loan_amount} {tip} {round_up})]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "range",
+      "name": "loan amount",
+      "min": 0,
+      "max": 10,
+      "start": 4
+     },
+     {
+      "type": "select",
+      "name": "tip",
+      "choices": [
+       "15%",
+       "18%",
+       "20%"
+      ],
+      "default": "18%"
+     },
+     {
+      "type": "switch",
+      "name": "round_up",
+      "label": "Round up",
+      "on": true
+     },
+     {
+      "type": "text",
+      "text": "{loan_amount} {tip} {round_up}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a slider with min not below max is words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"slider\",\"name\":\"a\",\"label\":\"Amount\",\"min\":5,\"max\":5}]}",
+   "outline": "stack[text(Before),text(Amount)]",
+   "trims": [],
+   "broken": [
+    "slider:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "slider",
+      "name": "a",
+      "label": "Amount",
+      "min": 5,
+      "max": 5
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a pick with more than eight options keeps eight",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"pick\",\"name\":\"n\",\"label\":\"Count\",\"options\":[1,2,3,4,5,6,7,8,9,10]},{\"type\":\"text\",\"text\":\"{n * 2}\"}]}",
+   "outline": "stack[pick,text({n * 2})]",
+   "trims": [
+    "pick:count"
+   ],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "pick",
+      "name": "n",
+      "label": "Count",
+      "options": [
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8
+      ]
+     },
+     {
+      "type": "text",
+      "text": "{n * 2}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a control that nothing follows becomes its words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"pick\",\"name\":\"tip\",\"label\":\"Tip\",\"options\":[15,18,20]},{\"type\":\"text\",\"text\":\"Each pays 33.98\"}]}",
+   "outline": "stack[text(Tip\n\n15 · 18 · 20),text(Each pays 33.98)]",
+   "trims": [],
+   "broken": [
+    "pick:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "pick",
+      "name": "tip",
+      "label": "Tip",
+      "options": [
+       15,
+       18,
+       20
+      ]
+     },
+     {
+      "type": "text",
+      "text": "Each pays 33.98"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a timer, and one written in minutes",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"timer\",\"seconds\":1500,\"label\":\"Work\"},{\"type\":\"countdown\",\"minutes\":5,\"title\":\"Break\"}]}",
+   "outline": "stack[timer,timer]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "timer",
+      "seconds": 1500,
+      "label": "Work"
+     },
+     {
+      "type": "countdown",
+      "minutes": 5,
+      "title": "Break"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a list to tick and a list that reveals",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"list\",\"items\":[\"Battery\",\"Fuel\"],\"check\":true},{\"type\":\"list\",\"items\":[{\"text\":\"France\",\"detail\":\"Paris\"}],\"reveal\":true}]}",
+   "outline": "stack[list,list]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "list",
+      "items": [
+       "Battery",
+       "Fuel"
+      ],
+      "check": true
+     },
+     {
+      "type": "list",
+      "items": [
+       {
+        "text": "France",
+        "detail": "Paris"
+       }
+      ],
+      "reveal": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a drawing",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"draw\",\"width\":96,\"height\":48,\"caption\":\"Raised bed\",\"shapes\":[{\"shape\":\"rect\",\"x\":0,\"y\":0,\"w\":48,\"h\":24,\"tone\":\"good\",\"fill\":true,\"label\":\"Tomatoes\"},{\"shape\":\"circle\",\"x\":70,\"y\":12,\"r\":8,\"tone\":\"warn\"},{\"shape\":\"line\",\"x1\":0,\"y1\":24,\"x2\":96,\"y2\":24,\"arrow\":true},{\"shape\":\"path\",\"points\":[[0,0],[10,10],[20,0]],\"closed\":true},{\"shape\":\"label\",\"x\":48,\"y\":40,\"text\":\"North\"}]}]}",
+   "outline": "stack[draw]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "draw",
+      "width": 96,
+      "height": 48,
+      "caption": "Raised bed",
+      "shapes": [
+       {
+        "shape": "rect",
+        "x": 0,
+        "y": 0,
+        "w": 48,
+        "h": 24,
+        "tone": "good",
+        "fill": true,
+        "label": "Tomatoes"
+       },
+       {
+        "shape": "circle",
+        "x": 70,
+        "y": 12,
+        "r": 8,
+        "tone": "warn"
+       },
+       {
+        "shape": "line",
+        "x1": 0,
+        "y1": 24,
+        "x2": 96,
+        "y2": 24,
+        "arrow": true
+       },
+       {
+        "shape": "path",
+        "points": [
+         [
+          0,
+          0
+         ],
+         [
+          10,
+          10
+         ],
+         [
+          20,
+          0
+         ]
+        ],
+        "closed": true
+       },
+       {
+        "shape": "label",
+        "x": 48,
+        "y": 40,
+        "text": "North"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a drawing in other spellings",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"canvas\",\"width\":100,\"height\":60,\"items\":[{\"type\":\"rectangle\",\"left\":0,\"top\":0,\"width\":10,\"height\":10,\"color\":\"green\",\"text\":\"A\"},{\"type\":\"ellipse\",\"cx\":5,\"cy\":5,\"radius\":2,\"fill\":\"light blue\"},{\"type\":\"arrow\",\"from\":[0,0],\"to\":[10,10]},{\"type\":\"polygon\",\"points\":[[0,0],[1,1],[2,0]]},{\"type\":\"text\",\"x\":1,\"y\":1,\"content\":\"Hi\"}]}]}",
+   "outline": "stack[draw]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "canvas",
+      "width": 100,
+      "height": 60,
+      "items": [
+       {
+        "type": "rectangle",
+        "left": 0,
+        "top": 0,
+        "width": 10,
+        "height": 10,
+        "color": "green",
+        "text": "A"
+       },
+       {
+        "type": "ellipse",
+        "cx": 5,
+        "cy": 5,
+        "radius": 2,
+        "fill": "light blue"
+       },
+       {
+        "type": "arrow",
+        "from": [
+         0,
+         0
+        ],
+        "to": [
+         10,
+         10
+        ]
+       },
+       {
+        "type": "polygon",
+        "points": [
+         [
+          0,
+          0
+         ],
+         [
+          1,
+          1
+         ],
+         [
+          2,
+          0
+         ]
+        ]
+       },
+       {
+        "type": "text",
+        "x": 1,
+        "y": 1,
+        "content": "Hi"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a drawing with a shape nobody knows is words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"draw\",\"caption\":\"Sky\",\"shapes\":[{\"shape\":\"star\",\"x\":1,\"y\":1,\"label\":\"Sun\"}]}]}",
+   "outline": "stack[text(Before),text(Sky\n\nSun)]",
+   "trims": [],
+   "broken": [
+    "draw:broken",
+    "shape:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "draw",
+      "caption": "Sky",
+      "shapes": [
+       {
+        "shape": "star",
+        "x": 1,
+        "y": 1,
+        "label": "Sun"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: marks beside words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"list\",\"items\":[{\"text\":\"Carpet\",\"bar\":90,\"tone\":\"good\"},{\"text\":\"Corners\",\"dots\":2,\"of\":5},{\"text\":\"Mops\",\"icon\":\"check\"}]},{\"type\":\"pairs\",\"items\":[{\"label\":\"Battery\",\"value\":\"90 min\",\"ring\":60}]},{\"type\":\"table\",\"columns\":[\"Model\",\"Carpet\"],\"rows\":[[\"R7\",{\"bar\":90,\"tone\":\"good\"}],[\"S3\",{\"text\":\"Loud\",\"icon\":\"warn\",\"tone\":\"warn\"}]]}]}",
+   "outline": "stack[list,pairs,table]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "list",
+      "items": [
+       {
+        "text": "Carpet",
+        "bar": 90,
+        "tone": "good"
+       },
+       {
+        "text": "Corners",
+        "dots": 2,
+        "of": 5
+       },
+       {
+        "text": "Mops",
+        "icon": "check"
+       }
+      ]
+     },
+     {
+      "type": "pairs",
+      "items": [
+       {
+        "label": "Battery",
+        "value": "90 min",
+        "ring": 60
+       }
+      ]
+     },
+     {
+      "type": "table",
+      "columns": [
+       "Model",
+       "Carpet"
+      ],
+      "rows": [
+       [
+        "R7",
+        {
+         "bar": 90,
+         "tone": "good"
+        }
+       ],
+       [
+        "S3",
+        {
+         "text": "Loud",
+         "icon": "warn",
+         "tone": "warn"
+        }
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: marks in other spellings, an icon nobody knows",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"list\",\"items\":[{\"text\":\"A\",\"rating\":4,\"max\":5,\"color\":\"green\"},{\"text\":\"B\",\"percent\":40},{\"text\":\"C\",\"icon\":\"tick\"},{\"text\":\"D\",\"icon\":\"unicorn\"}]}]}",
+   "outline": "stack[list]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "list",
+      "items": [
+       {
+        "text": "A",
+        "rating": 4,
+        "max": 5,
+        "color": "green"
+       },
+       {
+        "text": "B",
+        "percent": 40
+       },
+       {
+        "text": "C",
+        "icon": "tick"
+       },
+       {
+        "text": "D",
+        "icon": "unicorn"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a mark out of range makes that part words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"list\",\"items\":[{\"text\":\"A\",\"bar\":140}]}]}",
+   "outline": "stack[text(Before),text(A)]",
+   "trims": [],
+   "broken": [
+    "list:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "list",
+      "items": [
+       {
+        "text": "A",
+        "bar": 140
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: lanes on a scale",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"lanes\",\"labels\":[\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\",\"Sun\"],\"rows\":[{\"label\":\"Run\",\"items\":[{\"from\":0,\"label\":\"5 km\",\"tone\":\"accent\"},{\"from\":\"Wed\",\"to\":\"Thu\",\"label\":\"Intervals\"}]},{\"label\":\"Rest\",\"items\":[{\"at\":\"Sun\",\"tone\":\"muted\"}]}]}]}",
+   "outline": "stack[lanes]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "lanes",
+      "labels": [
+       "Mon",
+       "Tue",
+       "Wed",
+       "Thu",
+       "Fri",
+       "Sat",
+       "Sun"
+      ],
+      "rows": [
+       {
+        "label": "Run",
+        "items": [
+         {
+          "from": 0,
+          "label": "5 km",
+          "tone": "accent"
+         },
+         {
+          "from": "Wed",
+          "to": "Thu",
+          "label": "Intervals"
+         }
+        ]
+       },
+       {
+        "label": "Rest",
+        "items": [
+         {
+          "at": "Sun",
+          "tone": "muted"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: lanes with an item off the scale are words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"text\",\"text\":\"Before\"},{\"type\":\"lanes\",\"title\":\"Week\",\"labels\":[\"a\",\"b\"],\"rows\":[{\"label\":\"Run\",\"items\":[{\"from\":1,\"to\":5,\"label\":\"Long run\"}]}]}]}",
+   "outline": "stack[text(Before),text(Week\n\nRun\n\nLong run)]",
+   "trims": [],
+   "broken": [
+    "lanes:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "text",
+      "text": "Before"
+     },
+     {
+      "type": "lanes",
+      "title": "Week",
+      "labels": [
+       "a",
+       "b"
+      ],
+      "rows": [
+       {
+        "label": "Run",
+        "items": [
+         {
+          "from": 1,
+          "to": 5,
+          "label": "Long run"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a big figure",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"stat\",\"label\":\"Pace\",\"value\":\"6:10\",\"unit\":\"/km\",\"big\":true}]}",
+   "outline": "stack[stat]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "stat",
+      "label": "Pace",
+      "value": "6:10",
+      "unit": "/km",
+      "big": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: formulas with a JavaScript habit",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"m\",\"min\":100,\"max\":1000,\"value\":350},{\"type\":\"stat\",\"name\":\"months\",\"label\":\"Months\",\"value\":\"{Math.ceil(10000/m)}\"},{\"type\":\"stat\",\"label\":\"Years\",\"value\":\"{(10000/m/12).toFixed(1)}\"},{\"type\":\"text\",\"text\":\"{Math.pow(months, 2) + m ** 2}\"}]}",
+   "outline": "stack[slider,stat,stat,text({Math.pow(months, 2) + m ** 2})]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "m",
+      "min": 100,
+      "max": 1000,
+      "value": 350
+     },
+     {
+      "type": "stat",
+      "name": "months",
+      "label": "Months",
+      "value": "{Math.ceil(10000/m)}"
+     },
+     {
+      "type": "stat",
+      "label": "Years",
+      "value": "{(10000/m/12).toFixed(1)}"
+     },
+     {
+      "type": "text",
+      "text": "{Math.pow(months, 2) + m ** 2}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a formula nobody can work out is words",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"m\",\"min\":100,\"max\":1000,\"value\":350},{\"type\":\"stat\",\"label\":\"Months\",\"value\":\"{m.map(x => x)}\"},{\"type\":\"text\",\"text\":\"After\"}]}",
+   "outline": "stack[slider,text(Months · {m.map(x => x)}),text(After)]",
+   "trims": [],
+   "broken": [
+    "stat:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "m",
+      "min": 100,
+      "max": 1000,
+      "value": 350
+     },
+     {
+      "type": "stat",
+      "label": "Months",
+      "value": "{m.map(x => x)}"
+     },
+     {
+      "type": "text",
+      "text": "After"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a drawing keeps the shapes that can be read",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"draw\",\"caption\":\"\",\"shapes\":[{\"shape\":\"circle\",\"x\":5,\"y\":5,\"r\":2,\"label\":\"\"},{\"shape\":\"label\",\"x\":1,\"y\":1,\"text\":\"\"},{\"shape\":\"rect\",\"x\":0,\"y\":0,\"w\":5,\"h\":5,\"label\":\"A label that is far too long for any shape and is cut at sixty characters by every app\"},{\"shape\":\"blob\",\"x\":1},{\"shape\":\"circle\",\"x\":\"nowhere\",\"y\":1,\"r\":1}]}]}",
+   "outline": "stack[draw]",
+   "trims": [
+    "draw:length"
+   ],
+   "broken": [
+    "shape:broken",
+    "shape:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "draw",
+      "caption": "",
+      "shapes": [
+       {
+        "shape": "circle",
+        "x": 5,
+        "y": 5,
+        "r": 2,
+        "label": ""
+       },
+       {
+        "shape": "label",
+        "x": 1,
+        "y": 1,
+        "text": ""
+       },
+       {
+        "shape": "rect",
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 5,
+        "label": "A label that is far too long for any shape and is cut at si…"
+       },
+       {
+        "shape": "blob",
+        "x": 1
+       },
+       {
+        "shape": "circle",
+        "x": "nowhere",
+        "y": 1,
+        "r": 1
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a shape filled partly from one side",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"draw\",\"shapes\":[{\"shape\":\"circle\",\"x\":5,\"y\":5,\"r\":4,\"lit\":\"50%\",\"side\":\"East\",\"tone\":\"accent\"},{\"shape\":\"rect\",\"x\":12,\"y\":1,\"w\":5,\"h\":8,\"share\":30},{\"shape\":\"circle\",\"x\":25,\"y\":5,\"r\":4,\"share\":0.5,\"side\":\"inside\"}]}]}",
+   "outline": "stack[draw]",
+   "trims": [],
+   "broken": [
+    "shape:broken"
+   ],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "draw",
+      "shapes": [
+       {
+        "shape": "circle",
+        "x": 5,
+        "y": 5,
+        "r": 4,
+        "lit": "50%",
+        "side": "East",
+        "tone": "accent"
+       },
+       {
+        "shape": "rect",
+        "x": 12,
+        "y": 1,
+        "w": 5,
+        "h": 8,
+        "share": 30
+       },
+       {
+        "shape": "circle",
+        "x": 25,
+        "y": 5,
+        "r": 4,
+        "share": 0.5,
+        "side": "inside"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a forgotten brace, mod and a control named like a function",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"monthly\",\"min\":100,\"max\":1000,\"value\":350},{\"type\":\"toggle\",\"name\":\"ceil\",\"label\":\"Round up\",\"value\":true},{\"type\":\"stat\",\"name\":\"months\",\"label\":\"Months\",\"value\":\"{ceil(10000 / monthly)\"},{\"type\":\"text\",\"text\":\"{floor(months / 12)}y {mod(months, 12)}m, {ceil}\"}]}",
+   "outline": "stack[slider,toggle,stat,text({floor(months / 12)}y {mod(months, 12)}m, {ceil})]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "monthly",
+      "min": 100,
+      "max": 1000,
+      "value": 350
+     },
+     {
+      "type": "toggle",
+      "name": "ceil",
+      "label": "Round up",
+      "value": true
+     },
+     {
+      "type": "stat",
+      "name": "months",
+      "label": "Months",
+      "value": "{ceil(10000 / monthly)"
+     },
+     {
+      "type": "text",
+      "text": "{floor(months / 12)}y {mod(months, 12)}m, {ceil}"
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a smooth path",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"draw\",\"shapes\":[{\"shape\":\"path\",\"points\":[[0,0],[10,5],[0,10]],\"closed\":true,\"smooth\":true,\"fill\":true,\"tone\":\"accent\"},{\"shape\":\"curve\",\"points\":[[0,0],[5,5]]}]}]}",
+   "outline": "stack[draw]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "draw",
+      "shapes": [
+       {
+        "shape": "path",
+        "points": [
+         [
+          0,
+          0
+         ],
+         [
+          10,
+          5
+         ],
+         [
+          0,
+          10
+         ]
+        ],
+        "closed": true,
+        "smooth": true,
+        "fill": true,
+        "tone": "accent"
+       },
+       {
+        "shape": "curve",
+        "points": [
+         [
+          0,
+          0
+         ],
+         [
+          5,
+          5
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "pieces: a drawing that follows a value",
+   "body": "{\"type\":\"stack\",\"children\":[{\"type\":\"slider\",\"name\":\"n\",\"min\":1,\"max\":10,\"value\":4},{\"type\":\"draw\",\"shapes\":[{\"shape\":\"rect\",\"x\":0,\"y\":0,\"w\":\"{n * 10}\",\"h\":10}]}]}",
+   "outline": "stack[slider,draw]",
+   "trims": [],
+   "broken": [],
+   "trimmed": {
+    "type": "stack",
+    "children": [
+     {
+      "type": "slider",
+      "name": "n",
+      "min": 1,
+      "max": 10,
+      "value": 4
+     },
+     {
+      "type": "draw",
+      "shapes": [
+       {
+        "shape": "rect",
+        "x": 0,
+        "y": 0,
+        "w": "{n * 10}",
+        "h": 10
+       }
+      ]
+     }
+    ]
+   }
   }
  ],
  "fallbacks": [
