@@ -203,10 +203,10 @@ private fun Modifier.tapUnless(still: Boolean, label: String, onTap: () -> Unit)
 
 // ---------- table ----------
 
-/** [lengths]: a column of comparable amounts gets quiet bars beside its numbers ([TableLogic.bars]). A `ui` block says itself where it wants bars. */
-/** A table written as records has headings to sort by when it has more rows than this. */
-private const val SORT_FROM = 6
+/** A table written as records, or with its rows' names in lines of their own, has headings to sort by when it has more rows than this. */
+internal const val SORT_FROM = 6
 
+/** [lengths]: a column of comparable amounts gets quiet bars beside its numbers ([TableLogic.bars]). A `ui` block says itself where it wants bars. */
 @Composable
 fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     val c = Hearth.colors
@@ -230,11 +230,14 @@ fun TableView(b: MdBlock.Table, index: Int, lengths: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
     TableFilter(shown, b.rows.size)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-    // Narrow (or many columns): each row becomes a small stack, "Header  value". Nothing scrolls sideways.
+    // Narrow (or many columns): the first cells stand over their rows (LiftedTable), and where even that breaks a word each
+    // row becomes a small stack, "Header  value". Nothing scrolls sideways.
     val char = 8.0 * androidx.compose.ui.platform.LocalDensity.current.fontScale
     val tight = cols > 2 && (cols > 4 || maxWidth < (weights.sum() * 8 + cols * 16).dp) && !UiPieces.tableRoomy(cols, maxWidth.value.toDouble(), char)
     val side = if (tight) UiPieces.tableSide((0 until cols).map { i -> said.map { it.getOrElse(i) { "" } } }, maxWidth.value.toDouble(), char) else null
+    val lift = if (tight && side == null) rememberLift(b, null, maxWidth) else null
     val stacked = tight && side == null
+    if (lift != null) LiftedTable(b, null, shown, lift) else
     if (stacked) Column(Modifier.fillMaxWidth()) {
         // The names stand in every row here, so over the rows they are only for sorting: a handful of rows needs none.
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

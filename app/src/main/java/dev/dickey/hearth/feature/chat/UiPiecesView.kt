@@ -426,13 +426,21 @@ internal fun UiTablePart(n: UiNode, index: Int) {
         val first = UiPieces.tableUnder(lens, heads, maxWidth.value.toDouble(), 8 * scale)
         val fits = UiPieces.tableFits(lens, heads, first, maxWidth.value.toDouble(), 8 * scale)
         val side = if (first.isEmpty() && fits) null else UiPieces.tableSide(t.header.indices.map { i -> t.rows.map { r -> words(r.getOrNull(i)) } }, maxWidth.value.toDouble(), 8 * scale)
-        if (marks == null && (first.isEmpty() || !fits || side != null)) TableView(t, index)
-        else if (side != null) UiTable(t, marks, emptyList(), index, side)
-        else {
+        // What is left of the grid when the long columns, and those without room, are written under each row.
+        val under = run {
             val marked = t.header.indices.map { i -> marks?.any { it.getOrNull(i)?.hasMark() == true } == true }
             val room = UiPieces.tableRoom(first, tableWidths(t, marks, scale.toFloat()).map { it.toDouble() }, marked, maxWidth.value.toDouble(), 96 * scale)
-            UiTable(t, marks, UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked), index)
+            UiPieces.tableAlone(room, t.header.map { words(it).isNotBlank() }, marked)
         }
+        // Things with one long note each stay a grid with the note under each row: their figures stand beside their names.
+        val noted = fits && under.size == 1 && words(t.header[0]).isNotBlank()
+        val lift = if ((first.isEmpty() && fits) || side != null || noted) null else rememberLift(t, marks, maxWidth)
+        if (lift != null) {
+            val order = rememberTableOrder(index, remember(t) { t.rows.map { r -> r.map { words(it) } } })
+            Column(Modifier.fillMaxWidth()) { TableFilter(order, t.rows.size); LiftedTable(t, marks, order, lift) }
+        } else if (marks == null && (first.isEmpty() || !fits || side != null)) TableView(t, index)
+        else if (side != null) UiTable(t, marks, emptyList(), index, side)
+        else UiTable(t, marks, under, index)
     }
 }
 

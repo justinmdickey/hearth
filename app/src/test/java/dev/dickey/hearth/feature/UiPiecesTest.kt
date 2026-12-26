@@ -142,6 +142,16 @@ class UiPiecesTest {
         assertEquals("large type", null, UiPieces.tableSide(cells, 200.0, 8.0 * 1.6))
     }
 
+    @Test fun `what is compared stands side by side under a line with its name`() {
+        // Columns of one width, unless the longest word of one needs more: the others give it what they have to spare.
+        assertEquals(listOf(120.0, 120.0, 120.0), UiPieces.tableLift(listOf(60.0, 80.0, 100.0), listOf(200.0, 90.0, 300.0), 360.0))
+        assertEquals(listOf(106.0, 98.0, 156.0), UiPieces.tableLift(listOf(80.0, 57.0, 156.0), listOf(80.0, 80.0, 144.0), 360.0)!!.map { Math.round(it).toDouble() })
+        assertEquals("a word would be broken", null, UiPieces.tableLift(listOf(140.0, 120.0, 130.0), listOf(140.0, 120.0, 130.0), 360.0))
+        assertEquals("a cell is a paragraph", null, UiPieces.tableLift(listOf(60.0, 60.0, 60.0), listOf(700.0, 60.0, 60.0), 360.0))
+        assertEquals("nothing to stand beside", null, UiPieces.tableLift(listOf(60.0), listOf(60.0), 360.0))
+        assertEquals("too many", null, UiPieces.tableLift(List(6) { 30.0 }, List(6) { 30.0 }, 360.0))
+    }
+
     @Test fun `every row keeps the place of the icon when one row has one, and figures are not left alone`() {
         fun items(s: String) = Json.parseToJsonElement(s).jsonArray
         assertTrue(UiPieces.listIcons(items("""[{"text":"a","icon":"star"},{"text":"b"}]""")))

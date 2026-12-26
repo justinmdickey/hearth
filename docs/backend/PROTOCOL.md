@@ -1311,7 +1311,12 @@ behind it are ticked. A `notice` of level `info` without a title is only its wor
 the head. When one row of a `list` has an icon, every row keeps that place, with a dot where it has none. Columns of
 words that are compared (more than one column with cells over 18 characters) stay side by side while each has room for
 about 20 characters; on a phone, a table of three columns with cells of at most 44 characters does so whenever no word
-would be broken. Figures in one row are equally high, and a fourth one is not left alone under three. In `pairs` a short
+would be broken. On a phone, a table of three to six columns that has no room for its grid (things with one long note
+each still have it written under their row) keeps everything that is compared side by side: the first cell of each row
+is a line of its own, and the others stand under it in columns over the whole width, below the headings, which still
+sort; a mark stands beside its words or, where that would break one, under them. When a word would still be broken, or a
+cell would run over about five lines, each row is written out as a small record. Nothing scrolls sideways. Figures in
+one row are equally high, and a fourth one is not left alone under three. In `pairs` a short
 value stays at the right edge and a long label wraps beside it.
 
 ### Answered in place

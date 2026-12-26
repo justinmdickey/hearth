@@ -1057,6 +1057,21 @@ object UiPieces {
     }
 
     /**
+     * The columns of a table on a narrow screen whose first cells stand in a line above their row: the widths of the others
+     * in dp, or null when they do not fit so. [least]: what the longest word of each column needs, [whole]: its longest cell
+     * on one line. All are of one width unless a word needs more; a cell of more than about five lines is no comparison.
+     */
+    fun tableLift(least: List<Double>, whole: List<Double>, width: Double): List<Double>? {
+        val even = width / least.size.coerceAtLeast(1)
+        if (least.size !in 2..5 || least.sum() > width) return null
+        // One that needs more than its share takes it from what the others have to spare.
+        val out = least.map { maxOf(it, even) }.toMutableList()
+        val over = out.sum() - width
+        if (over > 0) { val spare = least.indices.sumOf { out[it] - least[it] }; for (i in out.indices) out[i] -= over * (out[i] - least[i]) / spare }
+        return out.takeIf { least.indices.all { whole[it] <= (out[it] - 12) * 5 } }
+    }
+
+    /**
      * After [tableUnder]: the columns beside the first one keep their own width ([wide]), so more of them go under the
      * row until the first column has [least] left of [width]. A column without a mark goes first, the widest of those first.
      */

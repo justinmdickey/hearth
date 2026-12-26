@@ -126,6 +126,33 @@ class UiPiecesScreensTest {
         assertTrue(rule.onAllNodesWithContentDescription("96 of 100").fetchSemanticsNodes().isNotEmpty())
     }
 
+    private fun place(t: String) = rule.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().also { assertEquals("$t once: " + seen(), 1, it.size) }.first().boundsInRoot
+
+    @Test fun `three things on a phone stand side by side, with what is compared over each row`() {
+        val rows = """[["Deep clean","weakest","good","best"],["Cords and cables","misses corners","best tangle handling","fine"],["Price","$300",{"text":"$150","icon":"check","tone":"good"},"$90"]]"""
+        for (big in listOf(false, true)) {
+            large = big; if (big) change(block("""{"type":"table","columns":["","Robot","Stick","Canister"],"rows":$rows}""")) else show(block("""{"type":"table","columns":["","Robot","Stick","Canister"],"rows":$rows}"""))
+            val heads = listOf("ROBOT", "STICK", "CANISTER").map(::place); val cells = listOf("misses corners", "best tangle handling", "fine").map(::place)
+            assertEquals("one line of headings", 1, heads.map { it.bottom }.toSet().size)
+            assertEquals("one row", 1, cells.map { it.top }.toSet().size)
+            heads.zip(cells).forEach { (h, x) -> assertEquals("under its heading", h.left, x.left, 1f) }
+            assertTrue("the name of the row is over it", place("Cords and cables").bottom <= cells[0].top)
+            assertTrue(rule.onAllNodesWithContentDescription("check").fetchSemanticsNodes().isNotEmpty())
+            assertTrue("nothing leaves the screen", place("best").right <= 420 * 2)
+        }
+        large = false
+        // The same in a table of the text itself; a tap on a heading sorts it.
+        change("| Planet | Diameter | Moons | Length of day | Distance from the sun |\n|---|---|---|---|---|\n| Saturn | 120,536 km | 274 | 10.7 h | 1.43 billion km |\n| Earth | 12,756 km | 1 | 24 h | 150 million km |")
+        assertTrue(place("Saturn").top < place("Earth").top); assertEquals(place("274").left, place("MOONS").left, 1f)
+        rule.onNodeWithText("MOONS").performClick(); rule.waitForIdle()
+        assertTrue(place("Earth").top < place("Saturn").top)
+    }
+
+    @Test fun `a word that has no room beside the others keeps the rows as they were`() {
+        show(block("""{"type":"table","columns":["","Administration","Transportation","Accommodation"],"rows":[["Paid by","Representatives","Municipalities","Organizations"]]}""")); large = true; rule.waitForIdle()
+        has("Administration"); has("Representatives"); assertTrue(place("Representatives").top < place("Municipalities").top)
+    }
+
     @Test fun `a tone behind the last column, sides read by name and piles on one scale`() {
         show(reply("fits"))
         has("Fern 2"); has("1.9 kg"); has("Pitch time"); has("15 min"); has("Coast"); has("$120 · $90 · $110")
