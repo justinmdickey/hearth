@@ -214,7 +214,8 @@ EV turn_start :
 EV turn_end : message* toolResults*
 EV message_start : message:@message
 EV message_update : usage* assistantMessageEvent* message*
-EV message_end : message:@message
+EV message_progress : chars ms
+EV message_end : message:@message generatingMs
 EV tool_execution_start : toolCallId toolName args*
 EV tool_execution_update : toolCallId toolName args* partialResult*
 EV tool_execution_end : toolCallId toolName result{content* details*} isError

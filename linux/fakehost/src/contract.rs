@@ -360,6 +360,7 @@ mod tests {
             ("rich_sheet.rs", &["was"]),
             ("rich_store.rs", &["bad", "drawing"]),
             ("rich_ui.rs", &["children", "tabs", "values"]),
+            ("speed.rs", &["arguments", "contentIndex", "delta", "toolCall"]),
             ("steps.rs", &["edits"]),
             // `automationName`: an older way to name an automation that the phone still reads.
             ("transcript.rs", &["arguments", "automationName", "contentIndex", "delta", "of", "toolCall"]),
