@@ -480,6 +480,8 @@ class ChatController(
             "pi.event" -> {
                 val ev = f.raw.obj("event") ?: return
                 meter.event(ev, clock())
+                // Only a count of what is being written: the chat itself did not change.
+                if (ev.str("type") == "message_progress") return
                 if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { e ->
                     synchronized(entriesLock) { entries.add(e) }; unsaved++
                     TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text); settleKept(sureOnly = true) }

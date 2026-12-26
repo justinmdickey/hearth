@@ -93,6 +93,12 @@ class ChatControllerTest {
         eventually(what = "the average") { c.state.value.lastRun == LastRun(50, 100, 20) }
         event(9000, """{"type":"agent_start"}""")
         eventually(what = "gone") { c.state.value.lastRun == null }
+        // Thinking: only the server's count comes, and it draws nothing.
+        event(9100, """{"type":"message_start","message":{"role":"assistant","timestamp":8,"content":[{"type":"thinking","thinking":"Bins."}]}}""")
+        val before = c.state.value
+        for (i in 0..8) event(9100L + i * 300, """{"type":"message_progress","chars":${20 + i * 69},"ms":${i * 300}}""")
+        eventually(what = "50, at what the first answer taught") { c.speed() == 50 }
+        assertTrue(before === c.state.value)
         c.stop()
     }
 

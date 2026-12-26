@@ -2,8 +2,10 @@
 //! `feature/chat/Speed.kt`, and both are held to `docs/fixtures/speed.json`.
 //!
 //! Tokens are only counted by the server, when a message ends ([`SpeedMeter::last`] is made of those
-//! counts). In between [`SpeedMeter::live`] estimates them from the text that arrived, by how much
-//! text a token was in this chat so far. What cannot be measured is `None`, never a guess.
+//! counts). In between [`SpeedMeter::live`] estimates them from how much was written, by how much
+//! text a token was in this chat so far. A server with `liveSpeed` says how much, thinking and tool
+//! arguments included, and how long each message took; otherwise it is the text that arrived. What
+//! cannot be measured is `None`, never a guess.
 
 use std::collections::VecDeque;
 
@@ -76,11 +78,29 @@ struct Step {
     burst_at: i64,
     burst_size: i64,
     key: String,
+    /// The server counts, so what arrives is not counted here.
+    counted: bool,
+    /// How much there was when, and when the last of it was heard of.
     points: VecDeque<(i64, i64)>,
+    heard: i64,
 }
 
 impl Step {
+    fn point(&mut self, t: i64, at: i64) {
+        self.heard = at;
+        if self.points.back().is_some_and(|p| p.0 == t) {
+            self.points.pop_back();
+        }
+        self.points.push_back((t, self.size));
+        while self.points.len() > 2 && self.points[1].0 <= t - WINDOW {
+            self.points.pop_front();
+        }
+    }
+
     fn arrived(&mut self, key: String, n: i64, at: i64, quiet: bool) {
+        if self.counted {
+            return;
+        }
         // Something else was written meanwhile that is not sent as it is written (thinking, or a
         // tool's input).
         if key != self.key && self.points.back().is_some_and(|p| at - p.0 > GAP) {
@@ -93,15 +113,8 @@ impl Step {
         }
         self.burst_size += n;
         self.burst = self.burst.max(self.burst_size);
-        if quiet {
-            return;
-        }
-        if self.points.back().is_some_and(|p| p.0 == at) {
-            self.points.pop_back();
-        }
-        self.points.push_back((at, self.size));
-        while self.points.len() > 2 && self.points[1].0 <= at - WINDOW {
-            self.points.pop_front();
+        if !quiet {
+            self.point(at, at);
         }
     }
 }
@@ -152,7 +165,12 @@ impl SpeedMeter {
                 self.step = None;
             }
             (Some("message_start"), Some(m)) => self.start(m, at),
-            (Some("message_end"), Some(m)) => self.end(m, at),
+            (Some("message_end"), Some(m)) => self.end(m, e.i64_at("generatingMs").unwrap_or(0), at),
+            (Some("message_progress"), _) => {
+                if let (Some(chars), Some(ms)) = (e.i64_at("chars"), e.i64_at("ms")) {
+                    self.progress(chars, ms, at);
+                }
+            }
             (Some("message_update"), _) => {
                 if let Some(e) = e.get("assistantMessageEvent") {
                     self.update(e, at);
@@ -167,7 +185,7 @@ impl SpeedMeter {
     pub fn live(&self, at: i64) -> Option<i64> {
         let s = self.step.as_ref()?;
         let (t, n) = *s.points.back()?;
-        if at - t > STALE || s.points.len() < 3 {
+        if at - s.heard > STALE || s.points.len() < 3 {
             return None;
         }
         let (t0, n0) = *s.points.iter().rev().find(|p| p.0 <= t - WINDOW).or(s.points.front())?;
@@ -226,7 +244,19 @@ impl SpeedMeter {
         }
     }
 
-    fn end(&mut self, m: &Value, at: i64) {
+    /// The server's count: all there is of the message, and for how long it is being written.
+    fn progress(&mut self, chars: i64, ms: i64, at: i64) {
+        let s = self.step.get_or_insert_with(Step::default);
+        // The first count, or another attempt at the message.
+        if !s.counted || chars < s.size || s.points.back().is_some_and(|p| ms < p.0) {
+            s.points.clear();
+        }
+        (s.counted, s.size) = (true, chars);
+        s.point(ms, at);
+    }
+
+    /// `took`: how long the server says the model wrote, 0 when it does not.
+    fn end(&mut self, m: &Value, took: i64, at: i64) {
         let s = self.step.take();
         self.ended = stamp(m);
         if m.str_at("provider") == Some("hearth") {
@@ -246,7 +276,10 @@ impl SpeedMeter {
         let per = self.per_token(m.str_at("model")).unwrap_or(GUESS);
         if let Some(t) = self.turn.as_mut() {
             t.tokens += made;
-            if let Some((s, first)) = s.as_ref().and_then(|s| Some((s, s.first?))) {
+            if took > 0 {
+                t.measured += made as f64;
+                t.ms += took;
+            } else if let Some((s, first)) = s.as_ref().filter(|s| !s.counted).and_then(|s| Some((s, s.first?))) {
                 if at - first >= SHORTEST && s.first_size.max(s.burst) as f64 / per <= made as f64 / 2.0 {
                     // What was there at the first sight was written before the clock ran.
                     t.measured += made as f64 - s.first_size as f64 / per;

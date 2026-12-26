@@ -1006,6 +1006,10 @@ impl Task {
         match push {
             Push::Event { session, event } if session == self.chat => {
                 self.meter().event(&event, since(self.born));
+                // Only a count of what is being written: the chat itself did not change.
+                if event.str_at("type") == Some("message_progress") {
+                    return;
+                }
                 let effect = self.transcript.apply_event(&event);
                 self.arrived(effect.user_texts, false);
                 match event.str_at("type") {

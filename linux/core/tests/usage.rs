@@ -64,6 +64,26 @@ async fn a_run_of_some_seconds_has_its_speed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_speed_of_thinking_comes_from_the_server_and_draws_nothing() {
+    let host = FakeHost::start().await;
+    let link = link_to(&host, TOKEN);
+    let chat = open(&link, &host, "chat-sourdough", None);
+    let mut view = chat.view();
+    until(&mut view, "the numbers", |v| v.context.is_some()).await;
+    let event = |e: serde_json::Value| host.push_frame(json!({"v":1,"type":"pi.event","sessionId":"chat-sourdough","event":e}));
+    let count = |ms: i64, per_second: i64| event(json!({"type":"message_progress","chars":20 + ms * per_second * 4 / 1000,"ms":ms}));
+    event(json!({"type":"agent_start"}));
+    event(json!({"type":"message_start","message":{"role":"assistant","timestamp":8,"content":[{"type":"thinking","thinking":"Flour."}]}}));
+    until(&mut view, "the run", |v| v.running).await;
+    (0..4).for_each(|i| count(i * 300, 50));
+    until_some("the speed of the thinking", || chat.speed().filter(|n| *n == 50)).await;
+    view.borrow_and_update();
+    (4..20).for_each(|i| count(i * 300, 70));
+    until_some("a faster one", || chat.speed().filter(|n| *n == 70)).await;
+    assert!(!view.has_changed().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_warning_of_the_plan_comes_at_once_and_with_the_numbers() {
     let host = FakeHost::start().await;
     let link = link_to(&host, TOKEN);

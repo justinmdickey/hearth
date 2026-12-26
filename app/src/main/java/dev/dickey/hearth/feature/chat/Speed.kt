@@ -18,8 +18,9 @@ data class LastRun(val tokPerSec: Int, val tokens: Long, val tenths: Long)
  * How fast the model writes, from a chat's events and when they arrived. The desktop has the same in `linux/core/src/speed.rs`, and both
  * are held to `docs/fixtures/speed.json`.
  *
- * Tokens are only counted by the server, when a message ends ([last] is made of those counts). In between [live] estimates them from the
- * text that arrived, by how much text a token was in this chat so far. What cannot be measured is null, never a guess.
+ * Tokens are only counted by the server, when a message ends ([last] is made of those counts). In between [live] estimates them from how
+ * much was written, by how much text a token was in this chat so far. A server with `liveSpeed` says how much, thinking and tool arguments
+ * included, and how long each message took; otherwise it is the text that arrived. What cannot be measured is null, never a guess.
  */
 class SpeedMeter {
     private class Turn { var tokens = 0L; var measured = 0.0; var ms = 0L; var broken = false }
@@ -30,7 +31,17 @@ class SpeedMeter {
         var size = 0; var thought = 0; var thinks = false; var argued = false
         /** The most that arrived within [AT_ONCE]. */
         var burst = 0; var burstAt = 0L; var burstSize = 0
-        var key = ""; val points = ArrayDeque<Pair<Long, Int>>()
+        /** The server counts, so what arrives is not counted here. */
+        var counted = false
+        /** How much there was when, and when the last of it was heard of. */
+        var key = ""; val points = ArrayDeque<Pair<Long, Int>>(); var heard = 0L
+
+        fun point(t: Long, n: Int, at: Long) {
+            heard = at
+            if (points.lastOrNull()?.first == t) points.removeAt(points.lastIndex)
+            points.addLast(t to n)
+            while (points.size > 2 && points[1].first <= t - WINDOW) points.removeAt(0)
+        }
     }
 
     private var turn: Turn? = null
@@ -66,7 +77,8 @@ class SpeedMeter {
             "agent_settled" -> { last = turn?.let(::result); turn = null; step = null }
             "message_start" -> e.obj("message")?.takeIf { it.str("role") == "assistant" }?.let { start(it, at) }
             "message_update" -> e.obj("assistantMessageEvent")?.let { update(it, at) }
-            "message_end" -> e.obj("message")?.takeIf { it.str("role") == "assistant" }?.let { end(it, at) }
+            "message_progress" -> progress(e.long("chars") ?: return, e.long("ms") ?: return, at)
+            "message_end" -> e.obj("message")?.takeIf { it.str("role") == "assistant" }?.let { end(it, e.long("generatingMs") ?: 0L, at) }
         }
     }
 
@@ -74,7 +86,7 @@ class SpeedMeter {
     @Synchronized fun live(at: Long): Int? {
         val s = step ?: return null
         val (t, n) = s.points.lastOrNull() ?: return null
-        if (at - t > STALE || s.points.size < 3) return null
+        if (at - s.heard > STALE || s.points.size < 3) return null
         val (t0, n0) = s.points.lastOrNull { it.first <= t - WINDOW } ?: s.points.first()
         val per = perToken(s.model) ?: if (s.claude) return null else GUESS
         if (t - t0 < ENOUGH) return null
@@ -112,19 +124,27 @@ class SpeedMeter {
         if (n > 0) arrived(s, type.substringBefore('_') + (e.long("contentIndex") ?: 0), n, at)
     }
 
+    /** The server's count: all there is of the message, and for how long it is being written. */
+    private fun progress(chars: Long, ms: Long, at: Long) {
+        val s = step ?: Step(null, null, false).also { step = it }
+        // The first count, or another attempt at the message.
+        if (!s.counted || chars < s.size || s.points.lastOrNull()?.let { ms < it.first } == true) s.points.clear()
+        s.counted = true; s.size = chars.toInt()
+        s.point(ms, s.size, at)
+    }
+
     private fun arrived(s: Step, key: String, n: Int, at: Long) {
+        if (s.counted) return
         // Something else was written meanwhile that is not sent as it is written (thinking, or a tool's input).
         if (key != s.key && s.points.lastOrNull()?.let { at - it.first > GAP } == true) s.points.clear()
         s.key = key; s.size += n
         if (at - s.burstAt > AT_ONCE || s.burstSize == 0) { s.burstAt = at; s.burstSize = 0 }
         s.burstSize += n; s.burst = maxOf(s.burst, s.burstSize)
-        if (at < quietUntil) return
-        if (s.points.lastOrNull()?.first == at) s.points.removeAt(s.points.lastIndex)
-        s.points.addLast(at to s.size)
-        while (s.points.size > 2 && s.points[1].first <= at - WINDOW) s.points.removeAt(0)
+        if (at >= quietUntil) s.point(at, s.size, at)
     }
 
-    private fun end(m: JsonObject, at: Long) {
+    /** [took]: how long the server says the model wrote, 0 when it does not. */
+    private fun end(m: JsonObject, took: Long, at: Long) {
         val s = step.also { step = null }
         ended = m.str("timestamp")
         if (m.str("provider") == "hearth") return
@@ -138,7 +158,9 @@ class SpeedMeter {
         if (t != null) {
             t.tokens += made
             val per = perToken(m.str("model")) ?: GUESS
-            if (s != null && first != null && at - first >= SHORTEST && maxOf(s.firstSize, s.burst) / per <= made / 2.0) {
+            if (took > 0) {
+                t.measured += made; t.ms += took
+            } else if (s != null && !s.counted && first != null && at - first >= SHORTEST && maxOf(s.firstSize, s.burst) / per <= made / 2.0) {
                 // What was there at the first sight was written before the clock ran.
                 t.measured += made - s.firstSize / per; t.ms += at - first
             }
