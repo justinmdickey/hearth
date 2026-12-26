@@ -632,9 +632,11 @@ fn count_down(shown: &gtk::Label, until: &str) {
     let say = move || {
         let label = weak.upgrade()?;
         let still = !label.settings().is_gtk_enable_animations();
-        let (text, next) = time::countdown(at - now(), still, day);
+        let ahead = |t: i64| glib::DateTime::from_unix_local(t.div_euclid(1000)).map_or(0, |t| t.utc_offset().as_milliseconds());
+        let left = time::left(at, now(), day, ahead);
+        let (text, next) = time::countdown(left, still, day);
         // Read out in words, not as a clock that is old when it has been said.
-        label.update_property(&[gtk::accessible::Property::Label(&time::countdown(at - now(), true, day).0)]);
+        label.update_property(&[gtk::accessible::Property::Label(&time::countdown(left, true, day).0)]);
         if at <= now() && text != "Today" {
             label.add_css_class("dim");
         }

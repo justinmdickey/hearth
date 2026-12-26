@@ -78,6 +78,17 @@ pub fn like(was: &str, typed: &str) -> String {
         return typed.to_owned();
     }
     let was = was.trim();
+    // The minus stands before the money: "-$30".
+    if let Some(typed) = typed.strip_prefix('-') {
+        let money = was.strip_prefix(['+', '-', '−']).unwrap_or(was);
+        if let Some(sign) = money.chars().next().filter(|c| "$€£".contains(*c)) {
+            let amount = &money[sign.len_utf8()..];
+            let (n, rest) = (number_len(amount), &amount[number_len(amount)..]);
+            if n > 0 && !rest.contains(|c: char| c.is_ascii_digit()) {
+                return format!("-{sign}{typed}{rest}");
+            }
+        }
+    }
     let Some(at) = was.find(|c: char| c == '-' || c.is_ascii_digit()) else { return typed.to_owned() };
     let n = number_len(&was[at..]);
     let rest = &was[at + n..];
@@ -203,7 +214,7 @@ impl Sheet {
                 let add = |all: &mut dyn Iterator<Item = &String>| all.map(|x| amount(x).filter(|a| a.1 == unit).map(|a| a.0)).sum::<Option<f64>>();
                 let was = add(&mut self.rows.iter().map(|r| &r[c]))?;
                 let is = add(&mut now.iter().map(|r| &r.cells[c]))?;
-                ((was - total).abs() < 0.011).then(|| like(t, &pieces::number(is)))
+                ((was - total).abs() < 0.011).then(|| like(t.trim().trim_start_matches(['+', '-', '−']), &pieces::number(is)))
             };
             sum().unwrap_or_else(|| "–".to_owned())
         };

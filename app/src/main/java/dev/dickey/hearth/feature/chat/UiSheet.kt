@@ -47,7 +47,7 @@ class UiSheet(val kind: String, val title: String, val heads: List<String>, val 
         val was = rows.map { TableLogic.amount(it[c]) }; val said = TableLogic.amount(t)
         val are = now.map { TableLogic.amount(it.cells[c]) }
         val sums = said != null && was.all { it != null && it.second == said.second } && kotlin.math.abs(was.sumOf { it!!.first } - said.first) < 0.011
-        if (sums && are.all { it != null && it.second == said.second }) like(t, UiPieces.number(are.sumOf { it?.first ?: 0.0 })) else "–"
+        if (sums && are.all { it != null && it.second == said.second }) like(t.trim().trimStart('+', '-', '\u2212'), UiPieces.number(are.sumOf { it?.first ?: 0.0 })) else "–"
     }
 
     // ---- what is sent ----
@@ -124,6 +124,7 @@ class UiSheet(val kind: String, val title: String, val heads: List<String>, val 
         const val MOST = 40; const val LONG = 200
         private val bare = Regex("^-?\\d[\\d,]*(\\.\\d+)?$")
         private val amountParts = Regex("^([^\\d-]*)(-?\\d[\\d,]*(?:\\.\\d+)?)(\\D*)$")
+        private val money = Regex("^[+\u2212-]?([$€£])-?(\\d[\\d,]*(?:\\.\\d+)?)(\\D*)$")
         private val sum = setOf("total", "sum", "subtotal", "overall")
 
         fun clean(typed: String): String = typed.split('\n', '\r').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").take(LONG).trim()
@@ -131,6 +132,8 @@ class UiSheet(val kind: String, val title: String, val heads: List<String>, val 
         /** [typed], with the sign and the unit of [was] when only a number was typed: 950 over "$900 a month" is "$950 a month". */
         fun like(was: String, typed: String): String {
             if (!bare.matches(typed)) return typed
+            // The minus stands before the money: "-$30".
+            if (typed.startsWith("-")) money.matchEntire(was.trim())?.let { return "-" + it.groupValues[1] + typed.drop(1) + it.groupValues[3] }
             val m = amountParts.matchEntire(was.trim()) ?: return typed
             return m.groupValues[1] + typed + m.groupValues[3]
         }

@@ -90,6 +90,20 @@ class SendKeptAppTest {
         vm.retire()
     }
 
+    @Test fun `two quick taps on an answer send it once`() {
+        host.storePrompts = true; host.promptDelayMs = 400
+        connect()
+        val vm = ChatViewModel(container, "c1")
+        until("attached") { vm.controller.state.value.attached }
+        vm.sendBlock("List them"); vm.sendBlock("List them")
+        until("answered") { host.ran("c1").isNotEmpty() && onDisk().isEmpty() }
+        Thread.sleep(900)
+        assertEquals(listOf("List them"), host.ran("c1"))
+        // The same answer to a later question is a new message.
+        vm.sendBlock("List them"); until("it runs as well") { host.ran("c1").size == 2 }
+        vm.retire()
+    }
+
     @Test fun `a message that timed out and arrived after all leaves the box after a restart and is not sent twice`() {
         host.storePrompts = true; host.silentPrompts = true
         connect()

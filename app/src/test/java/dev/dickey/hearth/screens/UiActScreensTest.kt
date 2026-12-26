@@ -37,7 +37,14 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.dickey.hearth.feature.chat.AssistantItem
+import dev.dickey.hearth.feature.chat.ChatActions
+import dev.dickey.hearth.feature.chat.ChatContent
+import dev.dickey.hearth.feature.chat.ChatState
+import dev.dickey.hearth.feature.chat.ComposerState
 import dev.dickey.hearth.feature.chat.MarkdownText
+import dev.dickey.hearth.feature.chat.Transcript
+import dev.dickey.hearth.feature.chat.UserItem
 import dev.dickey.hearth.reply.BlockStore
 import dev.dickey.hearth.reply.LocalMsg
 import dev.dickey.hearth.reply.LocalReplyEnv
@@ -159,6 +166,28 @@ class UiActScreensTest {
         rule.onNodeWithContentDescription("Guests").performTextReplacement("6"); rule.waitForIdle(); has("Reset")
         rule.onNodeWithContentDescription("Guests").performTextReplacement(""); rule.waitForIdle(); hasNot("Reset")
         rule.onNodeWithText("Send changes").assertIsNotEnabled()
+    }
+
+    @Test fun `a line that was typed and not added yet goes along with Send`() {
+        show("packing"); rule.onNodeWithContentDescription("Add a line").performTextInput("Bear spray"); rule.waitForIdle()
+        rule.onNodeWithText("Send changes").assertIsEnabled(); tap("Send changes")
+        assertEquals("Changes to Packing list:\n- Added: Bear spray", words()); has("Sent"); has("Bear spray")
+    }
+
+    @Test fun `Reset also empties the field the person is in`() {
+        show("details"); val guests = rule.onNodeWithContentDescription("Guests")
+        val was = guests.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        guests.performClick(); guests.performTextReplacement("6"); rule.waitForIdle(); tap("Reset")
+        assertEquals(was, rule.onNodeWithContentDescription("Guests").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test fun `an answer that waits for the run to end is not sent twice`() {
+        var chat by mutableStateOf(Transcript(running = true, items = listOf(UserItem("u:1", "Plan it"), AssistantItem("a:1", reply("order"), stop = "stop"), UserItem("u:2", "And the weather?"))))
+        rule.setContent { HearthTheme(theme, AccentChoice.Gold) {
+            ChatContent(null, ChatState(attached = true, transcript = chat), 0L, ComposerState(), ChatActions(), ReplyEnv(send = { sent += it; chat = chat.withWaiting(sent.size, it, emptyList()) }))
+        } }
+        rule.waitForIdle(); tap("Send order"); assertEquals(1, sent.size)
+        assertEquals("it can be sent again", 0, rule.onAllNodesWithText("Send order").fetchSemanticsNodes().size)
     }
 
     @Test fun `nothing can be changed while the reply is still being written, and nothing jumps when it is done`() {

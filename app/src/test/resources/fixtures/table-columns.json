@@ -5,6 +5,8 @@
     "table": { "type": "table", "columns": ["", "Fern 2"], "rows": [["Sleeps", "2"], ["Pitch time", "6 min"], ["Price", "$180"]] } },
   { "name": "only numbers", "right": [false, true, true, true],
     "table": { "type": "table", "columns": ["Tent", "Price", "Share", "Sold"], "rows": [["Fern 2", "$180", "34%", 1145], ["Oak 4", "$1,310", "-2.5%", ".5"]] } },
+  { "name": "a sign before the money", "right": [false, true, true, true],
+    "table": { "type": "table", "columns": ["What", "Change", "Share", "Goals"], "rows": [["Pay", "+$75", "+14%", "+3"], ["Food", "-$20", "-2.5%", "−2"], ["Bus", "−$5", "3%", "0"]] } },
   { "name": "an empty cell is not a number", "right": [false, false],
     "table": { "type": "table", "columns": ["Day", "Miles"], "rows": [["Mon", "5"], ["Tue", ""]] } },
   { "name": "a cell with a tone counts by its words", "right": [false, true, false],

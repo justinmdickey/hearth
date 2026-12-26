@@ -135,10 +135,16 @@ fn unit(name: &str) -> Option<&'static str> {
     UNITS.iter().find(|l| !name.is_empty() && l.split(' ').any(|n| n == name)).and_then(|l| l.split(' ').next())
 }
 
-/// "12.5 kg" is 12.5 of "kg", "$1,310" is 1310 of "$", "$12/mo" is 12 of "$/mo", "4" is 4 of "".
-/// `None`: not an amount.
+/// "12.5 kg" is 12.5 of "kg", "$1,310" is 1310 of "$", "-$20" is -20 of "$", "$12/mo" is 12 of
+/// "$/mo", "4" is 4 of "". `None`: not an amount.
 pub(crate) fn amount(cell: &str) -> Option<(f64, String)> {
     let t = cell.trim();
+    // A plus or a minus stands before the money, not behind it.
+    let Some(rest) = t.strip_prefix(['+', '-', '−']).filter(|r| r.starts_with(|c| ".0123456789$€£".contains(c))) else { return unsigned(t) };
+    unsigned(rest).map(|(v, u)| (if t.starts_with('+') { v } else { 0.0 - v }, u))
+}
+
+fn unsigned(t: &str) -> Option<(f64, String)> {
     let sign = ["$", "€", "£"].into_iter().find(|s| t.starts_with(s)).unwrap_or("");
     if let Some(v) = number(t) {
         return Some((v, if t.ends_with('%') { "%" } else { sign }.to_owned()));

@@ -393,6 +393,91 @@
    "answer": "Changes to Trip:\n- Nights: 3 nights → 4 nights\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"Trip\",\"values\":{\"changes\":[{\"row\":\"Nights\",\"n\":1,\"column\":\"\",\"c\":2,\"from\":\"3 nights\",\"to\":\"4 nights\"}]}}\n```"
   },
   {
+   "name": "money in and out",
+   "node": {
+    "type": "table",
+    "title": "June",
+    "edit": [
+     "Change"
+    ],
+    "columns": [
+     "What",
+     "Change"
+    ],
+    "rows": [
+     [
+      "Pay",
+      "+$75"
+     ],
+     [
+      "Food",
+      "-$20"
+     ],
+     [
+      "Bus",
+      "−$5"
+     ],
+     [
+      "Total",
+      "$50"
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     1,
+     1,
+     "-90"
+    ]
+   ],
+   "total": [
+    "Total",
+    "-$20"
+   ],
+   "answer": "Changes to June:\n- Food, Change: -$20 → -$90\n- Total, Change: -$20\n\n```json\n{\"hearth\":\"form\",\"id\":\"e:0/x\",\"title\":\"June\",\"values\":{\"changes\":[{\"row\":\"Food\",\"n\":2,\"column\":\"Change\",\"c\":2,\"from\":\"-$20\",\"to\":\"-$90\"}]}}\n```"
+  },
+  {
+   "name": "a sum that leaves the red",
+   "node": {
+    "type": "table",
+    "title": "June",
+    "edit": [
+     "Change"
+    ],
+    "columns": [
+     "What",
+     "Change"
+    ],
+    "rows": [
+     [
+      "Pay",
+      "$10"
+     ],
+     [
+      "Food",
+      "-$30"
+     ],
+     [
+      "Total",
+      "-$20"
+     ]
+    ]
+   },
+   "do": [
+    [
+     "set",
+     0,
+     1,
+     "75"
+    ]
+   ],
+   "total": [
+    "Total",
+    "$45"
+   ]
+  },
+  {
    "name": "a list that is only read",
    "node": {
     "type": "list",
@@ -529,6 +614,36 @@
    "-$20",
    "30",
    "30"
+  ],
+  [
+   "$900",
+   "-30",
+   "-$30"
+  ],
+  [
+   "+$75",
+   "-30",
+   "-$30"
+  ],
+  [
+   "-$20",
+   "-35",
+   "-$35"
+  ],
+  [
+   "+$75",
+   "80",
+   "+$80"
+  ],
+  [
+   "about 900",
+   "-3",
+   "about -3"
+  ],
+  [
+   "$-5",
+   "-30",
+   "-$30"
   ]
  ],
  "filter": {

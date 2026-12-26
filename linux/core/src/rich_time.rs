@@ -103,6 +103,12 @@ pub fn words(until: &str) -> Option<String> {
     Some(format!("{date}, {hour}:{:02} {}{}", m.minute, if m.hour < 12 { "AM" } else { "PM" }, if m.utc { " UTC" } else { "" }))
 }
 
+/// The milliseconds from `now` to `at`. For a whole `day` as the clock on the wall counts them: a
+/// day of 23 or 25 hours is one day. `ahead` is how far that clock is ahead of UTC at a moment.
+pub fn left(at: i64, now: i64, day: bool, ahead: impl Fn(i64) -> i64) -> i64 {
+    at - now + if day { ahead(at) - ahead(now) } else { 0 }
+}
+
 /// The words `left` milliseconds before the moment (after it: below 0), and how many milliseconds
 /// they stay true. Whole units, never rounded up. `still`: no seconds, for someone who asked for
 /// less motion. `day`: days are counted as on a calendar.

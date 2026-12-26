@@ -65,6 +65,8 @@ struct View {
     undo: gtk::Box,
     undo_words: gtk::Label,
     add: gtk::Box,
+    /// Where a new line is typed.
+    field: gtk::Entry,
     says: gtk::Label,
     reset: gtk::Button,
     send: gtk::Button,
@@ -145,6 +147,7 @@ pub fn view(ctx: &Rc<Ctx>, live: &Rc<Live>, n: &Node, sheet: Sheet, index: usize
         undo,
         undo_words,
         add,
+        field: field.clone(),
         says,
         reset: reset.clone(),
         send: send.clone(),
@@ -158,14 +161,6 @@ pub fn view(ctx: &Rc<Ctx>, live: &Rc<Live>, n: &Node, sheet: Sheet, index: usize
             v.open.set(None);
             v.keep();
             v.build();
-        }
-    });
-    let me = Rc::downgrade(&v);
-    send.connect_clicked(move |_| {
-        let Some(v) = me.upgrade().filter(|v| v.on.get()) else { return };
-        if let Some(ctx) = v.ctx.upgrade().filter(|_| v.sheet.edit.is_empty() || v.sheet.changed(&v.now.borrow())) {
-            let text = v.sheet.answer(&v.id(&ctx), &v.now.borrow());
-            ctx.send(&text);
         }
     });
     let me = Rc::downgrade(&v);
@@ -196,9 +191,22 @@ pub fn view(ctx: &Rc<Ctx>, live: &Rc<Live>, n: &Node, sheet: Sheet, index: usize
     });
     let a = adds.clone();
     field.connect_activate(move |_| a());
+    let (me, a) = (Rc::downgrade(&v), adds.clone());
+    send.connect_clicked(move |_| {
+        // A line that was typed goes along, also when "Add" was not pressed.
+        a();
+        let Some(v) = me.upgrade().filter(|v| v.on.get()) else { return };
+        if let Some(ctx) = v.ctx.upgrade().filter(|_| v.sheet.edit.is_empty() || v.sheet.changed(&v.now.borrow())) {
+            let text = v.sheet.answer(&v.id(&ctx), &v.now.borrow());
+            ctx.send(&text);
+        }
+    });
     plus.connect_clicked(move |_| adds());
-    let weak = plus.downgrade();
-    field.connect_changed(move |f| weak.upgrade().iter().for_each(|b| b.set_sensitive(!f.text().trim().is_empty())));
+    let (weak, me) = (plus.downgrade(), Rc::downgrade(&v));
+    field.connect_changed(move |f| {
+        weak.upgrade().iter().for_each(|b| b.set_sensitive(!f.text().trim().is_empty()));
+        me.upgrade().iter().for_each(|v| v.can_send());
+    });
 
     // The page holds the view, through what stands on it.
     let me = RefCell::new(Some(v.clone()));
@@ -268,6 +276,13 @@ impl View {
         self.show();
     }
 
+    /// An order that is right as it is can be sent too; without a change there are no changes to
+    /// send.
+    fn can_send(&self) {
+        let some = self.sheet.edit.is_empty() || self.sheet.changed(&self.rows()) || !self.field.text().trim().is_empty();
+        self.send.set_sensitive(self.on.get() && some);
+    }
+
     /// What stands under the lines, and what each line says about itself.
     fn show(&self) {
         let (now, on, sent) = (self.rows(), self.on.get(), self.sent.borrow().is_some());
@@ -276,8 +291,7 @@ impl View {
         self.reset.set_visible(changed && !sent);
         self.reset.set_sensitive(on);
         self.send.set_visible(!sent);
-        // An order that is right as it is can be sent too; without a change there are no changes to send.
-        self.send.set_sensitive(on && (self.sheet.edit.is_empty() || changed));
+        self.can_send();
         // All of it stands there while the answer is still being written: nothing moves when it is done.
         self.add.set_visible(self.sheet.grows() && !sent && now.len() < sheet::MOST);
         self.add.set_sensitive(on);

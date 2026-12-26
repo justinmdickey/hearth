@@ -189,7 +189,9 @@ data class AnswerAuthor(val name: String, val family: dev.dickey.hearth.ui.compo
 @Composable
 fun ChatContent(connection: String?, chat: ChatState, now: Long, composer: ComposerState, a: ChatActions, env: ReplyEnv = ReplyEnv(), runElapsedSec: Long? = null) {
     val items = chat.transcript.items
-    val scoped = remember(env, items) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } }) }
+    // What waits for the run to end was said too: an answer in it is not asked for again.
+    val waiting = remember(chat.transcript.queued, chat.transcript.waiting) { chat.transcript.queueTexts() }
+    val scoped = remember(env, items, waiting) { env.copy(userAfter = { key -> val i = items.indexOfFirst { it.key == key }; if (i < 0) emptyList() else items.drop(i + 1).filterIsInstance<UserItem>().map { it.text } + waiting }) }
     WithOverlays(scoped) { ChatColumn(connection, chat, now, composer, a, runElapsedSec) }
 }
 

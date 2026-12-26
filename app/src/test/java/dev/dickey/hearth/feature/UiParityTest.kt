@@ -109,6 +109,14 @@ class UiParityTest {
         assertEquals(1767225600000L, UiTime.millis("2026-01-01T00:00Z", zone)); assertEquals(1767243600000L, UiTime.millis("2026-01-01", zone))
     }
 
+    @Test fun `days are counted as on a calendar, also over a change of the clocks`() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        fun days(until: String, now: String) = UiTime.countdown(UiTime.left(UiTime.millis(until, zone)!!, UiTime.millis(now, zone)!!, true, zone), false, true).text
+        assertEquals("1 day", days("2026-11-02", "2026-11-01T00:30")); assertEquals("55 days", days("2026-12-25", "2026-10-31T00:30")); assertEquals("Today", days("2026-11-01", "2026-11-01T23:30"))
+        assertEquals("2 days", days("2027-03-15", "2027-03-13T23:30")); assertEquals("1 day", days("2027-03-15", "2027-03-14T23:30"))
+        assertEquals("a moment is not a day", 90_000_000L, UiTime.left(90_000_000L, 0, false, zone))
+    }
+
     @Test fun `a cut never splits a pair and leaves what fits alone`() {
         assertEquals("abcdef", UiTrim.cut("abcdef", 6)); assertEquals("abcde…", UiTrim.cut("abcdefg", 6)); assertEquals("abcd…", UiTrim.cut("abcd  fgh", 6))
         assertEquals("  abcdef  ", UiTrim.cut("  abcdef  ", 6)); assertEquals("abcd…", UiTrim.cut("abcd\uD83D\uDE00fg", 6)); assertEquals("abc\uD83D\uDE00…", UiTrim.cut("abc\uD83D\uDE00fgh", 6))

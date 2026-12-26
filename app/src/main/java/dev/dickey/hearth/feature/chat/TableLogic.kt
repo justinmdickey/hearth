@@ -50,9 +50,16 @@ object TableLogic {
     ).flatMap { l -> val names = l.split(' '); names.map { it to names[0] } }.toMap()
     private val signs = listOf("$", "€", "£")
 
-    /** "12.5 kg" is 12.5 of "kg", "$1,310" is 1310 of "$", "$12/mo" is 12 of "$/mo", "4" is 4 of "". Null: not an amount. */
+    /** "12.5 kg" is 12.5 of "kg", "$1,310" is 1310 of "$", "-$20" is -20 of "$", "$12/mo" is 12 of "$/mo", "4" is 4 of "". Null: not an amount. */
     fun amount(cell: String): Pair<Double, String>? {
-        val t = cell.trim(); val sign = signs.firstOrNull { t.startsWith(it) }.orEmpty()
+        val t = cell.trim()
+        // A plus or a minus stands before the money, not behind it.
+        if (t.length > 1 && t[0] in "+-\u2212" && t[1] in ".0123456789$€£") return unsigned(t.drop(1))?.let { (v, u) -> (if (t[0] == '+') v else 0.0 - v) to u }
+        return unsigned(t)
+    }
+
+    private fun unsigned(t: String): Pair<Double, String>? {
+        val sign = signs.firstOrNull { t.startsWith(it) }.orEmpty()
         Markdown.number(t)?.let { return it to (if (t.endsWith("%")) "%" else sign) }
         if (sign.isNotEmpty()) {
             val at = t.indexOf('/'); if (at < 0) return null
