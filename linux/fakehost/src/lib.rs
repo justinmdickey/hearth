@@ -1679,6 +1679,11 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     };
     let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);
 
+    // The command runs before anything is written, as it does for real: long enough to look at.
+    if text.to_lowercase().contains("take a while") {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
     // "release 9.9.0 wrong" publishes a pretend desktop release whose checksum file is
     // wrong; "right" one that matches, "unsigned" one nobody signed. For the walk through the Update section.
     if let Some(rest) = text.strip_prefix("release ") {
