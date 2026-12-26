@@ -2625,14 +2625,15 @@ impl ChatPane {
         self.find.look(self);
     }
 
-    /// The line above the box says how long the run goes on, each second while one does.
+    /// The line above the box says how long the run goes on and how fast the model writes, twice a
+    /// second while one does.
     fn count_time(self: &Rc<Self>) {
         let runs = |pane: &ChatPane| pane.view.borrow().as_ref().is_some_and(|v| v.running);
         if !runs(self) || self.counting.replace(true) {
             return;
         }
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
             let Some(pane) = weak.upgrade() else { return glib::ControlFlow::Break };
             if !runs(&pane) {
                 pane.counting.set(false);
@@ -2661,9 +2662,9 @@ impl ChatPane {
             } else if !v.approvals.is_empty() {
                 text = "Waiting for your answer".to_owned();
             } else if v.compacting {
-                text = v.now.line("Compacting", super::shell::clock().0);
+                text = v.now.line("Compacting", super::shell::clock().0, None);
             } else if running {
-                text = v.now.line("Working", super::shell::clock().0);
+                text = v.now.line("Working", super::shell::clock().0, self.chat.borrow().as_ref().and_then(Chat::speed));
             }
         }
         let is_notice = notice.is_some();

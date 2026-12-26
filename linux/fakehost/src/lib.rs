@@ -1670,7 +1670,12 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
         if text.to_lowercase().contains("take a while") {
             g.event(&sid, json!({"type":"run_status","text":"Bash","elapsedMs":360_000,"tool":{"callId":"call-1","name":"Bash","ageMs":4000},"subagents":1,"backgroundTasks":0}));
         }
-        g.chunk_ms
+        // Long enough to look at while it is written.
+        if text.to_lowercase().contains("slowly") {
+            60
+        } else {
+            g.chunk_ms
+        }
     };
     let aborted = |st: &Shared| st.lock().unwrap().sessions[&sid].run.as_ref().map(|r| r.abort).unwrap_or(true);
 
@@ -1871,7 +1876,7 @@ async fn run_turn(st: Shared, wake: Arc<Notify>, sid: String, text: String, mut 
     {
         let mut g = st.lock().unwrap();
         let stop = if stopped { "aborted" } else { "stop" };
-        g.event(&sid, json!({"type":"message_end","message":{"role":"assistant","timestamp":ts,"stopReason":stop,"content":[{"type":"text","text":said}]}}));
+        g.event(&sid, json!({"type":"message_end","message":{"role":"assistant","timestamp":ts,"stopReason":stop,"usage":{"output":said.len() / 4},"content":[{"type":"text","text":said}]}}));
         // The stored entry carries the same timestamp as the streamed message: that is how a client pairs them.
         let own = g.own_models;
         let entry = {

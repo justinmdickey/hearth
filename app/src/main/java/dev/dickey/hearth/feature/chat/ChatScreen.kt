@@ -1039,7 +1039,7 @@ private fun ChatBody(container: AppContainer, id: String, shell: ShellActions) {
             if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             vm.send()
         },
-        onStop = vm::stopRun,
+        onStop = vm::stopRun, speed = vm.controller::speed,
         onSendText = vm::sendBlock,
         onAttach = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         onFile = if (served.features.attachments && can?.files?.ok != false) ({ pickFiles.launch(arrayOf("*/*")) }) else null,

@@ -10,6 +10,16 @@ use hearth_core::usage::{why, Full};
 use hearth_fakehost::{FakeHost, TOKEN};
 use serde_json::json;
 
+async fn until_some<T>(what: &str, get: impl Fn() -> Option<T>) -> T {
+    for _ in 0..200 {
+        if let Some(it) = get() {
+            return it;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("never came: {what}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_says_how_full_it_is_and_what_its_run_did() {
     let host = FakeHost::start().await;
@@ -25,7 +35,7 @@ async fn a_chat_says_how_full_it_is_and_what_its_run_did() {
     let v = until(&mut view, "its numbers", |v| !v.running && v.context.as_ref() != Some(&before)).await;
     assert!(v.context.as_ref().unwrap().tokens > before.tokens);
     if let Some(run) = v.last_run {
-        assert!(run.tokens > 0 && run.seconds >= 1);
+        assert!(run.tokens > 0 && run.tenths >= 10);
     }
     // Shrunk: nobody knows until the next answer.
     chat.compact("");
@@ -41,10 +51,13 @@ async fn a_run_of_some_seconds_has_its_speed() {
     let mut view = chat.view();
     until(&mut view, "the numbers", |v| v.context.is_some()).await;
     host.set_chunk_ms(200);
+    assert_eq!(chat.speed(), None);
     chat.send("How is the dough?");
+    until_some("the speed while it writes", || chat.speed()).await;
     let v = until(&mut view, "its speed", |v| v.last_run.is_some()).await;
     let run = v.last_run.unwrap();
-    assert!(!v.running && run.tokens > 0 && run.seconds >= 1 && run.per_second >= 1);
+    assert_eq!(chat.speed(), None);
+    assert!(!v.running && run.tokens > 0 && run.tenths >= 10 && run.per_second >= 1);
     // The next one takes the line away at once.
     chat.send("Another one");
     until(&mut view, "the next run", |v| v.running && v.last_run.is_none()).await;

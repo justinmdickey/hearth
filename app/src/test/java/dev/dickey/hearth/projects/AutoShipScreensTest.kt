@@ -145,7 +145,7 @@ class AutoShipScreensTest {
 
     @Test fun `the server's own sentence has Copy and Read aloud, and no Retry`() {
         var server by mutableStateOf(true)
-        show { Box(Modifier.padding(16.dp)) { AssistantBlock(AssistantItem("a1", "Shipped 1.4.0. It is on GitHub.", server = server), onRetry = {}, last = true, lastRun = LastRun(42, 900, 21)) } }
+        show { Box(Modifier.padding(16.dp)) { AssistantBlock(AssistantItem("a1", "Shipped 1.4.0. It is on GitHub.", server = server), onRetry = {}, last = true, lastRun = LastRun(42, 900, 214)) } }
         fun count(d: String) = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNodes().size
         assertEquals(0, count("Retry")); assertEquals(1, count("Copy")); assertEquals(1, count("Read aloud"))
         fun speed() = rule.onAllNodes(hasText("tok/s", substring = true)).fetchSemanticsNodes().size

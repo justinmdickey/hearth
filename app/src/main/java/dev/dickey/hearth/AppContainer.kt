@@ -482,7 +482,7 @@ class AppContainer(val app: Application, box: dev.dickey.hearth.data.SecretBox =
         engine = { chatIndex.chats.value.firstOrNull { it.id == chatId }?.engine ?: profileOf(chatId)?.engine },
         ownModels = { projects.state.value.features.claudeOwnModels },
         sends = dev.dickey.hearth.feature.chat.ChatSends(sendLedger, chatId, id, ::serverAddress) { chatIndex.chats.value.firstOrNull { it.id == chatId }?.profileId ?: profileOf(chatId)?.id },
-    )
+    ).also { it.clock = android.os.SystemClock::elapsedRealtime }
 
     /** The profile a chat is in, or null when the chat list doesn't know the chat: see [dev.dickey.hearth.data.ChatProfiles.of]. */
     fun profileOf(chatId: String): dev.dickey.hearth.model.Profile? = profiles.state.value.let { st -> dev.dickey.hearth.data.ChatProfiles.of(chatId, chatIndex.chats.value, st.profiles, st.current) }

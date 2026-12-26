@@ -9,6 +9,7 @@ import dev.dickey.hearth.data.TranscriptCache
 import dev.dickey.hearth.eventually
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.ChatController
+import dev.dickey.hearth.feature.chat.LastRun
 import dev.dickey.hearth.feature.chat.UserItem
 import dev.dickey.hearth.model.ImageData
 import dev.dickey.hearth.model.ServerConfig
@@ -69,6 +70,29 @@ class ChatControllerTest {
         assertEquals(4, c.state.value.transcript.items.size)
         assertNull(c.state.value.awayKey)
         assertEquals("e4", c.state.value.transcript.lastEntryId)
+        c.stop()
+    }
+
+    @Test fun `the speed is asked for while the model writes, and the turn's average is there when it ends`() = runBlocking {
+        val c = controller(); c.start()
+        eventually(what = "attached") { c.state.value.attached }
+        var now = 0L
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        c.clock = { asked.incrementAndGet(); now }
+        suspend fun event(at: Long, json: String) { val before = asked.get(); now = at; host.pushEvent("s1", parseObject(json)!!); eventually(what = "the event at $at") { asked.get() > before } }
+        val words = "Bins go out on Monday. "
+        event(0, """{"type":"agent_start"}""")
+        event(500, """{"type":"message_start","message":{"role":"assistant","timestamp":7,"content":[{"type":"text","text":""}]}}""")
+        assertNull(c.speed())
+        for (i in 1..20) event(500L + i * 100, """{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"$words"}}""")
+        eventually(what = "about 58, at four letters a token") { (c.speed() ?: 0) in 45..70 }
+        assertNull("not in the state, which draws the whole chat", c.state.value.lastRun)
+        event(2500, """{"type":"message_end","message":{"role":"assistant","timestamp":7,"stopReason":"stop","usage":{"output":100},"content":[{"type":"text","text":"${words.repeat(20)}"}]}}""")
+        eventually(what = "nothing is written any more") { c.speed() == null }
+        event(2600, """{"type":"agent_settled"}""")
+        eventually(what = "the average") { c.state.value.lastRun == LastRun(50, 100, 20) }
+        event(9000, """{"type":"agent_start"}""")
+        eventually(what = "gone") { c.state.value.lastRun == null }
         c.stop()
     }
 

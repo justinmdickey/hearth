@@ -22,9 +22,16 @@ pub async fn walk(app: Rc<App>, dir: String) {
     }
 
     // ---- what a run did ----
-    pane.set_text("Give me the long version");
+    pane.set_text("Slowly, the long version");
     pane.send();
     until("it runs", || !idle(&app)).await;
+    let line = pane.root.clone().upcast::<gtk::Widget>();
+    until("the speed while it writes", || has_text(&line, " s · ~")).await;
+    pause(2500).await;
+    if !has_text(&line, "Working · ") || !has_text(&line, " s · ~") || has_text(&page, "tok/s") {
+        fail("the speed of a run that goes on stands in its line, and nowhere else");
+    }
+    shot(&app, &dir, "usage-live").await;
     until("its speed", || idle(&app) && has_text(&page, "tok/s")).await;
     if tip() == before {
         fail("the ring did not move on");

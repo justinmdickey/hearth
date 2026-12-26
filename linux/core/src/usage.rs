@@ -1,8 +1,6 @@
 //! How full a chat is, what its last run did, and what the plan has left: read from the chat's
 //! numbers (`get_session_stats`), with the words that say it.
 
-use std::time::Duration;
-
 use serde_json::Value;
 
 use crate::api::{ApiError, ModelRef};
@@ -193,73 +191,12 @@ fn day_and_time(at: i64, offset: i64) -> String {
     format!("{day} {}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
 }
 
-/// What the last run wrote, and how fast.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LastRun {
-    pub per_second: i64,
-    pub tokens: i64,
-    pub seconds: i64,
-}
-
-impl LastRun {
-    /// "42 tok/s · 1,240 tokens · 29s".
-    pub fn line(&self) -> String {
-        format!("{} tok/s · {} tokens · {}s", self.per_second, commas(self.tokens), self.seconds)
-    }
-}
-
-/// Finds a run's speed: what the chat had written before it and after it, over the time it took.
-#[derive(Debug, Default)]
-pub struct Meter {
-    /// How much the chat had written when it was last idle.
-    written: Option<i64>,
-    began: Option<Duration>,
-    took: Option<Duration>,
-    pub last: Option<LastRun>,
-}
-
-impl Meter {
-    /// A run begins at `now` (a clock that only goes forward).
-    pub fn began(&mut self, now: Duration) {
-        if self.took.take().is_some() {
-            // The numbers of the run before never came: what this one adds cannot be told.
-            self.written = None;
-        }
-        (self.began, self.last) = (Some(now), None);
-    }
-
-    pub fn ended(&mut self, now: Duration) {
-        self.took = self.began.take().map(|at| now.saturating_sub(at));
-    }
-
-    /// The end of a run was not seen (the connection was away): nobody knows how long it took.
-    pub fn missed(&mut self) {
-        (self.began, self.took) = (None, None);
-    }
-
-    /// The chat has written `output` tokens in all. During a run that says nothing yet.
-    pub fn read(&mut self, output: i64) {
-        if self.began.is_some() {
-            return;
-        }
-        let before = self.written.replace(output);
-        let (Some(took), Some(before)) = (self.took.take(), before) else { return };
-        let made = output - before;
-        if made > 0 && took >= Duration::from_secs(1) {
-            let per_second = ((made as f64 / took.as_secs_f64()) as i64).max(1);
-            self.last = Some(LastRun { per_second, tokens: made, seconds: took.as_secs() as i64 });
-        }
-    }
-}
-
 /// The numbers of a chat, as `get_session_stats` gives them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
     pub model: Option<ModelRef>,
     pub effort: Option<String>,
     pub context: Option<ContextUse>,
-    /// Tokens written by the model in all.
-    pub output: Option<i64>,
     pub limit: Option<RateLimit>,
 }
 
@@ -269,7 +206,6 @@ impl Stats {
             model: v.get("model").and_then(ModelRef::from_json),
             effort: v.str_at("thinkingLevel").map(str::to_owned),
             context: v.get("contextUsage").filter(|c| c.is_object()).map(ContextUse::from_json),
-            output: v.get("tokens").and_then(|t| t.i64_at("output")),
             limit: v.get("rateLimit").and_then(RateLimit::from_json),
         }
     }
@@ -370,60 +306,6 @@ mod tests {
         assert_eq!(["system", "toolResults", "notes"].map(part_name), ["System", "Tool results", "Notes"]);
         assert_eq!([940, 1000, 6300, 262_144, 1_000_000, 1_240_000].map(short), ["940", "1K", "6.3K", "262K", "1M", "1.2M"]);
         assert_eq!([0, 5 * 60_000, 3 * HOUR, 50 * HOUR].map(ago), ["just now", "5 min ago", "3 h ago", "2 d ago"]);
-    }
-
-    #[test]
-    fn a_run_is_measured_by_what_it_added() {
-        let s = Duration::from_secs;
-        let mut m = Meter::default();
-        // The first numbers of a chat are only where it starts.
-        m.read(5_000);
-        m.began(s(10));
-        m.read(5_600);
-        m.ended(s(39));
-        assert_eq!(m.last, None);
-        m.read(6_240);
-        assert_eq!(m.last.unwrap().line(), "42 tok/s · 1,240 tokens · 29s");
-        // The same numbers again change nothing; the next run takes the line away.
-        m.read(6_240);
-        assert!(m.last.is_some());
-        m.began(s(50));
-        assert_eq!(m.last, None);
-        // Too short, or nothing written.
-        m.ended(s(50));
-        m.read(6_300);
-        assert_eq!(m.last, None);
-        m.began(s(60));
-        m.ended(s(70));
-        m.read(6_300);
-        assert_eq!(m.last, None);
-    }
-
-    #[test]
-    fn a_run_that_cannot_be_measured_has_no_line() {
-        let s = Duration::from_secs;
-        let mut m = Meter::default();
-        // Opened during a run: nothing to compare with.
-        m.began(s(0));
-        m.ended(s(9));
-        m.read(700);
-        assert_eq!(m.last, None);
-        // Its end went by unseen.
-        m.began(s(10));
-        m.missed();
-        m.read(900);
-        assert_eq!(m.last, None);
-        // The numbers of the run before had not come when the next began.
-        m.began(s(20));
-        m.ended(s(30));
-        m.began(s(31));
-        m.ended(s(35));
-        m.read(2_000);
-        assert_eq!(m.last, None);
-        m.began(s(40));
-        m.ended(s(50));
-        m.read(2_100);
-        assert_eq!(m.last.unwrap().line(), "10 tok/s · 100 tokens · 10s");
     }
 
     #[test]

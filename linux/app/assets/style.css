@@ -149,7 +149,7 @@ button.pill.lead:hover { background: {{track}}; }
 .project-chip > button:hover { background: {{raised}}; }
 
 /* status line and composer */
-.status { font-size: 13px; color: {{text2}}; }
+.status { font-size: 13px; color: {{text2}}; font-feature-settings: "tnum"; }
 .status.error-text { color: {{error}}; }
 /* Their words, not their room, end at the edge. */
 .status-row > button { margin-right: -8px; }

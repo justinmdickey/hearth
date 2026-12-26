@@ -229,8 +229,16 @@ object ChatLogic {
 
     fun unnamedLine(count: Int): String = plural(count, "earlier step") + " · details weren't saved"
 
-    /** "42 tok/s · 1,240 tokens · 29s" for the line under the last reply. */
-    fun lastRunLine(run: LastRun): String = "${run.tokPerSec} tok/s · ${"%,d".format(run.tokens)} tokens · ${run.seconds}s"
+    /** "42 tok/s · 1,240 tokens in 29s" for the line under the last reply. The time is the writing alone, so the three agree. */
+    fun lastRunLine(run: LastRun): String =
+        "${run.tokPerSec} tok/s · ${"%,d".format(java.util.Locale.US, run.tokens)} tokens in ${if (run.tenths < 100) "${run.tenths / 10}.${run.tenths % 10}" else "${(run.tenths + 5) / 10}"}s"
+
+    /** The line of a run ("Working · 13 s", and maybe what it does) while the model writes, the longest first: the line takes the first that fits. */
+    fun speedLines(line: String, tokPerSec: Int): List<String> {
+        val speed = "~$tokPerSec tok/s"
+        val (what, time) = line.split(" · ").let { it[0] to it.getOrNull(1) }
+        return listOfNotNull(listOfNotNull(what, time, speed).joinToString(" · "), time?.let { "$it · $speed" }, speed)
+    }
 
     /** Index to scroll to when the chat opens: the away divider if there is one, else the bottom. */
     fun openIndex(rows: List<Row>): Int = rows.indexOfFirst { it is Row.Away }.takeIf { it >= 0 } ?: (rows.size - 1).coerceAtLeast(0)

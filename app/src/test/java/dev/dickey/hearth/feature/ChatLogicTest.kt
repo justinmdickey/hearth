@@ -2,7 +2,6 @@ package dev.dickey.hearth.feature
 
 import dev.dickey.hearth.feature.chat.AssistantItem
 import dev.dickey.hearth.feature.chat.ChatLogic
-import dev.dickey.hearth.feature.chat.LastRun
 import dev.dickey.hearth.feature.chat.LineKind
 import dev.dickey.hearth.feature.chat.ImageLogic
 import dev.dickey.hearth.feature.chat.Markdown
@@ -196,10 +195,5 @@ class ChatLogicTest {
         assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Grok, f("x-ai/grok-5")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Kimi, f("moonshotai/kimi-k3"))
         assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Glm, f("z-ai/glm-4.6")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.MiniMax, f("minimax/minimax-m2"))
         assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Other, f("justin-dickey/auto")); assertEquals(dev.dickey.hearth.ui.components.ModelFamily.Other, f(null))
-    }
-
-    @Test fun `last run line formats speed tokens and seconds`() {
-        assertEquals("42 tok/s · 1,240 tokens · 29s", ChatLogic.lastRunLine(LastRun(42, 1240, 29)))
-        assertEquals("7 tok/s · 96 tokens · 14s", ChatLogic.lastRunLine(LastRun(7, 96, 14)))
     }
 }

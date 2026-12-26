@@ -57,7 +57,7 @@ Source under `app/src/main/java/dev/dickey/hearth/`:
 | `net/` | `PiHostClient` (WebSocket + reconnect, `Backoff`), REST clients `ChatsApi`, `ProfilesApi`, `BrainApi`, `LibraryApi`, `FilesApi`, `DevicesApi`, `ConnectionTest`, `ServerUrl` |
 | `model/` | `@Serializable` DTOs (`Dtos.kt`, `Profiles.kt`, `Brain.kt`, `Library.kt`). **Keep DTOs in this package**: R8 serializer keep rules are scoped to it |
 | `data/` | Repositories and stores: `ChatIndex`, `ProfilesRepository`, `SessionsRepository`, `BrainRepository`, `SettingsStore` (DataStore), `SecretBox` (Keystore AES-GCM), `TranscriptCache` |
-| `feature/chat/` | The core: `ChatController` (state machine over the WebSocket), `ChatLogic`/`Transcript` (pure logic), `ChatScreen`, reply blocks (`RichBlocks`, `Blocks18`, `UiView`, `UiGuard` for the server-sent `ui` layout block), slash commands, `VoiceMode` |
+| `feature/chat/` | The core: `ChatController` (state machine over the WebSocket), `ChatLogic`/`Transcript` (pure logic), `ChatScreen`, reply blocks (`RichBlocks`, `Blocks18`, `UiView`, `UiGuard` for the server-sent `ui` layout block), slash commands, `VoiceMode` `Speed` (tokens per second, live and per turn; the desktop's is `linux/core/src/speed.rs`, both held to `docs/fixtures/speed.json`) |
 | `feature/shell/` | Drawer, chat header, Controls pages |
 | `feature/profiles/` | `ProfileSwitcher`, `ModelPicker`, profile screens |
 | `feature/brain/`, `library/`, `settings/`, `server/` | Brain screens and schedules; Files/Artifacts; Settings (the app update is its last section, `UpdateSection.kt`; Data has Deleted chats, `DeletedChats.kt`), endpoint config, Home Assistant; first-run server screen |

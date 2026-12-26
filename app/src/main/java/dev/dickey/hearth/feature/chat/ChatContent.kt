@@ -122,7 +122,7 @@ class ChatActions(
     val canUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Boolean = { false }, val onUndoHome: (dev.dickey.hearth.feature.home.LayoutChange) -> Unit = {},
     /** The live cards of this chat; null where the server has none in chats. */
     val cards: dev.dickey.hearth.feature.live.ChatCardsUi? = null,
-    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Pick photos. */ val onAttach: () -> Unit = {},
+    val onText: (String) -> Unit = {}, val onSend: () -> Unit = {}, val onStop: () -> Unit = {}, /** Tokens per second right now, for the line of a run. */ val speed: () -> Int? = { null }, /** Pick photos. */ val onAttach: () -> Unit = {},
     /** Pick any files, and the connectors of this chat's profile: each is null where it does not work, and then not in the + menu. */
     val onFile: (() -> Unit)? = null, val onConnectors: (() -> Unit)? = null, val onRemoveFile: (String) -> Unit = {}, val onRetryFile: (String) -> Unit = {},
     val onRemoveAttachment: (Int) -> Unit = {}, val onVoiceMode: () -> Unit = {},
@@ -245,6 +245,8 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
     }
     // Keys must be unique or Compose throws: two messages can share a key (same timestamp), so later ones get a suffix.
     val actions = remember(rows, chat.transcript.running, chat.transcript.subagentsLeft) { ChatLogic.actionsAt(rows, chat.transcript.running || chat.transcript.subagentsLeft > 0) }
+    // A turn that ended without a word has no reply to stand under, least of all the one before.
+    val ranAt = remember(rows, actions) { if (rows.drop(actions + 1).any { it is Row.Message && it.item is UserItem }) -1 else actions }
     val keys = remember(rows) { val seen = HashSet<String>(); rows.map { r -> if (seen.add(r.key)) r.key else { var n = 2; while (!seen.add("${r.key}#$n")) n++; "${r.key}#$n" } } }
     // Everything above the current conversation's "New" line is history: drawn muted.
     val freshIndex = -1
@@ -358,7 +360,7 @@ private fun ChatColumn(connection: String?, chat: ChatState, now: Long, composer
                             UserBubble(it, onChange = if (can) ({ a.onAgain?.invoke(it, true) }) else null, onAgain = if (can) ({ a.onAgain?.invoke(it, false) }) else null,
                                 onVersions = if (it.before in chat.transcript.rewinds) ({ older = it to null }) else null)
                         }
-                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, a.cards?.let { x -> dev.dickey.hearth.feature.live.ChatCardsLogic.shown(it.text, x.cards) } ?: it.text) }, lastRun = if (i == actions) chat.lastRun else null, author = a.authors[it.key])
+                        is AssistantItem -> AssistantBlock(it, a.onRetry, last = i == actions, canRetry = !chat.transcript.running, speaking = a.speaking == it.key, onSpeak = { a.onSpeak(it.key, a.cards?.let { x -> dev.dickey.hearth.feature.live.ChatCardsLogic.shown(it.text, x.cards) } ?: it.text) }, lastRun = if (i == ranAt) chat.lastRun else null, author = a.authors[it.key])
                         // Always among the steps of a [Row.Working].
                         is StepItem -> {}
                         is CompactItem -> CompactMarker(it)
@@ -626,11 +628,33 @@ private fun ComposerLineRow(line: ComposerLine, a: ChatActions, recordings: Int)
     var asking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         when (line.kind) { LineKind.Run -> dev.dickey.hearth.ui.components.RunDot(); LineKind.Offline -> dev.dickey.hearth.ui.components.Dot(c.warning); else -> {} }
-        Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
+        if (line.kind == LineKind.Run) RunText(line.text, a.speed, Modifier.weight(1f))
+        else Text(line.text, style = HearthType.body, color = if (line.kind == LineKind.Error || line.kind == LineKind.Recording) c.error else c.textSecondary, modifier = Modifier.weight(1f), maxLines = if (line.kind == LineKind.Recording) 4 else 2)
         if (line.action != null) dev.dickey.hearth.ui.components.PillButton(line.action, { when (line.kind) { LineKind.Run -> a.onStop(); LineKind.Recording -> a.onRetryRecording(); else -> a.onOpenMicSettings() } }, quiet = true)
         if (line.kind == LineKind.Recording) dev.dickey.hearth.ui.components.PillButton("Delete\u2026", { asking = true }, quiet = true)
     }
     if (asking && line.kind == LineKind.Recording) dev.dickey.hearth.feature.shell.AskSheet(dev.dickey.hearth.ui.components.Asks.recording(recordings), { asking = false; a.onDropRecording() }) { asking = false }
+}
+
+/** The line of a run, with how fast the model writes while it does. It asks for the number itself, so nothing else is drawn again for it. */
+@Composable
+private fun RunText(line: String, speed: () -> Int?, modifier: Modifier) {
+    val ask by androidx.compose.runtime.rememberUpdatedState(speed)
+    var now by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) { while (true) { now = ask(); delay(500) } }
+    val style = HearthType.body.copy(fontFeatureSettings = "tnum")
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val n = now
+        val text = if (n == null) line else {
+            // Measured with room for three digits, so that the shape of the line does not depend on the number.
+            val fits = remember(line, n > 999, constraints.maxWidth, androidx.compose.ui.platform.LocalDensity.current) {
+                ChatLogic.speedLines(line, if (n > 999) 8888 else 888).indexOfFirst { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width <= constraints.maxWidth }
+            }
+            ChatLogic.speedLines(line, n).getOrElse(fits) { line }
+        }
+        Text(text, style = style, color = Hearth.colors.textSecondary, maxLines = if (n == null) 2 else 1)
+    }
 }
 
 /** What is being dictated: your words, then the grey words still settling, and a line under them that moves with your voice. Tap to stop and edit. */

@@ -83,6 +83,7 @@ pub mod secrets;
 pub mod server_url;
 pub mod side;
 pub mod speech;
+pub mod speed;
 pub mod spring;
 pub mod steps;
 pub mod transcript;

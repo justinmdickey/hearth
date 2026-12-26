@@ -226,6 +226,7 @@ This holds even when pi itself refuses the command: a client `pi.command` that p
 
 - Assemble partials yourself from `message_start` + deltas keyed by `contentIndex`; `message_update` carries **no** cumulative message since pi 0.84.0.
 - `message_end.message` is authoritative — reconcile against it.
+- How fast the model writes is measured by the apps, from when these events arrive (cases for both apps: `docs/fixtures/speed.json`). A turn's average is the `usage.output` of its messages over the time from the first content of each to its `message_end`; the number shown meanwhile is an estimate from the length of the deltas. The durable engine sends no deltas for thinking and tool arguments, so there is no live number while it writes those.
 - `message_start` / `message_end` fire for **user** messages too. Filter on `message.role`.
 - `tool_execution_update.partialResult` is cumulative, not a delta: replace, don't append.
 - `agent_end` is not the end. `agent_settled` is.

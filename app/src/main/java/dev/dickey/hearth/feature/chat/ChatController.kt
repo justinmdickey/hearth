@@ -98,9 +98,6 @@ data class ContextUsage(
 
 data class LiveMark(val index: Int, val minutes: Int)
 
-/** Output speed of one finished run: tokens per second, output tokens, and how long it took. */
-data class LastRun(val tokPerSec: Int, val tokens: Long, val seconds: Int)
-
 /** One open conversation: cached transcript first, then attach{since}, then live events. */
 class ChatController(
     val sessionId: String,
@@ -148,8 +145,9 @@ class ChatController(
     /** Bumped by every [setThinking]: a stats answer to a request sent before the latest change must not undo it. */
     private val thinkSeq = java.util.concurrent.atomic.AtomicLong()
     private var lastCompacted: Long? = null
-    private var runStartedAt: Long? = null
-    private var lastOutputTokens: Long? = null
+    private val meter = SpeedMeter()
+    /** Milliseconds that only go forward (the app's go on while the phone sleeps). */
+    internal var clock: () -> Long = { System.nanoTime() / 1_000_000 }
     private var jobs = mutableListOf<Job>()
     /** Entries that arrived since the copy on disk was last written, and when that was. */
     private var unsaved = 0
@@ -419,7 +417,7 @@ class ChatController(
         val replaced = data.bool("replacedHistory") == true
         val running = data.str("status").let { it == "streaming" || it == "needs_input" }
         val before = _state.value.transcript
-        synchronized(entriesLock) { if (replaced) entries.clear(); entries.addAll(delta) }
+        synchronized(entriesLock) { if (replaced) entries.clear(); entries.addAll(delta); meter.joined(clock(), running, delta, entries) }
         var t = if (replaced) Transcript() else before
         delta.forEach { t = TranscriptReducer.applyEntry(t, it) }
         // A message whose send got no answer may be among what was missed: it was sent.
@@ -433,7 +431,7 @@ class ChatController(
         // Everything that arrived in this delta, while the chat was closed, is "while you were away".
         val oldKeys = before.items.map { it.key }.toSet()
         val away = if (!replaced && before.items.isNotEmpty()) t.items.firstOrNull { it.key !in oldKeys && it !is UserItem }?.key else null
-        _state.update { it.copy(transcript = t, older = if (replaced) FindLogic.Older.Done else it.older, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, runSince = since0, runStatus = if (running) it.runStatus else null) }
+        _state.update { it.copy(transcript = t, older = if (replaced) FindLogic.Older.Done else it.older, awayKey = away ?: it.awayKey, attached = true, error = null, failed = false, errorCode = null, lastRun = meter.last, runSince = since0, runStatus = if (running) it.runStatus else null) }
         if (!running) stopAsked = false
         syncApprovals(data.arr("pendingUi"))
     }
@@ -481,6 +479,7 @@ class ChatController(
         when (f.type) {
             "pi.event" -> {
                 val ev = f.raw.obj("event") ?: return
+                meter.event(ev, clock())
                 if (ev.str("type") == "entry_appended") ev.obj("entry")?.let { e ->
                     synchronized(entriesLock) { entries.add(e) }; unsaved++
                     TranscriptReducer.userText(e)?.let { text -> if (unanswered.remove(text)) _lateSent.tryEmit(text); settleKept(sureOnly = true) }
@@ -489,9 +488,9 @@ class ChatController(
                 // Not only when the run ends: a long run that is cut off must leave a recent copy behind.
                 if (unsaved >= SAVE_EVERY || (unsaved > 0 && System.currentTimeMillis() - savedClock >= SAVE_AFTER_MS)) persist()
                 when (ev.str("type")) {
-                    "agent_start" -> _state.update { it.copy(runSince = it.runSince ?: System.currentTimeMillis(), runStatus = null) }
+                    "agent_start" -> _state.update { it.copy(lastRun = null, runSince = it.runSince ?: System.currentTimeMillis(), runStatus = null) }
                     "run_status" -> RunStatus.parse(ev).let { rs -> _state.update { it.copy(runStatus = rs, runSince = rs.elapsedMs?.let { ms -> System.currentTimeMillis() - ms } ?: it.runSince) } }
-                    "agent_settled" -> { ended(); persist(); scope.launch { refreshUsage() } }
+                    "agent_settled" -> { ended(); _state.update { it.copy(lastRun = meter.last) }; persist(); scope.launch { refreshUsage() } }
                     "compaction_start" -> _state.update { it.copy(compactingSince = System.currentTimeMillis(), transcript = it.transcript.copy(running = true)) }
                     "compaction_end" -> {
                         lastCompacted = System.currentTimeMillis()
@@ -510,6 +509,9 @@ class ChatController(
             "error" -> _state.update { it.copy(error = f.raw.obj("error")?.str("message")) }
         }
     }
+
+    /** About how many tokens per second are being written now, or null. Asked for by the line that shows it: in [state] it would draw the whole chat again. */
+    fun speed(): Int? = meter.live(clock())
 
     /** The run is over: the timer and the status line go, and a stop the person asked for is written down if the server did not. */
     private fun ended() {
@@ -598,22 +600,6 @@ class ChatController(
                 // A level read before the latest /effort is stale: keep the one just set.
                 _state.update { it.copy(rateLimit = dev.dickey.hearth.model.ClaudeParse.rateLimit(stats.obj("rateLimit")), thinkingLevel = stats.str("thinkingLevel")?.takeIf { thinkSeq.get() == seq } ?: it.thinkingLevel) }
             }
-            val output = stats?.obj("tokens")?.long("output")
-            val started = runStartedAt
-            if (output != null) {
-                val prev = lastOutputTokens
-                if (started != null && prev != null && output > prev) {
-                    val elapsed = (System.currentTimeMillis() - started) / 1000.0
-                    if (elapsed >= 1.0) {
-                        val made = output - prev
-                        _state.update { it.copy(lastRun = LastRun((made / elapsed).toInt().coerceAtLeast(1), made, elapsed.toInt().coerceAtLeast(1))) }
-                    }
-                }
-                // Always keep the baseline, even with no run in progress (attach, model switch):
-                // without it the first run after opening a chat has nothing to compare against.
-                lastOutputTokens = output
-                if (started != null) runStartedAt = null
-            }
             val u = stats?.obj("contextUsage") ?: return
             val bd = u.arr("breakdown")?.mapNotNull { (it as? JsonObject)?.let { o -> (o.str("kind") ?: return@let null) to (o.long("tokens") ?: 0L) } } ?: emptyList()
             val at = _state.value.transcript.items.filterIsInstance<CompactItem>().lastOrNull()?.at ?: lastCompacted
@@ -672,7 +658,7 @@ class ChatController(
             if (auto) s.get(id)?.takeIf { s.ledger.tooOld(it) }?.let { s.ledger.update(id) { it.copy(state = KeptSend.UNSENT) }; return true }
         }
         // The thinking level is the profile's (or what /effort set for this chat): nothing is forced here.
-        runStartedAt = System.currentTimeMillis()
+        val sentAt = System.currentTimeMillis()
         // A message sent before the first one is answered joins the run the first one starts, like any message sent during a run.
         val busy = _state.value.transcript.running || outgoing.get() > 0
         val n = ++local
@@ -687,11 +673,11 @@ class ChatController(
             dropRow(id)
         }
         // While a run is busy the message waits in the queue row, once; otherwise it is echoed in place at once.
-        _state.update { it.copy(transcript = if (busy) it.transcript.withWaiting(n, text, images) else it.transcript.withLocalUser(n, text, images), error = null, runSince = if (busy) it.runSince else runStartedAt) }
+        _state.update { it.copy(transcript = if (busy) it.transcript.withWaiting(n, text, images) else it.transcript.withLocalUser(n, text, images), error = null, runSince = if (busy) it.runSince else sentAt) }
         outgoing.incrementAndGet()
         return try {
             withAttach { sendPrompt(id, text, images, busy) }
-            _state.update { it.copy(transcript = it.transcript.copy(running = true), runSince = it.runSince ?: runStartedAt) }
+            _state.update { it.copy(transcript = it.transcript.copy(running = true), runSince = it.runSince ?: sentAt) }
             // The server has answered for it: the copy on disk goes.
             s?.ledger?.remove(id)
             true

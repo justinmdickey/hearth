@@ -13,8 +13,8 @@ use hearth_core::rich as read;
 use hearth_core::rich_copy;
 use hearth_core::rich_flow::timing::SETTLED_MS;
 use hearth_core::rich_flow::{Flow, Step};
+use hearth_core::speed::LastRun;
 use hearth_core::transcript::{Block, Ending, Item};
-use hearth_core::usage::LastRun;
 
 use super::chat_pane::ChatPane;
 use super::rich::{self, column, Ctx, Env};

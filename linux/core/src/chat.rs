@@ -17,7 +17,7 @@
 //!   the server says so
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -32,8 +32,9 @@ use crate::ids;
 use crate::json::JsonExt;
 use crate::link::{Link, LinkState};
 use crate::pictures::Picture;
+use crate::speed::{live_line, LastRun, SpeedMeter};
 use crate::transcript::{Approval, ItemRef, Status, Transcript};
-use crate::usage::{ContextUse, LastRun, Meter, RateLimit, Stats};
+use crate::usage::{ContextUse, RateLimit, Stats};
 use crate::wire::{Push, WireError};
 
 /// Where what is on screen came from.
@@ -197,15 +198,18 @@ impl RunNow {
         self.doing = [tool, count("subagents", "subagent"), count("backgroundTasks", "background task")].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
     }
 
-    /// "Working · 13 s · Running a command" at the time `now`.
-    pub fn line(&self, what: &str, now: i64) -> String {
+    /// "Working · 13 s · Running a command" at the time `now`. While the model writes, how fast it
+    /// does stands in the place of what else goes on.
+    pub fn line(&self, what: &str, now: i64, speed: Option<i64>) -> String {
         let mut parts = vec![what.to_owned()];
         if let Some(since) = self.since {
             let s = ((now - since) / 1000).max(0);
             parts.push(if s < 60 { format!("{s} s") } else { format!("{} min", s / 60) });
         }
-        if !self.doing.is_empty() {
-            parts.push(self.doing.clone());
+        match speed {
+            Some(n) => parts.push(live_line(n)),
+            None if !self.doing.is_empty() => parts.push(self.doing.clone()),
+            None => {}
         }
         parts.join(" \u{b7} ")
     }
@@ -318,6 +322,8 @@ pub struct Chat {
     cmd: mpsc::UnboundedSender<Cmd>,
     view: watch::Receiver<Arc<ChatView>>,
     id: String,
+    meter: Arc<Mutex<SpeedMeter>>,
+    born: Instant,
 }
 
 impl Chat {
@@ -326,6 +332,7 @@ impl Chat {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (view_tx, view_rx) = watch::channel(Arc::new(ChatView::empty()));
         let unwatched = options.unwatched;
+        let (meter, born) = (Arc::<Mutex<SpeedMeter>>::default(), Instant::now());
         let task = Task {
             pushes: link.subscribe(),
             link_state: link.state(),
@@ -357,8 +364,8 @@ impl Chat {
             effort: String::new(),
             context: None,
             limit: None,
-            meter: Meter::default(),
-            born: Instant::now(),
+            meter: meter.clone(),
+            born,
             chosen: 0,
             tried: HashMap::new(),
             typed: HashMap::new(),
@@ -369,12 +376,18 @@ impl Chat {
             kept: Vec::new(),
         };
         rt.spawn(task.run());
-        Chat { cmd: cmd_tx, view: view_rx, id: chat_id.to_owned() }
+        Chat { cmd: cmd_tx, view: view_rx, id: chat_id.to_owned(), meter, born }
     }
 
     /// The chat's id.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// About how many tokens per second are being written now, if that can be told. Not a part of
+    /// the view: it changes all the time, and only the line that shows it asks.
+    pub fn speed(&self) -> Option<i64> {
+        locked(&self.meter).live(since(self.born))
     }
 
     /// The view, to read now or to wait on.
@@ -537,7 +550,7 @@ struct Task {
     effort: String,
     context: Option<ContextUse>,
     limit: Option<RateLimit>,
-    meter: Meter,
+    meter: Arc<Mutex<SpeedMeter>>,
     born: Instant,
     /// Counts the picks of a model or level: numbers asked for before the last one are behind it.
     chosen: u64,
@@ -556,6 +569,14 @@ struct Task {
     watched: bool,
     /// The unanswered messages as last written to disk.
     kept: Vec<Kept>,
+}
+
+fn since(born: Instant) -> i64 {
+    born.elapsed().as_millis() as i64
+}
+
+fn locked(meter: &Mutex<SpeedMeter>) -> MutexGuard<'_, SpeedMeter> {
+    meter.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn now_ms() -> i64 {
@@ -731,7 +752,7 @@ impl Task {
             context: self.context.clone(),
             // The plan is Claude's: nothing to warn about while another model answers.
             limit: self.limit.clone().filter(|_| !own),
-            last_run: self.meter.last.filter(|_| !self.transcript.ends_with_the_server()),
+            last_run: self.meter().last().filter(|_| !self.transcript.ends_with_the_server()),
             now: self.now.clone(),
         };
         self.view.send_if_modified(|current| {
@@ -977,9 +998,14 @@ impl Task {
         self.outbox[i].id = id;
     }
 
+    fn meter(&self) -> MutexGuard<'_, SpeedMeter> {
+        locked(&self.meter)
+    }
+
     fn on_push(&mut self, push: Push) {
         match push {
             Push::Event { session, event } if session == self.chat => {
+                self.meter().event(&event, since(self.born));
                 let effect = self.transcript.apply_event(&event);
                 self.arrived(effect.user_texts, false);
                 match event.str_at("type") {
@@ -987,7 +1013,6 @@ impl Task {
                         self.keep_time();
                         self.now.heard(&event, now_ms());
                     }
-                    Some("agent_start") => self.meter.began(self.born.elapsed()),
                     Some("compaction_end") => self.ask_stats(),
                     Some("claude_rate_limit") => {
                         if let Some(info) = event.get("info").filter(|i| i.is_object()) {
@@ -999,7 +1024,6 @@ impl Task {
                     _ => {}
                 }
                 if effect.settled {
-                    self.meter.ended(self.born.elapsed());
                     self.ask_stats();
                     // Whatever was sent and taken is in the conversation now or will be stored next.
                     self.save();
@@ -1223,9 +1247,7 @@ impl Task {
                 }
                 self.attached = true;
                 self.source = Source::Server;
-                if !self.transcript.running() {
-                    self.meter.missed();
-                }
+                self.meter().joined(since(self.born), self.transcript.running(), snapshot.arr_at("entries"), self.transcript.entries());
                 self.ask_stats();
                 self.arrived(effect.user_texts, true);
                 // Opened in the middle of a run: it began with the person's last message.
@@ -1334,9 +1356,6 @@ impl Task {
             Done::Compact(Err(e)) => self.notice = Some(e.plain()),
             Done::Stats(chosen, Ok(data)) => {
                 let stats = Stats::from_json(&data);
-                if let Some(n) = stats.output {
-                    self.meter.read(n);
-                }
                 self.limit = stats.limit;
                 self.context = stats.context;
                 // Read before the person picked another: what they picked stands.
@@ -1367,12 +1386,13 @@ mod tests {
     #[test]
     fn the_line_of_a_run_says_how_long_and_what() {
         let mut now = RunNow { since: Some(100_000), doing: String::new() };
-        assert_eq!(now.line("Working", 113_400), "Working · 13 s");
-        assert_eq!(now.line("Working", 99_000), "Working · 0 s", "a clock that went back");
+        assert_eq!(now.line("Working", 113_400, None), "Working · 13 s");
+        assert_eq!(now.line("Working", 99_000, None), "Working · 0 s", "a clock that went back");
         now.heard(&json!({"type": "run_status", "elapsedMs": 360_000, "tool": {"name": "Bash"}, "subagents": 1, "backgroundTasks": 2}), 1_000_000);
-        assert_eq!(now.line("Working", 1_000_000), "Working · 6 min · Running a command · 1 subagent · 2 background tasks");
+        assert_eq!(now.line("Working", 1_000_000, None), "Working · 6 min · Running a command · 1 subagent · 2 background tasks");
         now.heard(&json!({"type": "run_status"}), 1_000_000);
-        assert_eq!(now.line("Compacting", 1_005_000), "Compacting · 6 min", "it ends with the next one");
-        assert_eq!(RunNow::default().line("Working", 5), "Working");
+        assert_eq!(now.line("Compacting", 1_005_000, None), "Compacting · 6 min", "it ends with the next one");
+        assert_eq!(RunNow::default().line("Working", 5, None), "Working");
+        assert_eq!(now.line("Working", 1_000_000, Some(42)), "Working · 6 min · ~42 tok/s");
     }
 }
