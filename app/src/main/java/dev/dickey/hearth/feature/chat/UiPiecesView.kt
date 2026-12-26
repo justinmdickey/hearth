@@ -214,10 +214,10 @@ internal fun countdownWords(until: String, place: OnScreen): UiTime.Said {
     val seen = place.seen
     LaunchedEffect(owner, at, still, seen) {
         if (seen) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { now = clock(); kotlinx.coroutines.delay(UiTime.countdown(at - now, still, day).next.coerceIn(20L, 60_000L)) }
+            while (true) { now = clock(); kotlinx.coroutines.delay(UiTime.countdown(UiTime.left(at, now, day, zone), still, day).next.coerceIn(20L, 60_000L)) }
         }
     }
-    return UiTime.countdown(at - now, still, day)
+    return UiTime.countdown(UiTime.left(at, now, day, zone), still, day)
 }
 
 /** The time of day, for figures that count down; a test sets its own. */

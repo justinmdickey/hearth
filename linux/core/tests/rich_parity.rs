@@ -134,6 +134,17 @@ fn a_moment_in_milliseconds() {
 }
 
 #[test]
+fn days_are_counted_as_on_a_calendar_also_over_a_change_of_the_clocks() {
+    const H: i64 = 3_600_000;
+    // The clocks go back an hour at 24 h: the day from 4 h to 29 h is 25 hours long.
+    let ahead = |t: i64| if t < 24 * H { -4 * H } else { -5 * H };
+    let words = |at: i64, now: i64| rich_time::countdown(rich_time::left(at, now, true, ahead), false, true).0;
+    assert_eq!(words(29 * H, 4 * H + H / 2), "1 day");
+    assert_eq!(words(29 * H, 3 * H + H / 2), "2 days");
+    assert_eq!(rich_time::left(29 * H, 0, false, ahead), 29 * H);
+}
+
+#[test]
 fn a_cut_never_splits_a_pair_and_leaves_what_fits_alone() {
     for (written, cut) in [("abcdef", "abcdef"), ("abcdefg", "abcde…"), ("abcd  fgh", "abcd…"), ("  abcdef  ", "  abcdef  "), ("abcd😀fg", "abcd…"), ("abc😀fgh", "abc😀…")] {
         assert_eq!(trim::cut(written, 6), cut);

@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,9 @@ internal fun SheetPart(n: UiNode, sheet: UiSheet, id: String) {
     val sent = UiAnswers.find(env.userAfter(msg.key), id)?.let(sheet::read)
     var kept by remember(id, sheet) { mutableStateOf(sheet.restore(env.blocks.get("sheet:$id")) ?: sheet.start()) }
     var undo by remember(id, sheet) { mutableStateOf<Pair<String, List<SheetRow>>?>(null) }
+    // Typed under the list and not added yet.
+    var line by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     val now = sent ?: kept
     // All of it stands there while the answer is still being written: nothing moves when it is done.
     val mine = sent == null && !env.readOnly; val on = mine && !msg.streaming
@@ -86,7 +90,7 @@ internal fun SheetPart(n: UiNode, sheet: UiSheet, id: String) {
     }
     Column(Modifier.fillMaxWidth().groupPart(first = true, last = true)) {
         if (sheet.title.isNotBlank()) T(sheet.title, HearthType.title, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp))
-        if (sheet.kind == "list") SheetList(n, sheet, now, { sent ?: kept }, mine, on, ::put) else SheetGrid(sheet, now, on) { put(it) }
+        if (sheet.kind == "list") SheetList(n, sheet, now, { sent ?: kept }, mine, on, line, { line = it }, ::put) else SheetGrid(sheet, now, on) { put(it) }
         undo?.takeIf { on }?.let { (what, before) ->
             HorizontalDivider(color = c.hairline)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { T("Removed $what", HearthType.body, c.textSecondary, Modifier.weight(1f), maxLines = 1); TextAction("Undo", { put(before) }) }
@@ -97,10 +101,11 @@ internal fun SheetPart(n: UiNode, sheet: UiSheet, id: String) {
             if (sent != null) T("Sent", HearthType.caption, c.textMuted)
             else {
                 val changed = sheet.changed(now)
-                if (changed) PillButton("Reset", { put(sheet.start()) }, enabled = on, quiet = true)
+                if (changed) PillButton("Reset", { focus.clearFocus(); put(sheet.start()) }, enabled = on, quiet = true)
                 // An order that is right as it is can be sent too; without a change there are no changes to send.
                 if (sheet.edit.isEmpty()) PillButton("Send order", { env.send(sheet.answer(id, now)) }, enabled = on)
-                else PillButton("Send changes", { env.send(sheet.answer(id, now)) }, enabled = on && changed)
+                // A line that was typed goes along, also when "Add" was not tapped.
+                else PillButton("Send changes", { val all = sheet.add(now, line); if (all != now) put(all); line = ""; env.send(sheet.answer(id, all)) }, enabled = on && (changed || line.isNotBlank()))
             }
         }
     }
@@ -113,7 +118,7 @@ private fun lineKey(now: List<SheetRow>, at: Int): Int? = now.getOrNull(at)?.let
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -> List<SheetRow>, mine: Boolean, on: Boolean, put: (List<SheetRow>, Pair<String, List<SheetRow>>?) -> Unit) {
+private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -> List<SheetRow>, mine: Boolean, on: Boolean, line: String, onLine: (String) -> Unit, put: (List<SheetRow>, Pair<String, List<SheetRow>>?) -> Unit) {
     val c = Hearth.colors; val live = LocalUiLive.current
     var open by remember(sheet) { mutableIntStateOf(-1) }
     var held by remember(sheet) { mutableIntStateOf(-1) }        // the line that is being dragged, and how far from its place it is
@@ -179,12 +184,11 @@ private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -
     }
     if (sheet.grows && mine && now.size < UiSheet.MOST) {
         HorizontalDivider(color = c.hairline)
-        var line by remember(sheet) { mutableStateOf("") }
-        fun add() { if (line.isNotBlank()) { change(sheet.add(rows(), line), null); line = "" } }
+        fun add() { if (line.isNotBlank()) { change(sheet.add(rows(), line), null); onLine("") } }
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(c.raised).border(1.dp, c.track, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                 if (line.isEmpty()) T("Add a line", HearthType.rowTitle, c.textMuted, maxLines = 1)
-                BasicTextField(line, { line = it }, enabled = on, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Add a line" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                BasicTextField(line, onLine, enabled = on, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Add a line" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
             }
             TextAction("Add", ::add, enabled = on && line.isNotBlank())

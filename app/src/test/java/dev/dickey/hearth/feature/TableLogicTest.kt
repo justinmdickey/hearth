@@ -55,6 +55,11 @@ class TableLogicTest {
         assertEquals(listOf(1, 2, 0), TableLogic.order(listOf("pear", "Apple", "fig"), up = true))
     }
 
+    @Test fun `money in and out sorts by what it is worth`() {
+        assertEquals(listOf(1, 3, 2, 0), TableLogic.order(listOf("+$75", "-$120", "$9", "\u2212$20"), up = true))
+        assertNull(TableLogic.amount("- $5 off")); assertNull(TableLogic.amount("+")); assertEquals(0.0 to "$", TableLogic.amount("-$0"))
+    }
+
     @Test fun `a chart whose row has a cell too many shows all of it as a table`() {
         val t = Markdown.parse("```chart bar\n| a | b |\n|---|---|\n| x | 1 |\n| y | 2 | 3 |\n```").single() as MdBlock.Table
         assertEquals(listOf("y", "2", "3"), words(t.rows[1]))

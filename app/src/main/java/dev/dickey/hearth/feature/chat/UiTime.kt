@@ -55,6 +55,12 @@ object UiTime {
     /** The words of a countdown and how many milliseconds they stay true. */
     data class Said(val text: String, val next: Long)
 
+    /** The milliseconds from [now] to [at]. For a whole [day] as the clock on the wall counts them: a day of 23 or 25 hours is one day. */
+    fun left(at: Long, now: Long, day: Boolean, zone: java.time.ZoneId): Long {
+        fun ahead(t: Long) = if (day) zone.rules.getOffset(java.time.Instant.ofEpochMilli(t)).totalSeconds * 1000L else 0L
+        return at - now + ahead(at) - ahead(now)
+    }
+
     /**
      * The words [left] milliseconds before the moment (after it: below 0). Whole units, never rounded up. [still]: no
      * seconds, for someone who asked for less motion and for a card on Home. [day]: days are counted as on a calendar.

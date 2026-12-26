@@ -320,11 +320,18 @@ class ChatViewModel(val container: AppContainer, val id: String, /** 1.29: the s
         sendNow()
     }
 
+    /** Answers on their way: a second tap comes before the first is seen in the chat. */
+    private val answering = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** A choices tap or a form submit: goes out as the next user message, as if typed. */
     fun sendBlock(text: String) {
         if (!container.client.isConnected) { _composer.update { it.copy(notice = "Not connected") }; return }
         if (blocked() != null) { notice(ChatSeats.NOT_SENT); return }
-        container.scope.launch { if (!sendKeepingId(text, emptyList(), SendIds.forSend(failed.value, text, emptyList()))) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
+        if (!answering.add(text)) return
+        container.scope.launch {
+            try { if (!sendKeepingId(text, emptyList(), SendIds.forSend(failed.value, text, emptyList()))) _composer.update { it.copy(notice = controller.state.value.error ?: "Couldn't send") } }
+            finally { answering.remove(text) }
+        }
     }
 
     /** Send under [cid], and remember it when the server did not take the message. [back] puts it where the person sees it again; the box is on disk before the kept copy stops counting as on its way. */

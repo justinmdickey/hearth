@@ -142,6 +142,11 @@ pub async fn walk(app: Rc<App>, dir: String) {
     show(&app, &packing);
     frames(&app, 3).await;
     want("without a change there is nothing to send", !shown(&packing, "Send changes").is_sensitive());
+    let add = fields(&packing).pop().unwrap_or_else(|| fail("nothing can be added"));
+    add.set_text("Matches");
+    want("a line that is typed can be sent", shown(&packing, "Send changes").is_sensitive());
+    add.set_text("");
+    want("and not once it is gone again", !shown(&packing, "Send changes").is_sensitive());
     head(&packing, 1).emit_clicked();
     frames(&app, 2).await;
     let field = fields(&packing)[0].clone();
@@ -277,7 +282,9 @@ pub async fn again(app: Rc<App>, dir: String) {
         card(&app, &dir, &format!("again-{name}"), &of(name)).await;
     }
     // Sent from the second start: the message names the same list.
-    send(&app, &shown(&packing, "Send changes"), &["Changes to Packing list:", "- Sleeping bag → Warm sleeping bag", "- Added: First aid kit"]).await;
+    // A line that was typed and not added yet goes along.
+    fields(&packing).pop().unwrap_or_else(|| fail("nothing can be added")).set_text("Matches");
+    send(&app, &shown(&packing, "Send changes"), &["Changes to Packing list:", "- Sleeping bag → Warm sleeping bag", "- Added: First aid kit", "- Added: Matches"]).await;
     want("and it can be sent now", seen(&packing, "Sent"));
 
     // ---- one that arrives now: it can be used once it is there ----
