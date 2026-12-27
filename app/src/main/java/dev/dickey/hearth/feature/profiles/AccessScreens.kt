@@ -55,7 +55,7 @@ private fun toneOf(t: Tone) = Hearth.colors.let { c -> when (t) { Tone.Bad -> c.
 fun ProviderSwitchRow(r: AccessRow, onOpen: () -> Unit, lines: Int = 2, onChange: (Boolean) -> Unit) {
     GroupSwitchRow(
         r.title, r.on, onChange, second = r.line.ifEmpty { null }, onOpen = onOpen, enabled = r.canSwitch, titleLines = lines, secondLines = 2, titleColor = if (r.on) null else Hearth.colors.textSecondary,
-        switchLabel = r.switchLabel, spoken = r.spoken, secondLeading = if (r.tone != Tone.Quiet) ({ Dot(toneOf(r.tone)) }) else null,
+        switchLabel = r.switchLabel, spoken = r.spoken, leading = { dev.dickey.hearth.ui.components.ProviderLogo(r.id, r.title, muted = !r.on) }, secondLeading = if (r.tone != Tone.Quiet) ({ Dot(toneOf(r.tone)) }) else null,
     )
 }
 
@@ -76,7 +76,7 @@ fun AccessSections(st: AccessState, profile: String, defaultModel: String, think
         if (access?.defaultModelBlocked == true) Text(AccessLogic.blockedDefault(defaultModel.takeIf { it != "Server default" }), style = HearthType.body, color = c.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         if (thinking != null && a.onThinking != null) OpenRow("Thinking", thinking, onClick = a.onThinking)
         when {
-            access != null -> access.providers.forEach { p ->
+            access != null -> ProviderOrder.sorted(access.providers, { it.id }, { it.name }).forEach { p ->
                 val row = AccessLogic.row(p.copy(enabled = st.isOn(p.id)), profile, now, zone)
                 ProviderSwitchRow(row, { a.onOpen(p) }) { v -> a.onSwitch(p, v) }
             }

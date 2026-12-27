@@ -65,14 +65,14 @@ object HandoffLogic {
         "llm-collective" -> (names[provider] ?: "LLM Collective") + " · on your server"
         else -> names[provider] ?: provider
     }
-    private fun rank(provider: String) = when (provider) { "claude-code" -> 0; "llm-collective" -> 1; else -> 2 }
+    private fun rank(provider: String, names: Map<String, String>) = dev.dickey.hearth.feature.profiles.ProviderOrder.rank(provider, names[provider])
 
     /**
-     * The picker's groups from a list that says what may be used: Claude, then the server's own models, then the rest by name.
+     * The picker's groups from a list that says what may be used: Ghost first, then Claude, then the rest by name.
      * A provider that is switched off for the profile is not listed at all; one that is on but cannot answer is one muted row saying why.
      */
     fun groups(models: List<ModelInfo>, names: Map<String, String>): List<PickGroup> =
-        models.groupBy { it.provider }.entries.sortedWith(compareBy({ rank(it.key) }, { (names[it.key] ?: it.key).lowercase() })).mapNotNull { (prov, list) ->
+        models.groupBy { it.provider }.entries.sortedWith(compareBy({ rank(it.key, names) }, { (names[it.key] ?: it.key).lowercase() })).mapNotNull { (prov, list) ->
             val usable = list.filter { it.usable != false }
             val title = heading(prov, names)
             when {

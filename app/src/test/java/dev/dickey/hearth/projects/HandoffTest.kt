@@ -71,15 +71,15 @@ class HandoffTest {
         assertEquals("h3", HandoffLogic.current(ChatSessions(emptyList(), listOf(handoff("h3", to = null))), "c1-s9")?.id)
     }
 
-    @Test fun `the picker lists Claude first, leaves out what is switched off, and says why a provider cannot answer`() {
+    @Test fun `the picker lists Ghost first, then Claude, leaves out what is switched off, and says why a provider cannot answer`() {
         val g = HandoffLogic.groups(listOf(
             m("zed", "zebra"), m("local-a", "llm-collective"), m("opus", "claude-code", usable = false, code = "not_signed_in"),
             m("off-1", "acme", usable = false, code = "off_for_profile"), m("k1", "keyless", usable = false, code = "no_key"),
             m("d1", "down", usable = false, code = "unreachable"), m("o1", "odd", usable = false, code = "unavailable", reason = "Being updated"), m("o2", "odder", usable = false),
         ), mapOf("zebra" to "Zebra", "keyless" to "Keyless", "down" to "Down", "odd" to "Odd", "odder" to "Odder"))
-        assertEquals(listOf("claude-code", "llm-collective", "down", "keyless", "odd", "odder", "zebra"), g.map { it.provider })
-        assertEquals("Claude", g[0].title); assertEquals("Not signed in on this server", g[0].blocked); assertTrue(g[0].models.isEmpty())
-        assertEquals("LLM Collective · on your server", g[1].title); assertNull(g[1].blocked)
+        assertEquals(listOf("llm-collective", "claude-code", "down", "keyless", "odd", "odder", "zebra"), g.map { it.provider })
+        assertEquals("LLM Collective · on your server", g[0].title); assertNull(g[0].blocked)
+        assertEquals("Claude", g[1].title); assertEquals("Not signed in on this server", g[1].blocked); assertTrue(g[1].models.isEmpty())
         assertEquals("Not answering right now", g[2].blocked); assertEquals("No key saved", g[3].blocked)
         assertEquals("Being updated", g[4].blocked); assertEquals("Can\u2019t be used right now", g[5].blocked)
     }
