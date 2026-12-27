@@ -142,16 +142,16 @@ The version lives in `app/build.gradle.kts` as plain values, each on its own lin
 
 ### How to ship
 
-Ship only from `main`, after CI is green for the commit. Bump both version lines in `app/build.gradle.kts` to the new version (next patch) and a `versionCode` one higher than the current one, then run, in order:
+Ship only from `main`, after CI is green for the commit. Set `versionName = "1.37.6"` and `versionCode = 64` in `app/build.gradle.kts`, then run, in order:
 
 ```sh
 git checkout main
-git merge --ff-only agent/<topic>
+git merge --ff-only agent/provider-logos
 git add app/build.gradle.kts
-git -c user.name=justinmdickey -c user.email=justinmdickey@users.noreply.github.com commit -m "Version X.Y.Z"
+git -c user.name=justinmdickey -c user.email=justinmdickey@users.noreply.github.com commit -m "Version 1.37.6"
 git push origin main
-git tag -a vX.Y.Z --cleanup=verbatim -m "X.Y.Z release notes"
-git push origin vX.Y.Z
+git tag -a v1.37.6 --cleanup=verbatim -m "1.37.6: coloured provider logos, Ghost first"
+git push origin v1.37.6
 ```
 
 The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.
