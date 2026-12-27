@@ -79,9 +79,15 @@ type Done<T> = Box<dyn FnOnce(&Rc<App>, T)>;
 /// app's own accent, Work is blue, Homelab green, the rest follow from the id.
 fn default_accent(id: &str, template: &str) -> Option<&'static str> {
     let is = |t: &str| id == t || template == t;
-    if is("personal") { return None; }
-    if is("work") { return Some("Blue"); }
-    if is("homelab") { return Some("Green"); }
+    if is("personal") {
+        return None;
+    }
+    if is("work") {
+        return Some("Blue");
+    }
+    if is("homelab") {
+        return Some("Green");
+    }
     let n = id.encode_utf16().fold(7i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)));
     Some(["Teal", "Purple", "Pink", "Orange", "Red"][n.rem_euclid(5) as usize])
 }
@@ -636,7 +642,9 @@ impl App {
                 let b = gtk::Button::builder().tooltip_text(name).build();
                 b.add_css_class("swatch");
                 b.add_css_class(&name.to_lowercase());
-                if shown == Some(name) { b.add_css_class("on"); }
+                if shown == Some(name) {
+                    b.add_css_class("on");
+                }
                 let (app, id, name) = (Rc::downgrade(self), id.to_owned(), name);
                 b.connect_clicked(move |_| app.upgrade().iter().for_each(|app| app.set_profile_accent(&id, Some(name))));
                 swatches.append(&b);
