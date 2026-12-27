@@ -122,10 +122,7 @@ pub fn css(dark: bool, accent: &str, scale: f64) -> String {
     for (name, fill, _) in ACCENTS {
         let class = name.to_lowercase();
         css.push_str(&format!("button.swatch.{class} {{ background: {fill}; }}\n"));
-        // No profile wears gold unless it is the app's own accent (`.avatar.own`).
-        if name != "Gold" {
-            css.push_str(&format!(".avatar.{class} {{ background: alpha({fill}, .22); color: {}; }}\n", if dark { fill } else { p.text }));
-        }
+        css.push_str(&format!(".avatar.{class} {{ background: alpha({fill}, .22); color: {}; }}\n", if dark { fill } else { p.text }));
     }
     for (key, value) in [
         ("bg", p.bg),

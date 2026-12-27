@@ -115,7 +115,9 @@ thread_local! {
 
 /// Draws the app in these settings; the theme and the accent of the layout in use come first.
 fn apply_theme(settings: &Settings) {
-    let settings = &layouts::in_use(settings);
+    let mut effective = settings.clone();
+    effective.accent = effective.effective_accent().to_owned();
+    let settings = &layouts::in_use(&effective);
     let sm = adw::StyleManager::default();
     sm.set_color_scheme(match settings.theme.as_str() {
         "light" => adw::ColorScheme::ForceLight,
@@ -2017,6 +2019,12 @@ impl App {
         self.chose_look(false, true);
     }
 
+    /// A profile's own color on this machine, or `None` for its automatic one.
+    pub fn set_profile_accent(self: &Rc<Self>, id: &str, accent: Option<&str>) {
+        self.change_settings(|s| s.set_profile_accent(id, accent));
+        self.draw_profiles();
+    }
+
     /// Leaves the server: the connection ends, its token is taken out of the keyring and the
     /// first screen comes back with the address filled in. Saved chats and waiting messages stay.
     pub fn disconnect(self: &Rc<Self>) {
@@ -2145,11 +2153,7 @@ impl App {
         self.set_view(View::Chat);
         self.shell.pane.set_chat(None, "", "");
         self.show_chats();
-        if self.dev.is_none() {
-            let mut settings = Settings::load();
-            settings.profile = id.to_owned();
-            settings.save();
-        }
+        self.change_settings(|s| s.profile = id.to_owned());
         let (app, generation) = (self.clone(), self.generation.get());
         glib::spawn_future_local(async move { app.refresh_chats(generation).await });
     }

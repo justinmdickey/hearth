@@ -204,7 +204,8 @@ pub fn folder_tile(new: bool) -> gtk::Box {
 pub fn avatar(profile: &Profile, side: i32) -> gtk::Box {
     let b = gtk::Box::builder().width_request(side).height_request(side).valign(gtk::Align::Center).halign(gtk::Align::Center).accessible_role(gtk::AccessibleRole::Presentation).build();
     b.add_css_class("avatar");
-    b.add_css_class(&profile.accent().map_or("own".to_owned(), str::to_lowercase));
+    let color = super::current_settings().profile_accent(&profile.id).or_else(|| profile.accent());
+    b.add_css_class(&color.map_or("own".to_owned(), str::to_lowercase));
     let inside: gtk::Widget = match profile.icon.as_str() {
         name @ ("home" | "briefcase" | "server") => {
             let i = image(name);

@@ -40,6 +40,8 @@ pub struct Settings {
     pub profile: String,
     /// The accent color's name (`style::ACCENTS`). Empty or unknown = Gold.
     pub accent: String,
+    /// The accent each profile wears on this machine, by profile id. Absent = its automatic color.
+    pub profile_accents: BTreeMap<String, String>,
     /// The size of the interface in percent (`ui::scale`). 0 = the default.
     pub size: u32,
     /// How wide the panel beside a chat was pulled. 0 = as it comes.
@@ -76,6 +78,7 @@ impl Settings {
             theme: text("theme"),
             profile: text("profile"),
             accent: text("accent"),
+            profile_accents: v.get("profile_accents").and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).filter(|(_, v)| crate::style::accent_name(v) == v.as_str()).collect(),
             size: number("size"),
             panel: number("panel"),
             files_sort: text("files_sort"),
@@ -100,9 +103,27 @@ impl Settings {
         }
         let _ = std::fs::write(
             path,
-            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "recent": self.recent, "aloud": self.aloud.to_json()})
+            json!({"server": self.server, "theme": self.theme, "profile": self.profile, "accent": self.accent, "profile_accents": self.profile_accents, "size": self.size, "panel": self.panel, "files_sort": self.files_sort, "speech": self.speech, "notes_off": self.notes_off, "recent": self.recent, "aloud": self.aloud.to_json()})
                 .to_string(),
         );
+    }
+
+    /// The color picked for [id], when one of the eight was picked; else none.
+    pub fn profile_accent(&self, id: &str) -> Option<&str> {
+        self.profile_accents.get(id).map(String::as_str).filter(|v| crate::style::accent_name(v) == *v)
+    }
+
+    /// The accent the app wears now: the active profile's picked color, else the app-wide one.
+    pub fn effective_accent(&self) -> &str {
+        self.profile_accent(&self.profile).unwrap_or(&self.accent)
+    }
+
+    /// Pick a color for a profile, or clear it with `None` to go back to the automatic one.
+    pub fn set_profile_accent(&mut self, id: &str, accent: Option<&str>) {
+        match accent.filter(|v| crate::style::accent_name(v) == *v) {
+            Some(v) => { self.profile_accents.insert(id.to_owned(), v.to_owned()); }
+            None => { self.profile_accents.remove(id); }
+        }
     }
 
     /// Whether notifications of this kind are wanted.
@@ -151,6 +172,7 @@ mod tests {
             theme: "light".into(),
             profile: "work".into(),
             accent: "Teal".into(),
+            profile_accents: BTreeMap::from([("work".into(), "Purple".into())]),
             size: 150,
             panel: 520,
             files_sort: "Size".into(),
@@ -162,6 +184,27 @@ mod tests {
         assert_eq!(Settings::load_from(&path), s);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load_from(&path), Settings::default());
+    }
+
+    #[test]
+    fn profile_colors_are_kept_per_profile_and_can_go_back_to_the_default() {
+        let mut s = Settings::default();
+        assert_eq!(s.effective_accent(), "");
+        s.accent = "Teal".into();
+        s.profile = "work".into();
+        s.set_profile_accent("work", Some("Purple"));
+        s.set_profile_accent("homelab", Some("Blue"));
+        assert_eq!(s.effective_accent(), "Purple");
+        assert_eq!(s.profile_accent("homelab"), Some("Blue"));
+        s.set_profile_accent("work", Some("not-a-color"));
+        assert_eq!(s.profile_accent("work"), Some("Purple"));
+        s.set_profile_accent("work", None);
+        assert_eq!(s.profile_accent("work"), None);
+        assert_eq!(s.effective_accent(), "Teal");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        s.save_to(&path);
+        assert_eq!(Settings::load_from(&path), s);
     }
 
     #[test]

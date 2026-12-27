@@ -21,6 +21,7 @@ use super::projects::{asleep_at_first, clear, label, pill};
 use super::shell::clock;
 use super::{icons, rt, App};
 use crate::licenses;
+use crate::style;
 
 /// Where the page is.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +74,17 @@ pub struct ProfilesPage {
 }
 
 type Done<T> = Box<dyn FnOnce(&Rc<App>, T)>;
+
+/// The automatic color for a profile, as `hearth_core::api::Profile::accent`: Personal has the
+/// app's own accent, Work is blue, Homelab green, the rest follow from the id.
+fn default_accent(id: &str, template: &str) -> Option<&'static str> {
+    let is = |t: &str| id == t || template == t;
+    if is("personal") { return None; }
+    if is("work") { return Some("Blue"); }
+    if is("homelab") { return Some("Green"); }
+    let n = id.encode_utf16().fold(7i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)));
+    Some(["Teal", "Purple", "Pink", "Orange", "Red"][n.rem_euclid(5) as usize])
+}
 
 fn column() -> gtk::Box {
     gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["setting"]).build()
@@ -613,6 +625,31 @@ impl App {
         let own = Group::new("Profile");
         let of = id.to_owned();
         self.typed_row(&own.body, "Name", &p.name, move |app, name| app.change_this(&of, json!({ "name": name })));
+        {
+            let settings = super::current_settings();
+            let chosen = settings.profile_accent(id);
+            let shown = chosen.or_else(|| default_accent(id, &p.template));
+            let color = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+            color.append(&label("Color", &[]));
+            let swatches = gtk::Box::builder().spacing(5).build();
+            for (name, _, _) in style::ACCENTS {
+                let b = gtk::Button::builder().tooltip_text(name).build();
+                b.add_css_class("swatch");
+                b.add_css_class(&name.to_lowercase());
+                if shown == Some(name) { b.add_css_class("on"); }
+                let (app, id, name) = (Rc::downgrade(self), id.to_owned(), name);
+                b.connect_clicked(move |_| app.upgrade().iter().for_each(|app| app.set_profile_accent(&id, Some(name))));
+                swatches.append(&b);
+            }
+            color.append(&swatches);
+            if chosen.is_some() {
+                let back = gtk::Button::builder().label("Default color").css_classes(["chip"]).build();
+                let (app, id) = (Rc::downgrade(self), id.to_owned());
+                back.connect_clicked(move |_| app.upgrade().iter().for_each(|app| app.set_profile_accent(&id, None)));
+                color.append(&back);
+            }
+            own.body.append(&color);
+        }
         let (app, of, name) = (Rc::downgrade(self), id.to_owned(), p.name.clone());
         own.body.append(&opens("instructions", "Instructions", "Read at the start of every chat", "", move |_| app.upgrade().iter().for_each(|app| app.open_instructions(&of, &name))));
         if self.features().widgets {
