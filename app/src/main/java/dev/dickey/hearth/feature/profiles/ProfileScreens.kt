@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.dickey.hearth.AppContainer
+import dev.dickey.hearth.data.Appearance
+import dev.dickey.hearth.data.ProfileAccents
 import dev.dickey.hearth.data.ProfileEngines
 import dev.dickey.hearth.model.*
 import dev.dickey.hearth.ui.components.*
@@ -102,6 +104,10 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
     val p = st.profiles.firstOrNull { it.id == id }
     LaunchedEffect(Unit) { container.profiles.loadServer(); container.profiles.loadModelsFor(id) }
     if (p == null) { Column(Modifier.fillMaxSize()) { AppHeader("Profile", onBack = onBack); StateBlock("Not found") }; return }
+    val profileAccents by container.profiles.accents.collectAsState()
+    val appearance by container.settings.appearance.collectAsState(Appearance())
+    val defaultAccent = ProfileAccents.defaultFor(p, appearance.accent)
+    val currentAccent = profileAccents[id] ?: defaultAccent
     fun patch(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) { scope.launch { container.profiles.patch(id, buildJsonObject(build)) } }
     var dlg by remember { mutableStateOf<String?>(null) }
     val c = Hearth.colors
@@ -111,6 +117,8 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SettingsSection("Profile") {
                 TextRow("Name", p.name) { dlg = "name" }
+                AccentRow(currentAccent, { scope.launch { container.profiles.setAccent(id, it) } }, label = "Color")
+                if (profileAccents.containsKey(id)) ActionRow("Default color", { scope.launch { container.profiles.setAccent(id, null) } }, second = defaultAccent.label)
                 if (byAccess) { OpenRow("Instructions") { go("profile/$id/instructions") }; OpenRow("Brain") { go("brain") } }
                 if (feats.features.widgets) OpenRow(dev.dickey.hearth.feature.live.LiveLogic.TITLE) { go(dev.dickey.hearth.feature.live.liveRoute(id)) }
             }

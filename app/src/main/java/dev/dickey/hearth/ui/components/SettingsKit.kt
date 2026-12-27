@@ -145,10 +145,10 @@ fun StatusDot(status: Boolean?) {
 }
 
 @Composable
-fun AccentRow(selected: AccentChoice, onPick: (AccentChoice) -> Unit) {
+fun AccentRow(selected: AccentChoice, onPick: (AccentChoice) -> Unit, label: String = "Accent") {
     val c = Hearth.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Accent", style = HearthType.rowTitle, color = c.text, modifier = Modifier.heightIn(min = 40.dp).padding(top = 8.dp))
+        Text(label, style = HearthType.rowTitle, color = c.text, modifier = Modifier.heightIn(min = 40.dp).padding(top = 8.dp))
         // Eight of them do not fit a narrow phone at the size of a finger: what is over goes on a second line, under the first ones.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
             val all = AccentChoice.entries

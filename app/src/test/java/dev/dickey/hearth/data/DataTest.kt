@@ -39,6 +39,18 @@ class DataTest {
         assertNull(s.currentSession.first()); s.setCurrentSession("s9"); assertEquals("s9", s.currentSession.first())
         scope.cancel()
     }
+    @Test fun `profile colors are kept per profile and can go back to the default`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val s = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { tmp.newFile("profile-colors.preferences_pb").also { it.delete() } }, PlainSecretBox())
+        assertEquals(emptyMap<String, AccentChoice>(), s.profileAccents.first())
+        s.setProfileAccent("work", AccentChoice.Purple); s.setProfileAccent("homelab", AccentChoice.Teal)
+        assertEquals(mapOf("work" to AccentChoice.Purple, "homelab" to AccentChoice.Teal), s.profileAccents.first())
+        s.setProfileAccent("work", AccentChoice.Red)
+        assertEquals(AccentChoice.Red, s.profileAccents.first()["work"])
+        s.setProfileAccent("work", null)
+        assertEquals(mapOf("homelab" to AccentChoice.Teal), s.profileAccents.first())
+        scope.cancel()
+    }
     private data class Appearanceish(val t: ThemeChoice, val a: AccentChoice)
 
     @Test fun `unknown theme means dark and unknown accent means gold`() { assertEquals(ThemeChoice.Dark, ThemeChoice.from("???")); assertEquals(AccentChoice.Gold, AccentChoice.from(null)) }
