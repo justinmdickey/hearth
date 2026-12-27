@@ -121,7 +121,7 @@ impl Settings {
     /// Pick a color for a profile, or clear it with `None` to go back to the automatic one.
     pub fn set_profile_accent(&mut self, id: &str, accent: Option<&str>) {
         match accent {
-            Some(v) if crate::style::accent_name(v) == *v => {
+            Some(v) if crate::style::accent_name(v) == v => {
                 self.profile_accents.insert(id.to_owned(), v.to_owned());
             }
             None => {
