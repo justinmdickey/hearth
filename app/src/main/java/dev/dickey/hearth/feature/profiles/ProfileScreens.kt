@@ -244,7 +244,7 @@ fun ProvidersScreen(container: AppContainer, onBack: () -> Unit, onOpen: (String
         AppHeader("Providers", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (st.providers.isEmpty()) StateBlock(if (st.error != null) st.error.orEmpty() else "No providers on this server")
-            else SettingsSection(null) { st.providers.forEach { p -> OpenRow(p.name, providerStatus(p), second = providerFetched(p), onClick = { onOpen(p.id) }) } }
+            else SettingsSection(null) { ProviderOrder.sorted(st.providers, { it.id }, { it.name }).forEach { p -> OpenRow(p.name, providerStatus(p), second = providerFetched(p), onClick = { onOpen(p.id) }, leading = { ProviderLogo(p.id, p.name) }) } }
             if (st.providers.isNotEmpty()) SettingsSection(null) { ActionRow("Add provider", onAdd) }
             Spacer(Modifier.height(24.dp))
         }

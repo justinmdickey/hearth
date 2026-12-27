@@ -104,7 +104,7 @@ fun ChoiceRow(title: String, value: String, onClick: () -> Unit) = GroupRow(titl
 fun TextRow(title: String, value: String, onClick: () -> Unit) = GroupRow(title, value = value, onClick = onClick)
 
 @Composable
-fun OpenRow(title: String, value: String? = null, second: String? = null, valueLines: Int = 1, onClick: () -> Unit) = GroupRow(title, value = value, second = second, valueLines = valueLines, onClick = onClick)
+fun OpenRow(title: String, value: String? = null, second: String? = null, valueLines: Int = 1, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) = GroupRow(title, value = value, second = second, valueLines = valueLines, onClick = onClick, leading = leading)
 
 @Composable
 fun InfoRow(title: String, value: String) {

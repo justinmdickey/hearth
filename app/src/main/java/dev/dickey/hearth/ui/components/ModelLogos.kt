@@ -11,8 +11,8 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** The model families that get a logo before their name. */
-enum class ModelFamily { Claude, Qwen, OpenAI, Gemini, Llama, Mistral, DeepSeek, Grok, Kimi, Glm, MiniMax, Other }
+/** The model families that get a logo before their name. Local is a model served from the owner's own machine (Ghost / LLM Collective); OpenRouter is a router, not a family. */
+enum class ModelFamily { Claude, Qwen, OpenAI, Gemini, Llama, Mistral, DeepSeek, Grok, Kimi, Glm, MiniMax, Local, OpenRouter, Other }
 
 /** Which family a model belongs to, from its id, display name and provider. One place, tested. */
 object ModelFamilies {
@@ -23,6 +23,7 @@ object ModelFamilies {
         return when {
             "claude" in s || "anthropic" in s || bare in setOf("opus", "sonnet", "haiku", "fable") -> ModelFamily.Claude
             "qwen" in s || "qwq" in s -> ModelFamily.Qwen
+            "openrouter" in s -> ModelFamily.OpenRouter
             "gpt" in s || "openai" in s || o.containsMatchIn(s) -> ModelFamily.OpenAI
             "gemini" in s || "gemma" in s -> ModelFamily.Gemini
             "llama" in s || "meta-" in s || "meta:" in s -> ModelFamily.Llama
@@ -32,26 +33,47 @@ object ModelFamilies {
             "kimi" in s || "moonshot" in s -> ModelFamily.Kimi
             "glm" in s || "zhipu" in s || "z-ai" in s -> ModelFamily.Glm
             "minimax" in s -> ModelFamily.MiniMax
+            "ghost" in s || "llm-collective" in s -> ModelFamily.Local
             else -> ModelFamily.Other
         }
     }
 }
 
 /**
- * Mono logos from lobe-icons (MIT, (c) 2023 LobeHub), see THIRD_PARTY_NOTICES.md. Drawn in the text colour, so both themes work;
- * the Claude mark alone is drawn in Claude's own colour ([tint]). Each family is a list of 24-grid path strings filled even-odd.
+ * Mono logos from lobe-icons (MIT, (c) 2023 LobeHub), see THIRD_PARTY_NOTICES.md. Each family is drawn in its own primary colour
+ * (a deeper shade on light surfaces, so every logo stays at 3:1 or better on every surface it is drawn on), faded when [muted].
+ * Only [ModelFamily.Other] keeps the caller's colour. Each family is a list of 24-grid path strings filled even-odd; Local and
+ * OpenRouter are simple stroke marks drawn here, not lobe-icons paths.
  */
 object ModelLogos {
     /** Claude's terracotta, as it is, on dark surfaces (4.8:1 or better on every dark surface of the app). */
     val CLAUDE = Color(0xFFD97757)
     /** The same hue, deeper, for light surfaces: the plain one is under 3:1 there (2.2:1 on the chip's track). This one is 3.6:1 there and 4.7:1 or better elsewhere. */
     val CLAUDE_ON_LIGHT = Color(0xFFAE4F2A)
+    /** Primary colours, dark first then light. Monochrome brands (OpenAI, Grok, OpenRouter) are white on dark, near-black on light. */
+    private val BRANDS: Map<ModelFamily, Pair<Color, Color>> = mapOf(
+        ModelFamily.Claude to (CLAUDE to CLAUDE_ON_LIGHT),
+        ModelFamily.Qwen to (Color(0xFF8A8CFF) to Color(0xFF4B4ACF)),
+        ModelFamily.OpenAI to (Color(0xFFFFFFFF) to Color(0xFF111111)),
+        ModelFamily.Gemini to (Color(0xFF6AB0FF) to Color(0xFF1A73E8)),
+        ModelFamily.Llama to (Color(0xFF4DA3FF) to Color(0xFF0066CC)),
+        ModelFamily.Mistral to (Color(0xFFFFD800) to Color(0xFFB85C00)),
+        ModelFamily.DeepSeek to (Color(0xFF7D93FF) to Color(0xFF2F4BFF)),
+        ModelFamily.Grok to (Color(0xFFFFFFFF) to Color(0xFF111111)),
+        ModelFamily.Kimi to (Color(0xFFB79CFF) to Color(0xFF6B4FE0)),
+        ModelFamily.Glm to (Color(0xFF6BA6FF) to Color(0xFF1668C1)),
+        ModelFamily.MiniMax to (Color(0xFFFF7A6B) to Color(0xFFC93327)),
+        ModelFamily.OpenRouter to (Color(0xFFFFFFFF) to Color(0xFF111111)),
+    )
     /**
-     * The colour a family's logo is drawn in. Claude: its own colour for the theme, faded when [muted] (a row that is unavailable).
-     * Every other family: [base], as before.
+     * The colour a family's logo is drawn in: its own primary colour for the theme, faded when [muted] (a row that is unavailable).
+     * [ModelFamily.Local] and [ModelFamily.Other] keep [base]: a local model has no brand colour of its own.
      */
-    fun tint(f: ModelFamily, base: Color, dark: Boolean, muted: Boolean = false): Color =
-        if (f != ModelFamily.Claude) base else (if (dark) CLAUDE else CLAUDE_ON_LIGHT).let { if (muted) it.copy(alpha = 0.45f) else it }
+    fun tint(f: ModelFamily, base: Color, dark: Boolean, muted: Boolean = false): Color {
+        val brand = BRANDS[f] ?: return base
+        val c = if (dark) brand.first else brand.second
+        return if (muted) c.copy(alpha = 0.45f) else c
+    }
 
     private val paths: Map<ModelFamily, List<String>> = mapOf(
         ModelFamily.Claude to listOf(
@@ -83,7 +105,16 @@ object ModelLogos {
     fun of(f: ModelFamily): ImageVector = cache.getOrPut(f) {
         val p = paths[f]
         ImageVector.Builder("logo-" + f.name, 24.dp, 24.dp, 24f, 24f).apply {
-            if (p == null) {
+            if (f == ModelFamily.Local) {
+                // A server stack: your own machine, drawn like HIcons.Server.
+                addPath(pathData = addPathNodes("M5 4.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineJoin = StrokeJoin.Round)
+                addPath(pathData = addPathNodes("M5 12.5h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineJoin = StrokeJoin.Round)
+                addPath(pathData = addPathNodes("M8 8h.01M8 16h.01"), stroke = SolidColor(Color.Black), strokeLineWidth = 2.25f, strokeLineCap = StrokeCap.Round)
+            } else if (f == ModelFamily.OpenRouter) {
+                // A router: a ring with spokes. A generic mark, not a vendor path.
+                addPath(pathData = addPathNodes("M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f)
+                addPath(pathData = addPathNodes("M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round)
+            } else if (p == null) {
                 // The generic chip.
                 addPath(pathData = addPathNodes("M8 8h8v8H8z"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineJoin = StrokeJoin.Round)
                 addPath(pathData = addPathNodes("M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round)
@@ -92,12 +123,17 @@ object ModelLogos {
     }
 }
 
-/** The logo for a model, small, in [tint]; the Claude mark in its own colour, faded when [muted]. */
+/** The logo for a model, small, in its family's own colour, faded when [muted]. [tint] is only used for unrecognised families. */
 @Composable
 fun ModelLogo(id: String?, name: String?, provider: String?, tint: Color, size: Dp = 18.dp, muted: Boolean = false) =
     FamilyLogo(ModelFamilies.of(id, name, provider), tint, size, muted = muted)
 
-/** The logo of a family, in [tint]; the Claude mark in its own colour. The one place a model logo is drawn. */
+/** The logo for a provider row, from its id and name: a vendor provider gets its vendor's mark, Ghost gets the server mark. */
+@Composable
+fun ProviderLogo(id: String?, name: String?, size: Dp = 20.dp, muted: Boolean = false) =
+    FamilyLogo(ModelFamilies.of(null, name, id), dev.dickey.hearth.ui.theme.Hearth.colors.textSecondary, size, muted = muted)
+
+/** The logo of a family, in its own colour (or [tint] for Local and Other). The one place a model logo is drawn. */
 @Composable
 fun FamilyLogo(family: ModelFamily, tint: Color, size: Dp = 18.dp, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier, muted: Boolean = false) =
     HIcon(ModelLogos.of(family), null, ModelLogos.tint(family, tint, dev.dickey.hearth.ui.theme.Hearth.colors.isDark, muted), size = size, modifier = modifier)
