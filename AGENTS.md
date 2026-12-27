@@ -138,7 +138,23 @@ Public-repo author: `justinmdickey <justinmdickey@users.noreply.github.com>`. Us
 
 ## 6. Releasing the app
 
-The version lives in `app/build.gradle.kts` as defaults: `versionName = (findProperty("versionName") as String?) ?: "1.14.0"` and `versionCode = ... ?: "25"`. The workflow reads both with `sed` from exactly those two lines, so keep their shape. versionCode is a plain increment (1.13.1 is 23), **not** derived from the tag; always raise it.
+The version lives in `app/build.gradle.kts` as plain values, each on its own line and appearing once: `versionName = "1.37.5"` and `versionCode = 63`. The workflow reads both with `sed` from exactly those two lines, so keep their shape. versionCode is a plain increment (1.13.1 is 23), **not** derived from the tag; always raise it.
+
+### How to ship
+
+Ship only from `main`, after CI is green for the commit. Bump both version lines in `app/build.gradle.kts` to the new version (next patch) and a `versionCode` one higher than the current one, then run, in order:
+
+```sh
+git checkout main
+git merge --ff-only agent/<topic>
+git add app/build.gradle.kts
+git -c user.name=justinmdickey -c user.email=justinmdickey@users.noreply.github.com commit -m "Version X.Y.Z"
+git push origin main
+git tag -a vX.Y.Z --cleanup=verbatim -m "X.Y.Z release notes"
+git push origin vX.Y.Z
+```
+
+The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.
 
 Steps (owner approves the push and tag):
 1. Bump `versionName` and `versionCode` in `app/build.gradle.kts`. Commit as `<version>: <summary>`.
