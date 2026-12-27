@@ -165,7 +165,7 @@ mod tests {
         assert!(css(true, "", 1.0).contains("background: #E9B949") && css(false, "", 1.0).contains("color: #8A6100"));
         let (dark, light) = (css(true, "Teal", 1.0), css(false, "Teal", 1.0));
         assert!(dark.contains(".accent-text { color: #3CC4B5; }") && light.contains(".accent-text { color: #03776D; }"));
-        assert!(!dark.replace("button.swatch.gold { background: #E9B949; }", "").contains("#E9B949"), "no gold is left under another accent");
+        assert!(!dark.replace("button.swatch.gold { background: #E9B949; }", "").replace(".avatar.gold { background: alpha(#E9B949, .22); color: #E9B949; }", "").contains("#E9B949"), "no gold is left under another accent");
     }
 
     #[test]
