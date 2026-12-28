@@ -343,12 +343,12 @@ internal fun ListPart(n: UiNode) {
     }
 }
 
-/** A line of words with bold, italic and code as in a chat. */
+/** A line of words with bold, italic, code and links as in a chat; a link here opens like one anywhere else. */
 @Composable
 internal fun UiWords(text: String, style: TextStyle, color: Color) {
     val c = Hearth.colors
-    val shown = remember(text, c) { spansToAnnotated(Markdown.inline(text).map { it.copy(link = null) }, c) }
-    FindText(shown, style = style, color = color)
+    val shown = remember(text, c) { spansToAnnotated(Markdown.inline(text), c) }
+    LinkText(shown, style = style, color = color)
 }
 
 // ---------- a table that is never cut off ----------
