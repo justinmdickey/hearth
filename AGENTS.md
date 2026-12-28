@@ -91,8 +91,8 @@ Ship only from `main`, after CI is green for the commit. The version lines in `a
 git checkout main
 git merge --ff-only agent/ui-link-taps
 git push origin main
-git tag -a v1.47.1 --cleanup=verbatim -m "1.47.1: links open everywhere — lists, list details and notices in ui blocks keep tappable links."
-git push origin v1.47.1
+git tag -a v1.47.2 --cleanup=verbatim -m "1.47.2: the release build can read the version again — plain version lines, so the tag builds and the update reaches the phone."
+git push origin v1.47.2
 ```
 
 The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.

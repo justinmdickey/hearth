@@ -19,9 +19,9 @@ android {
         applicationId = "dev.dickey.hearth"
         minSdk = 31            // GrapheneOS Pixel; 31 avoids compat branches for notifications and foreground services
         targetSdk = 37
-        // The release workflow passes these from the git tag: -PversionName=1.2.3 -PversionCode=10203
-        versionName = (findProperty("versionName") as String?) ?: "1.47.1"
-        versionCode = ((findProperty("versionCode") as String?) ?: "76").toInt()
+        // Plain, one per line: the release workflow reads these with sed. Keep the shape.
+        versionName = "1.47.2"
+        versionCode = 77
     }
 
     signingConfigs {
