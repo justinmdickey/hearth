@@ -85,16 +85,14 @@ Author via `git -c user.name/user.email`: `justinmdickey <…@users.noreply.gith
 
 ## How to ship
 
-Ship only from `main`, after CI is green for the commit. Bump both version lines in `app/build.gradle.kts` to the new version (next patch) and a `versionCode` one higher than the current one, then run, in order:
+Ship only from `main`, after CI is green for the commit. The version lines in `app/build.gradle.kts` are bumped in the topic branch's own release commit, so shipping runs, in order:
 
 ```sh
 git checkout main
-git merge --ff-only agent/<topic>
-git add app/build.gradle.kts
-git -c user.name=justinmdickey -c user.email=justinmdickey@users.noreply.github.com commit -m "Version X.Y.Z"
+git merge --ff-only agent/ui-link-taps
 git push origin main
-git tag -a vX.Y.Z --cleanup=verbatim -m "X.Y.Z release notes"
-git push origin vX.Y.Z
+git tag -a v1.47.1 --cleanup=verbatim -m "1.47.1: links open everywhere — lists, list details and notices in ui blocks keep tappable links."
+git push origin v1.47.1
 ```
 
 The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.
