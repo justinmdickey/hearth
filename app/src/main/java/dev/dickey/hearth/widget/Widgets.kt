@@ -57,8 +57,8 @@ object WColors {
     val text = ColorProvider(day = Color(0xFF161616), night = Color(0xFFF2F2F2))
     val secondary = ColorProvider(day = Color(0xFF575757), night = Color(0xFFA6A6A6))
     val muted = ColorProvider(day = Color(0xFF696969), night = Color(0xFF8C8C8C))
-    val success = ColorProvider(day = Color(0xFF22C55E), night = Color(0xFF157A3C))
-    val error = ColorProvider(day = Color(0xFFCF6679), night = Color(0xFFB3261E))
+    val success = ColorProvider(day = Color(0xFF157A3C), night = Color(0xFF22C55E))
+    val error = ColorProvider(day = Color(0xFFB3261E), night = Color(0xFFCF6679))
     fun accent(argb: Long): androidx.glance.unit.ColorProvider = androidx.glance.unit.ColorProvider(Color(argb))
     fun accentMuted(argb: Long) = ColorProvider(day = Color(argb).copy(alpha = 0.18f), night = Color(argb).copy(alpha = 0.16f))
 }

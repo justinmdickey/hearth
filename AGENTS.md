@@ -89,10 +89,10 @@ Ship only from `main`, after CI is green for the commit. The version lines in `a
 
 ```sh
 git checkout main
-git merge --ff-only agent/text-caps
+git merge --ff-only agent/widget-colors
 git push origin main
-git tag -a v1.47.3 --cleanup=verbatim -m "1.47.3: the keyboard capitalizes sentences — the chat box, search, forms and settings fields all capitalize like every other app."
-git push origin v1.47.3
+git tag -a v1.47.4 --cleanup=verbatim -m "1.47.4: the widget's status colours match the app in both themes."
+git push origin v1.47.4
 ```
 
 The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.
