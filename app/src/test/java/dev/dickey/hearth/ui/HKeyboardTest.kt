@@ -1,6 +1,6 @@
 package dev.dickey.hearth.ui
 
-import androidx.compose.ui.text.ImeAction
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import dev.dickey.hearth.ui.components.HKeyboard
