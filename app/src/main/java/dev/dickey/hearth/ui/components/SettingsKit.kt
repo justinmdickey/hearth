@@ -219,11 +219,15 @@ fun HField(
     wrong: Boolean = false, enabled: Boolean = true, keyboard: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
 ) {
     val c = Hearth.colors
+    // A default field asks for sentence capitalization; a secret one never capitalizes; an explicit keyboard wins.
+    val keys = if (keyboard == androidx.compose.foundation.text.KeyboardOptions.Default) {
+        androidx.compose.foundation.text.KeyboardOptions(capitalization = if (secret) androidx.compose.ui.text.input.KeyboardCapitalization.Passwords else androidx.compose.ui.text.input.KeyboardCapitalization.Sentences)
+    } else keyboard
     OutlinedTextField(
         value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(), isError = wrong, enabled = enabled,
         label = { Text(label, style = HearthType.body) },
         placeholder = placeholder?.let { { Text(it, style = HearthType.rowTitle, color = c.textMuted) } },
-        singleLine = singleLine, minLines = minLines, keyboardOptions = keyboard, shape = RoundedCornerShape(10.dp),
+        singleLine = singleLine, minLines = minLines, keyboardOptions = keys, shape = RoundedCornerShape(10.dp),
         textStyle = HearthType.rowTitle.copy(color = c.text),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         colors = TextFieldDefaults.colors(

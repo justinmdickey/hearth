@@ -245,6 +245,7 @@ fun SearchBox(text: String, onText: (String) -> Unit, label: String, modifier: M
     val shape = RoundedCornerShape(10.dp)
     BasicTextField(
         text, onText, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+        keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(),
         modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
         decorationBox = { inner ->
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(c.surface).buttonLine(shape).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -160,7 +160,7 @@ fun DrawerPanel(
                     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                     LaunchedEffect(Unit) { if (initialQuery.isEmpty()) runCatching { focus.requestFocus() } }
                     if (query.isEmpty()) Text("Search", style = HearthType.rowTitle, color = c.textMuted)
-                    BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search chats" })
+                    BasicTextField(query, { query = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(), modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search chats" })
                 }
             }
         }

@@ -327,6 +327,7 @@ internal fun TableFilter(o: TableOrder, all: Int) {
             HIcon(HIcons.Search, null, c.textMuted, 18.dp)
             androidx.compose.foundation.text.BasicTextField(
                 o.typed, o.type, Modifier.weight(1f).semantics { contentDescription = "Filter the table" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+                keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(),
                 decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (o.typed.isEmpty()) androidx.compose.material3.Text("Filter", style = HearthType.rowTitle, color = c.textMuted); inner() } },
             )
             if (o.typed.isEmpty()) Spacer(Modifier.width(4.dp)) else IconTap(HIcons.Close, "Clear the filter", c.textSecondary, { o.type("") })

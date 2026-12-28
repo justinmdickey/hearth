@@ -220,6 +220,7 @@ private fun RowScope.SearchField(text: String, onText: (String) -> Unit) {
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     BasicTextField(
         text, onText, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
+        keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(),
         modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Search" },
         decorationBox = { inner -> Box { if (text.isEmpty()) Text("Search", style = HearthType.rowTitle, color = c.textMuted); inner() } },
     )
