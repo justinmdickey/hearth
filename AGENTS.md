@@ -83,6 +83,22 @@ Author via `git -c user.name/user.email`: `justinmdickey <…@users.noreply.gith
 
 ## 6. Releasing the app
 
+## How to ship
+
+Ship only from `main`, after CI is green for the commit. Bump both version lines in `app/build.gradle.kts` to the new version (next patch) and a `versionCode` one higher than the current one, then run, in order:
+
+```sh
+git checkout main
+git merge --ff-only agent/<topic>
+git add app/build.gradle.kts
+git -c user.name=justinmdickey -c user.email=justinmdickey@users.noreply.github.com commit -m "Version X.Y.Z"
+git push origin main
+git tag -a vX.Y.Z --cleanup=verbatim -m "X.Y.Z release notes"
+git push origin vX.Y.Z
+```
+
+The tag must be `v` plus the new `versionName`. Do not move or delete a pushed tag; fix forward with the next patch.
+
 Version in `app/build.gradle.kts`: `versionName` + `versionCode`, plain, one per line (workflow `sed`s those lines — keep shape). versionCode: plain increment, always raise. Ship from `main`, CI green, owner approves push + tag:
 
 1. Bump both; commit `<version>: <summary>`; ff-merge to main; push.
