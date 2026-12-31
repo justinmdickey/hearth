@@ -27,6 +27,9 @@ use super::projects::{AllProjects, ProjectPage, WorkPanel};
 use super::scale::scaled;
 use super::App;
 
+/// Redraws the side list, for a chevron that toggles a project's recent chats.
+type Redraw = Rc<RefCell<Option<Box<dyn Fn()>>>>;
+
 pub struct Shell {
     pub root: adw::OverlaySplitView,
     pub pane: Rc<ChatPane>,
@@ -63,7 +66,7 @@ pub struct Shell {
     /// The projects whose recent chats are shown under them in the side list.
     expanded_projects: Rc<RefCell<HashSet<String>>>,
     /// Redraws the list, for a chevron that toggles a project's recent chats.
-    redraw: Rc<RefCell<Option<Box<dyn Fn()>>>>,
+    redraw: Redraw,
     /// The order of the parts as drawn last, and when it changed under the person.
     order: RefCell<Option<Vec<Part>>>,
     moved: Cell<Option<std::time::Instant>>,

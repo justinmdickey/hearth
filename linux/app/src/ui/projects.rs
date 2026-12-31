@@ -1728,7 +1728,7 @@ impl ProjectPage {
                         let tasks: Vec<Task> = tasks.iter().map(|t| (*t).clone()).collect();
                         list.connect_row_activated(move |_, row| {
                             if let Some(task) = tasks.get(row.index().max(0) as usize).cloned() {
-                                open_task_detail(&row, task);
+                                open_task_detail(row, task);
                             }
                         });
                         group.body.append(&list);
