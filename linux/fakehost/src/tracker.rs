@@ -55,7 +55,7 @@ pub(crate) async fn read(State((st, _)): State<AppState>, headers: HeaderMap, Pa
         return not_found();
     }
     let at = g.clock;
-    let mut backlog = Spec::plain("task-backlog", "Write the release notes draft", "Short notes for the next release, in plain words.", "backlog");
+    let backlog = Spec::plain("task-backlog", "Write the release notes draft", "Short notes for the next release, in plain words.", "backlog");
     let mut ready = Spec::plain("task-ready", "Add a search box to the list", "Type two letters and the list narrows, as the side list already does.", "ready");
     ready.assignee = Some("ana");
     ready.model = Some("sonnet");
