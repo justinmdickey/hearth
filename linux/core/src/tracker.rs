@@ -126,11 +126,7 @@ pub struct HistoryEntry {
 
 impl HistoryEntry {
     fn from_json(v: &Value) -> HistoryEntry {
-        HistoryEntry {
-            at: v.i64_at("at").unwrap_or(0),
-            actor: v.str_at("actor").unwrap_or("").to_owned(),
-            text: v.str_at("text").unwrap_or("").to_owned(),
-        }
+        HistoryEntry { at: v.i64_at("at").unwrap_or(0), actor: v.str_at("actor").unwrap_or("").to_owned(), text: v.str_at("text").unwrap_or("").to_owned() }
     }
 }
 
@@ -365,12 +361,7 @@ mod tests {
 
     #[test]
     fn recent_chats_are_the_five_newest_of_the_project() {
-        let chat = |id: &str, project: Option<&str>, at: i64| ChatSummary {
-            id: id.into(),
-            project_id: project.map(str::to_owned),
-            updated_at: at,
-            ..Default::default()
-        };
+        let chat = |id: &str, project: Option<&str>, at: i64| ChatSummary { id: id.into(), project_id: project.map(str::to_owned), updated_at: at, ..Default::default() };
         let chats = vec![chat("a", Some("p1"), 10), chat("b", Some("p1"), 50), chat("c", Some("p2"), 99), chat("d", Some("p1"), 40), chat("e", Some("p1"), 30), chat("f", Some("p1"), 20), chat("g", Some("p1"), 5), chat("h", None, 100)];
         let recent = recent_chats(&chats, "p1");
         assert_eq!(recent.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b", "d", "e", "f", "a"]);

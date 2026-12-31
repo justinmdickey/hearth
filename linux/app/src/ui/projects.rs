@@ -1693,7 +1693,13 @@ impl ProjectPage {
             Some(Ok(board)) => {
                 let counts = tracker::counts(board).iter().map(|(column, n)| format!("{} {}", column.label(), n)).collect::<Vec<_>>().join(" · ");
                 let running = board.agents.iter().filter(|a| a.state == AgentState::Running).count();
-                let agents = if running == 0 { "No agents running".to_owned() } else if running == 1 { "1 agent running".to_owned() } else { format!("{running} agents running") };
+                let agents = if running == 0 {
+                    "No agents running".to_owned()
+                } else if running == 1 {
+                    "1 agent running".to_owned()
+                } else {
+                    format!("{running} agents running")
+                };
                 summary.append(&label(&format!("{counts} · {agents}"), &["small", "dim"]));
                 summary.append(&label("Read only for now: tasks cannot be moved or claimed here yet.", &["small", "muted"]));
                 for column in tracker::COLUMNS {
