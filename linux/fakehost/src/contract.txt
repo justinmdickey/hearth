@@ -33,6 +33,9 @@
 @approval = id sessionId tool risk summary detail truncated detailLength connector:@connectorref createdAt expiresAt expiresInMs
 @releasefiles = version changed
 @project = id profile name slug folder folderLabel archived createdAt updatedAt state=cloning|working|needs_you|ready_to_ship|idle stateSince stateDetail=approval|clone_failed|checks_failed|ship_failed|ship_stopped|ship_interrupted lastWorkedAt lastChatId chatCount model:@modelref repo{source=github|forgejo|other fullName private url defaultBranch} clone{status=cloning|failed stage percent message} changes{files additions deletions untracked at} checks{status=passed|failed|running|unknown source=command|ci|none summary at} lastShipped{version at} ship{id status=running|done|failed|stopped|interrupted version startedAt finishedAt} agents{exists version lines} autoShip autoShipPaused releaseFiles:@releasefiles
+@trackerTask = id projectId title detail column=backlog|ready|in_progress|review|done blocked blockedReason assignee chatId model checks=not_run|passed|failed|running reviewer createdAt startedAt updatedAt finishedAt history{at actor text}
+@trackerAgent = id name state=running|queued|done|failed task step elapsedMs
+@tracker = projectId rev updatedAt tasks:@trackerTask agents:@trackerAgent
 @ship = id planId version status=running|done|failed|stopped|interrupted startedAt finishedAt stopRequested steps{n title kind=command|wait status=pending|running|done|failed|skipped startedAt finishedAt output message} message startedBy=app|auto|chat chatId
 @checks = status=passed|failed|running|unknown source=command|ci|none stale reason accepted summary command failures output startedAt finishedAt fingerprint url last* testBuild{status source version url installUrl message command accepted}
 @agents = exists text version lines bytes
@@ -123,6 +126,7 @@ GET /api/projects/{id}/ship -> ship:@ship
 POST /api/projects/{id}/ship/plan < version -> planId canShip blockers{code message} version versionSource source steps{n title command kind=command|wait files untitled} alreadyDone{title why} fingerprint checks* warnings createdAt expiresAt
 POST /api/projects/{id}/ship/run < planId -> ship:@ship
 POST /api/projects/{id}/ship/stop < -> ship:@ship
+GET /api/projects/{id}/tracker -> tracker:@tracker
 
 GET /api/brain/access -> *
 PUT /api/brain/access < * -> *
