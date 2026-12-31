@@ -1097,8 +1097,9 @@ async fn projects_walk(app: &Rc<App>, dir: &str) {
         }
         pause(7000).await;
     }
+    // "Waiting" is looked for in the Ship box only: the Tracker board on the page also has a task waiting on a server.
     until("shipped: every step done, nothing left to ship", || {
-        has_text(&page_root, "Shipped 1.1.1") && !has_text(&page_root, "Waiting") && text_of(&page_root, "ship-off").as_deref() == Some("Nothing to ship yet.") && !pressable(&ship_root, "Ship") && has_text(&root, "Shipped 1.1.1 · Today")
+        has_text(&page_root, "Shipped 1.1.1") && !has_text(&ship_root, "Waiting") && text_of(&page_root, "ship-off").as_deref() == Some("Nothing to ship yet.") && !pressable(&ship_root, "Ship") && has_text(&root, "Shipped 1.1.1 · Today")
     })
     .await;
     shot(app, dir, "14b-shipped").await;
