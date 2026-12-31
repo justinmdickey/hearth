@@ -86,6 +86,7 @@ pub mod speech;
 pub mod speed;
 pub mod spring;
 pub mod steps;
+pub mod tracker;
 pub mod transcript;
 pub mod update;
 pub mod usage;

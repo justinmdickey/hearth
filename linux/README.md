@@ -80,6 +80,20 @@ of the same kind makes a picture of a diagram; one that cannot be drawn shows it
 
 `HEARTH_WALK=pages` lets a page try all of it against a server that counts who calls.
 
+## The Tracker
+
+When the server offers `projectTracker`, a project's page leads with its Tracker board
+(`GET /api/projects/:id/tracker`, rules in `core/src/tracker.rs`): a summary of how many
+tasks sit in each of the five columns (Backlog, Ready, In progress, Review, Done) and how
+many agents are running, then a group per column with its task cards — title, assignee,
+model and checks, a blocked reason, and the running agent's step. A card opens a detail
+view with its detail, checks, assignee, reviewer and history; Approve is shown only when
+the task is in review, its checks are not failed, and a reviewer other than the assignee
+is named. The board is read-only in v1: tasks cannot be moved or claimed here yet, and
+Chats, Settings and the Changes/Checks/Ship panel work as before. With the flag off the
+board is hidden entirely. In the side list a project's chevron expands up to five of its
+most recent chats underneath it.
+
 ## The panel at the right
 
 What a turn did is one line in the chat. It opens the steps in a panel at the right, where a page or

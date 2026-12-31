@@ -39,6 +39,7 @@ mod project_cards;
 mod projects;
 mod questions;
 mod releases;
+mod tracker;
 pub mod rich;
 mod usage;
 pub mod voice;
@@ -476,6 +477,7 @@ impl FakeHost {
             .route("/api/brain/approvals/{id}", post(inbox::answer))
             .route("/api/projects", get(projects::list).post(projects::create))
             .route("/api/projects/{id}", get(projects::page).patch(projects::patch).delete(make::remove))
+            .route("/api/projects/{id}/tracker", get(tracker::read))
             .route("/api/projects/{id}/page", get(project_cards::read))
             .route("/api/projects/{id}/page/look", post(project_cards::look))
             .route("/api/projects/{id}/page/restore", post(project_cards::restore))
@@ -1015,7 +1017,7 @@ async fn server_info(State((st, _)): State<AppState>, headers: HeaderMap) -> Res
         let g = st.lock().unwrap();
         (i32::from(!g.no_projects), i32::from(!g.old_ship), i32::from(!g.no_inbox), i32::from(!g.attachments.off), g.layouts.feature(), g.widgets.feature())
     };
-    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"connectorDefault":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets,"projectCards":widgets,"chatCards":widgets},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
+    Json(json!({"version":"0.0.0-fake","piVersion":"1.5.0","uptimeSeconds":93780,"errors":["The shed models did not answer"],"features":{"projects":on,"ship":on,"shipChat":ship_chat,"projectToChats":1,"inbox":inbox,"questions":1,"reminders":1,"connectors":1,"connectorDefault":1,"voiceModels":1,"voiceTranscribe":1,"perChatModel":false,"claudeOwnModels":own,"attachments":files,"layout":layout,"widgets":widgets,"projectCards":widgets,"chatCards":widgets,"projectTracker":1},"attachments":{"maxBytes":attach::MAX_BYTES,"perMessage":attach::PER_MESSAGE}})).into_response()
 }
 
 async fn refresh_models(State((st, _)): State<AppState>, headers: HeaderMap) -> Response {

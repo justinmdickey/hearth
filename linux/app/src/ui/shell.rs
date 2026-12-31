@@ -60,6 +60,10 @@ pub struct Shell {
     pub side_body: gtk::Box,
     /// The chat behind each row of the list; `None` for a section heading.
     ids: RefCell<Vec<Row>>,
+    /// The projects whose recent chats are shown under them in the side list.
+    expanded_projects: Rc<RefCell<HashSet<String>>>,
+    /// Redraws the list, for a chevron that toggles a project's recent chats.
+    redraw: Rc<RefCell<Option<Box<dyn Fn()>>>>,
     /// The order of the parts as drawn last, and when it changed under the person.
     order: RefCell<Option<Vec<Part>>>,
     moved: Cell<Option<std::time::Instant>>,
@@ -130,6 +134,8 @@ pub struct SideInbox {
 /// The projects part of the side list.
 pub struct SideProjects<'a> {
     pub list: &'a [Project],
+    /// All chats of the profile, including the ones under projects, for the expanded rows.
+    pub chats: &'a [ChatSummary],
     /// The ones with a row, in the order of the rows.
     pub rows: &'a [Project],
     /// The project whose page or chat is shown.
@@ -343,6 +349,8 @@ impl Shell {
             roomy: Cell::new(false),
             list,
             ids: RefCell::new(Vec::new()),
+            expanded_projects: Rc::new(RefCell::new(HashSet::new())),
+            redraw: Rc::new(RefCell::new(None)),
             order: RefCell::default(),
             moved: Cell::new(None),
             new_button,
@@ -445,12 +453,49 @@ impl Shell {
                             ids.push(Row::Nothing);
                         }
                         for p in side.rows.iter() {
-                            let row = gtk::ListBoxRow::builder().child(&super::projects::project_row(p, now, offset)).build();
+                            let recent = hearth_core::tracker::recent_chats(side.chats, &p.id);
+                            let expanded = self.expanded_projects.borrow().contains(&p.id);
+                            let line = super::projects::project_row(p, now, offset);
+                            if !recent.is_empty() {
+                                // A chevron of its own: the row itself still opens the project.
+                                let chevron = icons::button(if expanded { "chevron-up" } else { "chevron-down" }, if expanded { "Hide recent chats" } else { "Show recent chats" });
+                                chevron.set_valign(gtk::Align::Start);
+                                let (expanded_projects, redraw, id) = (self.expanded_projects.clone(), self.redraw.clone(), p.id.clone());
+                                chevron.connect_clicked(move |_| {
+                                    let mut expanded = expanded_projects.borrow_mut();
+                                    if expanded.contains(&id) {
+                                        expanded.remove(&id);
+                                    } else {
+                                        expanded.insert(id.clone());
+                                    }
+                                    drop(expanded);
+                                    if let Some(redraw) = redraw.borrow().as_ref() {
+                                        redraw();
+                                    }
+                                });
+                                line.append(&chevron);
+                            }
+                            let row = gtk::ListBoxRow::builder().child(&line).build();
                             self.list.append(&row);
                             if side.open == Some(p.id.as_str()) {
                                 self.list.select_row(Some(&row));
                             }
                             ids.push(Row::Project(p.id.clone()));
+                            if expanded {
+                                for chat in &recent {
+                                    let line = gtk::Box::builder().spacing(8).margin_start(36).build();
+                                    line.append(&gtk::Label::builder().label(chat.display_title()).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+                                    let time = gtk::Label::new(Some(&chat_list::when_label(chat.updated_at, now, offset)));
+                                    time.add_css_class("chat-time");
+                                    line.append(&time);
+                                    let row = gtk::ListBoxRow::builder().child(&line).build();
+                                    self.list.append(&row);
+                                    if Some(chat.id.as_str()) == open {
+                                        self.list.select_row(Some(&row));
+                                    }
+                                    ids.push(Row::Chat(chat.id.clone()));
+                                }
+                            }
                         }
                         let more = |text: &str, mark: &gtk::Box| {
                             let line = gtk::Box::builder().spacing(10).build();
@@ -843,6 +888,8 @@ fn wire_row_menus(app: &Rc<App>) {
 pub fn wire(app: &Rc<App>) {
     wire_row_menus(app);
     let shell = &app.shell;
+    let app2 = app.clone();
+    shell.redraw.replace(Some(Box::new(move || app2.show_chats())));
     let app2 = app.clone();
     shell.list.connect_row_activated(move |_, row| {
         // Meant for the row that stood there a moment ago.

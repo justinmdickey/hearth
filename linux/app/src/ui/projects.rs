@@ -16,6 +16,7 @@ use hearth_core::api::{Api, ApiError, ChatSummary, ModelInfo, ModelRef};
 use hearth_core::approval as rules;
 use hearth_core::chat_list::{self, Mark};
 use hearth_core::projects::{self, Changes, Checks, DiffPiece, FileDiff, Opens, Project, ShipPlan, ShipRun, Tone};
+use hearth_core::tracker::{self, AgentState, Task, Tracker};
 
 use super::auto_ship::AutoShip;
 use super::diff_view::{self, DiffView};
@@ -1111,6 +1112,10 @@ pub struct ProjectPage {
     state: gtk::Box,
     /// What is in the way: a download, a repo that was not made.
     news: gtk::Box,
+    /// The Tracker board, first in the groups when the server offers it.
+    tracker: gtk::Box,
+    tracker_data: RefCell<Option<Result<Tracker, String>>>,
+    tracker_serial: Cell<u64>,
     /// What the assistant put here.
     cards: gtk::Box,
     pub pieces: super::home::Pieces,
@@ -1257,6 +1262,7 @@ impl ProjectPage {
         header.pack_end(&more);
         let state = gtk::Box::builder().spacing(16).build();
         state.add_css_class("project-head");
+        let tracker = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).visible(false).build();
         let news = group::part();
         news.add_css_class("group");
         let chats = Group::new("Chats");
@@ -1286,6 +1292,7 @@ impl ProjectPage {
         settings.body.append(&agents);
 
         let groups = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).build();
+        groups.append(&tracker);
         groups.append(&news);
         let cards = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(16).visible(false).build();
         groups.append(&new_chat);
@@ -1324,6 +1331,9 @@ impl ProjectPage {
             title,
             state,
             news,
+            tracker,
+            tracker_data: RefCell::new(None),
+            tracker_serial: Cell::new(0),
             pieces: super::home::Pieces::new(&cards),
             cards,
             chats,
@@ -1583,6 +1593,16 @@ impl ProjectPage {
         // Archive is there only when it can be done: not while the project works, downloads or ships.
         self.archive.set_visible(projects::can_archive(p));
         self.to_chats.show(app, p);
+        if app.features().project_tracker {
+            self.tracker.set_visible(true);
+            self.load_tracker(app, &p.id);
+        } else {
+            // The flag is off: no board, and no fetch for one that is no longer wanted.
+            self.tracker_serial.set(self.tracker_serial.get() + 1);
+            *self.tracker_data.borrow_mut() = None;
+            clear(&self.tracker);
+            self.tracker.set_visible(false);
+        }
         clear(&self.state);
         let (now, offset) = clock();
         let state = state_row(&projects::state_line(p, now, offset));
@@ -1626,6 +1646,123 @@ impl ProjectPage {
         self.work.set_project(Some(p.clone()));
         self.lay_out();
     }
+
+    /// Fetches the Tracker board for `id` and draws it as it comes. Read-only in v1: there is
+    /// no move, claim or approve call behind the board yet, so cards only open a detail view.
+    fn load_tracker(&self, app: &Rc<App>, id: &str) {
+        let Some(api) = app.session.borrow().as_ref().map(|s| s.api.clone()) else { return };
+        self.tracker_serial.set(self.tracker_serial.get() + 1);
+        let serial = self.tracker_serial.get();
+        *self.tracker_data.borrow_mut() = None;
+        self.draw_tracker(app, None);
+        let (app, id) = (app.clone(), id.to_owned());
+        glib::spawn_future_local(async move {
+            let got = rt::net(async move { api.project_tracker(&id).await }).await;
+            let page = &app.shell.project_page;
+            if page.tracker_serial.get() != serial || page.shown.borrow().as_ref().is_none_or(|(sid, _)| sid != &id) {
+                return;
+            }
+            *page.tracker_data.borrow_mut() = Some(got.map_err(|e| e.plain()));
+            page.draw_tracker(&app, page.tracker_data.borrow().as_ref());
+        });
+    }
+
+    /// Draws the board from `data` (`None` while it is being fetched). A summary line, then
+    /// the five column groups in board order, each with its task cards.
+    fn draw_tracker(&self, app: &Rc<App>, data: Option<&Result<Tracker, String>>) {
+        clear(&self.tracker);
+        let summary = group::part();
+        summary.add_css_class("group");
+        summary.append(&label("Tracker", &["group-title"]));
+        self.tracker.append(&summary);
+        match data {
+            None => summary.append(&label("Loading the Tracker…", &["dim"])),
+            Some(Err(why)) => {
+                summary.append(&label(&format!("Couldn’t load the Tracker. {why}"), &["error-text"]));
+                let again = pill("Try again", false);
+                again.set_halign(gtk::Align::Start);
+                let (weak, id) = (Rc::downgrade(app), self.shown.borrow().as_ref().map(|(id, _)| id.clone()).unwrap_or_default());
+                again.connect_clicked(move |_| {
+                    if let Some(app) = weak.upgrade() {
+                        app.shell.project_page.load_tracker(&app, &id);
+                    }
+                });
+                summary.append(&again);
+            }
+            Some(Ok(board)) => {
+                let counts = tracker::counts(board).iter().map(|(column, n)| format!("{} {}", column.label(), n)).collect::<Vec<_>>().join(" · ");
+                let running = board.agents.iter().filter(|a| a.state == AgentState::Running).count();
+                let agents = if running == 0 { "No agents running".to_owned() } else if running == 1 { "1 agent running".to_owned() } else { format!("{running} agents running") };
+                summary.append(&label(&format!("{counts} · {agents}"), &["small", "dim"]));
+                summary.append(&label("Read only for now: tasks cannot be moved or claimed here yet.", &["small", "muted"]));
+                for column in tracker::COLUMNS {
+                    let group = Group::new(column.label());
+                    let tasks = tracker::tasks_in_column(board, column);
+                    if tasks.is_empty() {
+                        group.body.append(&label("No tasks here.", &["dim"]));
+                    } else {
+                        let list = group::rows();
+                        for task in &tasks {
+                            let cell = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+                            cell.append(&label(&task.title, &["strong"]));
+                            let line = task.card_line();
+                            if !line.is_empty() {
+                                cell.append(&label(&line, &["small", "dim"]));
+                            }
+                            if task.blocked {
+                                cell.append(&label(&format!("Blocked{}", task.blocked_reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default()), &["small", "error-text"]));
+                            }
+                            if let Some(agent) = board.agent_for(&task.id).filter(|a| a.state == AgentState::Running) {
+                                let step = if agent.step.is_empty() { agent.elapsed() } else { format!("{} · {}", agent.step, agent.elapsed()) };
+                                cell.append(&label(&format!("{} · {step}", agent.name), &["small", "accent-text"]));
+                            }
+                            list.append(&group::row(&cell));
+                        }
+                        let tasks: Vec<Task> = tasks.iter().map(|t| (*t).clone()).collect();
+                        list.connect_row_activated(move |_, row| {
+                            if let Some(task) = tasks.get(row.index().max(0) as usize).cloned() {
+                                open_task_detail(&row, task);
+                            }
+                        });
+                        group.body.append(&list);
+                    }
+                    self.tracker.append(&group.root);
+                }
+            }
+        }
+    }
+}
+
+/// A task's detail, in a popover over the card that was pressed: title, detail, checks,
+/// assignee, reviewer and history, with Approve shown only as eligible. The board is
+/// read-only in v1, so Approve is not sent anywhere yet.
+fn open_task_detail(row: &gtk::ListBoxRow, task: Task) {
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(320).margin_top(12).margin_bottom(12).margin_start(12).margin_end(12).build();
+    body.append(&label(&task.title, &["strong"]));
+    if !task.detail.is_empty() {
+        body.append(&label(&task.detail, &[]));
+    }
+    body.append(&label(task.checks.label(), &["small", "dim"]));
+    body.append(&label(&format!("Assignee: {}", task.assignee.as_deref().unwrap_or("None yet")), &["small"]));
+    body.append(&label(&format!("Reviewer: {}", task.reviewer.as_deref().unwrap_or("None yet")), &["small"]));
+    if task.history.is_empty() {
+        body.append(&label("No history yet.", &["small", "dim"]));
+    } else {
+        for entry in &task.history {
+            body.append(&label(&format!("{} — {}", entry.actor, entry.text), &["small", "dim"]));
+        }
+    }
+    let approve = pill("Approve", true);
+    approve.set_halign(gtk::Align::Start);
+    approve.set_sensitive(tracker::can_approve(&task));
+    if let Some(why) = tracker::approve_off_reason(&task) {
+        body.append(&label(why, &["small", "dim"]));
+    }
+    body.append(&approve);
+    let popover = gtk::Popover::builder().has_arrow(false).build();
+    popover.set_parent(row);
+    popover.set_child(Some(&scaled(&body)));
+    popover.popup();
 }
 
 impl ProjectPage {

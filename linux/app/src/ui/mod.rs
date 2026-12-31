@@ -1186,7 +1186,7 @@ impl App {
             let note = s.features.reason.clone().filter(|_| !s.features.ready);
             let rows = hearth_core::projects::side_rows(&s.projects.list, &s.side_shown, marked.as_deref());
             shown = rows.iter().map(|p| p.id.clone()).collect();
-            let side = shell::SideProjects { list: &s.projects.list, rows: &rows, open: marked.as_deref(), note: note.as_deref(), listed: s.listed.projects };
+            let side = shell::SideProjects { list: &s.projects.list, chats: &s.chats, rows: &rows, open: marked.as_deref(), note: note.as_deref(), listed: s.listed.projects };
             let chat_shown = if s.view == View::Chat { s.open_id.as_deref() } else { None };
             let inbox = s.features.inbox.then(|| shell::SideInbox { needs: s.inbox.needs_you(&s.not_sent), open: s.view == View::Inbox });
             let page = match s.view {

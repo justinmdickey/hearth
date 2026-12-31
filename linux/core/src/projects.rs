@@ -45,6 +45,8 @@ pub struct Features {
     pub project_cards: bool,
     /// Live cards inside the answers of a chat.
     pub chat_cards: bool,
+    /// The Tracker board replaces the project's page: tasks in five columns, with agents.
+    pub project_tracker: bool,
 }
 
 impl Features {
@@ -70,6 +72,7 @@ impl Features {
             widgets: on("widgets"),
             project_cards: on("projectCards"),
             chat_cards: on("chatCards"),
+            project_tracker: on("projectTracker"),
         }
     }
 }

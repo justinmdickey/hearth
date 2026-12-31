@@ -1042,6 +1042,12 @@ impl Api {
         Ok(projects::FileDiff::from_json(&self.get(&format!("/api/projects/{}/diff", seg(id)), &[("path", path)]).await?))
     }
 
+    /// A project's Tracker board: its tasks in five columns, and its agents.
+    pub async fn project_tracker(&self, id: &str) -> Result<crate::tracker::Tracker, ApiError> {
+        let v = self.get(&format!("/api/projects/{}/tracker", seg(id)), &[]).await?;
+        v.get("tracker").and_then(crate::tracker::Tracker::from_json).ok_or(ApiError::NotHearth)
+    }
+
     /// A project's checks in full.
     pub async fn project_checks(&self, id: &str) -> Result<projects::Checks, ApiError> {
         Ok(projects::Checks::from_json(&self.get(&format!("/api/projects/{}/checks", seg(id)), &[]).await?))
