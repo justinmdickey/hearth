@@ -62,6 +62,16 @@ object ThinkingLevels {
 }
 
 /** What a permission is called, in the order the profile page shows them. */
+/** The switch "Ask before risky commands": shown only when the server has it and the profile can run the shell or write files. */
+object RiskyAsks {
+    const val TITLE = "Ask before risky commands"
+    const val SECOND = "sudo, rm -r, writes outside the workspace"
+    fun value(p: Profile): Boolean? = p.askRisky?.takeIf { p.permissions.shell != dev.dickey.hearth.model.ShellMode.Off || p.permissions.files }
+}
+
+@Composable
+fun RiskyAsksRow(on: Boolean, onChange: (Boolean) -> Unit) { ToggleRow(RiskyAsks.TITLE, on, onChange, second = RiskyAsks.SECOND) }
+
 private val PERMISSION_ROWS = listOf("devices" to "Home devices", "web" to "Web", "files" to "Files", "shell" to "Shell", "weather" to "Weather")
 private val TEMPLATES = listOf<Pair<String?, String>>(null to "Blank", "homelab" to "Homelab", "work" to "Work")
 
@@ -157,6 +167,7 @@ fun ProfileDetailScreen(container: AppContainer, id: String, onBack: () -> Unit,
                     ChoiceRow(label, level.replaceFirstChar { it.uppercase() }) { dlg = "perm:$key" }
                 }
                 if (p.permissions.shell != dev.dickey.hearth.model.ShellMode.Off) ChoiceRow("Shell reach", p.permissions.shell.label) { dlg = "shell" }
+                RiskyAsks.value(p)?.let { on -> RiskyAsksRow(on) { v -> patch { put("askRisky", v) } } }
             }
             SettingsSection("Knowledge folders") {
                 p.knowledgeDirs.forEach { d -> TextRow(d.substringAfterLast('/').ifBlank { d }, "") { dlg = "dir:$d" } }
