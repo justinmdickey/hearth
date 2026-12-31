@@ -253,7 +253,7 @@ impl Tracker {
 }
 
 /// The tasks in one column, in the order the server gave them.
-pub fn tasks_in_column<'a>(tracker: &'a Tracker, column: Column) -> Vec<&'a Task> {
+pub fn tasks_in_column(tracker: &Tracker, column: Column) -> Vec<&Task> {
     tracker.tasks.iter().filter(|t| t.column == column).collect()
 }
 
