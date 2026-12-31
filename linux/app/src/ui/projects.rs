@@ -1484,6 +1484,10 @@ impl ProjectPage {
 
     /// Opens the list of models (dev walk).
     pub fn open_models(&self) {
+        // The Settings group sits below the Tracker board, often out of the scrolled
+        // column's view; a popover opened from an unseen parent gets no allocation.
+        let adj = self.left.vadjustment();
+        adj.set_value(adj.upper() - adj.page_size());
         self.model.popup();
     }
 
