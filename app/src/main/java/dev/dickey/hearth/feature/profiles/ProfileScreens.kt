@@ -70,7 +70,7 @@ object RiskyAsks {
 }
 
 @Composable
-fun RiskyAsksRow(on: Boolean, onChange: (Boolean) -> Unit) { ToggleRow(RiskyAsks.TITLE, on, onChange, second = RiskyAsks.SECOND) }
+fun RiskyAsksRow(on: Boolean, onChange: (Boolean) -> Unit) { ToggleRow(RiskyAsks.TITLE, on, onChange, second = RiskyAsks.SECOND, secondLines = 2) }
 
 private val PERMISSION_ROWS = listOf("devices" to "Home devices", "web" to "Web", "files" to "Files", "shell" to "Shell", "weather" to "Weather")
 private val TEMPLATES = listOf<Pair<String?, String>>(null to "Blank", "homelab" to "Homelab", "work" to "Work")
