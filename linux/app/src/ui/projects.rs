@@ -1657,7 +1657,8 @@ impl ProjectPage {
         self.draw_tracker(app, None);
         let (app, id) = (app.clone(), id.to_owned());
         glib::spawn_future_local(async move {
-            let got = rt::net(async move { api.project_tracker(&id).await }).await;
+            let id_for_call = id.clone();
+            let got = rt::net(async move { api.project_tracker(&id_for_call).await }).await;
             let page = &app.shell.project_page;
             if page.tracker_serial.get() != serial || page.shown.borrow().as_ref().is_none_or(|(sid, _)| sid != &id) {
                 return;
