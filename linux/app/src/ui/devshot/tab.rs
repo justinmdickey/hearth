@@ -22,7 +22,7 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
     }
     let second = row();
     if first.is_none() || second.is_none() || first == second {
-        let desc = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
+        let desc = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
         println!("tab debug {what}: first={} second={} focused={}", desc(&first), desc(&second), desc(&focused(app)));
         fail(&format!("{what}: the arrow keys do not go from row to row"));
     }
