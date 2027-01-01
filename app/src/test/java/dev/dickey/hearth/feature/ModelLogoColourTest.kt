@@ -10,7 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The Claude logo is drawn in Claude's own colour, readable in both themes; every other family keeps the colour it is given. Pure. */
+/** Every branded family is drawn in its own primary colour, readable in both themes; only Local and Other keep the colour they are given. Pure. */
 class ModelLogoColourTest {
     private fun contrast(a: Color, b: Color): Float {
         val (hi, lo) = listOf(a.luminance(), b.luminance()).sortedDescending()
@@ -38,8 +38,26 @@ class ModelLogoColourTest {
         assertTrue(muted.alpha < 0.5f)
     }
 
-    @Test fun `every other family keeps the colour it is given`() {
-        for (f in ModelFamily.values().filter { it != ModelFamily.Claude }) for (dark in listOf(true, false)) {
+    @Test fun `every branded family uses its own colour, not the one it is given`() {
+        for (f in ModelFamily.values().filter { it != ModelFamily.Local && it != ModelFamily.Other }) for (dark in listOf(true, false)) {
+            assertTrue("${f.name} dark=$dark should not be gray", ModelLogos.tint(f, Color.Gray, dark) != Color.Gray)
+            assertEquals("${f.name} muted keeps its hue", ModelLogos.tint(f, Color.Gray, dark).copy(alpha = 0.45f), ModelLogos.tint(f, Color.Gray, dark, muted = true))
+        }
+    }
+
+    @Test fun `every branded logo stands out on every surface it is drawn on, in both themes`() {
+        for (dark in listOf(true, false)) {
+            val c = hearthColors(dark, AccentChoice.Gold)
+            for (f in ModelFamily.values().filter { it != ModelFamily.Local && it != ModelFamily.Other }) {
+                val logo = ModelLogos.tint(f, c.textSecondary, dark)
+                for ((name, bg) in listOf("background" to c.background, "surface" to c.surface, "raised" to c.raised, "track" to c.track))
+                    assertTrue("${if (dark) "dark" else "light"} ${f.name} on $name: ${contrast(logo, bg)}", contrast(logo, bg) >= 3f)
+            }
+        }
+    }
+
+    @Test fun `Local and Other keep the colour they are given`() {
+        for (f in listOf(ModelFamily.Local, ModelFamily.Other)) for (dark in listOf(true, false)) {
             assertEquals(f.name, Color.Gray, ModelLogos.tint(f, Color.Gray, dark))
             assertEquals(f.name, Color.Gray, ModelLogos.tint(f, Color.Gray, dark, muted = true))
         }

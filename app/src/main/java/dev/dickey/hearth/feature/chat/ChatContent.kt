@@ -464,7 +464,7 @@ fun Composer(s: ComposerState, line: ComposerLine?, offline: Boolean, a: ChatAct
                     if (s.text.isEmpty()) Text("Message", style = HearthType.rowTitle, color = c.textMuted)
                     androidx.compose.foundation.text.BasicTextField(
                         tfv, { v -> val changed = v.text != tfv.text; tfv = v; if (changed) { sent.addLast(v.text); if (sent.size > 16) sent.removeFirst(); a.onText(v.text) } }, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-                        maxLines = 6, modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        maxLines = 6, keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(), modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                 }
             }

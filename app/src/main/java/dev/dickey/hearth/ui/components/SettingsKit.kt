@@ -104,7 +104,7 @@ fun ChoiceRow(title: String, value: String, onClick: () -> Unit) = GroupRow(titl
 fun TextRow(title: String, value: String, onClick: () -> Unit) = GroupRow(title, value = value, onClick = onClick)
 
 @Composable
-fun OpenRow(title: String, value: String? = null, second: String? = null, valueLines: Int = 1, onClick: () -> Unit) = GroupRow(title, value = value, second = second, valueLines = valueLines, onClick = onClick)
+fun OpenRow(title: String, value: String? = null, second: String? = null, valueLines: Int = 1, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) = GroupRow(title, value = value, second = second, valueLines = valueLines, onClick = onClick, leading = leading)
 
 @Composable
 fun InfoRow(title: String, value: String) {
@@ -219,11 +219,15 @@ fun HField(
     wrong: Boolean = false, enabled: Boolean = true, keyboard: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
 ) {
     val c = Hearth.colors
+    // A default field asks for sentence capitalization; a secret one never capitalizes; an explicit keyboard wins.
+    val keys = if (keyboard == androidx.compose.foundation.text.KeyboardOptions.Default) {
+        androidx.compose.foundation.text.KeyboardOptions(capitalization = if (secret) androidx.compose.ui.text.input.KeyboardCapitalization.None else androidx.compose.ui.text.input.KeyboardCapitalization.Sentences)
+    } else keyboard
     OutlinedTextField(
         value = value, onValueChange = onChange, modifier = modifier.fillMaxWidth(), isError = wrong, enabled = enabled,
         label = { Text(label, style = HearthType.body) },
         placeholder = placeholder?.let { { Text(it, style = HearthType.rowTitle, color = c.textMuted) } },
-        singleLine = singleLine, minLines = minLines, keyboardOptions = keyboard, shape = RoundedCornerShape(10.dp),
+        singleLine = singleLine, minLines = minLines, keyboardOptions = keys, shape = RoundedCornerShape(10.dp),
         textStyle = HearthType.rowTitle.copy(color = c.text),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         colors = TextFieldDefaults.colors(

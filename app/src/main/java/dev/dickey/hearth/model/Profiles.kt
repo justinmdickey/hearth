@@ -36,6 +36,8 @@ data class Profile(
     val topicCount: Int = 0, val activeTopic: String? = null,
     /** 1.13: per capability (shell, files, devices, weather, web) off, ask or allow. Empty on a server older than 1.13. */
     val levels: Map<String, String> = emptyMap(),
+    /** Ask before risky shell commands and writes outside the workspace. Null on a server that has no such switch. */
+    val askRisky: Boolean? = null,
 ) {
     /** The percent the server compacts at; 80 when the profile leaves it to the default. */
     val autocompact get() = autocompactPercent ?: DEFAULT_AUTOCOMPACT
@@ -56,6 +58,7 @@ data class Profile(
                 ProfileNotifications(n?.bool("enabled") != false, q?.let { Quiet(it.str("from").orEmpty(), it.str("to").orEmpty()) }),
                 o.long("topicCount")?.toInt() ?: 0, o.str("activeTopic"),
                 o.obj("permissionLevels")?.let { l -> l.keys.mapNotNull { k -> l.str(k)?.let { k to it } }.toMap() }.orEmpty(),
+                o.bool("askRisky"),
             )
         }
     }

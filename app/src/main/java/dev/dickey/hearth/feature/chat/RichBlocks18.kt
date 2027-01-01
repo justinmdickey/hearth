@@ -180,7 +180,7 @@ private fun FormInput(value: String, onChange: (String) -> Unit, placeholder: St
         if (value.isEmpty()) T(placeholder, HearthType.rowTitle, c.textMuted)
         BasicTextField(
             value, { onChange(it.replace('\n', ' ')) }, enabled = enabled, singleLine = true, textStyle = HearthType.rowTitle.copy(color = if (enabled) c.text else c.textSecondary), cursorBrush = SolidColor(c.accentText),
-            keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text), modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(number = number), modifier = Modifier.fillMaxWidth(),
         )
     }
 }

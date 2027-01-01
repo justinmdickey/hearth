@@ -827,6 +827,8 @@ The app sends no `set_thinking_level` of its own before a prompt: the profile's 
 
 Profile settings: a Claude Code profile's Thinking choices are `low` .. `max` and "Server default" (no level, which is `auto`); the app never sends `thinking: "auto"` in a profile PATCH.
 
+Profile `askRisky` (boolean; absent on an older server, and then the app shows no row): `true` (default) asks before risky shell commands (sudo, `rm -r`, systemctl, pipe to shell, disk tools) and writes outside the workspace; `false` runs them without asking. Hard blocks, the per-capability Ask level and every other approval (connectors, devices, live cards, links) still ask. Set with `PATCH /api/profiles/:id {"askRisky": false}`. The app's row: Profile › Permissions › "Ask before risky commands".
+
 ## A long chat that does not mislead
 
 What the app relies on, all of it optional (an older server leaves it out and the app falls back as noted). Fixture: `docs/fixtures/events-claude-run.json`; tests: `ChatTruthLogicTest`, `ChatTruthControllerTest`.

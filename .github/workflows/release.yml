@@ -36,8 +36,8 @@ jobs:
       - name: Tag matches the app version
         run: |
           set -eu
-          NAME=$(sed -n 's/.*findProperty("versionName") as String?) ?: "\([^"]*\)".*/\1/p' app/build.gradle.kts)
-          CODE=$(sed -n 's/.*findProperty("versionCode") as String?) ?: "\([0-9]*\)".*/\1/p' app/build.gradle.kts)
+          NAME=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          CODE=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
           [ -n "$NAME" ] && [ -n "$CODE" ] || { echo "could not read the version from app/build.gradle.kts"; exit 1; }
           [ "$GITHUB_REF_NAME" = "v$NAME" ] || { echo "tag $GITHUB_REF_NAME does not match versionName $NAME"; exit 1; }
           echo "VERSION=$NAME" >> "$GITHUB_ENV"

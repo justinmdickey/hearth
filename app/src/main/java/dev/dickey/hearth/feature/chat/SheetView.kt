@@ -189,7 +189,7 @@ private fun SheetList(n: UiNode, sheet: UiSheet, now: List<SheetRow>, read: () -
             Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(c.raised).border(1.dp, c.track, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                 if (line.isEmpty()) T("Add a line", HearthType.rowTitle, c.textMuted, maxLines = 1)
                 BasicTextField(line, onLine, enabled = on, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Add a line" }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
+                    keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(ime = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
             }
             TextAction("Add", ::add, enabled = on && line.isNotBlank())
         }
@@ -261,7 +261,7 @@ private fun SheetField(value: String, was: String, label: String, modifier: Modi
         else BasicTextField(
             field, { f -> if (f.text != field.text) onChange(f.text.ifBlank { was }); field = f }, Modifier.fillMaxWidth().onFocusChanged { inside = it.isFocused }.semantics { contentDescription = label },
             singleLine = lines == 1, maxLines = lines, textStyle = style, cursorBrush = SolidColor(c.accentText),
-            keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(ime = ImeAction.Done, number = number), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         )
     }
 }

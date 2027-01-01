@@ -220,7 +220,7 @@ internal fun FindBar(s: FindState, ui: FindUi, older: FindLogic.Older) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 field, { field = it }, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { s.step(up = true) }),
+                keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(ime = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { s.step(up = true) }),
                 modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = LABEL },
                 decorationBox = { inner -> Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { if (field.text.isEmpty()) Text(LABEL, style = HearthType.rowTitle, color = c.textMuted, maxLines = 1); inner() } },
             )

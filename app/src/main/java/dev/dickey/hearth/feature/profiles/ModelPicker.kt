@@ -168,7 +168,7 @@ fun ModelPickerContent(
     val pick = remember(shown, providerNames, allowed) { if (allowed) dev.dickey.hearth.feature.chat.HandoffLogic.groups(shown, providerNames) else emptyList() }
     val tap: (ModelInfo) -> Unit = if (locked != null) ({}) else onPick
     fun androidx.compose.foundation.lazy.LazyListScope.rows(kind: String, l: List<ModelInfo>) = itemsIndexed(l, key = { _, it -> kind + it.provider + "/" + it.id }) { i, m -> Row(m, current, tap, Modifier.groupPart(i == 0, i == l.lastIndex)) }
-    val groups = remember(shown) { shown.groupBy { it.provider }.entries.sortedBy { (providerNamesKey(it.key)) } }
+    val groups = remember(shown, providerNames) { shown.groupBy { it.provider }.entries.sortedWith(compareBy({ ProviderOrder.rank(it.key, providerNames[it.key]) }, { (providerNames[it.key] ?: it.key).lowercase() })) }
     Column(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (picked != null) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.accentMuted).padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +198,6 @@ fun ModelPickerContent(
     }
 }
 
-private fun providerNamesKey(id: String) = id.lowercase()
 
 /** A provider that is on for the profile but cannot answer: one muted row that says why, instead of its models. */
 @Composable

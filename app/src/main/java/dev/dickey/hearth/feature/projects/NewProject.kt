@@ -136,7 +136,7 @@ private fun SheetField(value: String, onChange: (String) -> Unit, hint: String, 
         if (icon) HIcon(HIcons.Search, null, c.textMuted, size = 18.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, style = HearthType.rowTitle, color = c.textMuted)
-            BasicTextField(value, onChange, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint })
+            BasicTextField(value, onChange, singleLine = true, textStyle = HearthType.rowTitle.copy(color = c.text), cursorBrush = SolidColor(c.accentText), keyboardOptions = dev.dickey.hearth.ui.components.HKeyboard.text(), modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint })
         }
     }
 }

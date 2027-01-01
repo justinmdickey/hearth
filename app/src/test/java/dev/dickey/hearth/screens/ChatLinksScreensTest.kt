@@ -217,4 +217,21 @@ class ChatLinksScreensTest {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("../docs/screenshots/1.28.1/chat-links-light.png", RoborazziOptions())
     }
+
+    @Test fun `links in a ui block's notice, list row and plain list open`() {
+        reply(
+            "```ui\n{\"type\":\"stack\",\"children\":[" +
+                "{\"type\":\"notice\",\"text\":\"Read [the note](https://example.com/n) first\"}," +
+                "{\"type\":\"list\",\"items\":[{\"text\":\"Row [one](https://example.com/l)\",\"detail\":\"More [here](https://example.com/d)\"}]}" +
+                "]}\n```"
+        )
+        tap("Read", "the note"); tap("Row", "one"); tap("More", "here")
+        assertEquals(listOf("https://example.com/n", "https://example.com/l", "https://example.com/d"), opened)
+    }
+
+    @Test fun `a link in a plain ui list item opens`() {
+        reply("```ui\n{\"type\":\"list\",\"items\":[\"See [this](https://example.com/p) now\"]}\n```")
+        tap("See", "this")
+        assertEquals(listOf("https://example.com/p"), opened)
+    }
 }
