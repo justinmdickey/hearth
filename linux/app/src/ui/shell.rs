@@ -463,6 +463,7 @@ impl Shell {
                                 // A chevron of its own: the row itself still opens the project.
                                 let chevron = icons::button(if expanded { "chevron-up" } else { "chevron-down" }, if expanded { "Hide recent chats" } else { "Show recent chats" });
                                 chevron.set_valign(gtk::Align::Start);
+                                chevron.set_can_focus(false);
                                 let (expanded_projects, redraw, id) = (self.expanded_projects.clone(), self.redraw.clone(), p.id.clone());
                                 chevron.connect_clicked(move |_| {
                                     let mut expanded = expanded_projects.borrow_mut();
