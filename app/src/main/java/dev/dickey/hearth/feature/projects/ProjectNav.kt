@@ -29,7 +29,9 @@ import dev.dickey.hearth.feature.live.rememberNow
 import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.model.Project
-import dev.dickey.hearth.model.ProjectState
+import dev.dickey.hearth.model.ProjectTracker
+import dev.dickey.hearth.model.Project
+import dev.dickey.hearth.model.ProjectTrackerState
 import dev.dickey.hearth.feature.shell.ListNow
 import dev.dickey.hearth.net.LinkState
 import dev.dickey.hearth.net.ProjectDetail
@@ -119,6 +121,7 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
     var problem by remember(id) { mutableStateOf<String?>(null) }
     var loading by remember(id) { mutableStateOf(true) }
     var preview by remember(id) { mutableStateOf<String?>(null) }
+    var tracker by remember(id) { mutableStateOf<ProjectTracker?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     var options by remember { mutableStateOf(false) }
     val now = rememberNow()
@@ -139,6 +142,9 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
         catch (e: ProjectsException) { problem = if (e.offline && (detail != null || p != null)) "Offline. Showing the last saved copy." else e.message }
         loading = false
     }
+    LaunchedEffect(id, tick, link == LinkState.Connected, st.features.projectTracker) {
+        if (st.features.projectTracker) try { tracker = container.projectsApi.tracker(id) } catch (_: ProjectsException) { tracker = null }
+    }
     LaunchedEffect(id, p?.agents?.version, p?.agents?.exists) {
         if (p?.agents?.exists == true) try { preview = container.projectsApi.agents(id).text.lineSequence().filter { it.isNotBlank() }.take(4).joinToString("\n") } catch (_: ProjectsException) {} else preview = null
     }
@@ -158,7 +164,7 @@ fun ProjectRoute(container: AppContainer, id: String, onBack: () -> Unit, openCh
             offer = p?.let { ChangesLogic.offer(it, ws.changes, ws.checks, noPlan = ws.noPlanFor != null && ws.noPlanFor == it.agents.version) } ?: ShipOffer(), offline = link != LinkState.Connected, fixIn = fixIn?.title, stopping = ws.stopping, shipNotice = ws.notice,
             repoProblem = repoProblems[id], repoBusy = repoBusy,
             autoShip = p?.takeIf { ProjectLogic.showsAutoShip(it, st.features) }?.let { AutoShipUi(ws.autoBusy, ws.autoNotice) },
-            cards = cards, reading = lives.reading),
+            cards = cards, reading = lives.reading, tracker = tracker),
         ProjectPageActions(
             onBack = onBack, onRetry = { tick++ }, onAgents = { go("project/$id/agents") }, onOpenChat = openChat, onNewChat = { p?.let(newChat) },
             onChanges = { go("changes/$id") }, onChecks = { go("checks/$id") }, onMore = { options = true },

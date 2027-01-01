@@ -51,6 +51,9 @@ import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.SheetItem
 import dev.dickey.hearth.feature.shell.whenLabel
 import dev.dickey.hearth.model.GitInfo
+import dev.dickey.hearth.model.ProjectTracker
+import dev.dickey.hearth.model.TrackerColumn
+import dev.dickey.hearth.model.TrackerLogic
 import dev.dickey.hearth.model.Project
 import dev.dickey.hearth.ui.components.ActionRow
 import dev.dickey.hearth.ui.components.AppHeader
@@ -91,6 +94,8 @@ data class ProjectPageUi(
     val autoShip: AutoShipUi? = null,
     /** The assistant's cards here; null = this server has none, or they were not read yet. [reading]: the live ones being read because the person asked. */
     val cards: List<HomeSection.Card>? = null, val reading: Set<String> = emptySet(),
+    /** The kanban board; null = this server has none, or it was not read yet. */
+    val tracker: ProjectTracker? = null,
 )
 
 /** [busy] while the server is asked; [notice] when it did not work. */
@@ -134,6 +139,7 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             ui.offer.run?.let { ShipPart(it, ui.now, ui.stopping, ui.shipNotice, a.onStop, a.onShip, a.onOutput) }
 
             cards.cards?.let { CardsPart(p, it, ui, a) }
+            ui.tracker?.let { TrackerPart(it) }
             if (ui.chats.isNotEmpty() || ProjectLogic.hasFiles(p)) ChatsPart(p, ui, a)
             ChangesPart(p, ui, a)
 
@@ -182,6 +188,43 @@ private fun ChatsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
         val fold = !all && chats.size > ProjectLogic.PAGE_CHATS + 1
         (if (fold) chats.take(ProjectLogic.PAGE_CHATS) else chats).forEach { chat -> androidx.compose.runtime.key(chat.id) { PageChatRow(chat, ui.today) { a.onOpenChat(chat.id) } } }
         if (fold) ActionRow("All chats · ${chats.size}", { all = true })
+    }
+}
+
+/** The Tracker board: the five columns top to bottom, tasks as rows, agents live. Read only; the server decides every move. */
+@Composable
+private fun TrackerPart(t: ProjectTracker) {
+    val c = Hearth.colors
+    SettingsSection("Tracker") {
+        if (t.agents.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                t.agents.forEach { agent ->
+                    Text(agent.name, style = HearthType.rowTitle, color = c.text)
+                    val line = listOfNotNull(agent.state.label, agent.task, agent.step.takeIf { it.isNotBlank() }).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)
+                }
+            }
+        }
+        TrackerColumn.values().forEach { column ->
+            val tasks = TrackerLogic.tasksInColumn(t, column)
+            Text("${column.label} · ${tasks.size}", style = HearthType.rowTitle, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (tasks.isEmpty()) {
+                Text("Nothing here", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            } else {
+                tasks.forEach { task ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(task.title, style = HearthType.body, color = if (task.blocked) c.error else c.text)
+                        val line = task.cardLine()
+                        if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)
+                        if (task.blocked && !task.blockedReason.isNullOrBlank()) Text(task.blockedReason!!, style = HearthType.body, color = c.error)
+                        if (column == TrackerColumn.Review) {
+                            val reason = TrackerLogic.approveOffReason(task)
+                            Text(if (reason == null) "Ready for a reviewer to approve" else reason, style = HearthType.body, color = if (reason == null) c.textSecondary else c.textMuted)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

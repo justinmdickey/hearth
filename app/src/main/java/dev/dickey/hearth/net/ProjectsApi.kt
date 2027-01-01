@@ -20,7 +20,9 @@ import dev.dickey.hearth.model.ProjectParse
 import dev.dickey.hearth.model.RepoSearch
 import dev.dickey.hearth.model.ServerConfig
 import dev.dickey.hearth.model.ShipPlan
+import dev.dickey.hearth.model.ProjectTracker
 import dev.dickey.hearth.model.ShipRun
+import dev.dickey.hearth.model.TrackerParse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -136,6 +138,9 @@ open class ProjectsApi(private val http: OkHttpClient, private val server: suspe
     open suspend fun diff(id: String, path: String, worktree: String? = null, context: Int? = null): FileDiff = ProjectParse.diff(call("GET", "api", "projects", id, "diff", query = mapOf("path" to path, "worktree" to worktree, "context" to context?.toString())))
     open suspend fun checks(id: String): ProjectChecks = ProjectParse.checks(call("GET", "api", "projects", id, "checks"))
     open suspend fun runChecks(id: String) { call("POST", "api", "projects", id, "checks", "run") }
+
+    // ---- tracker
+    open suspend fun tracker(id: String): ProjectTracker = TrackerParse.tracker(call("GET", "api", "projects", id, "tracker").obj("tracker")) ?: bad()
 
     // ---- ship
     open suspend fun shipPlan(id: String, version: String? = null): ShipPlan = ProjectParse.plan(call("POST", "api", "projects", id, "ship", "plan", body = buildJsonObject { version?.let { put("version", it) } })) ?: bad()

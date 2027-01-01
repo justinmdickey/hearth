@@ -39,6 +39,8 @@ class FakeProjects(private val token: String = "test-token") {
     val changes = ConcurrentHashMap<String, JsonObject>()
     val diffs = ConcurrentHashMap<String, JsonObject>()
     val checks = ConcurrentHashMap<String, JsonObject>()
+    /** Project id -> its tracker board as the server writes it. */
+    val trackers = ConcurrentHashMap<String, JsonObject>()
     val plans = ConcurrentHashMap<String, JsonObject>()
     val ships = ConcurrentHashMap<String, JsonObject>()
     val repoSources = CopyOnWriteArrayList<JsonObject>()
@@ -326,6 +328,7 @@ class FakeProjects(private val token: String = "test-token") {
                 val next = JsonObject(p + mapOf("repo" to buildJsonObject { put("source", "github"); put("fullName", "sam/" + p.str("slug")); put("private", true) }, "updatedAt" to JsonPrimitive((p["updatedAt"] as JsonPrimitive).content.toLong() + 1000)))
                 projects[id] = next; ok(buildJsonObject { put("project", next) })
             }
+            "tracker" -> ok(buildJsonObject { put("tracker", trackers[id] ?: buildJsonObject { put("projectId", id); put("rev", 0); put("updatedAt", 0L); put("tasks", JsonArray(emptyList())); put("agents", JsonArray(emptyList())) }) })
             "changes" -> ok(changes[id] ?: buildJsonObject { put("isRepo", true); put("files", JsonArray(emptyList())); put("totals", buildJsonObject { put("files", 0) }); put("fingerprint", "fp0") })
             "diff" -> diffs["$id:${r.url.queryParameter("path")}"]?.let(::ok) ?: err(404, "not_found", "That file is no longer changed.")
             "checks" -> if (parts.getOrNull(2) == "run") {
