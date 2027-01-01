@@ -460,12 +460,13 @@ impl Shell {
                             let expanded = self.expanded_projects.borrow().contains(&p.id);
                             let line = super::projects::project_row(p, now, offset);
                             if !recent.is_empty() {
-                                // A chevron of its own: the row itself still opens the project.
-                                let chevron = icons::button(if expanded { "chevron-up" } else { "chevron-down" }, if expanded { "Hide recent chats" } else { "Show recent chats" });
+                                // An image with a click gesture, not a button: a button inside a
+                                // row takes the arrow keys off the row-to-row walk.
+                                let chevron = icons::image(if expanded { "chevron-up" } else { "chevron-down" });
                                 chevron.set_valign(gtk::Align::Start);
-                                chevron.set_can_focus(false);
                                 let (expanded_projects, redraw, id) = (self.expanded_projects.clone(), self.redraw.clone(), p.id.clone());
-                                chevron.connect_clicked(move |_| {
+                                let click = gtk::GestureClick::new();
+                                click.connect_pressed(move |_, _, _, _| {
                                     let mut expanded = expanded_projects.borrow_mut();
                                     if expanded.contains(&id) {
                                         expanded.remove(&id);
@@ -477,6 +478,7 @@ impl Shell {
                                         redraw();
                                     }
                                 });
+                                chevron.add_controller(click);
                                 line.append(&chevron);
                             }
                             let row = gtk::ListBoxRow::builder().child(&line).build();
