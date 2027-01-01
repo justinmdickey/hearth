@@ -30,8 +30,6 @@ import dev.dickey.hearth.feature.shell.HSheet
 import dev.dickey.hearth.feature.shell.Snack
 import dev.dickey.hearth.model.Project
 import dev.dickey.hearth.model.ProjectTracker
-import dev.dickey.hearth.model.Project
-import dev.dickey.hearth.model.ProjectTrackerState
 import dev.dickey.hearth.feature.shell.ListNow
 import dev.dickey.hearth.net.LinkState
 import dev.dickey.hearth.net.ProjectDetail

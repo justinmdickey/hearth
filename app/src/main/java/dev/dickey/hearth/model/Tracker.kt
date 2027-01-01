@@ -46,13 +46,12 @@ data class ProjectTracker(val projectId: String, val rev: Long = 0L, val updated
 
 object TrackerParse {
     private fun JsonObject.text(k: String): String? = str(k)?.takeIf { it.isNotBlank() }
-    private fun JsonObject.int(k: String): Int? = long(k)?.toInt()
 
     fun task(o: JsonObject?): TrackerTask? {
         o ?: return null
         val id = o.str("id") ?: return null
-        return TrackerTask(id, o.str("projectId").orEmpty(), text("title") ?: "Untitled task", o.str("detail").orEmpty(), TrackerColumn.of(o.str("column")),
-            o.bool("blocked") == true, text("blockedReason"), text("assignee"), text("chatId"), text("model"), TrackerChecks.of(o.str("checks")), text("reviewer"),
+        return TrackerTask(id, o.str("projectId").orEmpty(), o.text("title") ?: "Untitled task", o.str("detail").orEmpty(), TrackerColumn.of(o.str("column")),
+            o.bool("blocked") == true, o.text("blockedReason"), o.text("assignee"), o.text("chatId"), o.text("model"), TrackerChecks.of(o.str("checks")), o.text("reviewer"),
             o.long("createdAt") ?: 0L, o.long("startedAt"), o.long("updatedAt") ?: 0L, o.long("finishedAt"),
             o.arr("history")?.mapNotNull { it as? JsonObject }?.mapNotNull { TrackerHistory(it.long("at") ?: 0L, it.str("actor").orEmpty(), it.str("text").orEmpty()) }.orEmpty())
     }
@@ -60,7 +59,7 @@ object TrackerParse {
     fun agent(o: JsonObject?): TrackerAgent? {
         o ?: return null
         val id = o.str("id") ?: return null
-        return TrackerAgent(id, o.str("name").orEmpty(), TrackerAgentState.of(o.str("state")), text("task"), o.str("step").orEmpty(), (o.long("elapsedMs") ?: 0L).coerceAtLeast(0L))
+        return TrackerAgent(id, o.str("name").orEmpty(), TrackerAgentState.of(o.str("state")), o.text("task"), o.str("step").orEmpty(), (o.long("elapsedMs") ?: 0L).coerceAtLeast(0L))
     }
 
     fun tracker(o: JsonObject?): ProjectTracker? {
