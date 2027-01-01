@@ -14,14 +14,36 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
         fail(&format!("{what}: Tab does not come into the list"));
     }
     let first = row();
-    let desc2 = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
-    let where_ = |w: &Option<gtk::Widget>| w.as_ref().and_then(|r| {
-        let mut i = 0; let mut c = list.first_child();
-        while let Some(x) = c { if x == *r { return Some(i); } i += 1; c = x.next_sibling(); }
-        None
-    });
-    let mut total = 0; let mut c = list.first_child(); while let Some(x) = c { total += 1; c = x.next_sibling(); }
-    println!("tab trace {what}: after Tab focused={} row_index={:?} total={total}", desc2(&focused(app)), where_(&row()));
+    let desc2 = |w: &Option<gtk::Widget>| {
+        w.as_ref()
+            .map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus()))
+            .unwrap_or_else(|| "none".into())
+    };
+    let where_ = |w: &Option<gtk::Widget>| {
+        w.as_ref().and_then(|r| {
+            let mut i = 0;
+            let mut c = list.first_child();
+            while let Some(x) = c {
+                if x == *r {
+                    return Some(i);
+                }
+                i += 1;
+                c = x.next_sibling();
+            }
+            None
+        })
+    };
+    let mut total = 0;
+    let mut c = list.first_child();
+    while let Some(x) = c {
+        total += 1;
+        c = x.next_sibling();
+    }
+    println!(
+        "tab trace {what}: after Tab focused={} row_index={:?} total={total}",
+        desc2(&focused(app)),
+        where_(&row())
+    );
     // Tab comes to the row that was last in use, which can be the end of the list.
     for by in [1, -1] {
         if row() == first {
@@ -31,8 +53,12 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
     }
     let second = row();
     if first.is_none() || second.is_none() || first == second {
-        let desc = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
-        println!("tab debug {what}: first={} second={} focused={}", desc(&first), desc(&second), desc(&focused(app)));
+        println!(
+            "tab debug {what}: first={} second={} focused={}",
+            desc2(&first),
+            desc2(&second),
+            desc2(&focused(app))
+        );
         fail(&format!("{what}: the arrow keys do not go from row to row"));
     }
     for (way, name) in [(gtk::DirectionType::TabForward, "Tab"), (gtk::DirectionType::TabBackward, "Shift+Tab")] {
