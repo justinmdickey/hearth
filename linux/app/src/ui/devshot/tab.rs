@@ -14,11 +14,7 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
         fail(&format!("{what}: Tab does not come into the list"));
     }
     let first = row();
-    let desc2 = |w: &Option<gtk::Widget>| {
-        w.as_ref()
-            .map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus()))
-            .unwrap_or_else(|| "none".into())
-    };
+    let desc2 = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
     let where_ = |w: &Option<gtk::Widget>| {
         w.as_ref().and_then(|r| {
             let mut i = 0;
