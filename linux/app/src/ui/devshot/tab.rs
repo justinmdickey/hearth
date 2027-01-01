@@ -14,10 +14,13 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
         fail(&format!("{what}: Tab does not come into the list"));
     }
     let first = row();
+    let desc2 = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
+    println!("tab trace {what}: after Tab focused={}", desc2(&focused(app)));
     // Tab comes to the row that was last in use, which can be the end of the list.
     for by in [1, -1] {
         if row() == first {
             list.emit_move_cursor(gtk::MovementStep::DisplayLines, by, false, false);
+            println!("tab trace {what}: after move {by} focused={}", desc2(&focused(app)));
         }
     }
     let second = row();
