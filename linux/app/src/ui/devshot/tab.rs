@@ -20,7 +20,8 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
         while let Some(x) = c { if x == *r { return Some(i); } i += 1; c = x.next_sibling(); }
         None
     });
-    println!("tab trace {what}: after Tab focused={} row_index={:?} total={}", desc2(&focused(app)), where_(&row()), list.children().len());
+    let mut total = 0; let mut c = list.first_child(); while let Some(x) = c { total += 1; c = x.next_sibling(); }
+    println!("tab trace {what}: after Tab focused={} row_index={:?} total={total}", desc2(&focused(app)), where_(&row()));
     // Tab comes to the row that was last in use, which can be the end of the list.
     for by in [1, -1] {
         if row() == first {
