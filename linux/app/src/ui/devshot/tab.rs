@@ -39,11 +39,7 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
         total += 1;
         c = x.next_sibling();
     }
-    println!(
-        "tab trace {what}: after Tab focused={} row_index={:?} total={total}",
-        desc2(&focused(app)),
-        where_(&row())
-    );
+    println!("tab trace {what}: after Tab focused={} row_index={:?} total={total}", desc2(&focused(app)), where_(&row()));
     // Tab comes to the row that was last in use, which can be the end of the list.
     for by in [1, -1] {
         if row() == first {
@@ -53,12 +49,7 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
     }
     let second = row();
     if first.is_none() || second.is_none() || first == second {
-        println!(
-            "tab debug {what}: first={} second={} focused={}",
-            desc2(&first),
-            desc2(&second),
-            desc2(&focused(app))
-        );
+        println!("tab debug {what}: first={} second={} focused={}", desc2(&first), desc2(&second), desc2(&focused(app)));
         fail(&format!("{what}: the arrow keys do not go from row to row"));
     }
     for (way, name) in [(gtk::DirectionType::TabForward, "Tab"), (gtk::DirectionType::TabBackward, "Shift+Tab")] {
