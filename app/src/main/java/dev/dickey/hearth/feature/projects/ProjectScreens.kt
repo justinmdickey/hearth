@@ -2,6 +2,7 @@ package dev.dickey.hearth.feature.projects
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,6 +130,7 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
         val touch = remember { PageTouch() }
         val cards = touch.hold(PageNow(p.id, ui.cards))
         SideEffect { touch.drawn(cards, clock.uptime()) }
+        var tab by rememberSaveable(p.id) { mutableStateOf(0) }
         Column(Modifier.fillMaxSize().touched(touch, clock, drop = true).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (ui.problem != null) Notice(ui.problem, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Try again" to a.onRetry))
             if (p.archived) Notice("This project is archived. Its files are untouched, and nothing can run in it until it is restored.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tone = Tone.Quiet, actions = listOf("Restore" to a.onRestore))
@@ -139,30 +142,18 @@ fun ProjectPage(ui: ProjectPageUi, a: ProjectPageActions) {
             ui.offer.run?.let { ShipPart(it, ui.now, ui.stopping, ui.shipNotice, a.onStop, a.onShip, a.onOutput) }
 
             cards.cards?.let { CardsPart(p, it, ui, a) }
-            ui.tracker?.let { TrackerPart(it) }
-            if (ui.chats.isNotEmpty() || ProjectLogic.hasFiles(p)) ChatsPart(p, ui, a)
-            ChangesPart(p, ui, a)
-
-            // Until the files are on the server there is no AGENTS.md to read or write, and nothing to chat in.
-            if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
-                Column(Modifier.fillMaxWidth().rowTap(a.onAgents, onClickLabel = "Read and edit AGENTS.md").padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    if (!ui.agentsPreview.isNullOrBlank()) Text(ui.agentsPreview, style = HearthType.code, color = c.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().block().padding(12.dp))
-                    Row(Modifier.fillMaxWidth().padding(top = if (ui.agentsPreview.isNullOrBlank()) 0.dp else 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(if (p.agents.exists) "Read and edit" else "Write one", style = HearthType.rowTitle, color = c.text)
-                            Text(if (p.agents.exists) "Claude and the local models both follow it" else "There is no AGENTS.md yet. Claude and the local models both follow it.", style = HearthType.body, color = c.textSecondary)
-                        }
-                        if (p.agents.exists) Text("${p.agents.lines} lines", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 12.dp, end = 4.dp))
-                        Chevron()
-                    }
+            if (ui.tracker != null) {
+                ProjectTabs(tab, ui.chats.size) { tab = it }
+                when (tab) {
+                    0 -> TrackerPart(ui.tracker)
+                    1 -> ChatsPart(p, ui, a)
+                    else -> { ChangesPart(p, ui, a); AgentsPart(p, ui, a); WherePart(p) }
                 }
-            }
-
-            SettingsSection("Where it lives") {
-                val repo = p.repo
-                if (repo != null) PageRow(ProjectLogic.sourceName(repo.source), value = repo.fullName.substringAfterLast('/') + if (repo.private) " · private" else " · public")
-                else PageRow("Repo", value = "None", second = "It stays on your server")
-                PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
+            } else {
+                if (ui.chats.isNotEmpty() || ProjectLogic.hasFiles(p)) ChatsPart(p, ui, a)
+                ChangesPart(p, ui, a)
+                AgentsPart(p, ui, a)
+                WherePart(p)
             }
         }
     }
@@ -191,40 +182,96 @@ private fun ChatsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
     }
 }
 
-/** The Tracker board: the five columns top to bottom, tasks as rows, agents live. Read only; the server decides every move. */
+/** Tracker, Chats and Changes as tabs, so the board and the chats are both one tap away. */
+@Composable
+private fun ProjectTabs(tab: Int, chatCount: Int, onPick: (Int) -> Unit) {
+    val labels = listOf("Tracker", "Chats · $chatCount", "Changes")
+    Row(Modifier.fillMaxWidth().padding(horizontal = GROUP_SIDE, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, label ->
+            val on = i == tab
+            Text(label, style = HearthType.rowTitle, color = if (on) Hearth.colors.onAccent else Hearth.colors.textSecondary,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (on) Hearth.colors.accent else Hearth.colors.raised)
+                    .clickable { onPick(i) }.padding(horizontal = 8.dp, vertical = 11.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The Tracker board as kanban lanes, swiped sideways. Read only; the server decides every move. */
 @Composable
 private fun TrackerPart(t: ProjectTracker) {
     val c = Hearth.colors
     SettingsSection("Tracker") {
-        if (t.agents.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                t.agents.forEach { agent ->
-                    Text(agent.name, style = HearthType.rowTitle, color = c.text)
-                    val line = listOfNotNull(agent.state.label, agent.task, agent.step.takeIf { it.isNotBlank() }).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)
+        val counts = TrackerLogic.counts(t)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            counts.forEach { (column, n) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(n.toString(), style = HearthType.rowTitle, color = c.text)
+                    Text(column.label, style = HearthType.body, color = c.textMuted)
                 }
             }
         }
-        TrackerColumn.values().forEach { column ->
-            val tasks = TrackerLogic.tasksInColumn(t, column)
-            Text("${column.label} · ${tasks.size}", style = HearthType.rowTitle, color = c.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            if (tasks.isEmpty()) {
-                Text("Nothing here", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            } else {
-                tasks.forEach { task ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text(task.title, style = HearthType.body, color = if (task.blocked) c.error else c.text)
-                        val line = task.cardLine()
-                        if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)
-                        if (task.blocked && !task.blockedReason.isNullOrBlank()) Text(task.blockedReason!!, style = HearthType.body, color = c.error)
-                        if (column == TrackerColumn.Review) {
-                            val reason = TrackerLogic.approveOffReason(task)
-                            Text(if (reason == null) "Ready for a reviewer to approve" else reason, style = HearthType.body, color = if (reason == null) c.textSecondary else c.textMuted)
+        if (t.agents.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                t.agents.forEach { agent ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(agent.name, style = HearthType.rowTitle, color = c.text)
+                        Text(listOfNotNull(agent.state.label, agent.task, agent.step.takeIf { it.isNotBlank() }).filter { it.isNotBlank() }.joinToString(" · "), style = HearthType.body, color = c.textSecondary)
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TrackerColumn.values().forEach { column ->
+                val tasks = TrackerLogic.tasksInColumn(t, column)
+                Column(Modifier.width(228.dp).clip(RoundedCornerShape(14.dp)).background(c.raised).padding(12.dp)) {
+                    Text("${column.label} · ${tasks.size}", style = HearthType.rowTitle, color = c.text)
+                    if (tasks.isEmpty()) {
+                        Text("Nothing here", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
+                    }
+                    tasks.forEach { task ->
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.background).padding(12.dp).padding(top = 8.dp)) {
+                            Text(task.title, style = HearthType.body, color = if (task.blocked) c.error else c.text)
+                            val line = task.cardLine()
+                            if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)
+                            if (task.blocked && !task.blockedReason.isNullOrBlank()) Text(task.blockedReason!!, style = HearthType.body, color = c.error)
+                            if (column == TrackerColumn.Review) {
+                                val reason = TrackerLogic.approveOffReason(task)
+                                Text(if (reason == null) "Ready for a reviewer to approve" else reason, style = HearthType.body, color = if (reason == null) c.textSecondary else c.textMuted)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** AGENTS.md, when the files are on the server. */
+@Composable
+private fun AgentsPart(p: Project, ui: ProjectPageUi, a: ProjectPageActions) {
+    val c = Hearth.colors
+    if (ProjectLogic.hasFiles(p)) SettingsSection("AGENTS.md") {
+        Column(Modifier.fillMaxWidth().rowTap(a.onAgents, onClickLabel = "Read and edit AGENTS.md").padding(horizontal = 16.dp, vertical = 10.dp)) {
+            if (!ui.agentsPreview.isNullOrBlank()) Text(ui.agentsPreview, style = HearthType.code, color = c.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().block().padding(12.dp))
+            Row(Modifier.fillMaxWidth().padding(top = if (ui.agentsPreview.isNullOrBlank()) 0.dp else 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (p.agents.exists) "Read and edit" else "Write one", style = HearthType.rowTitle, color = c.text)
+                    Text(if (p.agents.exists) "Claude and the local models both follow it" else "There is no AGENTS.md yet. Claude and the local models both follow it.", style = HearthType.body, color = c.textSecondary)
+                }
+                if (p.agents.exists) Text("${p.agents.lines} lines", style = HearthType.body, color = c.textSecondary, modifier = Modifier.padding(start = 12.dp, end = 4.dp))
+                Chevron()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WherePart(p: Project) {
+    SettingsSection("Where it lives") {
+        val repo = p.repo
+        if (repo != null) PageRow(ProjectLogic.sourceName(repo.source), value = repo.fullName.substringAfterLast('/') + if (repo.private) " · private" else " · public")
+        else PageRow("Repo", value = "None", second = "It stays on your server")
+        PageRow("Folder", value = p.folderLabel.ifBlank { p.slug })
     }
 }
 
