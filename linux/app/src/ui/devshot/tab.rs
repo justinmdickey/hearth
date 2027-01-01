@@ -15,7 +15,12 @@ fn one_stop(app: &Rc<App>, what: &str, list: &gtk::ListBox) {
     }
     let first = row();
     let desc2 = |w: &Option<gtk::Widget>| w.as_ref().map(|x| format!("{} class={:?} focusable={} can_focus={}", x.type_(), x.css_classes(), x.is_focusable(), x.can_focus())).unwrap_or_else(|| "none".into());
-    println!("tab trace {what}: after Tab focused={}", desc2(&focused(app)));
+    let where_ = |w: &Option<gtk::Widget>| w.as_ref().and_then(|r| {
+        let mut i = 0; let mut c = list.first_child();
+        while let Some(x) = c { if x == *r { return Some(i); } i += 1; c = x.next_sibling(); }
+        None
+    });
+    println!("tab trace {what}: after Tab focused={} row_index={:?} total={}", desc2(&focused(app)), where_(&row()), list.children().len());
     // Tab comes to the row that was last in use, which can be the end of the list.
     for by in [1, -1] {
         if row() == first {
