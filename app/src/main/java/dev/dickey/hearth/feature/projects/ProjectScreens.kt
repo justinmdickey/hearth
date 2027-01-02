@@ -223,13 +223,13 @@ private fun TrackerPart(t: ProjectTracker) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TrackerColumn.values().forEach { column ->
                 val tasks = TrackerLogic.tasksInColumn(t, column)
-                Column(Modifier.width(228.dp).clip(RoundedCornerShape(14.dp)).background(c.raised).padding(12.dp)) {
+                Column(Modifier.width(228.dp).clip(RoundedCornerShape(14.dp)).background(c.raised).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${column.label} · ${tasks.size}", style = HearthType.rowTitle, color = c.text)
                     if (tasks.isEmpty()) {
-                        Text("Nothing here", style = HearthType.body, color = c.textMuted, modifier = Modifier.padding(top = 8.dp))
+                        Text("Nothing here", style = HearthType.body, color = c.textMuted)
                     }
                     tasks.forEach { task ->
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.background).padding(12.dp).padding(top = 8.dp)) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface).padding(12.dp)) {
                             Text(task.title, style = HearthType.body, color = if (task.blocked) c.error else c.text)
                             val line = task.cardLine()
                             if (line.isNotBlank()) Text(line, style = HearthType.body, color = c.textSecondary)

@@ -8,10 +8,10 @@ import dev.dickey.hearth.net.str
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** The five columns of a project's board, in board order. Unknown values never become further along than backlog. */
+/** The four columns of a project's board, in board order. Older servers send "backlog" or "ready"; both land in To Do. Unknown values never become further along than To Do. */
 enum class TrackerColumn(val wire: String, val label: String) {
-    Backlog("backlog", "Backlog"), Ready("ready", "Ready"), InProgress("in_progress", "In progress"), Review("review", "Review"), Done("done", "Done");
-    companion object { fun of(s: String?) = values().firstOrNull { it.wire == s } ?: Backlog }
+    ToDo("todo", "To Do"), InProgress("in_progress", "In Progress"), Review("review", "Review"), Done("done", "Done");
+    companion object { fun of(s: String?) = when (s) { "todo", "backlog", "ready" -> ToDo; "in_progress" -> InProgress; "review" -> Review; "done" -> Done; else -> ToDo } }
 }
 
 val TRACKER_COLUMNS = TrackerColumn.values().toList()
@@ -30,14 +30,14 @@ enum class TrackerAgentState(val wire: String, val label: String) {
 data class TrackerHistory(val at: Long, val actor: String, val text: String)
 
 data class TrackerTask(
-    val id: String, val projectId: String, val title: String, val detail: String = "", val column: TrackerColumn = TrackerColumn.Backlog,
+    val id: String, val projectId: String, val title: String, val detail: String = "", val column: TrackerColumn = TrackerColumn.ToDo,
     val blocked: Boolean = false, val blockedReason: String? = null, val assignee: String? = null, val chatId: String? = null,
     val model: String? = null, val checks: TrackerChecks = TrackerChecks.NotRun, val reviewer: String? = null,
     val createdAt: Long = 0L, val startedAt: Long? = null, val updatedAt: Long = 0L, val finishedAt: Long? = null,
     val history: List<TrackerHistory> = emptyList(),
 ) {
     /** The one line under a card's title: who is on it, on what model, and how its checks stand. */
-    fun cardLine(): String = listOfNotNull(assignee, model, if (column != TrackerColumn.Backlog) checks.label else null, if (blocked) "Blocked" else null).filter { it.isNotBlank() }.joinToString(" · ")
+    fun cardLine(): String = listOfNotNull(assignee, model, if (column != TrackerColumn.ToDo) checks.label else null, if (blocked) "Blocked" else null).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 data class TrackerAgent(val id: String, val name: String, val state: TrackerAgentState, val task: String? = null, val step: String = "", val elapsedMs: Long = 0L)

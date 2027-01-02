@@ -10,12 +10,11 @@ use serde_json::Value;
 /// How many recent chats a project folder shows under its name in the side list.
 pub const RECENT_CHATS_PER_PROJECT: usize = 5;
 
-/// The five columns of the board, in the order they are drawn.
+/// The four columns of the board, in the order they are drawn. Older servers send "backlog" or "ready"; both land in To Do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Column {
     #[default]
-    Backlog,
-    Ready,
+    ToDo,
     InProgress,
     Review,
     Done,
@@ -24,19 +23,18 @@ pub enum Column {
 impl Column {
     fn of(s: Option<&str>) -> Column {
         match s {
-            Some("ready") => Column::Ready,
+            Some("todo") | Some("backlog") | Some("ready") => Column::ToDo,
             Some("in_progress") => Column::InProgress,
             Some("review") => Column::Review,
             Some("done") => Column::Done,
-            // "backlog" and anything unknown: never a column further along than the truth.
-            _ => Column::Backlog,
+            // Anything unknown: never a column further along than the truth.
+            _ => Column::ToDo,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Column::Backlog => "backlog",
-            Column::Ready => "ready",
+            Column::ToDo => "todo",
             Column::InProgress => "in_progress",
             Column::Review => "review",
             Column::Done => "done",
@@ -45,9 +43,8 @@ impl Column {
 
     pub fn label(self) -> &'static str {
         match self {
-            Column::Backlog => "Backlog",
-            Column::Ready => "Ready",
-            Column::InProgress => "In progress",
+            Column::ToDo => "To Do",
+            Column::InProgress => "In Progress",
             Column::Review => "Review",
             Column::Done => "Done",
         }
@@ -55,7 +52,7 @@ impl Column {
 }
 
 /// The columns, in board order.
-pub const COLUMNS: [Column; 5] = [Column::Backlog, Column::Ready, Column::InProgress, Column::Review, Column::Done];
+pub const COLUMNS: [Column; 4] = [Column::ToDo, Column::InProgress, Column::Review, Column::Done];
 
 /// What a task's checks say. `NotRun` is its own answer and is never drawn as passed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -184,7 +181,7 @@ impl Task {
         if let Some(model) = &self.model {
             parts.push(model.clone());
         }
-        if self.column != Column::Backlog {
+        if self.column != Column::ToDo {
             parts.push(self.checks.label().to_owned());
         }
         if self.blocked {
@@ -258,8 +255,8 @@ pub fn tasks_in_column(tracker: &Tracker, column: Column) -> Vec<&Task> {
 }
 
 /// How many tasks sit in each column, in board order.
-pub fn counts(tracker: &Tracker) -> [(Column, usize); 5] {
-    let mut out = [(Column::Backlog, 0), (Column::Ready, 0), (Column::InProgress, 0), (Column::Review, 0), (Column::Done, 0)];
+pub fn counts(tracker: &Tracker) -> [(Column, usize); 4] {
+    let mut out = [(Column::ToDo, 0), (Column::InProgress, 0), (Column::Review, 0), (Column::Done, 0)];
     for (column, n) in out.iter_mut() {
         *n = tracker.tasks.iter().filter(|t| t.column == *column).count();
     }
@@ -312,7 +309,8 @@ mod tests {
                 {"id": "t3", "projectId": "p1", "title": "Third", "column": "review", "checks": "failed", "assignee": "ana", "reviewer": "bo"},
                 {"id": "t4", "projectId": "p1", "title": "Fourth", "column": "review", "checks": "passed", "assignee": "ana", "reviewer": "ana"},
                 {"id": "t5", "projectId": "p1", "title": "Fifth", "column": "weird", "checks": "weird"},
-                {"id": "t6", "projectId": "p1", "title": "Sixth", "column": "in_progress", "blocked": true, "blockedReason": "waiting on the repo"}
+                {"id": "t6", "projectId": "p1", "title": "Sixth", "column": "in_progress", "blocked": true, "blockedReason": "waiting on the repo"},
+                {"id": "t7", "projectId": "p1", "title": "Seventh", "column": "ready"}
             ],
             "agents": [
                 {"id": "a1", "name": "Worker", "state": "running", "task": "t6", "step": "editing", "elapsedMs": 120000},
@@ -325,11 +323,11 @@ mod tests {
     #[test]
     fn parses_all_fields_and_defaults_the_unknown() {
         let t = tracker();
-        assert_eq!((t.project_id.as_str(), t.rev, t.updated_at, t.tasks.len(), t.agents.len()), ("p1", 7, 1000, 6, 2));
+        assert_eq!((t.project_id.as_str(), t.rev, t.updated_at, t.tasks.len(), t.agents.len()), ("p1", 7, 1000, 7, 2));
         let first = &t.tasks[0];
-        assert_eq!((first.column, first.checks, first.assignee.as_ref(), first.history.len()), (Column::Backlog, TaskChecks::NotRun, None, 1));
+        assert_eq!((first.column, first.checks, first.assignee.as_ref(), first.history.len()), (Column::ToDo, TaskChecks::NotRun, None, 1));
         // Unknown column/checks never read as further along.
-        assert_eq!((t.tasks[4].column, t.tasks[4].checks), (Column::Backlog, TaskChecks::NotRun));
+        assert_eq!((t.tasks[4].column, t.tasks[4].checks), (Column::ToDo, TaskChecks::NotRun));
         assert!(t.tasks[5].blocked && t.tasks[5].blocked_reason.as_deref() == Some("waiting on the repo"));
         assert_eq!(t.agent_for("t6").map(|a| a.state), Some(AgentState::Running));
         assert_eq!(t.agent_for("t6").unwrap().elapsed(), "2 min");
@@ -338,8 +336,9 @@ mod tests {
     #[test]
     fn column_order_and_counts_follow_the_board() {
         let t = tracker();
-        assert_eq!(COLUMNS, [Column::Backlog, Column::Ready, Column::InProgress, Column::Review, Column::Done]);
-        assert_eq!(counts(&t), [(Column::Backlog, 2), (Column::Ready, 0), (Column::InProgress, 1), (Column::Review, 3), (Column::Done, 0)]);
+        assert_eq!(COLUMNS, [Column::ToDo, Column::InProgress, Column::Review, Column::Done]);
+        assert_eq!(counts(&t), [(Column::ToDo, 3), (Column::InProgress, 1), (Column::Review, 3), (Column::Done, 0)]);
+        assert_eq!(t.tasks[6].column, Column::ToDo);
         assert_eq!(tasks_in_column(&t, Column::Review).iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["t2", "t3", "t4"]);
     }
 
